@@ -3456,7 +3456,7 @@ body.browser-immersive #ai-resize { display: none; }
    列表顶部留一点呼吸空间，避免第一行紧贴标题栏（原来由那行 caption 的
    padding-top: 14px 顶着，删掉后会贴边）。 */
 #bw-groups-list { padding-top: 6px; }
-.bw-session-tab { display: flex; align-items: center; width: 100%; min-width: 0; gap: 8px; border: 0; border-radius: 5px; background: transparent; color: var(--text); font: inherit; padding: 8px; text-align: left; cursor: pointer; }
+.bw-session-tab { display: flex; align-items: center; width: 100%; min-width: 0; gap: 8px; border: 0; border-radius: 5px; background: transparent; color: var(--text); font: inherit; padding: 3px 8px; text-align: left; cursor: pointer; }
 .bw-session-tab svg { width: 14px; height: 14px; color: var(--text-dim); flex-shrink: 0; }
 .bw-session-ico { display: inline-flex; flex-shrink: 0; }
 .bw-session-ico svg { color: var(--text-dim); }
@@ -3511,7 +3511,7 @@ body.browser-immersive #ai-resize { display: none; }
 /* 组头：整条组色底，与组内标签行明显分层 */
 .bw-live-group-head {
   display: flex; align-items: center; gap: 2px; min-width: 0;
-  padding: 4px 6px 4px 7px; border-radius: 8px 8px 4px 4px;
+  padding: 2px 6px 2px 7px; border-radius: 8px 8px 4px 4px;
   background: color-mix(in srgb, var(--group-tint) 20%, transparent);
 }
 .bw-live-group-head:hover { background: color-mix(in srgb, var(--group-tint) 30%, transparent); }
@@ -3550,11 +3550,11 @@ body.bw-group-dragging .bw-live-group-head { cursor: grabbing; }
 .bw-live-group.dragging-src { opacity: .5; }
 /* 组内成员行：整体右移一级，让「谁属于谁」在图标层就看得出来。
    ⚠ 必须用 `.bw-session-tab.bw-live-tab`（两个类）：`.bw-session-tab` 用简写
-   `padding: 8px` 重置四边，单个类的选择器与它同特异性、靠书写顺序决胜，实测被覆盖。
+   `padding` 重置四边，单个类的选择器与它同特异性、靠书写顺序决胜，实测被覆盖。
    实测：组名 x=91；成员行给 34px 时图标仍在 x=83（比组名还靠左）——
    因为行的左边缘比组头的 padding 起点更靠左。加到 44px 后图标落到 ≈93、
    文字 ≈115，与组名形成清晰的两级。 */
-.bw-session-tab.bw-live-tab { padding: 6px 8px 6px 44px; margin: 0 3px 2px; border-radius: 5px; }
+.bw-session-tab.bw-live-tab { padding: 3px 8px 3px 44px; margin: 0 3px; width: calc(100% - 6px); border-radius: 5px; }
 /* 成员行右侧的关闭按钮保持贴右，不跟随缩进 */
 .bw-live-tab .bw-session-close { margin-left: auto; }
 /* 侧栏里不该出现折叠态组内标签（折叠时压根不渲染），这里兜底一次 */
