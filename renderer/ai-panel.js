@@ -2016,30 +2016,49 @@ const AiPanel = (() => {
     account.className = 'vt-btn hidden';
     account.textContent = '切换账号';
     status.append(account);
-    let switching = false;
-    account.onclick = async () => {
-      const cfg = getConfig();
-      if (cfg.engine !== 'codex') return;
-      if (switching) {
-        try { await window.myIDE.ai.codexCancelAccountLogin(cfg); }
-        catch (error) { MI.toast(error.message, 'err'); }
-        return;
-      }
+    let switching = false, loggingIn = false;
+    const api = window.myIDE.ai;
+    const current = () => getConfig().engine === 'codex' && account.isConnected;
+    async function choose(cfg, key) {
+      if (switching) return;
       switching = true;
+      loggingIn = key === null;
+      account.textContent = loggingIn ? '取消登录' : '切换中…';
+      account.disabled = !loggingIn;
       try {
-        account.textContent = '取消切换';
-        const result = await window.myIDE.ai.codexSwitchAccount(cfg);
-        if (getConfig().engine !== 'codex' || result.cancelled) return;
-        await refreshCodexOptions();
-        await refreshCodexCatalog({ background: true });
-        MI.toast(result.unchanged ? '仍是原账号' : '账号已切换');
-      } catch (error) {
-        MI.toast(error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''), 'err');
+        const result = await api.codexSwitchAccount(cfg, key);
+        if (result.added) { MI.toast('账号已添加'); return; }
+        if (result.offline) { MI.toast('账号已保存，启动后台后生效'); return; }
+        if (current() && !result.cancelled) {
+          await refreshCodexOptions();
+          await refreshCodexCatalog({ background: true });
+          MI.toast('账号已切换');
+        }
       } finally {
-        switching = false;
+        switching = loggingIn = account.disabled = false;
         account.textContent = '切换账号';
       }
-    };
+    }
+    async function menu() {
+      if (!current()) return;
+      const cfg = getConfig();
+      if (switching) { if (loggingIn) await api.codexCancelAccountLogin(cfg); return; }
+      const rows = await api.codexAccounts(cfg);
+      if (!current()) return;
+      const actions = rows.map(row => ({ label: row.workspace ? row.email + ' · ' + row.workspace : row.email,
+        checked: row.current, run: () => choose(cfg, row.key) }));
+      async function importFrom(source) {
+        const result = await api.codexImportAccounts(cfg, source);
+        if (!result.cancelled && current()) await menu();
+      }
+      actions.push({ key: 'account-login', label: '登录添加', separatorBefore: rows.length > 0, run: () => choose(cfg, null) },
+        { key: 'account-paste', label: '从剪贴板导入', run: () => importFrom('clipboard') },
+        { key: 'account-file', label: '从文件导入', run: () => importFrom('file') });
+      const rect = account.getBoundingClientRect();
+      showAiContextMenu(account, rect.right, rect.bottom, { kind: 'account', label: '切换账号',
+        isCurrent: current, alignEnd: true, actions });
+    }
+    account.onclick = () => menu().catch(error => MI.toast(error.message, 'err'));
     const group = document.createElement('div');
     group.className = 'ai-codex-lifecycle hidden';
     const targets = [

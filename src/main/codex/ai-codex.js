@@ -1,6 +1,7 @@
 const fs=require('fs/promises'),path=require('path'),os=require('os'),crypto=require('crypto');
 const {spawn}=require('child_process'),{Rpc}=require('./codex-rpc'),{resolveRuntime}=require('./codex-runtime');
 const history=require('./codex-history');
+const accounts = require('./codex-accounts');
 const { readAsyncQuestion, readAsyncAnswers, asyncQuestionInput } = require('./codex-questions');
 const media = require('./codex-media');
 const desktopState=require('./codex-desktop-state');
@@ -342,6 +343,7 @@ function createService(options={}){
     }else if(message.method==='item/commandExecution/outputDelta')emit(run,{type:'native',update:{sessionUpdate:'tool_call_update',toolCallId:p.itemId,content:[{type:'content',content:{type:'text',text:redact(p.delta)}}]}});
   }
   function serverRequest(conn,request,replaying=false){
+    if (options.accountVault && request.method === 'account/chatgptAuthTokens/refresh') { void refreshAccount(conn, request); return; }
     const p=request.params||{},session=[...sessions.values()].find(s=>s.id===p.threadId&&s.conn===conn),run=session?.run;
     // Responses and server requests can arrive in one stdout chunk, before the
     // awaiting turn/start continuation runs. Bind them only after its real id.
@@ -475,7 +477,139 @@ function createService(options={}){
       accountLogin = null;
     }
   }
+  // Managed sign-in and refresh run in their own credential directory. The shared
+  // server keeps serving the selected account until the new credentials are ready.
+  let selectingAccount = false, loginHelper = null, cancelLoginRequested = false;
+  const vault = options.accountVault;
+  const authFile = () => path.join(codexHome(), 'auth.json');
+  async function readManaged(file) {
+    try { return JSON.parse(await fs.readFile(file, 'utf8')); }
+    catch (error) { if (error.code === 'ENOENT') return null; throw Error('无法读取 Codex 登录信息'); }
+  }
+  async function inspectCredentials(cfg, auth, refresh = false) {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), 'myide-codex-login-'));
+    const file = path.join(home, 'auth.json');
+    const helper = createService({
+      home, mappingFile: () => path.join(home, 'sessions.json'),
+      resolveRuntime: options.resolveRuntime, spawn: options.spawn, openAccountLogin: options.openAccountLogin,
+    });
+    try {
+      await fs.writeFile(path.join(home, 'config.toml'), 'cli_auth_credentials_store = "file"\n');
+      if (auth) await accounts.atomic(file, JSON.stringify(auth));
+      else {
+        if (cancelLoginRequested) return null;
+        loginHelper = helper;
+        const login = await helper.switchAccount(cfg);
+        if (login.cancelled) return null;
+      }
+      const { account } = await helper.readAccount(cfg, refresh);
+      const saved = await readManaged(file);
+      if (!saved?.tokens) throw Error('没有取得登录凭据，请重新登录');
+      const row = accounts.entry({ ...saved, email: account?.email });
+      if (account?.type !== 'chatgpt' || account.email?.toLowerCase() !== row.email.toLowerCase())
+        throw Error('Codex 未确认所选账号');
+      return row;
+    } finally {
+      if (loginHelper === helper) loginHelper = null;
+      await helper.dispose();
+      await fs.rm(home, { recursive: true, force: true, maxRetries: 6, retryDelay: 120 });
+    }
+  }
+  async function readAccount(cfg, refreshToken = false) {
+    return (await connect(cfg)).rpc.request('account/read', { refreshToken });
+  }
+  async function listAccounts() {
+    const rows = await vault.rows();
+    const current = await readManaged(authFile());
+    let selected;
+    if (current?.tokens && current.auth_mode !== 'chatgptAuthTokens') {
+      try { selected = accounts.entry(current); } catch {}
+    }
+    if (selected && !rows.some(row => row.key === selected.key)) rows.unshift(selected);
+    return rows.map(({ key, email, auth }) => ({ key, email, current: key === selected?.key,
+      workspace: rows.some(other => other.key !== key && other.email === email) ? auth.tokens.account_id : '' }));
+  }
+  function publishAccount(rpc, row) {
+    const tokens = row.auth.tokens;
+    return rpc.request('account/login/start', { type: 'chatgptAuthTokens',
+      accessToken: tokens.access_token, chatgptAccountId: tokens.account_id });
+  }
+  async function chooseAccount(cfg, key) {
+    if (selectingAccount) throw Error('正在切换 Codex 账号');
+    selectingAccount = true;
+    cancelLoginRequested = false;
+    try {
+      if (refreshingAccount) await refreshingAccount.catch(() => {});
+      if (key === null) {
+        const added = await inspectCredentials(cfg);
+        if (!added || cancelLoginRequested) return { cancelled: true };
+        await vault.save([added]);
+        return { added: true };
+      }
+      await options.checkAccountConnection?.();
+      let shared;
+      try { shared = await connect(cfg); }
+      catch (error) { if (error.code !== 'CODEX_BACKEND_OFF') throw error; }
+      const old = await readManaged(authFile());
+      const rows = await vault.rows();
+      if (old?.tokens && old.auth_mode !== 'chatgptAuthTokens') {
+        const previous = accounts.entry(old);
+        const cached = rows.find(row => row.key === previous.key);
+        if (!cached || Date.parse(previous.auth.last_refresh) > Date.parse(cached.auth.last_refresh)) {
+          await vault.save([previous]);
+          if (cached) cached.auth = previous.auth; else rows.push(previous);
+        }
+      }
+      const found = rows.find(row => row.key === key);
+      if (!found) throw Error('找不到所选账号');
+      const row = await inspectCredentials(cfg, found.auth);
+      if (row.key !== found.key) throw Error('Codex 返回的账号与所选账号不一致');
+      await vault.save([row]);
+      // Persist managed credentials for the next desktop launch, and explicitly
+      // update the live shared server, which caches its account in memory.
+      const before = await readManaged(authFile());
+      if (JSON.stringify(before) !== JSON.stringify(old)) throw Error('当前登录已更新，请重新选择账号');
+      await accounts.atomic(authFile(), JSON.stringify(row.auth));
+      if (!shared) return { offline: true };
+      try {
+        const reply = await publishAccount(shared.rpc, row);
+        if (reply?.type !== 'chatgptAuthTokens') throw Error('未确认');
+        shared.externalAccountKey = row.key;
+      } catch {
+        if (old) await accounts.atomic(authFile(), JSON.stringify(old));
+        else await fs.rm(authFile(), { force: true });
+        throw Error('共享后台未确认账号切换');
+      }
+      return { unchanged: false };
+    } finally { selectingAccount = false; }
+  }
+  let refreshingAccount = null;
+  async function refreshAccount(conn, request) {
+    if (!conn.externalAccountKey) { conn.rpc.reject(request.id); return; }
+    const previous = request.params?.previousAccountId;
+    const refresh = async () => {
+      const active = await readManaged(authFile());
+      if (!active?.tokens || accounts.entry(active).key !== conn.externalAccountKey || selectingAccount || (previous && previous !== active.tokens.account_id))
+        throw Error('账号已变更');
+      const row = await inspectCredentials({ codexPath: conn.launcher }, active, true);
+      const current = await readManaged(authFile());
+      if (selectingAccount || current?.tokens?.access_token !== active.tokens.access_token ||
+          row.key !== accounts.entry(active).key) throw Error('账号已变更');
+      await vault.save([row]);
+      await accounts.atomic(authFile(), JSON.stringify(row.auth));
+      return row;
+    };
+    try {
+      refreshingAccount ||= refresh().finally(() => { refreshingAccount = null; });
+      const row = await refreshingAccount;
+      if (previous && previous !== row.auth.tokens.account_id) throw Error('账号已变更');
+      conn.rpc.reply(request.id, { accessToken: row.auth.tokens.access_token,
+        chatgptAccountId: row.auth.tokens.account_id, chatgptPlanType: null });
+    } catch { conn.rpc.reject(request.id, -32000); }
+  }
   function cancelAccountLogin() {
+    cancelLoginRequested = true;
+    loginHelper?.cancelAccountLogin();
     accountLogin?.abort();
   }
   async function catalog(conn){
@@ -1547,6 +1681,6 @@ function createService(options={}){
   }
   function hasRun(context){return [...runs.values()].some(run=>run.context.sessionId===context?.sessionId&&run.context.rootId===context?.rootId);}
   async function dispose(){if(disposed)return;disposed=true;cancelAccountLogin();for(const run of runs.values()){run.aborted=true;run.detached=run.conn?.shared;discardPending(run);resolveRun(run,{status:'interrupted'});}const conn=connection;conn?.rpc.close();conn?.child.kill();if(starting)try{const own=await starting;own.rpc.close();own.child.kill();}catch{}await saving;}
-  return {chat,inspect,switchAccount,cancelAccountLogin,listSkills,listHistory,getHistoryProjectRoot,renameProject,openHistory,openInDesktop,forkHistory,renameHistory,setHistoryArchived,changeInput,changeGoal,status,abort,detach,toolResult,permissionResult,questionResult,dispose,hasRun,stopSharedBackend};
+  return {chat,inspect,switchAccount,chooseAccount,listAccounts,readAccount,cancelAccountLogin,listSkills,listHistory,getHistoryProjectRoot,renameProject,openHistory,openInDesktop,forkHistory,renameHistory,setHistoryArchived,changeInput,changeGoal,status,abort,detach,toolResult,permissionResult,questionResult,dispose,hasRun,stopSharedBackend};
 }
 module.exports={createService,promptContent,toolSpecs,configOptions};

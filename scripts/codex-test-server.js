@@ -5,7 +5,11 @@ function createServer(){
  const control={resumeRetry:null},threads=new Map(),projects=[],requests=[],receipts=[],children=new Set();let threadSeq=0,turnSeq=0,serverSeq=1000;
  const models=[{id:'offline-codex',model:'offline-codex',displayName:'Codex offline fixture',isDefault:true,defaultReasoningEffort:'medium',supportedReasoningEfforts:[{reasoningEffort:'medium',description:'medium'},{reasoningEffort:'high',description:'high'}]}];
  let accountEmail='personal@example.test';
- function spawn(){const child=new EventEmitter();child.stdout=new PassThrough();child.stderr=new PassThrough();children.add(child);let buffer='',ended=false;const waiting=new Map(), loaded=new Set(), unloading=new Map();
+ function spawn(_exe, _args, options){const child=new EventEmitter();child.stdout=new PassThrough();child.stderr=new PassThrough();children.add(child);let buffer='',ended=false;const waiting=new Map(), loaded=new Set(), unloading=new Map();
+  const staged = options?.env?.CODEX_HOME && path.basename(options.env.CODEX_HOME).startsWith('myide-codex-login-');
+  const file = staged && path.join(options.env.CODEX_HOME, 'auth.json');
+  let stagedEmail;
+  if (file && require('fs').existsSync(file)) stagedEmail = JSON.parse(require('fs').readFileSync(file, 'utf8')).tokens.account_id;
   const send=message=>{if(!ended)child.stdout.write(JSON.stringify(message)+'\n');},reply=(id,result)=>send({id,result}),notice=(method,params)=>send({method,params});
   const ask=(method,params,done)=>{const id=++serverSeq;waiting.set(id,done);send({id,method,params});};
   const finish=(thread,turn,text)=>{notice('item/agentMessage/delta',{threadId:thread.id,turnId:turn.id,itemId:'answer-'+turn.id,delta:text});notice('turn/completed',{threadId:thread.id,turn:{id:turn.id,status:'completed'}});thread.running=false;turn.status='completed';};
@@ -44,10 +48,18 @@ function createServer(){
   const handle=message=>{if(!message.method){receipts.push({kind:'rpc-response',id:message.id});const done=waiting.get(message.id);waiting.delete(message.id);done?.(message.result||{});return;}requests.push({method:message.method,params:message.params});const p=message.params||{};
    if(message.method==='initialize')return reply(message.id,{userAgent:'codex-offline-fixture/1'});
    if(message.method==='initialized')return;
-   if(message.method==='account/read')return reply(message.id,{account:{type:'chatgpt',email:accountEmail},requiresOpenaiAuth:false});
+   if(message.method==='account/read')return reply(message.id,{account:{type:'chatgpt',email:staged ? stagedEmail : accountEmail},requiresOpenaiAuth:false});
    if(message.method==='account/login/start'){
+     if (p.type === 'chatgptAuthTokens') {
+       accountEmail=p.chatgptAccountId;
+       return reply(message.id,{type:p.type});
+     }
      control.completeLogin=email=>{
-       accountEmail=email;
+       if (staged) {
+         stagedEmail=email;
+         const token='fixture.'+Buffer.from(JSON.stringify({email})).toString('base64url')+'.fixture';
+         require('fs').writeFileSync(file,JSON.stringify({tokens:{id_token:token,access_token:token,refresh_token:'fixture-refresh',account_id:email}}));
+       } else accountEmail=email;
        notice('account/login/completed',{loginId:'fixture-login',success:true});
        notice('account/updated',{authMode:'chatgpt'});
      };

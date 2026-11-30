@@ -163,13 +163,38 @@ const watchdog=setTimeout(()=>finish(2,'watchdog'),150000);
      return { root:App.root,current:AiPanel.aiState().current };
    });
    await capture('codex-account-switch');
-   for (const email of ['work@example.test','personal@example.test']) {
-     accountPageOpened=false;
-     await js(selector=>document.querySelector(selector).click(),selector);
-     await until(()=>accountPageOpened,'official account chooser opened');
-     fixture.control.completeLogin(email);
-     await until(()=>js(selector=>document.querySelector(selector).textContent==='切换账号',selector),'switch completed');
-   }
+   const openMenu=async()=>{
+     await js(s=>document.querySelector(s).click(),selector);
+     await until(()=>js(()=>!!document.querySelector('[data-act="account-login"]')),'account menu');
+   };
+   await openMenu();
+   check('Opening the account list skips the browser',!accountPageOpened);
+   const email='imported@example.test';
+   const token='fixture.'+Buffer.from(JSON.stringify({email})).toString('base64url')+'.fixture';
+   const record={email,account_id:email,id_token:token,access_token:token,refresh_token:'fixture-refresh'};
+   clipboard.readText=()=>JSON.stringify([record,record]);
+   await js(()=>document.querySelector('[data-act="account-paste"]').click());
+   await until(()=>js(()=>document.querySelectorAll('#ctx-menu [role="menuitemradio"]').length===1),'deduplicated imported account');
+   await js(()=>document.querySelector('#ctx-menu [role="menuitemradio"]').click());
+   await until(()=>fixture.requests.some(r=>r.params?.chatgptAccountId===email),'use imported account');
+   await until(()=>js(s=>document.querySelector(s).textContent==='切换账号',selector),'switch finished');
+   await openMenu();
+   await js(()=>document.querySelector('[data-act="account-login"]').click());
+   await until(()=>accountPageOpened,'browser sign-in');
+   fixture.control.completeLogin('work@example.test');
+   await until(()=>js(s=>document.querySelector(s).textContent==='切换账号',selector),'sign-in finished');
+   await openMenu();
+   check('Signed-in and imported accounts share one list',await js(()=>
+     document.querySelectorAll('#ctx-menu [role="menuitemradio"]').length===2 &&
+     document.querySelector('#ctx-menu [aria-checked="true"]').textContent.includes('imported@example.test')));
+   accountPageOpened=false;
+   await js(()=>document.querySelector('#ctx-menu [aria-checked="false"]').click());
+   await until(()=>fixture.requests.some(r=>r.params?.chatgptAccountId==='work@example.test'),'select saved login');
+   await until(()=>js(s=>document.querySelector(s).textContent==='切换账号',selector),'selection complete');
+   await openMenu();
+   await js(()=>document.querySelector('#ctx-menu [aria-checked="false"]').click());
+   await until(()=>fixture.requests.filter(r=>r.params?.chatgptAccountId===email).length===2,'switch back');
+   check('Selecting a saved account skips the browser',!accountPageOpened);
    check('Shared login A to B and back keeps project, conversation and draft',await js(before=>
      App.root===before.root && AiPanel.aiState().current===before.current &&
      document.querySelector('#ai-input').value==='未发送的草稿',original));

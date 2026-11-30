@@ -39,12 +39,15 @@ function manualCodexLifecycle() {
   return process.platform === "win32" && ownsWindow && !UI_CHECK && !LIVE_CHECK &&
     !SMOKE && !process.env.MYIDE_CODEX_SHARED_LAUNCHER;
 }
+const codexAccountVault = require('./src/main/codex/codex-accounts').createVault(
+  () => path.join(app.getPath('userData'), 'codex-accounts.bin'), safeStorage);
 const CODEX=require('./src/main/codex/ai-codex').createService({
   homeDir:()=>UI_CHECK?path.join(app.getPath('userData'),'codex-home'):undefined,
   mappingFile:()=>path.join(app.getPath('userData'),'codex-sessions.json'),
   sharedLauncher: () => UI_CHECK ? undefined : process.env.MYIDE_CODEX_SHARED_LAUNCHER,
   sharedRuntime: () => manualCodexLifecycle() ? sharedCodexHost.runtime() : null,
   requiresSharedRuntime: manualCodexLifecycle,
+  accountVault: codexAccountVault,
   openAccountLogin: url => shell.openExternal(url),
   async checkAccountConnection() {
     if (!manualCodexLifecycle()) return;
@@ -1138,9 +1141,26 @@ async function sharedAccountService(event, cfg) {
   if (cfg.engine !== 'codex') throw Error('请在 Codex 原生连接中切换账号');
   return service;
 }
-ipcMain.handle('ai:codex-switch-account', async (event, cfg) => {
+ipcMain.handle('ai:codex-accounts', async (event, cfg) =>
+  (await sharedAccountService(event, cfg)).listAccounts());
+ipcMain.handle('ai:codex-import-accounts', async (event, cfg, source) => {
+  await sharedAccountService(event, cfg);
+  let json;
+  if (source === 'clipboard') json = clipboard.readText();
+  else if (source === 'file') {
+    const pick = await dialog.showOpenDialog(mainWindow, { title: '导入账号', properties: ['openFile'],
+      filters: [{ name: 'JSON', extensions: ['json'] }] });
+    if (pick.canceled || !pick.filePaths.length) return { cancelled: true };
+    const file = pick.filePaths[0];
+    if ((await fs.promises.stat(file)).size > 4 * 1024 * 1024) throw Error('账号 JSON 过大');
+    json = await fs.promises.readFile(file, 'utf8');
+  } else throw Error('导入方式无效');
+  return { count: await codexAccountVault.importJson(json) };
+});
+ipcMain.handle('ai:codex-switch-account', async (event, cfg, key) => {
   const service = await sharedAccountService(event, cfg);
-  return service.switchAccount(cfg);
+  if (key !== null && typeof key !== 'string') throw Error('请选择账号');
+  return service.chooseAccount(cfg, key);
 });
 ipcMain.handle('ai:codex-cancel-account-login', async (event, cfg) =>
   (await sharedAccountService(event, cfg)).cancelAccountLogin());
