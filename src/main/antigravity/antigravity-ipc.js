@@ -120,7 +120,17 @@ function createIpc({ ipcMain, service, sender, readView, assertRun, openApproval
   register('connect', async (event, cfg, target) => {
     const context = await currentTarget(event, cfg, target, { requireSession: false, allowOtherMode: true, connectionOnly: true });
     if (target?.reconnect === true) await service.disconnect(cfg, context);
-    return runtimeState(await service.connect(cfg, context));
+    return runtimeState(await service.connect(cfg, context, { start: true }));
+  });
+  register('lifecycle', async (event, action, cfg, target) => {
+    if (action === 'status') return service.cliStatus();
+    if (action === 'start-cli') {
+      const context = await currentTarget(event, cfg, target, { requireSession: false, connectionOnly: true });
+      await service.connect(cfg, context, { start: true });
+      return service.cliStatus();
+    }
+    if (action === 'stop-cli' && (await readView(event))?.engine === ENGINE) return service.stopCli();
+    throw reject('INVALID_ANTIGRAVITY_TARGET', 'Antigravity CLI 操作无效');
   });
   register('options', async (event, cfg, sessionId, apply) => {
     const applying = apply && typeof apply === 'object';

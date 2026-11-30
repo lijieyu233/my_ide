@@ -67,6 +67,31 @@ async function test(name, fn) { await fn(); passed++; console.log('PASS ' + name
     await test('connect and inspect never create sessions or claim authentication', async () => {
       const f = fixture(); try { const c = f.context(); const connected = await f.service.connect({}, c), info = await f.service.inspect({}, c); assert(connected.capabilities.send); assert.equal(connected.authentication, 'unconfirmed'); assert.equal(info.draft, true); assert(!f.calls.some(call => call.method === 'session/new')); const init = f.calls[0].params; assert(!init.clientCapabilities.fs); assert(!init.clientCapabilities.terminal); assert.deepEqual(init.clientCapabilities.elicitation, { form: {} }); } finally { await f.service.dispose(); }
     });
+    await test('CLI shutdown protects active rounds and blocks implicit restart across projects', async () => {
+      const f = fixture({ hold: true });
+      const otherRoot = await fs.mkdtemp(path.join(temp, 'cli-project-'));
+      const current = f.context(), other = f.context({ rootId: otherRoot, workspaceRoot: otherRoot, projectId: 'project-b' });
+      try {
+        assert.equal(f.service.cliStatus().cliRunning, false);
+        const turn = f.send(current);
+        await until(() => f.pending.size === 1);
+        await f.service.inspect({}, other);
+        await assert.rejects(f.service.stopCli(), { code: 'AGY_BUSY' });
+        assert(f.connections.every(conn => !conn.closed));
+        f.connections[0].complete();
+        await turn;
+        assert.deepEqual(await f.service.stopCli(), { ok: true, supported: true, cliRunning: false, stopped: true });
+        assert(f.connections.every(conn => conn.closed));
+        await assert.rejects(f.service.listHistory({}, other), { code: 'AGY_CLI_STOPPED' });
+        await assert.rejects(f.service.dispatchQueued({}, current, 'queued-id'), { code: 'AGY_CLI_STOPPED' });
+        assert.equal(f.connections.length, 2);
+        await f.service.connect({}, current, { start: true });
+        assert.equal(f.service.cliStatus().cliRunning, true);
+        assert.equal(f.service.cliStatus().stopped, false);
+        assert.equal(f.connections.length, 3);
+        assert((await f.service.listHistory({}, current)).sessions.length > 0);
+      } finally { await f.service.dispose(); }
+    });
     await test('native goal command is exposed only for the owning advertised session', async () => {
       const f = fixture();
       try {

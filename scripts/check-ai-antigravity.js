@@ -127,6 +127,24 @@ const watchdog = setTimeout(() => { console.error('Antigravity UI watchdog expir
   assert.equal(storage.mirror, path.join(temp, '.myide', 'settings.json'));
   await until(() => page(() => AiPanel.aiState().dshState === 'ready'), 'ACP connected');
   assert.equal(await page(() => document.getElementById('ai-engine').value), 'antigravity');
+  if (!live) {
+    await until(() => page(() => {
+      const button = document.getElementById('ai-antigravity-cli');
+      if (button?.dataset.action !== 'stop-cli' || button.disabled) return false;
+      button.click();
+      return true;
+    }), 'Antigravity CLI stop button');
+    await until(() => page(() => {
+      const button = document.getElementById('ai-antigravity-cli');
+      if (button.dataset.action !== 'start-cli' || button.disabled) return false;
+      if (!document.getElementById('ai-send').disabled) throw Error('发送按钮在 CLI 关闭后仍可用');
+      button.click();
+      return true;
+    }), 'Antigravity CLI start button');
+    await until(() => page(() => AiPanel.aiState().dshState === 'ready' &&
+      document.getElementById('ai-antigravity-cli').dataset.action === 'stop-cli'), 'ACP reconnected after shutdown');
+    console.log('PASS Antigravity CLI lifecycle buttons through Electron IPC');
+  }
   if (verifyMcp) {
     const filename = 'ACP_TREE_FIXTURE_' + randomBytes(8).toString('hex').toUpperCase() + '.txt';
     await fs.promises.writeFile(path.join(workspace, filename), 'MyIDE isolated MCP fixture');

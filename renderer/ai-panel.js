@@ -1448,6 +1448,7 @@ const AiPanel = (() => {
 
   // ACP capabilities and queue receipts belong to a project/session, never the last selected engine.
   const antigravityStates = new Map(), antigravityQueues = new Map();
+  let antigravityCliStopped = false;
   let antigravityCatalog = {items:[],projects:[]}, antigravityCatalogRequest = null, antigravityArchiveOnly = false;
   const antigravityStateKey = () => JSON.stringify([getConfig().antigravityPath || '',sessionRoot(),curSessionId || '']);
   const antigravityState = () => antigravityStates.get(antigravityStateKey()) || {};
@@ -1464,7 +1465,7 @@ const AiPanel = (() => {
   }
   function antigravityCanSend() {
     if(backgroundView){try{const live=JSON.parse(localStorage.getItem(LS_CFG)||'{}');if((live.antigravityPath || '')!==(backgroundView.run.config?.antigravityPath || ''))return false;}catch{return false;}}
-    return antigravityState().executionAllowed === true &&
+    return !antigravityCliStopped && antigravityState().executionAllowed === true &&
       antigravityCap('send') && dshOptionsState === 'ready' && !historyReplayJob && !currentRun?.antigravityStopping &&
       !dshScopeMismatch() && (!dshSessionAccess || dshSessionAccess.state === 'ready') &&
       !loadSessions().find(item=>item.id===curSessionId)?.archived;
@@ -1478,7 +1479,7 @@ const AiPanel = (() => {
       const sandboxUnavailable = state.sandbox?.available === false || ['unavailable', 'unsupported'].includes(state.sandbox?.status || state.sandbox?.state);
       const access = readOnly ? '只读' : sandboxUnavailable ? '无沙箱' : sandbox;
       const failure = state.errorCode === 'AGY_PROXY_UNREACHABLE' ? '本机代理不可达' : '未连接';
-      info.textContent = dshOptionsState === 'loading' ? '连接中…' : state.ok ? '已连接 · ' + access : failure;
+      info.textContent = antigravityCliStopped ? 'CLI 已关闭' : dshOptionsState === 'loading' ? '连接中…' : state.ok ? '已连接 · ' + access : failure;
       const accessNote = state.readOnly ? '当前会话只读'
         : readOnly && !currentPage().projectContext ? '当前页面只读，回到项目页可使用此工程的可用功能'
         : readOnly ? '当前会话只读' : '';
@@ -1492,7 +1493,7 @@ const AiPanel = (() => {
       options:(option.options || []).map(choice=>({...choice,name:choice.name || choice.label || choice.value}))}));
   }
   async function refreshAntigravityOptions(apply = false) {
-    if (getConfig().engine !== 'antigravity' || panel?.classList.contains('hidden')) return;
+    if (getConfig().engine !== 'antigravity' || antigravityCliStopped || panel?.classList.contains('hidden')) return;
     const ticket = ++dshOptionsTicket, key = antigravityStateKey(), cfg = {...getConfig(),...dshView()};
     const current = () => getConfig().engine === 'antigravity' && ticket === dshOptionsTicket && key === antigravityStateKey();
     const requestOptions = async choice => {
@@ -1516,11 +1517,12 @@ const AiPanel = (() => {
       sessionId:curSessionId,hostId:result.nativeSessionId || dshSessionAccess?.hostId || '',state:result.readOnly || result.unknown || result.creationUnknown ? 'blocked' : 'ready',readOnly:result.readOnly,unknown:result.unknown,
       scope:dshScope(),epoch:pageEpoch,error:result.readOnly ? '该外部会话只读' : result.unknown || result.creationUnknown ? '原输入提交状态待核对，请先恢复原会话历史' : ''};
     antigravityConnectionInfo(); refreshModelSel(); setBusyUI(busy); void refreshNativeQueue(true);
+    syncAiLifecycle(true);
     if(currentRun?.engine==='antigravity'&&currentRun.status==='completed')queueMicrotask(()=>dispatchAntigravityQueue(currentRun));
     return configFailure || result;
   }
   async function reconnectAntigravity() {
-    if(busy)return;
+    if(busy||antigravityCliStopped)return;
     if(dshSessionAccess?.unknown&&dshSessionAccess.hostId)return openAntigravitySession({id:curSessionId,nativeSessionId:dshSessionAccess.hostId});
     const key=antigravityStateKey();let result;
     try{result=await window.myIDE.ai.antigravityConnect({...getConfig(),...dshView()},{...antigravityTarget(),reconnect:true});}catch(error){result={ok:false,error:error.message};}
@@ -1540,7 +1542,7 @@ const AiPanel = (() => {
     await setConfig({[id === 'model' ? 'antigravityModel' : 'antigravityReasoning']:actual});
   }
   async function refreshAntigravityCatalog({manual = false,background = false} = {}) {
-    if (getConfig().engine !== 'antigravity') return;
+    if (getConfig().engine !== 'antigravity' || antigravityCliStopped) return;
     const cfg = {...getConfig(),...dshView()}, scope = sessKey(), launcher = cfg.antigravityPath || '';
     if (antigravityCatalogRequest?.scope === scope) return antigravityCatalogRequest.promise;
     const request = {scope,launcher,background}; antigravityCatalogRequest = request;
@@ -1550,8 +1552,14 @@ const AiPanel = (() => {
         if (getConfig().engine !== 'antigravity' || scope !== sessKey() || antigravityCatalogRequest !== request) return;
         if (!result?.ok) throw Error(result?.error || '会话目录读取失败');
         antigravityCatalog = {...result,scope,launcher,items:result.items || result.sessions || [],projects:result.projects || []};
-      } catch(error) { if (manual && scope === sessKey()) MI.toast(error.message,'err'); }
-      finally { if (antigravityCatalogRequest === request) { antigravityCatalogRequest = null; refreshHistInPlace(); } }
+      } catch(error) { if (manual && !antigravityCliStopped && scope === sessKey()) MI.toast(error.message,'err'); }
+      finally {
+        if (antigravityCatalogRequest === request) {
+          antigravityCatalogRequest = null;
+          refreshHistInPlace();
+          if (getConfig().engine === 'antigravity') syncAiLifecycle(true);
+        }
+      }
     })();
     return request.promise;
   }
@@ -1580,8 +1588,10 @@ const AiPanel = (() => {
     dshSessionAccess={sessionId:id,hostId:nativeId||'',state:nativeId?'loading':'ready',scope:dshScope(),epoch:pageEpoch,error:''};
     setBusyUI(false);
     if(!nativeId){void refreshAntigravityOptions();return;}
+    if(antigravityCliStopped)return;
     let result;try{result=await window.myIDE.ai.antigravityHistory({...getConfig(),...dshView()}, {...antigravityTarget(),nativeSessionId:nativeId});}catch(error){result={ok:false,error:error.message};}
     if(ticket!==sessionLoadTicket||scope!==sessKey()||curSessionId!==id||getConfig().engine!=='antigravity')return;
+    if(result?.errorCode==='AGY_CLI_STOPPED')return;
     if(!result?.ok){dshSessionAccess.state='blocked';dshSessionAccess.error=result?.error || '原会话恢复失败，已保留缓存和草稿';setBusyUI(false);antigravityConnectionInfo();MI.toast(dshSessionAccess.error,'err');return;}
     if(result.rootDir && pathKey(result.rootDir)!==pathKey(sessionRoot())){dshSessionAccess.state='blocked';dshSessionAccess.error='原会话目录不一致';setBusyUI(false);return;}
     msgs=Array.isArray(result.messages)?result.messages:dshTurnsMessages(result.turns||[]);
@@ -2003,12 +2013,13 @@ const AiPanel = (() => {
     }
   }
 
-  let syncCodexLifecycle = () => {};
+  let syncAiLifecycle = () => {};
 
-  function initCodexLifecycleButtons() {
+  function initAiLifecycleButtons() {
     const status = document.querySelector('.ai-dsh-status');
-    const lifecycle = window.myIDE.ai.codexLifecycle;
-    if (!status || !lifecycle) return;
+    const api = window.myIDE.ai;
+    const lifecycleFor = engine => engine === 'antigravity' ? api.antigravityLifecycle : isCodex(engine) ? api.codexLifecycle : null;
+    if (!status || !(api.codexLifecycle || api.antigravityLifecycle)) return;
 
     const account = document.createElement('button');
     account.id = 'ai-codex-account';
@@ -2017,7 +2028,6 @@ const AiPanel = (() => {
     account.textContent = '切换账号';
     status.append(account);
     let switching = false, loggingIn = false;
-    const api = window.myIDE.ai;
     let operationEngine = '';
     const current = engine => isCodex(engine) && getConfig().engine === engine && account.isConnected;
     async function choose(cfg, key) {
@@ -2071,9 +2081,27 @@ const AiPanel = (() => {
       { id: 'backend', engine: 'codex', state: 'backendRunning', start: '启动后台', stop: '停止后台' },
       { id: 'desktop', engine: 'codex', state: 'desktopRunning', start: '打开桌面端', stop: '退出桌面端' },
       { id: 'cli', engine: 'codex-cli', state: 'cliRunning', start: '启动 CLI', stop: '关闭 CLI' },
+      { id: 'cli', engine: 'antigravity', state: 'cliRunning', start: '启动 CLI', stop: '关闭 CLI' },
     ];
-    let visible = false, activeEngine = '', snapshot, statusPending = false;
+    let visible = false, activeEngine = '', snapshot, statusPending;
     let revision = 0, commands = Promise.resolve();
+
+    function applyAntigravityCliStatus(result, refresh = false) {
+      const wasStopped = antigravityCliStopped;
+      antigravityCliStopped = result.stopped === true;
+      if (getConfig().engine !== 'antigravity' || (!refresh && wasStopped === antigravityCliStopped)) return;
+      if (antigravityCliStopped) {
+        dshOptionsTicket++;
+        dshOptionsState = 'idle';
+        dshConfigOptions = [];
+        antigravityConnectionInfo(); refreshModelSel(); setBusyUI(busy);
+        return;
+      }
+      if (dshSessionAccess?.state === 'loading' && dshSessionAccess.hostId) {
+        void openAntigravitySession({id:curSessionId,nativeSessionId:dshSessionAccess.hostId});
+      } else void refreshAntigravityOptions();
+      void refreshAntigravityCatalog();
+    }
 
     function render() {
       group.classList.toggle('hidden', !visible || snapshot?.supported === false);
@@ -2086,7 +2114,7 @@ const AiPanel = (() => {
         const label = running ? target.stop : target.start;
         const missingDesktop = target.id === 'desktop' && snapshot?.desktopAvailable === false && !running;
         button.dataset.action = (running ? 'stop-' : 'start-') + target.id;
-        button.disabled = !!pending || missingDesktop;
+        button.disabled = !!pending || missingDesktop || (target.engine === 'antigravity' && !snapshot);
         button.setAttribute('aria-busy', String(!!pending));
         button.setAttribute('aria-label', label);
         button.title = missingDesktop ? '未安装 Codex 桌面端' : label;
@@ -2095,21 +2123,26 @@ const AiPanel = (() => {
     }
 
     async function refreshStatus() {
-      if (!visible || !activeEngine || statusPending || targets.some(target => target.pending)) return;
+      if (!visible || !activeEngine || statusPending?.revision === revision || targets.some(target => target.pending)) return;
       const observed = revision, engine = activeEngine;
-      statusPending = true;
+      const request = { revision: observed };
+      statusPending = request;
       try {
-        const result = await lifecycle(engine === 'codex-cli' ? 'cli-status' : 'status');
+        const result = await lifecycleFor(engine)(engine === 'codex-cli' ? 'cli-status' : 'status');
         // 同步窗口状态的回执可能比用户刚执行的启停操作更晚到达。
-        if (observed === revision && engine === activeEngine && result?.ok) { snapshot = result; render(); }
+        if (observed === revision && engine === activeEngine && result?.ok) {
+          snapshot = result; render();
+          if (engine === 'antigravity') applyAntigravityCliStatus(result);
+        }
       } catch {
         // 读取失败时保留已有状态，仍可通过按钮发起操作。
-      } finally { statusPending = false; }
+      } finally { if (statusPending === request) statusPending = null; }
     }
 
     function submit(target) {
       if (target.button.disabled || !visible) return;
       const action = target.button.dataset.action, engine = activeEngine;
+      const args = engine === 'antigravity' ? [getConfig(), dshView()] : [];
       target.pending = true;
       revision++;
       render();
@@ -2117,9 +2150,10 @@ const AiPanel = (() => {
       commands = commands.then(async () => {
         let failed = false;
         try {
-          const result = await lifecycle(action);
-          if (!result?.ok || !result.supported) throw Error(result?.error || '当前系统不支持管理 Codex 进程');
+          const result = await lifecycleFor(engine)(action, ...args);
+          if (!result?.ok || !result.supported) throw Error(result?.error || (engine === 'antigravity' ? 'Antigravity CLI 操作失败' : '当前系统不支持管理 Codex 进程'));
           if (engine === activeEngine) snapshot = result;
+          if (engine === 'antigravity') applyAntigravityCliStatus(result, true);
         } catch (error) {
           failed = true;
           MI.toast(error.message || String(error), 'err');
@@ -2130,7 +2164,7 @@ const AiPanel = (() => {
         if (failed) { void refreshStatus(); return; }
         if (target.id === 'backend' && getConfig().engine === 'codex') {
           void refreshCodexOptions().then(() => refreshCodexCatalog()).catch(error => MI.toast(error.message, 'err'));
-        } else if (target.id === 'cli' && getConfig().engine === 'codex-cli') {
+        } else if (target.engine === 'codex-cli' && getConfig().engine === 'codex-cli') {
           if (action === 'start-cli') void refreshCodexOptions().then(() => refreshCodexCatalog()).catch(error => MI.toast(error.message, 'err'));
           else void refreshCodexOptions();
         }
@@ -2140,7 +2174,7 @@ const AiPanel = (() => {
     for (const target of targets) {
       const button = document.createElement('button');
       button.type = 'button';
-      button.id = 'ai-codex-' + target.id;
+      button.id = (target.engine === 'antigravity' ? 'ai-antigravity-' : 'ai-codex-') + target.id;
       button.className = 'vt-btn';
       button.onclick = () => submit(target);
       const text = document.createElement('span');
@@ -2150,10 +2184,10 @@ const AiPanel = (() => {
       group.append(button);
     }
     status.append(group);
-    syncCodexLifecycle = (refresh = false) => {
+    syncAiLifecycle = (refresh = false) => {
       const engine = getConfig().engine;
-      const shown = isCodex(engine) && !panel?.classList.contains('hidden');
-      account.classList.toggle('hidden', !shown);
+      const shown = !!lifecycleFor(engine) && !panel?.classList.contains('hidden');
+      account.classList.toggle('hidden', !shown || !isCodex(engine));
       if (switching) account.disabled = !loggingIn || operationEngine !== engine;
       const entering = shown && (!visible || activeEngine !== engine);
       if (entering) { snapshot = undefined; revision++; }
@@ -2234,7 +2268,7 @@ const AiPanel = (() => {
     document.getElementById('ai-dsh-options')?.classList.toggle('hidden',!nativeEngine(cfg.engine)||isAgyDesktop(cfg.engine));
     document.querySelector('.ai-dsh-status')?.classList.toggle('hidden',!nativeEngine(cfg.engine));
     document.getElementById('ai-agy-remote')?.classList.toggle('hidden',!isAgyDesktop(cfg.engine));
-    syncCodexLifecycle();
+    syncAiLifecycle();
     if(isAgyDesktop(cfg.engine)){
       sel.disabled=true;
       const modelName=agyDesktopActiveData?.model||'由 Antigravity 桌面端管理';
@@ -2259,7 +2293,7 @@ const AiPanel = (() => {
       sel.title=(cfg.engine==='antigravity'?'模型和实际配置来自 Antigravity ACP':isCodex(cfg.engine)?'模型来自本机 Codex app-server；登录与原生沙箱由 Codex 管理':'模型来自正在运行的桌面 DSH，与其原生插件和配置共用')+(selectedGroup?.tagName==='OPTGROUP'?'\n当前分类：'+selectedGroup.label:'');
       const reasoning=dshModelUnavailable()?null:dshConfigOptions.find(option=>option.id==='reasoning_effort'),select=document.getElementById('ai-dsh-reasoning');
       if(select){const available=!!reasoning?.options?.length;select.classList.toggle('hidden',!available);document.querySelector('label[for="ai-dsh-reasoning"]')?.classList.toggle('hidden',!available);select.disabled=isCodex(cfg.engine)?!available||!codexEffortEditable():!ready;select.innerHTML=(reasoning?.options||[]).map(option=>'<option value="'+esc(option.value)+'">'+esc(option.name)+'</option>').join('');select.value=['codex','codex-cli','antigravity'].includes(cfg.engine)?reasoning?.currentValue||'':reasoning?.options?.some(choice=>choice.value===cfg[nativeReasoningKey()])?cfg[nativeReasoningKey()]:reasoning?.currentValue||'';}
-      const reconnect=document.getElementById('ai-dsh-reconnect');if(reconnect)reconnect.disabled=dshOptionsState==='loading'||busy;
+      const reconnect=document.getElementById('ai-dsh-reconnect');if(reconnect)reconnect.disabled=dshOptionsState==='loading'||busy||cfg.engine==='antigravity'&&antigravityCliStopped;
       return;
     }
     sel.disabled=false;const prov = providerOf(cfg);
@@ -2275,7 +2309,7 @@ const AiPanel = (() => {
 
   function syncVisible(v) {
     if (panel) panel.classList.toggle('hidden', !v);
-    syncCodexLifecycle();
+    syncAiLifecycle();
     // 2026-10-28：收起 AI 面板不再中断 DSH 会话。
     // 2026-11-01 用户明确「只有点停止按钮才中断」，这里的 stopRun 回退一并去掉。
     if (!v) {
@@ -8046,7 +8080,7 @@ const AiPanel = (() => {
     if(previous)previous.antigravityQueueDispatching=true;
     let result;try{result=await window.myIDE.ai.antigravityQueue(cfg,target);}catch{return;}
     const start=()=>{
-      if(key!==antigravityStateKey()||busy||!result?.ok)return;
+      if(key!==antigravityStateKey()||busy||antigravityCliStopped||!result?.ok)return;
       const queue=result.queue || {items:result.items || [],paused:result.paused};antigravityQueues.set(key,queue);
       const item=!queue.paused&&queue.items?.find(entry=>['queued','pending'].includes(entry.state || 'queued'));if(!item)return;
       const run=beginRun();run.antigravityQueueItemId=item.id;
@@ -8322,22 +8356,22 @@ const AiPanel = (() => {
     document.getElementById('ai-dsh-reconnect')?.addEventListener('click',()=>{
       if(isAgyDesktop()){void refreshDshOptions(false,true);return;}
       if(getConfig().engine==='antigravity'){void reconnectAntigravity();return;}
-      syncCodexLifecycle(true);
+      syncAiLifecycle(true);
       if (isCodex() && dshSessionAccess?.restoreTarget) {
         restoreCodexModeSelection(dshSessionAccess.restoreTarget);
         return;
       }
       if(!busy)refreshDshOptions(false,true);
     });
-    initCodexLifecycleButtons();
-    const refreshVisibleCodex = () => {
+    initAiLifecycleButtons();
+    const refreshVisibleAi = () => {
       if (document.hidden) return;
-      syncCodexLifecycle(true);
+      syncAiLifecycle(true);
       refreshHistInPlace();
       if (visibleHistoryRefresh() === refreshCodexCatalog) void refreshCodexCatalog({ background: true, forceHistory: true });
     };
-    window.addEventListener('focus', refreshVisibleCodex);
-    document.addEventListener('visibilitychange', refreshVisibleCodex);
+    window.addEventListener('focus', refreshVisibleAi);
+    document.addEventListener('visibilitychange', refreshVisibleAi);
     window.myIDE.ai.onDshEvent?.(handleDshEvent);
     window.myIDE.ai.onCodexEvent?.(handleDshEvent);
     window.myIDE.ai.onAntigravityEvent?.(handleAntigravityEvent);

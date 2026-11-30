@@ -11,12 +11,19 @@ function fixture(){
   w.App={root:'C:/fixture/A',getPageContext:()=>({id:'project',name:'项目',projectContext:true}),showAi:()=>w.document.getElementById('ai-panel').classList.remove('hidden'),getProjects:()=>[],knownProjects:()=>[],showTool(){},refreshAll(){}};
   w.Viewer={activeTab:null};w.MI={toast:(text,type)=>f.notices.push({text,type}),log(){}};w.Settings={open:tab=>f.settingsOpens.push(tab)};w.Modal={show(){},hide(){},confirm:async()=>true};
   const config=()=>({ok:true,executionAllowed:f.executionAllowed,capabilities:f.capabilities,permission:{label:'逐次确认'},sandbox:{state:'unavailable',label:'沙箱不可用',reason:'windows_build_unsupported'},configOptions:configOptions(),unknown:!!f.unknown});
+  f.cliRunning = false; f.cliStopped = false; f.cliActions = [];
   w.myIDE={fs:{readFile:async()=>({error:'missing'}),readDir:async()=>[]},ai:{
     permissions:async root=>({ok:true,root,config:{permWrite:'ask',permRun:'ask'},revision:0}),onPermissionsChanged(){},onStopped(){},
     onChunk:fn=>f.chunk=fn,onDone:fn=>f.done=fn,onAntigravityEvent:fn=>f.event=fn,
     antigravityConnect:async()=>config(),
+    antigravityLifecycle:async(action,cfg,target)=>{
+      if(action!=='status')f.cliActions.push({action,cfg,target});
+      if(action==='start-cli'){f.cliRunning=true;f.cliStopped=false;}
+      if(action==='stop-cli'){f.cliRunning=false;f.cliStopped=true;}
+      return {ok:true,supported:true,cliRunning:f.cliRunning,stopped:f.cliStopped};
+    },
     antigravityOpenApp:async()=>{f.openAppCalls++;return {ok:true,launchRequested:true};},
-    antigravityOptions:async(cfg,id,apply)=>{f.options.push({cfg,id,apply});if(f.optionGate)return f.optionGate(cfg,id,apply);if(apply?.configId==='model-selector')model=apply.value;if(apply?.configId==='thinking-level')reasoning=apply.value;return config();},
+    antigravityOptions:async(cfg,id,apply)=>{f.options.push({cfg,id,apply});f.cliRunning=true;if(f.optionGate)return f.optionGate(cfg,id,apply);if(apply?.configId==='model-selector')model=apply.value;if(apply?.configId==='thinking-level')reasoning=apply.value;return config();},
     antigravitySessions:async()=>({ok:true,items:f.items,projects:[{id:'project-A',title:'A',roots:['C:/fixture/A']}]}),
     antigravityHistory:async(cfg,target)=>{f.history.push({cfg,target});return f.historyResult || {ok:true,rootDir:target.rootId,nativeSessionId:target.nativeSessionId,readOnly:false,messages:[{role:'user',content:'原会话问题'},{role:'assistant',content:'原会话正文'}]};},
     antigravityQueue:async()=>({ok:true,queue:{available:true,paused:!!f.paused,items:f.queue.slice()}}),
@@ -64,6 +71,28 @@ async function test(name,fn){const f=fixture();fixtures.push(f);await fn(f);pass
   assert.equal(f.options.filter(call=>call.apply?.value==='gemini-next').length,1);
   select.value='gemini-next';await select.onchange();
   assert.equal(panel.aiState().model,'gemini-next');
+ });
+ await test('CLI 开关随进程状态变化，关闭后保留草稿，切项目不会自动启动',async f=>{
+  const doc=f.w.document, button=doc.getElementById('ai-antigravity-cli');
+  assert(button.closest('.ai-codex-lifecycle').classList.contains('hidden'));
+  await f.enable();
+  await until(()=>button.textContent==='关闭 CLI'&&!button.disabled);
+  f.type('继续编辑这条草稿');
+  button.click();
+  await until(()=>button.textContent==='启动 CLI'&&!button.disabled);
+  assert.equal(doc.getElementById('ai-dsh-info').textContent,'CLI 已关闭');
+  assert.equal(doc.getElementById('ai-send').disabled,true);
+  const optionsCount=f.options.length;
+  f.w.App.root='C:/fixture/B';f.w.AiPanel.onProjectChange();await tick();
+  f.w.App.root='C:/fixture/A';f.w.AiPanel.onProjectChange();await tick();
+  assert.equal(f.options.length,optionsCount);
+  assert.equal(doc.getElementById('ai-input').value,'继续编辑这条草稿');
+  button.click();
+  await until(()=>button.textContent==='关闭 CLI'&&f.w.AiPanel.aiState().dshState==='ready');
+  assert.deepEqual(f.cliActions.map(item=>item.action),['stop-cli','start-cli']);
+  assert.equal(f.cliActions[1].target.rootId,'C:/fixture/A');
+  assert.equal(doc.getElementById('ai-input').value,'继续编辑这条草稿');
+  assert.equal(f.calls.length,0);
  });
  await test('阅读页只读，关闭图片和插入能力时保留输入',async f=>{
   const projectPage=f.w.App.getPageContext;
