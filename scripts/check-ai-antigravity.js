@@ -144,6 +144,22 @@ const watchdog = setTimeout(() => { console.error('Antigravity UI watchdog expir
     await until(() => page(() => AiPanel.aiState().dshState === 'ready' &&
       document.getElementById('ai-antigravity-cli').dataset.action === 'stop-cli'), 'ACP reconnected after shutdown');
     console.log('PASS Antigravity CLI lifecycle buttons through Electron IPC');
+    const accountItem = label => until(() => page(text => {
+      return [...document.querySelectorAll('[role="menuitem"]')].some(item => item.textContent.trim() === text);
+    }, label), label);
+    const clickAccount = () => page(() => document.getElementById('ai-antigravity-account').click());
+    const chooseAccount = label => page(text => [...document.querySelectorAll('[role="menuitem"]')]
+      .find(item => item.textContent.trim() === text).click(), label);
+    await clickAccount();
+    await accountItem('退出登录');
+    await capture('antigravity-account');
+    await chooseAccount('退出登录');
+    await until(() => page(() => document.getElementById('ai-dsh-info').textContent === '未登录'), 'ACP logout');
+    await clickAccount();
+    await accountItem('Google 登录');
+    await chooseAccount('Google 登录');
+    await until(() => page(() => AiPanel.aiState().dshState === 'ready'), 'ACP reconnected after login');
+    console.log('PASS Antigravity account controls through Electron IPC');
   }
   if (verifyMcp) {
     const filename = 'ACP_TREE_FIXTURE_' + randomBytes(8).toString('hex').toUpperCase() + '.txt';

@@ -260,7 +260,7 @@ contextBridge.exposeInMainWorld('myIDE', {
     // AI 助手流式对话：chunk/done 事件推送；abort 中断生成；tools = 原生 function calling
     chat: (cfg, messages, tools, context) => ipcRenderer.invoke('ai:chat', cfg, messages, tools, context),
     ...Object.fromEntries(Object.entries({
-      antigravityStatus: 'status', antigravityConnect: 'connect', antigravityOptions: 'options', antigravityLifecycle: 'lifecycle',
+      antigravityStatus: 'status', antigravityConnect: 'connect', antigravityOptions: 'options', antigravityLifecycle: 'lifecycle', antigravityAccount: 'account',
       antigravitySessions: 'sessions', antigravityHistory: 'history', antigravityInput: 'input',
       antigravityQueue: 'queue', antigravityReview: 'review', antigravityQuestionResult: 'question-result',
       antigravityOpenApp: 'open-app',

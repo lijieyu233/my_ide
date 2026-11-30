@@ -33,6 +33,7 @@ async function workspaceDirectory(value) {
 }
 
 function failure(error) {
+  if (error?.kind === 'authenticationRequired') return { ok: false, errorCode: 'AGY_AUTH_REQUIRED', error: '请通过「账号」登录 Antigravity' };
   // Unrecognized errors may originate in the CLI, filesystem, or transport.
   if (typeof error?.code === 'string' && /^[A-Z0-9_]{1,80}$/.test(error.code)
       && (error.code.includes('ANTIGRAVITY') || error.code.startsWith('ACP_') || error.code.startsWith('AGY_') || error.code.startsWith('INVALID_AI_'))) {
@@ -131,6 +132,13 @@ function createIpc({ ipcMain, service, sender, readView, assertRun, openApproval
     }
     if (action === 'stop-cli' && (await readView(event))?.engine === ENGINE) return service.stopCli();
     throw reject('INVALID_ANTIGRAVITY_TARGET', 'Antigravity CLI 操作无效');
+  });
+  register('account', async (event, cfg, target, action) => {
+    if (!['status', 'login', 'switch', 'logout', 'cancel'].includes(action?.kind)) {
+      throw reject('INVALID_ANTIGRAVITY_TARGET', 'Antigravity 账号操作无效');
+    }
+    const context = await currentTarget(event, cfg, target, { requireSession: false, connectionOnly: true });
+    return service.manageAccount(cfg, context, action);
   });
   register('options', async (event, cfg, sessionId, apply) => {
     const applying = apply && typeof apply === 'object';

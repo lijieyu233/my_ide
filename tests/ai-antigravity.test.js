@@ -20,7 +20,12 @@ function fixture(settings = {}) {
       rpc.incoming = (method, params) => onRequest({ id: 'server-' + ++sequence, method, params, generation, signal: new AbortController().signal });
       rpc.request = async (method, params, hooks = {}) => {
         calls.push({ method, params, generation });
-        if (method === 'initialize') return { protocolVersion: settings.protocolVersion || 1, agentCapabilities: { loadSession: true, sessionCapabilities: { list: {}, resume: {} }, promptCapabilities: { image: true }, ...settings.capabilities } };
+        if (method === 'initialize') return { protocolVersion: settings.protocolVersion || 1, authMethods: settings.authMethods, agentCapabilities: { loadSession: true, sessionCapabilities: { list: {}, resume: {} }, promptCapabilities: { image: true }, ...settings.capabilities } };
+        if (method === 'logout') return {};
+        if (method === 'authenticate') {
+          if (settings.onAuthenticate) await settings.onAuthenticate(hooks.signal);
+          return {};
+        }
         if (method === 'session/list') return { sessions: [...sessions.values(), ...(settings.foreign || [])] };
         if (method === 'session/new') { const id = 'opaque:id:' + ++sequence; sessions.set(id, { sessionId: id, cwd: params.cwd }); return { sessionId: id, configOptions: [{ id: 'model', category: 'model', type: 'select', currentValue: 'model-a', options: [{ value: 'model-a' }, { value: 'model-b' }] }] }; }
         if (method === 'session/load' || method === 'session/resume') {
@@ -66,6 +71,39 @@ async function test(name, fn) { await fn(); passed++; console.log('PASS ' + name
     });
     await test('connect and inspect never create sessions or claim authentication', async () => {
       const f = fixture(); try { const c = f.context(); const connected = await f.service.connect({}, c), info = await f.service.inspect({}, c); assert(connected.capabilities.send); assert.equal(connected.authentication, 'unconfirmed'); assert.equal(info.draft, true); assert(!f.calls.some(call => call.method === 'session/new')); const init = f.calls[0].params; assert(!init.clientCapabilities.fs); assert(!init.clientCapabilities.terminal); assert.deepEqual(init.clientCapabilities.elicitation, { form: {} }); } finally { await f.service.dispose(); }
+    });
+    await test('account changes use advertised ACP methods, preserve queues and protect active turns', async () => {
+      const f = fixture({ hold: true, authMethods: [{ id: 'oauth-personal' }, { id: 'oauth-business', type: 'terminal' }],
+        capabilities: { auth: { logout: {} } } });
+      const context = f.context();
+      const manage = action => f.service.manageAccount({}, context, action);
+      try {
+        assert.deepEqual(await manage({ kind: 'status' }), { ok: true, methods: ['oauth-personal'], canLogout: true });
+        await assert.rejects(manage({ kind: 'switch', methodId: 'oauth-business' }), { code: 'AGY_ACCOUNT_UNSUPPORTED' });
+        const turn = f.send(context);
+        await until(() => f.pending.size === 1);
+        await assert.rejects(manage({ kind: 'logout' }), { code: 'AGY_ACCOUNT_BUSY' });
+        await f.service.changeInput({}, context, { kind: 'enqueue', text: 'queued draft' });
+        f.connections[0].complete();
+        await turn;
+        const result = await manage({ kind: 'switch', methodId: 'oauth-personal' });
+        assert.deepEqual(result, { ok: true, signedOut: false });
+        assert(f.connections.every(connection => connection.closed));
+        assert.deepEqual(f.calls.filter(call => ['logout','authenticate'].includes(call.method)).map(call => [call.method, call.params]),
+          [['logout', {}], ['authenticate', { methodId: 'oauth-personal' }]]);
+        const queue = await f.service.changeInput({}, context, { kind: 'list' });
+        assert.equal(queue.queue.paused, true);
+        assert.equal(queue.queue.items.length, 1);
+        assert.equal(queue.queue.items[0].state, 'queued');
+        assert.equal(f.calls.filter(call => call.method === 'session/prompt').length, 1);
+        f.settings.onAuthenticate = signal => new Promise((_, reject) => {
+          signal.addEventListener('abort', () => reject(Error('fixture cancelled')), { once: true });
+        });
+        const login = manage({ kind: 'login', methodId: 'oauth-personal' });
+        await until(() => f.calls.filter(call => call.method === 'authenticate').length === 2);
+        await manage({ kind: 'cancel' });
+        assert.deepEqual(await login, { ok: true, cancelled: true, signedOut: false });
+      } finally { await f.service.dispose(); }
     });
     await test('CLI shutdown protects active rounds and blocks implicit restart across projects', async () => {
       const f = fixture({ hold: true });

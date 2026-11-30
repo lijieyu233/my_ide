@@ -16,6 +16,11 @@ function fixture(){
     permissions:async root=>({ok:true,root,config:{permWrite:'ask',permRun:'ask'},revision:0}),onPermissionsChanged(){},onStopped(){},
     onChunk:fn=>f.chunk=fn,onDone:fn=>f.done=fn,onAntigravityEvent:fn=>f.event=fn,
     antigravityConnect:async()=>config(),
+    antigravityAccount:async(_cfg,_view,action)=>{
+      f.accountAction=action;
+      if(action.kind==='status')return {ok:true,methods:['oauth-personal','oauth-business'],canLogout:true};
+      return {ok:true,signedOut:action.kind==='logout'};
+    },
     antigravityLifecycle:async(action,cfg,target)=>{
       if(action!=='status')f.cliActions.push({action,cfg,target});
       if(action==='start-cli'){f.cliRunning=true;f.cliStopped=false;}
@@ -92,6 +97,25 @@ async function test(name,fn){const f=fixture();fixtures.push(f);await fn(f);pass
   assert.deepEqual(f.cliActions.map(item=>item.action),['stop-cli','start-cli']);
   assert.equal(f.cliActions[1].target.rootId,'C:/fixture/A');
   assert.equal(doc.getElementById('ai-input').value,'继续编辑这条草稿');
+  assert.equal(f.calls.length,0);
+ });
+ await test('通过账号菜单退出再登录时保留草稿和会话',async f=>{
+  const doc=f.w.document, account=doc.getElementById('ai-antigravity-account');
+  const menuItem=label=>[...doc.querySelectorAll('[role="menuitem"]')].find(item=>item.textContent.trim()===label);
+  await f.enable();
+  const session=f.w.AiPanel.aiState().current;
+  f.type('账号操作后保留草稿');
+  await account.onclick();
+  assert(menuItem('企业账号登录'));
+  menuItem('退出登录').click();
+  await until(()=>doc.getElementById('ai-dsh-info').textContent==='未登录');
+  assert.equal(doc.getElementById('ai-send').disabled,true);
+  await account.onclick();
+  menuItem('Google 登录').click();
+  await until(()=>f.w.AiPanel.aiState().dshState==='ready');
+  assert.equal(f.accountAction.methodId,'oauth-personal');
+  assert.equal(f.w.AiPanel.aiState().current,session);
+  assert.equal(doc.getElementById('ai-input').value,'账号操作后保留草稿');
   assert.equal(f.calls.length,0);
  });
  await test('阅读页只读，关闭图片和插入能力时保留输入',async f=>{

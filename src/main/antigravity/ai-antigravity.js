@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const { createStore } = require('./antigravity-store');
 const { reportedWorkspacePath } = require('./agy-runtime');
 const clone = value => JSON.parse(JSON.stringify(value));
+const browserAuthMethods = ['oauth-personal', 'oauth-business'];
 const error = (message, code, extra = {}) => Object.assign(Error(message), { code, ...extra });
 const norm = value => process.platform === 'win32' ? path.normalize(value).replace(/^\\\\\?\\/, '').toLowerCase() : path.normalize(value);
 const opaqueId = value => typeof value === 'string' && value.length > 0 && value.length <= 4096 && !value.includes('\0');
@@ -72,6 +73,7 @@ function createService(options = {}) {
   const connections = new Map(), starting = new Map(), attached = new Map(), runs = new Map(), nativeRuns = new Map(), locks = new Map(), replay = new Map(), blocked = new Map(), queueNotified = new Set(), closing = new Set();
   let disposed = false, generation = 0;
   let cliStopped = false, cliStopping = false, queuedDispatches = 0;
+  let accountOperation = null;
   async function identity(context, { connectionOnly = false } = {}) {
     if (!opaqueId(context?.sessionId) || context.engine && context.engine !== 'antigravity') throw error('Antigravity 会话身份无效', 'AGY_IDENTITY');
     const workspaceChat = !['reader', 'bookshelf', 'welcome'].includes(context.page?.id);
@@ -115,12 +117,12 @@ function createService(options = {}) {
     for (const pending of run.pending.values()) pending.reviewController?.abort();
     run.pending.clear(); clearTimeout(run.idleTimer);
   }
-  function connectionBusy(conn) {
+  function connectionBusy(conn, includeUnresolved = true) {
     const root = conn.root;
     return starting.has(root) || closing.has(root) || conn.rpc.pending?.size > 0 || conn.rpc.inbound?.size > 0 || [...runs.values()].some(run => run.info?.root === root) ||
       [...locks.keys()].some(key => JSON.parse(key)[2] === root) || [...replay.keys()].some(key => JSON.parse(key)[0] === root) ||
-      Object.values(store.snapshot().sessions).some(record => norm(record.cwd) === root && record.unknown) ||
-      Object.entries(store.snapshot().creations || {}).some(([key]) => JSON.parse(key)[2] === root);
+      includeUnresolved && (Object.values(store.snapshot().sessions).some(record => norm(record.cwd) === root && record.unknown) ||
+      Object.entries(store.snapshot().creations || {}).some(([key]) => JSON.parse(key)[2] === root));
   }
   async function stopChild(child) {
     if (!child?.pid || child.exitCode != null || child.signalCode != null) return;
@@ -226,13 +228,14 @@ function createService(options = {}) {
       emit(run, { type: 'question', id, message: String(params.message || '').slice(0, 8000), questions, schema });
     });
   }
-  function assertCliAvailable(start = false) {
+  function assertCliAvailable({ start = false, account } = {}) {
     if (disposed) throw error('Antigravity 服务已关闭', 'AGY_CLOSED');
     if (cliStopping) throw error('Antigravity CLI 正在关闭', 'AGY_BUSY');
+    if (accountOperation && accountOperation !== account) throw error('Antigravity 正在处理账号操作', 'AGY_ACCOUNT_BUSY');
     if (cliStopped && !start) throw error('Antigravity CLI 已关闭，请先启动 CLI', 'AGY_CLI_STOPPED');
   }
-  async function connectInfo(cfg = {}, info, start = false) {
-    assertCliAvailable(start);
+  async function connectInfo(cfg = {}, info, access) {
+    assertCliAvailable(access);
     const current = connections.get(info.root), executablePath = cfg.antigravityPath || '';
     if (current && !current.rpc.closed) {
       if (current.executablePath !== executablePath) throw error('Antigravity 路径已变更，请先断开连接', 'AGY_PATH_CHANGED');
@@ -250,7 +253,7 @@ function createService(options = {}) {
       const idle = [...connections.values()].filter(conn => !connectionBusy(conn)).sort((a, b) => a.lastUsedAt - b.lastUsedAt)[0];
       if (!idle) throw error('Antigravity 活动项目连接已达上限，请等待当前操作结束', 'AGY_CONNECTION_LIMIT');
       await closeConnection(idle);
-      assertCliAvailable(start);
+      assertCliAvailable(access);
     }
     const pending = (async () => {
       await store.load();
@@ -283,6 +286,8 @@ function createService(options = {}) {
         const init = await conn.rpc.request('initialize', { protocolVersion: 1, clientCapabilities: { elicitation: { form: {} } }, clientInfo: { name: 'myide', version: '0.8.5' } }, { timeoutMs: options.connectTimeoutMs || 30000 });
         if (init?.protocolVersion !== 1) throw error('Antigravity ACP 协议版本不兼容', 'AGY_PROTOCOL');
         conn.capabilities = clone(init.agentCapabilities || {}); conn.agentInfo = clone(init.agentInfo || {});
+        conn.authMethods = browserAuthMethods.filter(id => Array.isArray(init.authMethods) &&
+          init.authMethods.some(method => method?.id === id && (!method.type || method.type === 'agent')));
         conn.projectMcp = conn.workerMode && conn.agentInfo.version === '1.5.18' && conn.capabilities.mcpCapabilities?.http === true;
         if (disposed) throw error('Antigravity 服务已关闭', 'AGY_CLOSED');
         connections.set(info.root, conn); keepConnection(conn); return conn;
@@ -300,7 +305,7 @@ function createService(options = {}) {
     return { executionAllowed, capabilities: { ...clone(conn.capabilities), send: executionAllowed && !pending, config: executionAllowed && !pending, queue: executionAllowed, steering: false, goal: executionAllowed && !!record?.id && conn.goalCommands.has(record.id), image: imageSupported(conn) }, readOnly };
   }
   async function connect(cfg, context, { start = false } = {}) {
-    const info = await identity(context, { connectionOnly: true }), conn = await connectInfo(cfg, info, start);
+    const info = await identity(context, { connectionOnly: true }), conn = await connectInfo(cfg, info, { start });
     if (start) cliStopped = false;
     return { ok: true, connected: true, protocolVersion: 1, generation: conn.generation, agentInfo: conn.agentInfo, capabilities: conn.capabilities, authentication: conn.authentication, steering: false, ...featureFlags(info, conn) };
   }
@@ -309,7 +314,7 @@ function createService(options = {}) {
   }
   async function stopCli() {
     const active = [...connections.values()];
-    if (cliStopping || starting.size || closing.size || runs.size || queuedDispatches || active.some(connectionBusy)) {
+    if (cliStopping || accountOperation || starting.size || closing.size || runs.size || queuedDispatches || active.some(conn => connectionBusy(conn))) {
       throw error('请等待 Antigravity 的任务处理完毕，再关闭 CLI', 'AGY_BUSY');
     }
     cliStopping = true;
@@ -317,6 +322,54 @@ function createService(options = {}) {
     try { await Promise.all(active.map(conn => closeConnection(conn))); }
     finally { cliStopping = false; }
     return cliStatus();
+  }
+  async function manageAccount(cfg, context, action) {
+    if (action.kind === 'cancel') {
+      accountOperation?.abort();
+      return { ok: true };
+    }
+    const info = await identity(context, { connectionOnly: true });
+    let conn = await connectInfo(cfg, info);
+    const canLogout = Boolean(conn.capabilities.auth?.logout);
+    if (action.kind === 'status') return { ok: true, methods: conn.authMethods, canLogout };
+
+    const signOut = action.kind === 'logout' || action.kind === 'switch';
+    const signIn = action.kind === 'login' || action.kind === 'switch';
+    if ((!signOut && !signIn) || signOut && !canLogout || signIn && !conn.authMethods.includes(action.methodId)) {
+      throw error('当前 Antigravity CLI 不支持此账号操作', 'AGY_ACCOUNT_UNSUPPORTED');
+    }
+    if (accountOperation || starting.size || closing.size || runs.size || queuedDispatches ||
+        [...connections.values()].some(connection => connectionBusy(connection, false))) {
+      throw error('请等待 Antigravity 的任务处理完毕，再管理账号', 'AGY_ACCOUNT_BUSY');
+    }
+    const operation = new AbortController();
+    accountOperation = operation;
+    const closeAll = () => Promise.all([...connections.values()].map(connection => closeConnection(connection)));
+    let signedOut = false;
+    try {
+      if (signOut) {
+        // Messages queued under one login must not be sent automatically under another.
+        await store.transaction(data => { for (const queue of Object.values(data.outbox)) queue.paused = true; });
+        await conn.rpc.request('logout', {});
+        signedOut = true;
+        if (signIn && !operation.signal.aborted) {
+          await closeAll();
+          conn = await connectInfo(cfg, info, { account: operation });
+        }
+      }
+      if (signIn && !operation.signal.aborted) {
+        await conn.rpc.request('authenticate', { methodId: action.methodId }, { timeoutMs: 5 * 60 * 1000, signal: operation.signal });
+        return { ok: true, signedOut: false };
+      }
+      return { ok: true, cancelled: operation.signal.aborted, signedOut };
+    } catch (cause) {
+      if (operation.signal.aborted) return { ok: true, cancelled: true, signedOut };
+      return { ok: false, errorCode: 'AGY_ACCOUNT_FAILED', signedOut,
+        error: cause.code === 'ACP_REQUEST_TIMEOUT' ? 'Antigravity 账号操作超时' : signIn && (!signOut || signedOut) ? 'Antigravity 登录失败' : 'Antigravity 退出登录失败' };
+    } finally {
+      try { await closeAll(); }
+      finally { accountOperation = null; }
+    }
   }
   async function status(executablePath) {
     try {
@@ -533,7 +586,8 @@ function createService(options = {}) {
       }
       const status = unknown ? 'unknown' : run.stopping ? 'aborted' : 'failed';
       phase(run, status, unknown ? 'Antigravity 提交或停止状态待核对，未自动重发' : cause.message);
-      return result(status, { error: unknown ? 'Antigravity 提交或停止状态待核对，未自动重发' : cause.message, errorCode: cause.code || 'AGY_ERROR', submissionUnknown: !!unknown, writeState: state });
+      const needsLogin = cause.kind === 'authenticationRequired';
+      return result(status, { error: unknown ? 'Antigravity 提交或停止状态待核对，未自动重发' : needsLogin ? '请通过「账号」登录 Antigravity' : cause.message, errorCode: needsLogin ? 'AGY_AUTH_REQUIRED' : cause.code || 'AGY_ERROR', submissionUnknown: !!unknown, writeState: state });
     } finally {
       if (run.projectMcpActive) options.projectMcp.deactivate(run.context, run.conn.generation);
       clearTimeout(run.cancelTimer); settlePending(run); run.finished = true; runs.delete(context.requestId);
@@ -574,7 +628,7 @@ function createService(options = {}) {
   }
   async function queueReady(info, context) {
     const queue = store.snapshot().outbox[info.key], record = recordOf(info);
-    if (disposed || cliStopped || !queue || queue.paused || queue.items.some(item => ['submitting', 'accepted', 'unknown'].includes(item.state)) || record?.unknown || blocked.has(info.key) || [...runs.values()].some(run => run.info?.key === info.key)) return;
+    if (disposed || cliStopped || accountOperation || !queue || queue.paused || queue.items.some(item => ['submitting', 'accepted', 'unknown'].includes(item.state)) || record?.unknown || blocked.has(info.key) || [...runs.values()].some(run => run.info?.key === info.key)) return;
     const item = queue.items.find(item => item.state === 'queued');
     if (!item || queueNotified.has(item.id)) return; queueNotified.add(item.id);
     try { options.onQueueReady?.({ context: clone(context), item: clone(item) }); }
@@ -669,6 +723,7 @@ function createService(options = {}) {
   }
   async function dispose() {
     disposed = true;
+    accountOperation?.abort();
     for (const run of runs.values()) { run.stopping = true; run.transportController.abort(); settlePending(run); }
     const reason = error('MyIDE 正在关闭，原生提交状态待核对', 'AGY_CLOSED');
     await Promise.allSettled([
@@ -680,6 +735,6 @@ function createService(options = {}) {
   }
   const hasRun = context => [...runs.values()].some(run => run.context.sessionId === context?.sessionId &&
     run.context.projectId === context?.projectId && norm(run.context.rootId || '') === norm(context?.rootId || ''));
-  return { connect, disconnect, status, cliStatus, stopCli, chat, inspect, listHistory, catalog: listHistory, openHistory, history: openHistory, setConfig, changeInput, queue: changeInput, dispatchQueued, abort, permissionRequest, permissionResult, questionResult, renameHistory, setHistoryArchived, dispose, hasRun, toolResult: () => ({ ok: false }) };
+  return { connect, disconnect, status, cliStatus, stopCli, manageAccount, chat, inspect, listHistory, catalog: listHistory, openHistory, history: openHistory, setConfig, changeInput, queue: changeInput, dispatchQueued, abort, permissionRequest, permissionResult, questionResult, renameHistory, setHistoryArchived, dispose, hasRun, toolResult: () => ({ ok: false }) };
 }
 module.exports = { createService, createAntigravityService: createService, promptContent, canonical, validateAnswers };

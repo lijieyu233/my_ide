@@ -45,7 +45,15 @@ createInterface({ input: process.stdin }).on('line', line => {
   switch (request.method) {
     case 'initialize':
       reply({ protocolVersion: 1, agentInfo: { name: 'antigravity-fixture', version: '1.5.18' },
-        agentCapabilities: { loadSession: true, sessionCapabilities: { list: {}, resume: {} } } });
+        agentCapabilities: { loadSession: true, auth: { logout: {} }, sessionCapabilities: { list: {}, resume: {} } },
+        authMethods: [{ id: 'oauth-personal', name: 'Log in with Google' }] });
+      break;
+    case 'logout':
+      reply({});
+      break;
+    case 'authenticate':
+      if (args.methodId === 'oauth-personal') reply({});
+      else send({ id: request.id, error: { code: -32602, message: 'Unsupported auth method' } });
       break;
     case 'session/new': {
       const sessionId = 'opaque-fixture-' + ++sequence;
