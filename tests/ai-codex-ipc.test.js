@@ -40,6 +40,7 @@ const cliHost = {
 };
 const codexCli = {
   ...codex,
+  chooseAccount: async (_cfg,key) => { cliCalls.push({kind:'account', key}); return {unchanged:false}; },
   inspect: async (cfg, context, tools, apply) => { cliCalls.push({ kind: 'inspect', cfg, context }); return { ok: true, configOptions: [] }; },
   listHistory: async (_cfg, rootDir) => { cliCalls.push({ kind: 'listHistory', rootDir }); return { items: [], projects: [] }; },
   stopSharedBackend: async stop => { cliCalls.push({ kind: 'stopCli' }); await stop(); },
@@ -70,9 +71,13 @@ const settled=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
       const handler = handlers.get('ai:codex-' + operation);
       await assert.rejects(() => handler(fake, cfg), /来源无效/);
       state.engine = 'codex-cli';
-      await assert.rejects(() => handler(event, { ...cfg, engine: state.engine }), /原生连接/);
+      await assert.rejects(() => handler(event, cfg), /当前未连接/);
       state.engine = 'codex';
     }
+    state.engine = 'codex-cli';
+    await invoke('ai:codex-switch-account', {...cfg,engine:state.engine}, 'cli-account');
+    assert.deepEqual(cliCalls.pop(),{kind:'account',key:'cli-account'});
+    state.engine = 'codex';
     assert.equal((await invoke('ai:codex-switch-account', cfg, 'saved-key')).unchanged, false);
     await invoke('ai:codex-cancel-account-login', cfg);
     assert.equal(calls.at(-1).kind,'cancel-account');

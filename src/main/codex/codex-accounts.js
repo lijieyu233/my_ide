@@ -33,7 +33,7 @@ async function atomic(file, contents) {
 }
 
 function createVault(file, storage) {
-  let pending = Promise.resolve();
+  let pending = Promise.resolve(), authChange = Promise.resolve();
   async function records() {
     let bytes;
     try { bytes = await fs.readFile(file()); }
@@ -54,6 +54,12 @@ function createVault(file, storage) {
   }
   return {
     save,
+    // The native and CLI servers cache credentials separately but use one auth.json.
+    withAuthChange(fn) {
+      const next = authChange.then(fn);
+      authChange = next.catch(() => {});
+      return next;
+    },
     async rows() { await pending; return records(); },
     async importJson(json) {
       if (typeof json !== 'string' || json.length > 4 * 1024 * 1024) throw Error('账号 JSON 过大或无效');

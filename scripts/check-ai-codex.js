@@ -200,6 +200,17 @@ const watchdog=setTimeout(()=>finish(2,'watchdog'),150000);
      document.querySelector('#ai-input').value==='未发送的草稿',original));
    check('No logout or new thread on account switch',!fixture.requests.some(r=>
      ['account/logout','thread/start','turn/start'].includes(r.method)));
+   await until(()=>js(s=>document.querySelector(s).textContent==='切换账号',selector),'switch settled');
+   await js(async()=>{await AiPanel.setConfig({engine:'codex-cli'});});
+   await until(()=>js(()=>AiPanel.getConfig().engine==='codex-cli' &&
+     !document.querySelector('#ai-codex-account').classList.contains('hidden')),'CLI account controls');
+   await openMenu();
+   check('CLI shares the saved account list',await js(()=>document.querySelectorAll('#ctx-menu [role="menuitemradio"]').length===2));
+   const beforeSync=fixture.requests.filter(r=>r.params?.chatgptAccountId==='work@example.test').length;
+   await js(()=>document.querySelector('#ctx-menu [aria-checked="false"]').click());
+   await until(()=>fixture.requests.filter(r=>r.params?.chatgptAccountId==='work@example.test').length===beforeSync+2,'both running backends acknowledged');
+   await until(()=>js(s=>document.querySelector(s).textContent==='切换账号',selector),'CLI switch settled');
+   check('CLI switches both active backends without a browser',!accountPageOpened);
    await finish(0);return;
  }
  if (process.argv.includes('--codex-background-only')) {

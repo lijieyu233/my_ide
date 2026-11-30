@@ -526,13 +526,24 @@ function createService(options={}){
       try { selected = accounts.entry(current); } catch {}
     }
     if (selected && !rows.some(row => row.key === selected.key)) rows.unshift(selected);
-    return rows.map(({ key, email, auth }) => ({ key, email, current: key === selected?.key,
+    const activeKey = connection?.externalAccountKey || selected?.key;
+    return rows.map(({ key, email, auth }) => ({ key, email, current: key === activeKey,
       workspace: rows.some(other => other.key !== key && other.email === email) ? auth.tokens.account_id : '' }));
   }
-  function publishAccount(rpc, row) {
+  async function accountConnection(cfg, onlyRunning = false) {
+    if (connection && !connection.rpc.closed) return connection;
+    if (starting) return starting;
+    if (onlyRunning && !valueOf(options.sharedLauncher) && !await options.sharedRuntime?.()) return null;
+    try { return await connect(cfg); }
+    catch (error) { if (error.code === 'CODEX_BACKEND_OFF') return null; throw error; }
+  }
+  async function publishAccount(conn, row) {
     const tokens = row.auth.tokens;
-    return rpc.request('account/login/start', { type: 'chatgptAuthTokens',
+    const reply = await conn.rpc.request('account/login/start', { type: 'chatgptAuthTokens',
       accessToken: tokens.access_token, chatgptAccountId: tokens.account_id });
+    if (reply?.type !== 'chatgptAuthTokens') throw Error('后台未确认账号切换');
+    conn.externalAccountKey = row.key;
+    conn.externalAccessToken = tokens.access_token;
   }
   async function chooseAccount(cfg, key) {
     if (selectingAccount) throw Error('正在切换 Codex 账号');
@@ -546,42 +557,47 @@ function createService(options={}){
         await vault.save([added]);
         return { added: true };
       }
-      await options.checkAccountConnection?.();
-      let shared;
-      try { shared = await connect(cfg); }
-      catch (error) { if (error.code !== 'CODEX_BACKEND_OFF') throw error; }
-      const old = await readManaged(authFile());
-      const rows = await vault.rows();
-      if (old?.tokens && old.auth_mode !== 'chatgptAuthTokens') {
-        const previous = accounts.entry(old);
-        const cached = rows.find(row => row.key === previous.key);
-        if (!cached || Date.parse(previous.auth.last_refresh) > Date.parse(cached.auth.last_refresh)) {
-          await vault.save([previous]);
-          if (cached) cached.auth = previous.auth; else rows.push(previous);
-        }
-      }
-      const found = rows.find(row => row.key === key);
-      if (!found) throw Error('找不到所选账号');
-      const row = await inspectCredentials(cfg, found.auth);
-      if (row.key !== found.key) throw Error('Codex 返回的账号与所选账号不一致');
-      await vault.save([row]);
-      // Persist managed credentials for the next desktop launch, and explicitly
-      // update the live shared server, which caches its account in memory.
-      const before = await readManaged(authFile());
-      if (JSON.stringify(before) !== JSON.stringify(old)) throw Error('当前登录已更新，请重新选择账号');
-      await accounts.atomic(authFile(), JSON.stringify(row.auth));
-      if (!shared) return { offline: true };
-      try {
-        const reply = await publishAccount(shared.rpc, row);
-        if (reply?.type !== 'chatgptAuthTokens') throw Error('未确认');
-        shared.externalAccountKey = row.key;
-      } catch {
-        if (old) await accounts.atomic(authFile(), JSON.stringify(old));
-        else await fs.rm(authFile(), { force: true });
-        throw Error('共享后台未确认账号切换');
-      }
-      return { unchanged: false };
+      return await vault.withAuthChange(() => activateAccount(cfg, key));
     } finally { selectingAccount = false; }
+  }
+  async function activateAccount(cfg, key) {
+    await options.checkAccountConnection?.();
+    const shared = await accountConnection(cfg);
+    const old = await readManaged(authFile());
+    const rows = await vault.rows();
+    if (old?.tokens && old.auth_mode !== 'chatgptAuthTokens') {
+      const previous = accounts.entry(old);
+      const cached = rows.find(row => row.key === previous.key);
+      if (!cached || Date.parse(previous.auth.last_refresh) > Date.parse(cached.auth.last_refresh)) {
+        await vault.save([previous]);
+        if (cached) cached.auth = previous.auth; else rows.push(previous);
+      }
+    }
+    const found = rows.find(row => row.key === key);
+    if (!found) throw Error('找不到所选账号');
+    const row = await inspectCredentials(cfg, found.auth);
+    if (row.key !== found.key) throw Error('Codex 返回的账号与所选账号不一致');
+    await vault.save([row]);
+    // Persist managed credentials for the next desktop launch, and explicitly
+    // update the live shared server, which caches its account in memory.
+    const before = await readManaged(authFile());
+    if (JSON.stringify(before) !== JSON.stringify(old)) throw Error('当前登录已更新，请重新选择账号');
+    await accounts.atomic(authFile(), JSON.stringify(row.auth));
+    let primaryApplied = false;
+    try {
+      if (shared) {
+        await publishAccount(shared, row);
+        primaryApplied = true;
+      }
+      const peer = await options.accountPeer?.().accountConnection(cfg, true);
+      if (peer && peer !== shared) await publishAccount(peer, row);
+      return { unchanged: false, offline: !shared && !peer };
+    } catch {
+      if (primaryApplied) return { peerFailed: true };
+      if (old) await accounts.atomic(authFile(), JSON.stringify(old));
+      else await fs.rm(authFile(), { force: true });
+      throw Error('后台未确认账号切换');
+    }
   }
   let refreshingAccount = null;
   async function refreshAccount(conn, request) {
@@ -591,6 +607,7 @@ function createService(options={}){
       const active = await readManaged(authFile());
       if (!active?.tokens || accounts.entry(active).key !== conn.externalAccountKey || selectingAccount || (previous && previous !== active.tokens.account_id))
         throw Error('账号已变更');
+      if (conn.externalAccessToken !== active.tokens.access_token) return accounts.entry(active);
       const row = await inspectCredentials({ codexPath: conn.launcher }, active, true);
       const current = await readManaged(authFile());
       if (selectingAccount || current?.tokens?.access_token !== active.tokens.access_token ||
@@ -600,9 +617,10 @@ function createService(options={}){
       return row;
     };
     try {
-      refreshingAccount ||= refresh().finally(() => { refreshingAccount = null; });
+      refreshingAccount ||= vault.withAuthChange(refresh).finally(() => { refreshingAccount = null; });
       const row = await refreshingAccount;
       if (previous && previous !== row.auth.tokens.account_id) throw Error('账号已变更');
+      conn.externalAccessToken = row.auth.tokens.access_token;
       conn.rpc.reply(request.id, { accessToken: row.auth.tokens.access_token,
         chatgptAccountId: row.auth.tokens.account_id, chatgptPlanType: null });
     } catch { conn.rpc.reject(request.id, -32000); }
@@ -1681,6 +1699,6 @@ function createService(options={}){
   }
   function hasRun(context){return [...runs.values()].some(run=>run.context.sessionId===context?.sessionId&&run.context.rootId===context?.rootId);}
   async function dispose(){if(disposed)return;disposed=true;cancelAccountLogin();for(const run of runs.values()){run.aborted=true;run.detached=run.conn?.shared;discardPending(run);resolveRun(run,{status:'interrupted'});}const conn=connection;conn?.rpc.close();conn?.child.kill();if(starting)try{const own=await starting;own.rpc.close();own.child.kill();}catch{}await saving;}
-  return {chat,inspect,switchAccount,chooseAccount,listAccounts,readAccount,cancelAccountLogin,listSkills,listHistory,getHistoryProjectRoot,renameProject,openHistory,openInDesktop,forkHistory,renameHistory,setHistoryArchived,changeInput,changeGoal,status,abort,detach,toolResult,permissionResult,questionResult,dispose,hasRun,stopSharedBackend};
+  return {chat,inspect,switchAccount,chooseAccount,accountConnection,listAccounts,readAccount,cancelAccountLogin,listSkills,listHistory,getHistoryProjectRoot,renameProject,openHistory,openInDesktop,forkHistory,renameHistory,setHistoryArchived,changeInput,changeGoal,status,abort,detach,toolResult,permissionResult,questionResult,dispose,hasRun,stopSharedBackend};
 }
 module.exports={createService,promptContent,toolSpecs,configOptions};

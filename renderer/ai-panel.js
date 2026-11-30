@@ -2018,10 +2018,12 @@ const AiPanel = (() => {
     status.append(account);
     let switching = false, loggingIn = false;
     const api = window.myIDE.ai;
-    const current = () => getConfig().engine === 'codex' && account.isConnected;
+    let operationEngine = '';
+    const current = engine => isCodex(engine) && getConfig().engine === engine && account.isConnected;
     async function choose(cfg, key) {
       if (switching) return;
       switching = true;
+      operationEngine = cfg.engine;
       loggingIn = key === null;
       account.textContent = loggingIn ? '取消登录' : '切换中…';
       account.disabled = !loggingIn;
@@ -2029,10 +2031,10 @@ const AiPanel = (() => {
         const result = await api.codexSwitchAccount(cfg, key);
         if (result.added) { MI.toast('账号已添加'); return; }
         if (result.offline) { MI.toast('账号已保存，启动后台后生效'); return; }
-        if (current() && !result.cancelled) {
+        if (current(cfg.engine) && !result.cancelled) {
           await refreshCodexOptions();
           await refreshCodexCatalog({ background: true });
-          MI.toast('账号已切换');
+          MI.toast(result.peerFailed ? '当前账号已切换，另一后台同步失败，可重新选择账号重试' : '账号已切换', result.peerFailed ? 'err' : 'ok');
         }
       } finally {
         switching = loggingIn = account.disabled = false;
@@ -2040,23 +2042,23 @@ const AiPanel = (() => {
       }
     }
     async function menu() {
-      if (!current()) return;
       const cfg = getConfig();
-      if (switching) { if (loggingIn) await api.codexCancelAccountLogin(cfg); return; }
+      if (!current(cfg.engine)) return;
+      if (switching) { if (loggingIn && cfg.engine === operationEngine) await api.codexCancelAccountLogin(cfg); return; }
       const rows = await api.codexAccounts(cfg);
-      if (!current()) return;
+      if (!current(cfg.engine)) return;
       const actions = rows.map(row => ({ label: row.workspace ? row.email + ' · ' + row.workspace : row.email,
         checked: row.current, run: () => choose(cfg, row.key) }));
       async function importFrom(source) {
         const result = await api.codexImportAccounts(cfg, source);
-        if (!result.cancelled && current()) await menu();
+        if (!result.cancelled && current(cfg.engine)) await menu();
       }
       actions.push({ key: 'account-login', label: '登录添加', separatorBefore: rows.length > 0, run: () => choose(cfg, null) },
         { key: 'account-paste', label: '从剪贴板导入', run: () => importFrom('clipboard') },
         { key: 'account-file', label: '从文件导入', run: () => importFrom('file') });
       const rect = account.getBoundingClientRect();
       showAiContextMenu(account, rect.right, rect.bottom, { kind: 'account', label: '切换账号',
-        isCurrent: current, alignEnd: true, actions });
+        isCurrent: () => current(cfg.engine), alignEnd: true, actions });
     }
     account.onclick = () => menu().catch(error => MI.toast(error.message, 'err'));
     const group = document.createElement('div');
@@ -2147,7 +2149,8 @@ const AiPanel = (() => {
     syncCodexLifecycle = (refresh = false) => {
       const engine = getConfig().engine;
       const shown = isCodex(engine) && !panel?.classList.contains('hidden');
-      account.classList.toggle('hidden', !shown || engine !== 'codex');
+      account.classList.toggle('hidden', !shown);
+      if (switching) account.disabled = !loggingIn || operationEngine !== engine;
       const entering = shown && (!visible || activeEngine !== engine);
       if (entering) { snapshot = undefined; revision++; }
       if (shown !== visible || (shown && activeEngine !== engine)) {
@@ -2171,7 +2174,7 @@ const AiPanel = (() => {
     if(ticket!==dshOptionsTicket||!isCodex()||root!==sessionRoot()||sessionId!==curSessionId||epoch!==pageEpoch)return;
     const needsLogin=result?.ok&&result.requiresOpenaiAuth===true&&result.loggedIn!==true;
     dshOptionsState=result?.ok&&!needsLogin?'ready':'error';dshConfigOptions=result?.ok?result.configOptions||[]:[];
-    if(needsLogin)result={...result,ok:false,error:getConfig().engine === 'codex' ? '请点击「切换账号」登录 Codex' : '请在官方 Codex CLI 登录后重新连接'};
+    if(needsLogin)result={...result,ok:false,error:'请点击「切换账号」登录 Codex'};
     if(info){info.textContent=needsLogin?name+' 已连接 · 未登录':result?.ok?name+' 已连接':result?.errorCode==='CODEX_BACKEND_OFF'?(getConfig().engine==='codex-cli'?'CLI 未启动':'后台未启动'):name+' 连接失败';info.title=result?.desktopOwned?'此会话由 Codex 桌面端运行':result?.ok?'Codex 权限可在输入框的盾牌菜单设置。'+(result.modelConfirmation==='pending-native-resume'?' 原会话模型将在发送前由原生恢复确认。':''):result?.error||'请检查 Codex 启动器与本机登录状态';}
     if(result?.ok)dshSessionAccess={...dshSessionAccess,sessionId,hostId:result.sessionId||'',desktopOwned:result.desktopOwned===true,state:'ready',scope:dshScope(),epoch,error:''};
     refreshModelSel();setBusyUI(busy);

@@ -47,6 +47,7 @@ const CODEX=require('./src/main/codex/ai-codex').createService({
   sharedLauncher: () => UI_CHECK ? undefined : process.env.MYIDE_CODEX_SHARED_LAUNCHER,
   sharedRuntime: () => manualCodexLifecycle() ? sharedCodexHost.runtime() : null,
   requiresSharedRuntime: manualCodexLifecycle,
+  accountPeer: () => CODEX_CLI,
   accountVault: codexAccountVault,
   openAccountLogin: url => shell.openExternal(url),
   async checkAccountConnection() {
@@ -78,6 +79,9 @@ const CODEX_CLI = require('./src/main/codex/ai-codex').createService({
   // 独立 CLI 模式：手动启停独立 detached codex.exe 后台，不随 MyIDE 关闭，也不触碰或拉起 Codex 桌面端。
   sharedRuntime: () => cliCodexLifecycle() ? cliCodexHost.runtime() : null,
   requiresSharedRuntime: cliCodexLifecycle,
+  accountPeer: () => CODEX,
+  accountVault: codexAccountVault,
+  openAccountLogin: url => shell.openExternal(url),
   desktopOwnsProjectThreads: () => false,
   backendOffMessage: '请点击「启动 CLI」启动独立 Codex CLI 后台',
   stopBusyMessage: '请等待当前 Codex CLI 任务结束，再关闭 CLI',
@@ -1146,15 +1150,10 @@ async function codexHistoryConfig(event, cfg) {
   if (!isCodexEngine(engine) || cfg?.engine !== engine) throw Error('当前未连接 Codex');
   return codexServiceOf(engine);
 }
-async function sharedAccountService(event, cfg) {
-  const service = await codexHistoryConfig(event, cfg);
-  if (cfg.engine !== 'codex') throw Error('请在 Codex 原生连接中切换账号');
-  return service;
-}
 ipcMain.handle('ai:codex-accounts', async (event, cfg) =>
-  (await sharedAccountService(event, cfg)).listAccounts());
+  (await codexHistoryConfig(event, cfg)).listAccounts());
 ipcMain.handle('ai:codex-import-accounts', async (event, cfg, source) => {
-  await sharedAccountService(event, cfg);
+  await codexHistoryConfig(event, cfg);
   let json;
   if (source === 'clipboard') json = clipboard.readText();
   else if (source === 'file') {
@@ -1168,12 +1167,12 @@ ipcMain.handle('ai:codex-import-accounts', async (event, cfg, source) => {
   return { count: await codexAccountVault.importJson(json) };
 });
 ipcMain.handle('ai:codex-switch-account', async (event, cfg, key) => {
-  const service = await sharedAccountService(event, cfg);
+  const service = await codexHistoryConfig(event, cfg);
   if (key !== null && typeof key !== 'string') throw Error('请选择账号');
   return service.chooseAccount(cfg, key);
 });
 ipcMain.handle('ai:codex-cancel-account-login', async (event, cfg) =>
-  (await sharedAccountService(event, cfg)).cancelAccountLogin());
+  (await codexHistoryConfig(event, cfg)).cancelAccountLogin());
 ipcMain.handle('ai:codex-skills', async (event, cfg, target) => {
   try {
     aiSender(event);
