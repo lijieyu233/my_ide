@@ -4,7 +4,7 @@ function fixture(saved) {
   const dom = new JSDOM(fs.readFileSync(path.join(__dirname, '../renderer/index.html'), 'utf8'), { url: 'https://tabs.test', runScripts: 'outside-only', pretendToBeVisual: true }), w = dom.window, calls = [], notices = [];
   if (saved) for (const [key, value] of Object.entries(saved)) w.localStorage.setItem(key, value);
   let push, cmd, spawn;
-  w.MI = { toast: t => notices.push(t) }; w.Theme = { current: () => 'crimson' }; w.App = { root: null, showTool() { w.BrowserPanel.show(); }, switchTool() {}, closeBrowser() {} };
+  w.MI = { toast: t => notices.push(t) }; w.Theme = { current: () => 'crimson' }; w.App = { root: null, showTool() { w.BrowserPanel.show(); }, switchTool() {}, closeBrowser() {}, setEditorCollapsed() {} };
   w.Modal = { stack: [], show(box) { w.document.getElementById('modal-mask').classList.remove('hidden'); w.document.getElementById('modal-mask').append(box); this.stack.push(box); }, hide() { this.stack.pop()?.remove(); if (!this.stack.length) w.document.getElementById('modal-mask').classList.add('hidden'); }, prompt: async () => '名称', confirm: async () => true };
   w.myIDE = { browser: { viewOpen: async (url, id) => { calls.push({ op: 'open', url, id }); return { ok: true }; }, viewHide: async () => ({ ok: true }), viewBounds() {}, viewNav: async command => calls.push({ op: command }), closeTabs: async ids => calls.push({ op: 'close', ids }), selectTab: async id => calls.push({ op: 'select', id }), setColorScheme: async () => ({ ok: true }), onState: cb => push = cb, onCmd: cb => cmd = cb, onNewTab: cb => spawn = cb } };
   w.eval(fs.readFileSync(path.join(__dirname, '../renderer/browser-tabs.js'), 'utf8')); w.eval(fs.readFileSync(path.join(__dirname, '../renderer/browser.js'), 'utf8')); w.BrowserPanel.init();
@@ -23,9 +23,14 @@ async function test(name, run) { const f = fixture(); try { await run(f); passed
 (async () => {
   await test('后台标题与错误不会污染活动标签，切换保留独立实例', async ({ w, calls, push, q }) => {
     w.BrowserPanel.show(); w.BrowserPanel.go('https://a.test'); const a = w.BrowserPanel.activeTabId; w.BrowserPanel.newTab('https://b.test'); const b = w.BrowserPanel.activeTabId;
-    push({ tabId: b, title: '页面B', navigated: true, url: 'https://b.test', canBack: true }); push({ tabId: a, title: '后台A', navigated: true, url: 'https://a.test/redirect' }); push({ tabId: a, err: '后台错误' });
+    push({ tabId: b, title: '页面B', navigated: true, url: 'https://b.test', canBack: true }); push({ tabId: a, title: '后台A', navigated: true, url: 'https://a.test/redirect' }); push({ tabId: a, err: '后台错误', failedUrl: 'https://a.test/failed' });
     assert.equal(w.BrowserPanel.url, 'https://b.test'); assert(q('#browser-error').classList.contains('hidden')); assert.equal(w.BrowserPanel.title, '页面B'); assert.equal(w.BrowserPanel.tabs.find(t => t.id === a).title, '后台A');
-    w.BrowserPanel.activateTab(a); assert.equal(w.BrowserPanel.url, 'https://a.test/redirect'); assert.equal(calls.at(-1).url, null); assert.equal(calls.at(-1).id, a);
+    w.BrowserPanel.activateTab(a); assert.equal(w.BrowserPanel.url, 'https://a.test/failed');
+    assert.deepEqual(calls.at(-1), { op: 'select', id: a });
+    assert.equal(q('#bw-err-msg').textContent, '页面未载入');
+    assert(!q('#browser-error').classList.contains('hidden'));
+    q('#bw-err-retry').click();
+    assert.deepEqual(calls.at(-1), { op: 'open', url: 'https://a.test/failed', id: a });
     w.BrowserPanel.closeTabs([b]); assert.equal(calls.find(c => c.op === 'close').ids[0], b); assert.equal(w.BrowserPanel.activeTabId, a);
   });
   await test('新标签、关闭、重新打开和网页新窗口统一保存，切换项目不影响标签（2026-11-02）', async ({ w, calls, cmd, spawn, push }) => {

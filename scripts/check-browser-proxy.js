@@ -1,4 +1,4 @@
-const { app, BrowserWindow, session } = require('electron');
+const { app, BrowserWindow, session, shell } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -28,6 +28,8 @@ const js = async source => {
 const target = 'http://myide-proxy-check.invalid/from-proxy';
 const bypass = 'https://mh.slradio.cn/org/bsoverview';
 const requests = [];
+const openedExternally = [];
+shell.openExternal = async url => { openedExternally.push(url); };
 let pendingResponse;
 const proxy = http.createServer((request, response) => {
   requests.push(request.url);
@@ -95,8 +97,20 @@ require('../main');
   }
   await until(() => !loadingView.webContents.isLoading());
 
-  await js('BrowserPanel.open(' + JSON.stringify(target) + ');true');
+  const healthyTab = await js('BrowserPanel.activeTabId');
+  await js('BrowserPanel.newTab(' + JSON.stringify(target) + ');true');
   await until(() => js('!document.getElementById("browser-error").classList.contains("hidden")'));
+  await until(() => win.contentView.children.length === 0);
+  assert.equal(await js('document.getElementById("bw-err-msg").textContent'), '页面未载入');
+  assert.match(await js('document.getElementById("toast-wrap").textContent'), /ERR_/);
+  assert.equal((await js('myIDE.browser.openDefault()')).ok, true);
+  assert.deepEqual(openedExternally, [target]);
+  const failedTab = await js('BrowserPanel.activeTabId');
+  await js('BrowserPanel.activateTab(' + JSON.stringify(healthyTab) + ');true');
+  await until(() => win.contentView.children[0] === loadingView);
+  await js('BrowserPanel.activateTab(' + JSON.stringify(failedTab) + ');true');
+  await until(() => win.contentView.children.length === 0);
+  assert.equal(await js('document.getElementById("browser-error").classList.contains("hidden")'), false);
   await js('document.getElementById("bw-proxy").click();true');
   await until(() => js('document.getElementById("bw-proxy-settings").hidden === false'));
   assert.equal(await js('document.getElementById("bw-proxy-mode").value'), 'direct');
@@ -126,9 +140,10 @@ require('../main');
   assert.equal(await session.defaultSession.resolveProxy(bypass), originalDefault);
   assert.deepEqual(JSON.parse(fs.readFileSync(configFile, 'utf8')), { mode: 'custom', server: proxyServer, bypass: 'mh.slradio.cn\n*.direct.invalid' });
 
-  await js('document.getElementById("bw-reload").click();true');
+  await js('document.getElementById("bw-err-retry").click();true');
   await until(() => requests.includes(target));
   await until(() => win.contentView.children[0]?.webContents.getTitle() === 'MyIDE test proxy');
+  assert.equal(await js('document.getElementById("browser-error").classList.contains("hidden")'), true);
 
   await js('document.getElementById("bw-proxy").click();true');
   await until(() => js('document.getElementById("bw-proxy-settings").hidden === false'));

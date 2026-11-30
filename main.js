@@ -418,6 +418,7 @@ const browserTabViews = require('./src/main/browser/browser-tab-views').createSe
 let bwVisibilityRevision = 0;
 const bwNavigationRevision = new WeakMap();
 const bwPendingUrls = new WeakMap();
+const bwFailedUrls = new WeakMap();
 const browserToolKeys=require('./src/main/browser/tool-shortcuts').createService();
 ipcMain.handle('browser:tool-keys',(event,entries)=>{
   if(event.sender!==mainWindow?.webContents||event.senderFrame!==event.sender.mainFrame)return {ok:false};
@@ -441,7 +442,7 @@ ipcMain.handle('browser:open-default', async e=>{
     if(!mainWindow||e.sender!==mainWindow.webContents)throw Error('只能由MyIDE窗口打开当前网页');
     const view=bwView,wc=view?.webContents;
     // 导航提交前 getURL() 仍可能返回空值或上一页。
-    const url=wc&&!wc.isDestroyed()?(bwPendingUrls.get(view)??wc.getURL()):'';
+    const url=wc&&!wc.isDestroyed()?(bwPendingUrls.get(view)??bwFailedUrls.get(view)??wc.getURL()):'';
     if(!url||!['http:','https:'].includes(new URL(url).protocol))throw Error('当前没有可用的网页地址');
     await shell.openExternal(url);return {ok:true,url};
   }catch(error){return {ok:false,error:error.message};}
@@ -456,7 +457,7 @@ function createBwView(tabId) {
   browserInteractions.bind(wc);
   require('./src/main/browser/browser-context-menu').bind({webContents:wc,Menu,clipboard,getWindow:()=>mainWindow,
     translate:text=>{if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send('browser:translate',text);},
-    openExternal:url=>shell.openExternal(url).catch(error=>{if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send('browser:state',{err:String(error.message||error)});})});
+    openExternal:url=>shell.openExternal(url).catch(error=>{if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send('browser:state',{actionError:String(error.message||error)});})});
   require('./src/main/browser/browser-context-menu').bindTranslationShortcut(wc,{getKeys:()=>browserTranslationKeys,
     translate:text=>{if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send('browser:translate',text);}});
   // 新窗口链接交给宿主创建标签，保持网页实例与标签记录一一对应；
@@ -504,12 +505,16 @@ function createBwView(tabId) {
     } catch {}
   };
   const trackNavigation = (_e, url, inPlace, mainFrame) => {
-    if (mainFrame && !inPlace) bwPendingUrls.set(view, url);
+    if (mainFrame && !inPlace) {
+      bwPendingUrls.set(view, url);
+      bwFailedUrls.delete(view);
+    }
   };
   wc.on('did-start-navigation', trackNavigation);
   wc.on('did-redirect-navigation', trackNavigation);
   wc.on('did-navigate', (_e, url) => {
     bwPendingUrls.delete(view);
+    bwFailedUrls.delete(view);
     push({ navigated: true, url });
   });
   wc.on('did-navigate-in-page', (_e, url) => push({ navigated: true, inPage: true, url }));
@@ -521,8 +526,10 @@ function createBwView(tabId) {
     push({ loading: false });
   });
   wc.on('loadProgress', (_e, p) => push({ progress: p }));
-  wc.on('did-fail-load', (_e, code, desc, _u, mainFrame) => {
-    if (mainFrame && code !== -3) push({ err: desc || ('错误码 ' + code) }); // -3 = ERR_ABORTED
+  wc.on('did-fail-load', (_e, code, desc, failedUrl, mainFrame) => {
+    if (!mainFrame || code === -3) return; // -3 = ERR_ABORTED
+    if (failedUrl) bwFailedUrls.set(view, failedUrl);
+    push({ err: desc || ('错误码 ' + code), failedUrl, loading: false });
   });
   return view;
 }
@@ -538,11 +545,14 @@ ipcMain.handle('browser:view-open', (_e, url, tabId) => {
       bwNavigationRevision.set(v, revision);
       const requestedUrl = String(url);
       bwPendingUrls.set(v, requestedUrl);
+      bwFailedUrls.delete(v);
       v.webContents.loadURL(requestedUrl).catch(e => {
         if (bwNavigationRevision.get(v) !== revision || v.webContents.isDestroyed()) return;
         if (e.code === 'ERR_ABORTED' || e.errno === -3) return;
         if (bwPendingUrls.get(v) === requestedUrl) bwPendingUrls.delete(v);
-        if (mainWindow) mainWindow.webContents.send('browser:state', { tabId, err: String(e.message || e) });
+        if (bwFailedUrls.has(v)) return; // did-fail-load 已报告具体错误。
+        bwFailedUrls.set(v, requestedUrl);
+        if (mainWindow) mainWindow.webContents.send('browser:state', { tabId, err: String(e.code || e.message || e), failedUrl: requestedUrl, loading: false });
       });
     }
     const wc=v.webContents;
