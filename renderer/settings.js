@@ -1050,8 +1050,11 @@ const Settings = (() => {
 
     const exp = document.getElementById('st-export');
     if (exp) exp.onclick = async () => {
-      const payload = S.exportPayload();
-      const json = JSON.stringify(payload, null, 2);
+      let json, payload;
+      try {
+        payload = S.exportPayload();
+        json = JSON.stringify(payload, null, 2);
+      } catch (error) { MI.toast('导出失败：' + error.message, 'err'); return; }
       const name = 'myide-settings-' + new Date().toISOString().slice(0, 10) + '.json';
       const p = await window.myIDE.fs.pickSave('导出设置', name, [{ name: 'JSON', extensions: ['json'] }]);
       if (!p) return;

@@ -1120,7 +1120,10 @@ const App = (() => {
     const browserSaved=window.BrowserPanel?.saveTabs?.(true);
     if(browserSaved?.ok===false)return false;
     const result=Session.saveNow();
-    if(result?.ok===false){MI.toast('项目状态未保存，已保留当前标签和页面；请重试后再切换','err');return false;}
+    if (result?.ok === false) {
+      if (!result.notified) MI.toast('项目状态未保存，已保留当前标签和页面；请重试后再切换', 'err');
+      return false;
+    }
     return true;
   }
 

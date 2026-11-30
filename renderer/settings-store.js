@@ -38,8 +38,46 @@ const SettingsStore = (() => {
 
   const bridge = () => (window.myIDE && window.myIDE.settings) || null;
 
+  // 小型活动会话、草稿标识仍属于设置。只有会话列表正文需要独立存储。
+  const isHistory = k => typeof k === 'string' && (k === 'myide-ai-sessions' ||
+    k.startsWith('myide-ai-sessions:') && !/:(active|draft|draft-project)$/.test(k));
+  const pointerPrefix = '@myide-ai-history/v1:';
+  const historyCache = new Map();
+  const unreadableHistory = new Set();
+  function historyFile(op, key, value) {
+    const result = bridge().aiHistory(op, key, value);
+    if (!result?.ok) throw Error(result?.error || '无法访问对话历史');
+    return result.value;
+  }
+  function cacheHistory(key, marker, value) {
+    historyCache.delete(key);
+    historyCache.set(key, { marker, value });
+    if (historyCache.size > 4) historyCache.delete(historyCache.keys().next().value);
+  }
+  function logicalValue(key, stored) {
+    if (!isHistory(key) || !stored?.startsWith(pointerPrefix)) return stored;
+    const cached = historyCache.get(key);
+    if (cached?.marker === stored) return cached.value;
+    try {
+      const value = historyFile('read', key);
+      cacheHistory(key, stored, value);
+      unreadableHistory.delete(key);
+      return value;
+    } catch (error) {
+      unreadableHistory.add(key);
+      throw error;
+    }
+  }
+  function storeValue(key, value) {
+    if (!isHistory(key) || !bridge()?.aiHistory) return raw.setItem.call(LS, key, value);
+    if (unreadableHistory.has(key)) throw Error('原对话历史无法读取，请重试后保存');
+    const marker = pointerPrefix + historyFile('write', key, value);
+    raw.setItem.call(LS, key, marker);
+    cacheHistory(key, marker, value);
+  }
+
   const read = (k) => { try { return raw.getItem.call(LS, k); } catch { return null; } };
-  const write = (k, v) => { try { raw.setItem.call(LS, k, String(v)); return true; } catch { return false; } };
+  const write = (k, v) => { try { storeValue(k, String(v)); return true; } catch { return false; } };
   const drop = (k) => { try { raw.removeItem.call(LS, k); return true; } catch { return false; } };
   const allKeys = () => {
     const out = [];
@@ -114,7 +152,16 @@ const SettingsStore = (() => {
     const have = new Set(allKeys());
     const missing = Object.keys(mine).filter((k) => !have.has(k));
     let healed = 0;
-    for (const k of missing) if (write(k, mine[k])) healed++;
+    for (const k of missing) {
+      // 同机镜像保留引用。旧版镜像中仍是正文，按新格式写入。
+      if (isHistory(k) && mine[k].startsWith(pointerPrefix)) {
+        try {
+          logicalValue(k, mine[k]);
+          raw.setItem.call(LS, k, mine[k]);
+          healed++;
+        } catch {}
+      } else if (write(k, mine[k])) healed++;
+    }
     healResult = { healed, total, reason: healed ? 'restored' : 'intact' };
     return healResult;
   }
@@ -147,7 +194,9 @@ const SettingsStore = (() => {
 
   // ---------- ④ 导出 / 导入 ----------
   function exportPayload() {
-    return { app: 'my-ide', kind: 'settings-export', at: new Date().toISOString(), keys: snapshot() };
+    const keys = snapshot();
+    for (const key of Object.keys(keys)) keys[key] = logicalValue(key, keys[key]);
+    return { app: 'my-ide', kind: 'settings-export', at: new Date().toISOString(), keys };
   }
   // 导入：只认 myide-* 的字符串值，其余一律丢弃（别让一份脏 JSON 写坏别的键）
   function applyImport(obj) {
@@ -166,8 +215,12 @@ const SettingsStore = (() => {
     if (installed) return;
     installed = true;
     try {
+      proto.getItem = function (k) {
+        const stored = raw.getItem.call(this, k);
+        return this === LS ? logicalValue(k, stored) : stored;
+      };
       proto.setItem = function (k, v) {
-        const r = raw.setItem.call(this, k, v);
+        const r = this === LS ? storeValue(k, String(v)) : raw.setItem.call(this, k, v);
         if (typeof k === 'string' && k.startsWith(PREFIX)) scheduleMirror();
         return r;
       };
@@ -194,6 +247,14 @@ const SettingsStore = (() => {
 
   // 启动顺序：先自愈（同步，让 theme/app 读到正确的值），再挂钩子，最后异步查健康
   install();
+  if (bridge()?.aiHistory) {
+    let migrated = false;
+    for (const key of allKeys().filter(isHistory)) {
+      const value = read(key);
+      if (value !== null && !value.startsWith(pointerPrefix) && write(key, value)) migrated = true;
+    }
+    if (migrated) scheduleMirror();
+  }
   healFromMirror();
   try { if (window.MI && MI.log && healResult.healed) MI.log('INFO', 'settings', '已从兜底镜像恢复 ' + healResult.healed + ' 项设置（本地存储不可用）'); } catch {}
   setTimeout(checkHealth, 1200);

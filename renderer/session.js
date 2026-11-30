@@ -60,7 +60,7 @@ const Session = (() => {
       }
       if (expected) { const old = JSON.parse(expected); if (!old || typeof old !== 'object' || Array.isArray(old)) throw Error('原会话格式损坏，已保留'); }
       localStorage.setItem(KEY(root), JSON.stringify(state));localStorage.removeItem(CURRENT_KEY(root)); return { ok: true };
-    } catch (error) { note('会话未保存：' + error.message); return { ok: false, error: error.message }; }
+    } catch (error) { note('会话未保存：' + error.message); return { ok: false, error: error.message, notified: true }; }
   }
   // 保存（viewer.renderTabs 每次标签变化都会调用，400ms 防抖）
   function save() {
@@ -77,7 +77,7 @@ const Session = (() => {
     clearTimeout(timer);
     if (!App.root) return { ok: true };
     try { return publish(App.root, capture(App.root), localStorage.getItem(KEY()),localStorage.getItem(CURRENT_KEY(App.root))); }
-    catch (error) { note('会话未保存：' + error.message); return { ok: false, error: error.message }; }
+    catch (error) { note('会话未保存：' + error.message); return { ok: false, error: error.message, notified: true }; }
   }
 
   async function restore() {

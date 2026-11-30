@@ -37,10 +37,41 @@ async function test(name,state,fn,create=fixture){const f=await create(state);tr
 const plain=x=>JSON.parse(JSON.stringify(x));
 const button=(f,label)=>[...f.w.document.querySelectorAll('.session-recovery button')].find(b=>b.textContent===label);
 (async()=>{
+  await test('历史占满配额时完整迁移，释放空间后仍能保存和恢复项目标签','{broken',async f=>{
+    const {w}=f, storage=w.localStorage, historyKey='myide-ai-sessions:'+P+':codex-cli';
+    const old=JSON.stringify([{id:'one',msgs:['大'.repeat(100000)]},{id:'two',msgs:['保留第二条']}]);
+    storage.setItem(historyKey,old);
+    storage.setItem(historyKey+':draft','draft-id');
+    const used=Object.keys(storage).reduce((n,k)=>n+k.length+storage.getItem(k).length,0);
+    storage.setItem('fill','x'.repeat(5000000-used-4));
+    const files=new Map();let writable=false;
+    w.myIDE={settings:{aiHistory(op,k,v){
+      if(op==='read')return {ok:true,value:files.get(k)};
+      if(!writable)return {ok:false,error:'disk unavailable'};
+      files.set(k,v);return {ok:true,value:'revision'};
+    }}};
+    await w.Session.restore();
+    assert.equal(w.Session.saveNow().ok,false);
+    w.eval(fs.readFileSync(path.join(root,'renderer/settings-store.js'),'utf8'));
+    assert.equal(w.SettingsStore.snapshot()[historyKey],old);
+    assert(!files.has(historyKey));
+    writable=true;
+    storage.setItem(historyKey,old);
+    assert.equal(files.get(historyKey),old);
+    assert(w.SettingsStore.snapshot()[historyKey].length<100);
+    assert.equal(w.SettingsStore.exportPayload().keys[historyKey],old);
+    assert.equal(storage.getItem(historyKey+':draft'),'draft-id');
+    w.Viewer.openTabs=[{path:P+'/deps.py'}];w.Viewer.activeTab=w.Viewer.openTabs[0];
+    assert(w.Session.saveNow().currentSaved);
+    w.App.root='C:/other';assert(w.Session.saveNow().ok);
+    w.App.root=P;w.Viewer.openTabs=[];await w.Session.restore();
+    assert.equal(w.Viewer.activeTab.path,P+'/deps.py');
+    assert.equal(storage.getItem(historyKey),old);
+  });
  await test('坏标签不阻断合法标签、活动位置、展开与工具，后台不读盘',{tabs:[{},P+'/a',{p:P+'/b',s:22,l:3,f:true}],active:P+'/b',expanded:[P+'/dir'],tool:'outline'},async f=>{
   const before=f.read(),r=await f.w.Session.restore();assert.equal(r.status,'partial');assert.equal(r.entries.length,2);assert.equal(r.entries[0].status,'pending');assert.equal(r.entries[1].status,'loaded');assert(f.calls.some(c=>c[0]==='line'&&c[1]===3));assert(f.calls.some(c=>c[0]==='tool'&&c[1]==='outline'));assert(f.calls.some(c=>c[0]==='expanded'));assert.equal(f.w.Session.saveNow().protected,true);assert.equal(f.read(),before);assert(!f.w.document.getElementById('session-recovery-status').hidden);
  });
- await test('坏JSON反馈且自动/立即保存都保留原字符串','{broken',async f=>{const r=await f.w.Session.restore();assert(r.blocked);assert.equal(r.errors.length,1);f.w.Session.save();assert(f.w.Session.saveNow().protected);assert.equal(f.read(),'{broken');assert(f.notices.length);});
+ await test('坏JSON反馈且自动/立即保存都保留原字符串','{broken',async f=>{const r=await f.w.Session.restore();assert(r.blocked);assert.equal(r.errors.length,1);f.w.Session.save();assert(f.w.Session.saveNow().protected);assert.equal(f.read(),'{broken');assert.equal(f.w.document.getElementById('session-recovery-status').hidden,false);});
  await test('拒绝邻居项目、相对路径、点段、NUL和无效展开，合法项继续',{tabs:['C:/project2/a','relative',P+'/../other/a',P+'/nul\0',P+'/valid'],active:'C:/project2/a',expanded:[P+'/dir','C:/project2/dir'],tool:'outline'},async f=>{const r=await f.w.Session.restore();assert.deepEqual(plain(f.w.Viewer.openTabs.map(t=>t.path)),[P+'/valid']);assert(r.errors.length>=6);assert.deepEqual(plain(f.calls.find(c=>c[0]==='expanded')[1]),[P+'/dir']);assert(!f.calls.some(c=>c[0]==='activate'));});
  await test('滚动/行号坏值按默认恢复并留下原因，固定值仅真布尔生效',{tabs:[{p:P+'/a',s:-1,l:1.2,f:'true'},{p:P+'/b',s:20,l:2,f:true}],active:null},async f=>{const r=await f.w.Session.restore();assert.equal(r.errors.length,2);assert.equal(f.w.Viewer.openTabs[0].scrollTop,0);assert(!f.w.Viewer.openTabs[0].pinned);assert(f.w.Viewer.openTabs[1].pinned);});
  await test('路径大小写/分隔符重复只登记一次，旧路径数组兼容',{tabs:[P+'/a','c:\\PROJECT\\a',P+'/b'],active:P+'/a'},async f=>{const r=await f.w.Session.restore();assert.equal(r.status,'ready');assert.equal(f.w.Viewer.openTabs.length,2);assert.equal(r.entries[1].status,'pending');});

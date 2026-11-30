@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('myIDE', {
   // 本地设置镜像（容错）：localStorage 落盘失败时的兜底 —— 详见 main.js 里 SETTINGS_MIRROR 的注释
   settings: {
     probe: () => ipcRenderer.invoke('settings:probe'),
+    aiHistory: (op, key, value) => ipcRenderer.sendSync('settings:ai-history', op, key, value),
     mirrorWrite: (data) => ipcRenderer.invoke('settings:mirror-write', data),
     mirrorRead: () => ipcRenderer.invoke('settings:mirror-read'),
     // ⚠ 同步版：启动自愈必须在**任何模块读设置之前**完成（theme/tree/git-panel 在脚本加载期

@@ -267,6 +267,16 @@ function loadState() {
 // 独立Chromium profile仍会从HOME镜像自愈；自检必须连镜像一起隔离，不能回写用户设置。
 const SETTINGS_MIRROR = () => path.join(UI_CHECK ? app.getPath('userData') : path.join(os.homedir(), '.myide'), 'settings.json');
 
+const aiHistoryFiles = require('./src/main/ai/ai-history-files');
+ipcMain.on('settings:ai-history', (event, op, key, value) => {
+  try {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame)
+      throw Error('无效的会话来源');
+    const directory = path.join(path.dirname(SETTINGS_MIRROR()), 'ai-history');
+    event.returnValue = { ok: true, value: aiHistoryFiles.access(directory, op, key, value) };
+  } catch (error) { event.returnValue = { ok: false, error: error.message }; }
+});
+
 function readMirror() {
   try { return JSON.parse(fs.readFileSync(SETTINGS_MIRROR(), 'utf8')) || null; } catch { return null; }
 }

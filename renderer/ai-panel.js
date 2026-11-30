@@ -4327,11 +4327,8 @@ const AiPanel = (() => {
   function saveSessions(a, key = sessKey()) {
     const list = (a || []).slice(0, SESS_LIMIT);
     try { localStorage.setItem(key, JSON.stringify(list)); }
-    catch {
-      if (list.length > 1) {
-        try { localStorage.setItem(key, JSON.stringify(list.slice(0, 1))); } catch {}
-      }
-    } finally { sessionCache.delete(key); }
+    catch (error) { MI.toast('对话历史未保存：' + error.message, 'err'); }
+    finally { sessionCache.delete(key); }
   }
   let loadedSessionKey=null;
   let sessionLoadTicket=0;
