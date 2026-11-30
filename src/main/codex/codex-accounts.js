@@ -19,8 +19,27 @@ function entry(row) {
   const workspace = access['https://api.openai.com/auth']?.chatgpt_account_id;
   if (workspace && workspace !== t.account_id) throw Error('Token 与 account_id 不匹配');
   const key = crypto.createHash('sha256').update(JSON.stringify([email.toLowerCase(), t.account_id])).digest('hex');
-  return { key, email, auth: { auth_mode: 'chatgpt', tokens: Object.fromEntries(fields.map(k => [k, t[k]])),
+  const metadata = {};
+  for (const field of ['type', 'expired', 'account_structure', 'group']) {
+    if (typeof row[field] === 'string') metadata[field] = row[field];
+  }
+  return { key, email, metadata, auth: { auth_mode: 'chatgpt', tokens: Object.fromEntries(fields.map(k => [k, t[k]])),
     last_refresh: row.last_refresh || new Date().toISOString() } };
+}
+
+function mergeEntry(previous, row) {
+  const metadata = { ...previous?.metadata };
+  if (previous?.auth.tokens.access_token !== row.auth.tokens.access_token) delete metadata.expired;
+  return { ...row, metadata: { ...metadata, ...row.metadata } };
+}
+
+function exportRow({ email, auth, metadata = {} }) {
+  const access = claims(auth.tokens.access_token);
+  const expiry = new Date(Number(access.exp) * 1000);
+  return { ...auth.tokens, last_refresh: auth.last_refresh, email, type: metadata.type || 'codex',
+    expired: metadata.expired ?? (Number.isFinite(expiry.getTime()) ? expiry.toISOString() : ''),
+    account_structure: metadata.account_structure ?? access['https://api.openai.com/auth']?.chatgpt_account_structure ?? '',
+    group: metadata.group ?? '' };
 }
 
 async function atomic(file, contents) {
@@ -46,7 +65,7 @@ function createVault(file, storage) {
       if (!storage.isEncryptionAvailable() || (process.platform === 'linux' && storage.getSelectedStorageBackend?.() === 'basic_text'))
         throw Error('系统凭据加密不可用');
       const rows = new Map((await records()).map(r => [r.key, r]));
-      for (const row of entries) rows.set(row.key, row);
+      for (const row of entries) rows.set(row.key, mergeEntry(rows.get(row.key), row));
       await atomic(file(), storage.encryptString(JSON.stringify([...rows.values()])));
     });
     pending = task.catch(() => {});
@@ -61,8 +80,15 @@ function createVault(file, storage) {
       return next;
     },
     async rows() { await pending; return records(); },
+    async writeExport(destination, rows) {
+      const normalize = p => process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p);
+      if (normalize(destination) === normalize(file())) throw Error('请选择其他导出文件');
+      if (!rows.length) throw Error('没有可导出的账号');
+      await atomic(destination, JSON.stringify(rows.map(exportRow), null, 2) + '\n');
+      return { count: rows.length };
+    },
     async importJson(json) {
-      if (typeof json !== 'string' || json.length > 4 * 1024 * 1024) throw Error('账号 JSON 过大或无效');
+      if (typeof json !== 'string') throw Error('账号 JSON 无效');
       let data;
       try { data = JSON.parse(json.trim().replace(/^\uFEFF/, '')); } catch { throw Error('账号 JSON 格式无效'); }
       const rows = Array.isArray(data) ? data : [data];
@@ -76,4 +102,4 @@ function createVault(file, storage) {
   };
 }
 
-module.exports = { entry, atomic, createVault };
+module.exports = { entry, mergeEntry, atomic, createVault };

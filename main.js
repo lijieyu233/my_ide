@@ -1155,16 +1155,25 @@ ipcMain.handle('ai:codex-accounts', async (event, cfg) =>
 ipcMain.handle('ai:codex-import-accounts', async (event, cfg, source) => {
   await codexHistoryConfig(event, cfg);
   let json;
-  if (source === 'clipboard') json = clipboard.readText();
+  if (source === 'clipboard') {
+    json = clipboard.readText();
+    if (json.length > 4 * 1024 * 1024) throw Error('请从文件导入较大的账号列表');
+  }
   else if (source === 'file') {
     const pick = await dialog.showOpenDialog(mainWindow, { title: '导入账号', properties: ['openFile'],
       filters: [{ name: 'JSON', extensions: ['json'] }] });
     if (pick.canceled || !pick.filePaths.length) return { cancelled: true };
     const file = pick.filePaths[0];
-    if ((await fs.promises.stat(file)).size > 4 * 1024 * 1024) throw Error('账号 JSON 过大');
     json = await fs.promises.readFile(file, 'utf8');
   } else throw Error('导入方式无效');
   return { count: await codexAccountVault.importJson(json) };
+});
+ipcMain.handle('ai:codex-export-accounts', async (event, cfg) => {
+  await codexHistoryConfig(event, cfg);
+  const pick = await dialog.showSaveDialog(mainWindow, { title: '导出账号（含登录凭据）',
+    defaultPath: 'codex-accounts.json', buttonLabel: '导出', filters: [{ name: 'JSON', extensions: ['json'] }] });
+  if (pick.canceled || !pick.filePath) return { cancelled: true };
+  return (await codexHistoryConfig(event, cfg)).exportAccounts(pick.filePath);
 });
 ipcMain.handle('ai:codex-switch-account', async (event, cfg, key) => {
   const service = await codexHistoryConfig(event, cfg);

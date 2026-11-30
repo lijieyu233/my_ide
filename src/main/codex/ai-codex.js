@@ -518,17 +518,30 @@ function createService(options={}){
   async function readAccount(cfg, refreshToken = false) {
     return (await connect(cfg)).rpc.request('account/read', { refreshToken });
   }
-  async function listAccounts() {
+  async function accountRecords() {
     const rows = await vault.rows();
     const current = await readManaged(authFile());
     let selected;
     if (current?.tokens && current.auth_mode !== 'chatgptAuthTokens') {
       try { selected = accounts.entry(current); } catch {}
     }
-    if (selected && !rows.some(row => row.key === selected.key)) rows.unshift(selected);
-    const activeKey = connection?.externalAccountKey || selected?.key;
+    if (selected) {
+      const index = rows.findIndex(row => row.key === selected.key);
+      if (index === -1) rows.unshift(selected);
+      else if (Date.parse(selected.auth.last_refresh) > Date.parse(rows[index].auth.last_refresh)) {
+        rows[index] = accounts.mergeEntry(rows[index], selected);
+      }
+    }
+    return { rows, activeKey: connection?.externalAccountKey || selected?.key };
+  }
+  async function listAccounts() {
+    const { rows, activeKey } = await accountRecords();
     return rows.map(({ key, email, auth }) => ({ key, email, current: key === activeKey,
       workspace: rows.some(other => other.key !== key && other.email === email) ? auth.tokens.account_id : '' }));
+  }
+  async function exportAccounts(destination) {
+    if (norm(path.resolve(destination)) === norm(path.resolve(authFile()))) throw Error('请选择其他导出文件');
+    return vault.withAuthChange(async () => vault.writeExport(destination, (await accountRecords()).rows));
   }
   async function accountConnection(cfg, onlyRunning = false) {
     if (connection && !connection.rpc.closed) return connection;
@@ -1699,6 +1712,6 @@ function createService(options={}){
   }
   function hasRun(context){return [...runs.values()].some(run=>run.context.sessionId===context?.sessionId&&run.context.rootId===context?.rootId);}
   async function dispose(){if(disposed)return;disposed=true;cancelAccountLogin();for(const run of runs.values()){run.aborted=true;run.detached=run.conn?.shared;discardPending(run);resolveRun(run,{status:'interrupted'});}const conn=connection;conn?.rpc.close();conn?.child.kill();if(starting)try{const own=await starting;own.rpc.close();own.child.kill();}catch{}await saving;}
-  return {chat,inspect,switchAccount,chooseAccount,accountConnection,listAccounts,readAccount,cancelAccountLogin,listSkills,listHistory,getHistoryProjectRoot,renameProject,openHistory,openInDesktop,forkHistory,renameHistory,setHistoryArchived,changeInput,changeGoal,status,abort,detach,toolResult,permissionResult,questionResult,dispose,hasRun,stopSharedBackend};
+  return {chat,inspect,switchAccount,chooseAccount,accountConnection,listAccounts,exportAccounts,readAccount,cancelAccountLogin,listSkills,listHistory,getHistoryProjectRoot,renameProject,openHistory,openInDesktop,forkHistory,renameHistory,setHistoryArchived,changeInput,changeGoal,status,abort,detach,toolResult,permissionResult,questionResult,dispose,hasRun,stopSharedBackend};
 }
 module.exports={createService,promptContent,toolSpecs,configOptions};

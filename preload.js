@@ -285,6 +285,7 @@ contextBridge.exposeInMainWorld('myIDE', {
     codexOptions:(cfg,sessionId,tools,apply)=>ipcRenderer.invoke('ai:codex-options',cfg,sessionId,tools,apply),
     codexAccounts:cfg=>ipcRenderer.invoke('ai:codex-accounts',cfg),
     codexImportAccounts:(cfg,source)=>ipcRenderer.invoke('ai:codex-import-accounts',cfg,source),
+    codexExportAccounts:cfg=>ipcRenderer.invoke('ai:codex-export-accounts',cfg),
     codexSwitchAccount:(cfg,key)=>ipcRenderer.invoke('ai:codex-switch-account',cfg,key),
     codexCancelAccountLogin:cfg=>ipcRenderer.invoke('ai:codex-cancel-account-login',cfg),
     codexSkills:(cfg,target)=>ipcRenderer.invoke('ai:codex-skills',cfg,target),

@@ -163,15 +163,24 @@ const watchdog=setTimeout(()=>finish(2,'watchdog'),150000);
      return { root:App.root,current:AiPanel.aiState().current };
    });
    await capture('codex-account-switch');
+   const {dialog,safeStorage}=require('electron');
+   const exported=path.join(temp,'exported-accounts.json');
+   let saveRequests=0, cancelExport=true;
+   dialog.showSaveDialog=async (_win,options)=>{
+     assert.equal(options.defaultPath,'codex-accounts.json'); saveRequests++;
+     return cancelExport ? {canceled:true} : {canceled:false,filePath:exported};
+   };
    const openMenu=async()=>{
      await js(s=>document.querySelector(s).click(),selector);
      await until(()=>js(()=>!!document.querySelector('[data-act="account-login"]')),'account menu');
    };
    await openMenu();
    check('Opening the account list skips the browser',!accountPageOpened);
+   check('Empty list disables export',await js(()=>document.querySelector('[data-act="account-export"]').disabled));
    const email='imported@example.test';
    const token='fixture.'+Buffer.from(JSON.stringify({email})).toString('base64url')+'.fixture';
-   const record={email,account_id:email,id_token:token,access_token:token,refresh_token:'fixture-refresh'};
+   const record={email,account_id:email,id_token:token,access_token:token,refresh_token:'fixture-refresh',
+     last_refresh:'2026-11-01T07:00:00Z',type:'codex',expired:'2026-12-01T07:00:00Z',account_structure:'personal',group:'test'};
    clipboard.readText=()=>JSON.stringify([record,record]);
    await js(()=>document.querySelector('[data-act="account-paste"]').click());
    await until(()=>js(()=>document.querySelectorAll('#ctx-menu [role="menuitemradio"]').length===1),'deduplicated imported account');
@@ -198,6 +207,22 @@ const watchdog=setTimeout(()=>finish(2,'watchdog'),150000);
    check('Shared login A to B and back keeps project, conversation and draft',await js(before=>
      App.root===before.root && AiPanel.aiState().current===before.current &&
      document.querySelector('#ai-input').value==='未发送的草稿',original));
+   await until(()=>js(s=>document.querySelector(s).textContent==='切换账号',selector),'switch complete before export');
+   await openMenu();
+   await js(()=>document.querySelector('[data-act="account-export"]').click());
+   await until(()=>saveRequests===1,'native save dialog');
+   check('Cancelling export does not create a file',!fs.existsSync(exported));
+   cancelExport=false;
+   await openMenu();
+   await js(()=>document.querySelector('[data-act="account-export"]').click());
+   await until(()=>fs.existsSync(exported),'native account export');
+   const entries=JSON.parse(fs.readFileSync(exported,'utf8'));
+   check('Export includes the signed-in and imported accounts',entries.length===2 && entries.some(r=>r.email==='work@example.test'));
+   assert.deepEqual(entries.find(r=>r.email===email),record);
+   const roundtrip=require('../src/main/codex/codex-accounts').createVault(()=>path.join(temp,'reimport.bin'),safeStorage);
+   assert.equal(await roundtrip.importJson(JSON.stringify(entries)),2);
+   check('Export can be imported into an empty account list', (await roundtrip.rows()).length===2);
+   fs.unlinkSync(exported);
    check('No logout or new thread on account switch',!fixture.requests.some(r=>
      ['account/logout','thread/start','turn/start'].includes(r.method)));
    await until(()=>js(s=>document.querySelector(s).textContent==='切换账号',selector),'switch settled');
@@ -211,6 +236,12 @@ const watchdog=setTimeout(()=>finish(2,'watchdog'),150000);
    await until(()=>fixture.requests.filter(r=>r.params?.chatgptAccountId==='work@example.test').length===beforeSync+2,'both running backends acknowledged');
    await until(()=>js(s=>document.querySelector(s).textContent==='切换账号',selector),'CLI switch settled');
    check('CLI switches both active backends without a browser',!accountPageOpened);
+   await openMenu();
+   await js(()=>document.querySelector('[data-act="account-export"]').click());
+   await until(()=>fs.existsSync(exported),'CLI account export');
+   check('CLI exports the same account records',JSON.parse(fs.readFileSync(exported,'utf8')).every(row=>
+     entries.some(before=>before.email===row.email && before.access_token===row.access_token)) &&
+     JSON.parse(fs.readFileSync(exported,'utf8')).length===entries.length);
    await finish(0);return;
  }
  if (process.argv.includes('--codex-background-only')) {

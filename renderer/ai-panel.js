@@ -2055,7 +2055,11 @@ const AiPanel = (() => {
       }
       actions.push({ key: 'account-login', label: '登录添加', separatorBefore: rows.length > 0, run: () => choose(cfg, null) },
         { key: 'account-paste', label: '从剪贴板导入', run: () => importFrom('clipboard') },
-        { key: 'account-file', label: '从文件导入', run: () => importFrom('file') });
+        { key: 'account-file', label: '从文件导入', run: () => importFrom('file') },
+        { key: 'account-export', label: '导出账号', disabled: !rows.length, run: async () => {
+          const result = await api.codexExportAccounts(cfg);
+          if (!result.cancelled) MI.toast('已导出 ' + result.count + ' 个账号');
+        } });
       const rect = account.getBoundingClientRect();
       showAiContextMenu(account, rect.right, rect.bottom, { kind: 'account', label: '切换账号',
         isCurrent: () => current(cfg.engine), alignEnd: true, actions });

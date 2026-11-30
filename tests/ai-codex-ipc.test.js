@@ -67,7 +67,7 @@ const settled=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
     state.engine='dsh';assert.equal((await invoke('ai:codex-options',cfg,c.sessionId,tools)).ok,false);state.engine='codex';state.page=page;
     assert.equal((await invoke('ai:codex-status','fixture.cmd')).launcher,'fixture.cmd');
     const fake={...event,senderFrame:{processId:3,routingId:99}};
-    for (const operation of ['accounts', 'import-accounts', 'switch-account', 'cancel-account-login']) {
+    for (const operation of ['accounts', 'import-accounts', 'export-accounts', 'switch-account', 'cancel-account-login']) {
       const handler = handlers.get('ai:codex-' + operation);
       await assert.rejects(() => handler(fake, cfg), /来源无效/);
       state.engine = 'codex-cli';
