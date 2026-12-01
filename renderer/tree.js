@@ -190,6 +190,19 @@ const Tree = (() => {
       if (gitIsRepo !== false) window.App?.refreshGit?.();
     }
   }
+  let viewbarManualOpen = false;
+  function syncTreeFilterToggle() {
+    const head = document.getElementById('tree-head');
+    const btn = document.getElementById('tree-filter-toggle');
+    if (!head) return;
+    const activeFilter = fileView !== 'project' || hideMode !== 'normal';
+    const open = viewbarManualOpen || activeFilter;
+    head.classList.toggle('viewbar-open', open);
+    if (btn) {
+      btn.classList.toggle('has-active-filter', activeFilter);
+      btn.setAttribute('aria-expanded', String(open));
+    }
+  }
   function applyFileView() {
     for (const button of document.querySelectorAll('[data-tree-view]')) {
       const active = button.dataset.treeView === fileView;
@@ -205,6 +218,7 @@ const Tree = (() => {
     }
     applyGitViewStatus();
     updateTreeActions();
+    syncTreeFilterToggle();
   }
   function applyGitViewStatus() {
     const btn = document.getElementById('tree-git-only');
@@ -1523,6 +1537,7 @@ const Tree = (() => {
     for (const option of document.querySelectorAll('#tree-hide-menu button')) {
       option.setAttribute('aria-pressed', String(option.dataset.hideMode === hideMode));
     }
+    syncTreeFilterToggle();
   }
   function hideCtxMenu() { menu.classList.add('hidden'); }
   document.addEventListener('click', (e) => { if (!menu.contains(e.target)) hideCtxMenu(); });
@@ -1812,6 +1827,13 @@ const Tree = (() => {
     }
     for (const button of document.querySelectorAll('[data-tree-view]')) {
       button.onclick = () => setFileView(button.dataset.treeView);
+    }
+    const filterToggle = document.getElementById('tree-filter-toggle');
+    if (filterToggle) {
+      filterToggle.onclick = () => {
+        viewbarManualOpen = !document.getElementById('tree-head')?.classList.contains('viewbar-open');
+        syncTreeFilterToggle();
+      };
     }
     applyFileView();
     const hm = document.getElementById('tree-hide-mode');

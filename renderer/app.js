@@ -1362,7 +1362,7 @@ const App = (() => {
     }
     // 窗口缩小后 flex 会按比例收缩。开始拖动时以当前实际宽度为准，避免旧的宽度偏好让分隔线偏离鼠标。
     if (other && getComputedStyle(other).display !== 'none') other.style.width = other.getBoundingClientRect().width + 'px';
-    const fixed = ['tool-strip', 'tool-strip-right', 'sidebar-resizer'].reduce((sum, key) => sum + (document.getElementById(key)?.getBoundingClientRect().width || 0), 0);
+    const fixed = ['tool-strip', 'sidebar-resizer'].reduce((sum, key) => sum + (document.getElementById(key)?.getBoundingClientRect().width || 0), 0);
     const available = (document.getElementById('main')?.clientWidth || window.innerWidth) - fixed - (other?.getBoundingClientRect().width || 0);
     target.style.width = Math.max(0, Math.min(requested, available)) + 'px';
   }
@@ -1454,8 +1454,37 @@ const App = (() => {
       }
     };
     for (const [buttonId, actionId] of Object.entries(actionButtons)) document.getElementById(buttonId).onclick = () => {
+      const morePop = document.getElementById('toolbar-more-pop');
+      const moreBtn = document.getElementById('btn-toolbar-more');
+      if (morePop && !morePop.hidden) {
+        morePop.hidden = true;
+        moreBtn?.setAttribute('aria-expanded', 'false');
+      }
       Shortcuts.execute(actionId).then(result => { if (result.disabled) MI.toast(result.error, 'err'); });
     };
+    const moreBtn = document.getElementById('btn-toolbar-more');
+    const morePop = document.getElementById('toolbar-more-pop');
+    if (moreBtn && morePop) {
+      const setMoreOpen = (open) => {
+        morePop.hidden = !open;
+        moreBtn.setAttribute('aria-expanded', String(open));
+      };
+      moreBtn.onclick = (e) => {
+        e.stopPropagation();
+        setMoreOpen(morePop.hidden);
+        if (!morePop.hidden) morePop.querySelector('button')?.focus({ preventScroll: true });
+      };
+      document.addEventListener('pointerdown', (e) => {
+        if (!morePop.hidden && !moreBtn.contains(e.target) && !morePop.contains(e.target)) setMoreOpen(false);
+      });
+      morePop.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setMoreOpen(false);
+          moreBtn.focus({ preventScroll: true });
+        }
+      });
+    }
     Shortcuts.onChanged(syncActionButtons); syncActionButtons();
     Theme.initPicker(document.getElementById('btn-theme'));
     // 状态栏字号控件：− / + 调整文档区字号
@@ -1464,6 +1493,21 @@ const App = (() => {
     if (fDec && fInc) {
       fDec.onclick = () => Viewer.zoomFont(-1);
       fInc.onclick = () => Viewer.zoomFont(1);
+    }
+    const fontToggle = document.getElementById('sb-font-toggle');
+    const statusBar = document.getElementById('statusbar');
+    if (fontToggle && statusBar) {
+      const setFontsOpen = (open) => {
+        statusBar.classList.toggle('sb-fonts-open', open);
+        fontToggle.setAttribute('aria-expanded', String(open));
+      };
+      fontToggle.onclick = (e) => {
+        e.stopPropagation();
+        setFontsOpen(!statusBar.classList.contains('sb-fonts-open'));
+      };
+      document.addEventListener('pointerdown', (e) => {
+        if (statusBar.classList.contains('sb-fonts-open') && !statusBar.contains(e.target)) setFontsOpen(false);
+      });
     }
     Viewer.syncFontLabel();
     applyToolFont(); // 侧栏字号：脚本在 body 末尾、DOM 已就绪，这里再同步一次数值显示

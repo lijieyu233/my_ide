@@ -175,6 +175,8 @@ const Pet = (() => {
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', hook);
   else hook();
+  window.addEventListener('blur', () => document.body.classList.add('win-blurred'));
+  window.addEventListener('focus', () => document.body.classList.remove('win-blurred'));
 
   return { speak, hook, setPet, setPetOn, isOn, PETS };
 })();
