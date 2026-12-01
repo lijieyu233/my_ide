@@ -17,6 +17,7 @@ async function fixture(recent = ['D:/历史/recent', ...projects.slice().reverse
   w.NavigationHistory = { init() {}, reset() {} }; w.QuickOpen = { invalidate() {} };
   w.Session = { saveNow() {}, restore: async () => calls.push('restore') };
   w.Shortcuts = { bindings: () => [], onChanged() {}, invalidateContext() {} };
+  w.Theme = { initPicker() {} };
   w.eval(fs.readFileSync(path.join(root, 'renderer/app.js'), 'utf8')); w.App.init(); await tick();
   const menu = () => w.document.getElementById('ctx-menu');
   // 生产Tree会关闭共享菜单的外部点击；清空重绘不能把已移除的按钮当成外部目标。
@@ -104,5 +105,17 @@ async function test(name, fn, recent) { const f = await fixture(recent); try { a
     f.w.document.querySelector('.empty-list-all').click(); assert(!f.menu().classList.contains('hidden')); f.key(f.w.document.getElementById('project-filter'), 'Escape');
     f.w.document.querySelector('.empty-more').click(); assert(!f.menu().classList.contains('hidden'));
   }, ['D:/一', 'D:/二', 'D:/三', 'D:/四', 'D:/五', 'D:/六', 'D:/七']);
+  await test('大小写与斜杠差异的同路径去重且只给当前项目显示当前徽标，底部按钮不混入ctx-item样式', async f => {
+    await f.w.App.openProject(projects[0]);
+    f.open();
+    const items = [...f.menu().querySelectorAll('[data-project-open]')];
+    assert.equal(items.length, 3);
+    assert.equal(items[1].querySelector('.proj-item-nm').textContent, 'alpha · 资料');
+    assert.equal(f.menu().querySelectorAll('.project-picker-badge.current').length, 1);
+    assert.equal(f.menu().querySelectorAll('.project-picker-badge').length, 1);
+    const footerBtns = [...f.menu().querySelectorAll('.project-picker-actions button')];
+    assert.equal(footerBtns.length, 4);
+    assert(footerBtns.every(b => b.classList.contains('project-picker-action') && !b.classList.contains('ctx-item')));
+  }, ['d:\\资料\\alpha', 'D:/资料/alpha/']);
   console.log('项目发现 ' + passed + ' 通过 / 0 失败');
 })().catch(error => { console.error(error); process.exitCode = 1; });

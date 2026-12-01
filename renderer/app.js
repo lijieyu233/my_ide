@@ -697,16 +697,37 @@ const App = (() => {
     try { const saved = JSON.parse(localStorage.getItem(RECENT_PROJ_KEY) || '[]'); return Array.isArray(saved) ? [...new Set(saved.filter(p => typeof p === 'string' && p))] : []; }
     catch { return []; }
   }
-  function knownProjects() { return [...new Set([...recentProjects(), ...projects.map(p => p.path)])]; }
+  const projectPathKey = value => String(value || '').replace(/\\/g, '/').replace(/\/+$/, '').toLocaleLowerCase();
+  function dedupeProjectPaths(paths, preferred = []) {
+    const preferredByKey = new Map();
+    for (const item of preferred) {
+      const key = projectPathKey(item);
+      if (key && !preferredByKey.has(key)) preferredByKey.set(key, item);
+    }
+    const result = [];
+    const seen = new Set();
+    for (const item of paths) {
+      const key = projectPathKey(item);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      result.push(preferredByKey.get(key) || item);
+    }
+    return result;
+  }
+  function knownProjects() {
+    const opened = projects.map(p => p.path);
+    return dedupeProjectPaths([...recentProjects(), ...opened], opened);
+  }
   function projectLabel(p, paths = knownProjects()) {
-    const parts = value => value.replace(/\\/g, '/').replace(/\/+$/, '').split('/');
+    const parts = value => String(value || '').replace(/\\/g, '/').replace(/\/+$/, '').split('/');
+    const uniquePaths = dedupeProjectPaths(paths.includes(p) ? paths : [p, ...paths], [p]);
     const name = parts(p).at(-1) || p;
-    const peers = paths.filter(other => (parts(other).at(-1) || other).toLocaleLowerCase() === name.toLocaleLowerCase());
+    const peers = uniquePaths.filter(other => (parts(other).at(-1) || other).toLocaleLowerCase() === name.toLocaleLowerCase());
     if (peers.length < 2) return name;
     const parent = parts(p).slice(0, -1);
     for (let depth = 1; depth <= parent.length; depth++) {
       const suffix = parent.slice(-depth).join('/');
-      if (peers.every(other => other === p || parts(other).slice(0, -1).slice(-depth).join('/').toLocaleLowerCase() !== suffix.toLocaleLowerCase())) return name + ' · ' + suffix;
+      if (peers.every(other => projectPathKey(other) === projectPathKey(p) || parts(other).slice(0, -1).slice(-depth).join('/').toLocaleLowerCase() !== suffix.toLocaleLowerCase())) return name + ' · ' + suffix;
     }
     return name + ' · ' + p;
   }
@@ -807,7 +828,7 @@ const App = (() => {
     const input = document.createElement('input'); input.id = 'project-filter'; input.type = 'search'; input.placeholder = '搜索项目名称或路径…'; input.setAttribute('aria-label', '搜索全部项目');
     const head = document.createElement('div'); head.className = 'project-picker-head';
     const title = document.createElement('div'); title.className = 'project-picker-title'; title.textContent = '切换项目';
-    const cancelHint = document.createElement('span'); cancelHint.className = 'project-picker-cancel'; cancelHint.textContent = 'Esc 关闭'; head.append(title, cancelHint);
+    const cancelHint = document.createElement('span'); cancelHint.className = 'project-picker-cancel'; cancelHint.innerHTML = '<kbd class="project-picker-kbd">Esc</kbd> 关闭'; head.append(title, cancelHint);
     const search = document.createElement('div'); search.className = 'project-picker-search';
     search.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5l3 3"/></svg>'; search.append(input);
     const status = document.createElement('p'); status.className = 'project-picker-status'; status.setAttribute('role', 'status');
@@ -816,17 +837,37 @@ const App = (() => {
     projMenuState = state; menu.append(head, search, status, list);
     const footer = document.createElement('div'); footer.className = 'project-picker-footer'; menu.append(footer);
     const actions = document.createElement('div'); actions.className = 'project-picker-actions'; footer.append(actions);
-    const keyHint = document.createElement('div'); keyHint.className = 'project-picker-key-hint'; keyHint.textContent = '↑ ↓ 选择　Enter 打开'; footer.append(keyHint);
-    const action = (label, run) => { const button = document.createElement('button'); button.type = 'button'; button.className = 'ctx-item'; button.textContent = label; button.onclick = run; actions.append(button); };
-    action('打开项目…', async () => { closeProjMenuNow(); if (await openFolder()) onOpened?.(); });
-    action('新建项目…', async () => { closeProjMenuNow(true); if (await createProject()) onOpened?.(); });
+    const keyHint = document.createElement('div'); keyHint.className = 'project-picker-key-hint'; keyHint.innerHTML = '<kbd class="project-picker-kbd">↑</kbd> <kbd class="project-picker-kbd">↓</kbd> 选择　<kbd class="project-picker-kbd">Enter</kbd> 打开'; footer.append(keyHint);
+    const ACTION_ICONS = {
+      open: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 12.5V4h4l1.2 1.6H13V8M2 12.5l2.3-5h10l-2.1 5z"/></svg>',
+      create: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.8 4h4l1.2 1.6h7.2v6.9a1 1 0 0 1-1 1H2.8a1 1 0 0 1-1-1z"/><path d="M8 8.2v3.4M6.3 9.9h3.4"/></svg>',
+      copy: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8.5" height="8.5" rx="1.2"/><path d="M11 3.5H3.5a1 1 0 0 0-1 1V11"/></svg>',
+      explorer: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5L7.5 8.5"/><path d="M12.5 9v4a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h4"/></svg>',
+    };
+    const action = (label, run, icon = '') => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'project-picker-action';
+      if (icon) button.innerHTML = icon;
+      const text = document.createElement('span');
+      text.textContent = label;
+      button.append(text);
+      button.onclick = run;
+      actions.append(button);
+    };
+    action('打开项目…', async () => { closeProjMenuNow(); if (await openFolder()) onOpened?.(); }, ACTION_ICONS.open);
+    action('新建项目…', async () => { closeProjMenuNow(true); if (await createProject()) onOpened?.(); }, ACTION_ICONS.create);
     if (root) {
       const currentPath = root;
-      action('复制项目路径', async () => { try { await navigator.clipboard.writeText(currentPath); if (projectMenuCurrent(state)) status.textContent = '路径已复制'; } catch { if (projectMenuCurrent(state)) MI.toast('复制项目路径失败：' + currentPath, 'err'); } });
-      action('在资源管理器中显示', () => window.myIDE.shell.showInFolder(currentPath));
+      action('复制项目路径', async () => { try { await navigator.clipboard.writeText(currentPath); if (projectMenuCurrent(state)) status.textContent = '路径已复制'; } catch { if (projectMenuCurrent(state)) { status.textContent = '复制项目路径失败：' + currentPath; MI.toast('复制项目路径失败：' + currentPath, 'err'); } } }, ACTION_ICONS.copy);
+      action('在资源管理器中显示', () => window.myIDE.shell.showInFolder(currentPath), ACTION_ICONS.explorer);
     }
-    function markSelection() {
-      for (const button of list.querySelectorAll('[data-project-open]')) button.classList.toggle('sel', button.dataset.projectOpen === state.selected);
+    function markSelection(scroll = false) {
+      for (const button of list.querySelectorAll('[data-project-open]')) {
+        const selected = button.dataset.projectOpen === state.selected;
+        button.classList.toggle('sel', selected);
+        if (selected && scroll) button.closest('.project-picker-row')?.scrollIntoView?.({ block: 'nearest' });
+      }
     }
     async function accept(p) {
       if (!projectMenuCurrent(state) || state.busy || !state.paths.includes(p)) return;
@@ -834,6 +875,7 @@ const App = (() => {
       state.busy = true; status.textContent = '正在打开：' + p;
       // 项目按钮保留Tab与焦点；原生disabled会在失败时把当前键盘位置丢到body。
       list.querySelectorAll('button').forEach(button => { if (button.dataset.projectOpen) button.setAttribute('aria-disabled', 'true'); else button.disabled = true; });
+      let failureMessage = '';
       try {
         const opened = await openProject(p);
         if (!projectMenuCurrent(state)) return;
@@ -841,14 +883,16 @@ const App = (() => {
           closeProjMenuNow();
           if (onOpened) onOpened();
           else document.querySelector('#project-bar .proj-btn.active')?.focus();
+        } else {
+          failureMessage = '未切换项目：原项目和标签已保留';
         }
-      } catch { /* 项目队列已经汇报错误。 */ }
+      } catch { failureMessage = '未切换项目：原项目和标签已保留'; /* 项目队列已经汇报错误。 */ }
       finally {
         state.busy = false;
         if (projectMenuCurrent(state)) {
           if (input.value !== query) render();
           else {
-            status.textContent = projectResultCount(query, state.paths.length);
+            status.textContent = failureMessage || projectResultCount(query, state.paths.length);
             list.querySelectorAll('button').forEach(button => { button.removeAttribute('aria-disabled'); button.disabled = false; });
           }
         }
@@ -860,9 +904,9 @@ const App = (() => {
     function render() {
       if (state.busy) return;
       list.replaceChildren(); const needle = input.value.trim().toLocaleLowerCase().replace(/\\/g, '/');
-      const all = knownProjects(), opened = projects.map(p => p.path);
+      const all = knownProjects(), opened = projects.map(p => p.path), openedKeys = new Set(opened.map(projectPathKey)), rootKey = projectPathKey(root);
       const matched = all.filter(p => !needle || p.toLocaleLowerCase().replace(/\\/g, '/').includes(needle));
-      state.paths = [...opened.filter(p => matched.includes(p)), ...matched.filter(p => !opened.includes(p))];
+      state.paths = [...opened.filter(p => matched.includes(p)), ...matched.filter(p => !openedKeys.has(projectPathKey(p)))];
       if (!state.paths.includes(state.selected)) state.selected = state.paths[0] || null;
       status.textContent = projectResultCount(needle, matched.length);
       const section = (label, paths) => {
@@ -870,17 +914,18 @@ const App = (() => {
         const title = document.createElement('div'); title.className = 'ctx-item ctx-title'; title.textContent = label;
         const count = document.createElement('span'); count.className = 'project-picker-count'; count.textContent = paths.length; title.append(count); list.append(title);
         for (const p of paths) {
+          const isOpened = openedKeys.has(projectPathKey(p)), isCurrent = !!rootKey && projectPathKey(p) === rootKey;
           const row = document.createElement('div'); row.className = 'project-picker-row';
           const button = document.createElement('button'); button.type = 'button'; button.className = 'ctx-item proj-item'; button.title = p; button.dataset.projectOpen = p;
           const icon = document.createElement('span'); icon.className = 'project-picker-icon'; icon.setAttribute('aria-hidden', 'true');
-          icon.innerHTML = opened.includes(p) ? '<svg class="ic" viewBox="0 0 16 16"><path d="M2 5V3h4l2 2h6v8H2z"/></svg>' : '<svg class="ic" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 4.5V8l2.5 1.5"/></svg>';
+          icon.innerHTML = isOpened ? '<svg class="ic" viewBox="0 0 16 16"><path d="M2 5V3h4l2 2h6v8H2z"/></svg>' : '<svg class="ic" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 4.5V8l2.5 1.5"/></svg>';
           const content = document.createElement('span'); content.className = 'project-picker-content';
           const headline = document.createElement('span'); headline.className = 'project-picker-headline';
           const name = document.createElement('span'); name.className = 'proj-item-nm'; name.textContent = projectLabel(p, all); headline.append(name);
-          if (opened.includes(p)) { const badge = document.createElement('span'); badge.className = 'project-picker-badge' + (p === root ? ' current' : ''); badge.textContent = p === root ? '当前' : '已打开'; headline.append(badge); }
+          if (isCurrent) { const badge = document.createElement('span'); badge.className = 'project-picker-badge current'; badge.textContent = '当前'; headline.append(badge); }
           const directory = document.createElement('span'); directory.className = 'project-picker-path'; directory.textContent = p;
           content.append(headline, directory); button.append(icon, content); button.onclick = () => accept(p); button.onfocus = () => { state.selected = p; markSelection(); }; row.append(button);
-          if (opened.includes(p)) {
+          if (isOpened) {
             const close = document.createElement('button'); close.type = 'button'; close.className = 'proj-item-x'; close.title = '关闭项目：' + p; close.setAttribute('aria-label', '关闭项目：' + projectLabel(p, all));
             close.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
             close.onclick = () => { closeProjMenuNow(); removeProject(p); }; row.append(close);
@@ -888,8 +933,8 @@ const App = (() => {
           list.append(row);
         }
       };
-      section('已打开的项目', state.paths.filter(p => opened.includes(p)));
-      section('最近项目', state.paths.filter(p => !opened.includes(p)));
+      section('已打开的项目', state.paths.filter(p => openedKeys.has(projectPathKey(p))));
+      section('最近项目', state.paths.filter(p => !openedKeys.has(projectPathKey(p))));
       if (!matched.length) {
         const empty = document.createElement('p'); empty.className = 'project-picker-empty'; empty.textContent = needle ? '没有匹配项目；可清空搜索或打开其他文件夹。' : '暂无已打开或最近项目，可先打开文件夹。';
         const clear = document.createElement('button'); clear.type = 'button'; clear.textContent = '清空搜索';
@@ -911,7 +956,7 @@ const App = (() => {
         if (event.key === 'Enter') { if (state.selected) accept(state.selected); return; }
         let index = state.paths.indexOf(state.selected);
         index = Math.max(0, Math.min(state.paths.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)));
-        state.selected = state.paths[index] || null; markSelection();
+        state.selected = state.paths[index] || null; markSelection(true);
         status.textContent = state.selected ? '已选择：' + state.selected + '；按 Enter 打开' : '没有匹配项目';
         const selected = [...list.querySelectorAll('[data-project-open]')].find(button => button.dataset.projectOpen === state.selected);
         if (event.target !== input) selected?.focus();
