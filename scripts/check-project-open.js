@@ -62,13 +62,13 @@ app.whenReady().then(async () => {
       await run('App.root===' + JSON.stringify(A)) && JSON.stringify(pickerEntries()) === JSON.stringify(beforeCreate));
     choice = home;
     const clickCreate = async () => {
-      await run('document.getElementById("btn-create-project").click()');
+      await run('Shortcuts.execute("new-project")');
       await wait('!!document.getElementById("pf-input")');
     };
     const enterName = name => run('document.getElementById("pf-input").value=' + JSON.stringify(name) +
       ';document.getElementById("pf-yes").click()');
     await clickCreate();
-    check('标题栏的新建项目要求选择上级文件夹并输入名称', pickerTitle === '选择新项目的上级文件夹' &&
+    check('新建项目要求选择上级文件夹并输入名称', pickerTitle === '选择新项目的上级文件夹' &&
       await run('document.querySelector("label[for=pf-input]").textContent==="项目名称"'));
     await snapshot('new-project-name');
     await enterName('  新项目 示例  ');
