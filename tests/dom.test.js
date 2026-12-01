@@ -6193,7 +6193,7 @@ assert_(panel, 'CM6 搜索面板出现');
       let line;
       w.Viewer.revealLine = value => { line = value; };
       click($(d, '[data-tree-view="open"]'));
-      w.App.showTool('sessions');
+      w.App.showTool('outline');
       click(link('/' + encodeURI(file) + '#L3'));
       for (let i = 0; i < 25 && (line !== 3 || w.Tree.selectedPath !== file); i++) await tick();
       assert.equal(w.App.root, nested);
@@ -6203,7 +6203,7 @@ assert_(panel, 'CM6 搜索面板出现');
       assert.equal(w.Tree.selectedPath, file);
       assert.equal(w.Tree.selectedType, 'file');
 
-      w.App.showTool('sessions');
+      w.App.showTool('git');
       click(link('/' + encodeURI(extFile)));
       for (let i = 0; i < 25 && (w.App.root !== extDir || w.Tree.selectedPath !== extFile); i++) await tick();
       assert.equal(w.App.root, extDir);
@@ -6211,6 +6211,31 @@ assert_(panel, 'CM6 搜索面板出现');
       assert.equal(w.App.getTool(), 'project');
       assert.equal(w.Tree.selectedPath, extFile);
       assert.equal(w.Tree.selectedType, 'file');
+
+      line = null;
+      w.App.showTool('sessions');
+      click(link('/' + encodeURI(file) + '#L3'));
+      for (let i = 0; i < 25 && (line !== 3 || w.Tree.selectedPath !== file); i++) await tick();
+      assert.equal(w.App.root, nested);
+      assert.equal(w.Viewer.activeTab?.path, file);
+      assert.equal(line, 3);
+      assert.equal(w.App.getTool(), 'sessions');
+      assert(!$(d, '#panel-sessions').classList.contains('hidden'));
+      assert($(d, '#panel-project').classList.contains('hidden'));
+      assert.equal(w.Tree.selectedPath, file);
+      assert.equal(w.Tree.selectedType, 'file');
+
+      click(link('/' + encodeURI(P + '/src')));
+      for (let i = 0; i < 25 && (w.App.root !== P || w.Tree.selectedPath !== P + '/src'); i++) await tick();
+      assert.equal(w.App.root, P);
+      assert.equal(w.App.getTool(), 'sessions');
+      assert(!$(d, '#panel-sessions').classList.contains('hidden'));
+      assert.equal(w.Tree.selectedPath, P + '/src');
+      assert.equal(w.Tree.selectedType, 'dir');
+
+      w.App.switchTool('project');
+      assert.equal(w.App.getTool(), 'project');
+      assert(!$(d, '#panel-project').classList.contains('hidden'));
 
       await w.App.openProject(P);
       const originalSave = w.Viewer.saveAllDirty;

@@ -216,10 +216,19 @@ const App = (() => {
       setToolState(name);
     }
   }
+  function getSidePanelTool() {
+    const sidebarTool = activeTool === 'browser' && browserReturn?.preserveSidebar ? browserReturn.tool : activeTool;
+    return ['db', 'remote', 'browser'].includes(sidebarTool) ? sidebarTool : sideTool;
+  }
+  function isSessionsSidebarActive() {
+    return !sideCollapsed && !document.body.classList.contains('sidebar-collapsed') && getSidePanelTool() === 'sessions';
+  }
   // 非切换语义：快捷键始终「显示」该工具窗口（PyCharm Alt+N 习惯，不因已激活而收起）
-  function showTool(name, { preserveSidebar = false } = {}) {
+  function showTool(name, { preserveSidebar = false, auto = false } = {}) {
     if (!ALL_TOOLS.includes(name)) return;
-    preserveSidebar = name === 'browser' && preserveSidebar;
+    const keepSessions = auto && name !== 'sessions' && isSessionsSidebarActive();
+    if (keepSessions && name !== 'browser') return;
+    preserveSidebar = name === 'browser' && (preserveSidebar || keepSessions);
     if (!preserveSidebar && name!=='bookshelf'&&document.body.classList.contains('sidebar-collapsed')) toggleSidebar(false);
     const revealBrowserSidebar = name === 'browser' && activeTool === 'browser' && !preserveSidebar && browserReturn?.preserveSidebar;
     if (revealBrowserSidebar) browserReturn.preserveSidebar = false;
@@ -308,6 +317,7 @@ const App = (() => {
   }
 
   let lastAiVisibility;
+  let lastProjectPanelVisible = false;
   function renderToolStrip() {
     const sidebarTool = activeTool === 'browser' && browserReturn?.preserveSidebar ? browserReturn.tool : activeTool;
     // 互斥工具的按钮高亮，AI 面板独立处理。
@@ -326,6 +336,9 @@ const App = (() => {
       const p = document.getElementById('panel-' + t);
       if (p) p.classList.toggle('hidden', sideCollapsed || sidePanel !== t);
     }
+    const projectPanelVisible = !sideCollapsed && sidePanel === 'project' && !document.body.classList.contains('sidebar-collapsed');
+    if (projectPanelVisible && !lastProjectPanelVisible) requestAnimationFrame(() => window.Tree?.scrollSelectedIntoView?.());
+    lastProjectPanelVisible = projectPanelVisible;
     window.AiPanel?.syncSessionSidebar?.(!sideCollapsed && sidePanel === 'sessions' && !document.body.classList.contains('sidebar-collapsed'));
     window.Search?.syncVisible(!sideCollapsed && sidePanel==='search' && !document.body.classList.contains('sidebar-collapsed'));
     // 数据库工具是「侧栏 + 右侧数据区」双区联动：激活时右侧显示数据/SQL，切换走则隐藏
@@ -942,7 +955,7 @@ const App = (() => {
         if (!await saveBeforeLeaving()) return false;
         if (next && !await projectAvailable(next.path)) return false;
         if(!saveProjectState())return false;
-        const sessionSidebar = { selected: sideTool === 'sessions', collapsed: sideCollapsed };
+        const sessionSidebar = { selected: getSidePanelTool() === 'sessions', collapsed: sideCollapsed };
         window.AiPanel?.beforeProjectChange?.(next?.path || '');
         Viewer.closeAll();
         if (next) await activateProject(next.path, sessionSidebar);
@@ -1136,7 +1149,7 @@ const App = (() => {
       // 保存可能等待很久；目录在这期间失效时，仍不能先清空旧标签。
       if (!await projectAvailable(p)) return false;
       if(!saveProjectState())return false; // 保存失败时保留当前视图，不能先关标签再离开。
-      const sessionSidebar = root ? { selected: sideTool === 'sessions', collapsed: sideCollapsed } : null;
+      const sessionSidebar = root || sideTool === 'sessions' ? { selected: getSidePanelTool() === 'sessions', collapsed: sideCollapsed } : null;
       window.AiPanel?.beforeProjectChange?.(p);
       if (p !== root) Viewer.closeAll();
       await activateProject(p, sessionSidebar);

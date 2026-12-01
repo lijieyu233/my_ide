@@ -1451,9 +1451,9 @@ const BrowserPanel = (() => {
     if(!normalized||!BrowserTabs.validURL(normalized)){if(normalized)MI.toast('不支持的网页地址','err');return;}
     if(!visible&&tabStore){
       tabStore.update(tabStore.active.id,{url:normalized,title:normalized});mountedTabs.delete(tabStore.active.id);tabRuntime.delete(tabStore.active.id);
-      App.showTool('browser');if(!visible)show();return;
+      App.showTool('browser',{auto:true});if(!visible)show();return;
     }
-    App.showTool('browser');if(!visible)show();go(normalized);
+    App.showTool('browser',{auto:true});if(!visible)show();go(normalized);
   }
 
   function applyFullscreen(enabled){

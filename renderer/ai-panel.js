@@ -2438,7 +2438,7 @@ const AiPanel = (() => {
       }
       if (file.directory) {
         const current = () => intent === replyLinkIntent && DocumentPaths.key(App.root) === destination;
-        App.showTool('project');
+        App.showTool('project', { auto: true });
         try {
           await Tree.revealTarget(file.path, () => {
             if (!current()) throw Error('目录跳转已取消');
@@ -2452,7 +2452,7 @@ const AiPanel = (() => {
             DocumentPaths.key(Viewer.activeTab?.path) === DocumentPaths.key(file.path)) Viewer.revealLine(target.line);
         const targetRoot = destination || origin;
         const current = () => intent === replyLinkIntent && (!targetRoot || DocumentPaths.key(App.root) === targetRoot);
-        App.showTool('project');
+        App.showTool('project', { auto: true });
         try {
           await Tree.revealTarget(file.path, () => {
             if (!current()) throw Error('文件跳转已取消');

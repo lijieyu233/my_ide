@@ -1963,6 +1963,7 @@ const Tree = (() => {
     get selectedType() { return selectedType; },
     get selection() { return getSelection(); },
     copySelected, cutSelected, pasteTo, getPasteTarget, reveal,
+    scrollSelectedIntoView: () => { if (selectedPath) scrollRowIntoView(selectedPath); },
     // 仅自检用：清掉「上次 Ctrl+C 留下的内存记录」，让粘贴用例从确定状态开始
     // （真实用户每次 Ctrl+C 都会重设它，测试里连跑多个用例则需要显式复位）。
     __testClearCopied: () => { copiedPaths = []; cutMode = false; },
