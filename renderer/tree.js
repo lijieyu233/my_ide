@@ -777,18 +777,17 @@ const Tree = (() => {
 
   // 树定位：展开目录链 + 高亮目标文件（打开文件后调用）
   async function reveal(filePath) {
-    if (!rootPath || !filePath || isOpenView()) return;
-    const norm = (p) => String(p).replace(/\\/g, '/');
-    const rootN = norm(rootPath);
-    const fileN = norm(filePath);
-    if (!fileN.startsWith(rootN + '/')) return;
+    if (!rootPath || !filePath || isOpenView() || !DocumentPaths.contains(rootPath, filePath)) return;
+    const rootN = DocumentPaths.normalize(rootPath);
+    const fileN = DocumentPaths.normalize(filePath);
+    if (DocumentPaths.key(rootN) === DocumentPaths.key(fileN)) return;
     const relParts = fileN.slice(rootN.length + 1).split('/');
     let curPath = rootPath;
     let structural = false; // 展开链是否有变化（只有它需要重建整棵树）
     for (let i = 0; i < relParts.length - 1; i++) {
-      const items = nodeCache[curPath];
+      const items = nodeCache[curPath] || await loadDir(curPath);
       if (!items) break;
-      const dir = items.find((it) => it.type === 'dir' && norm(it.name) === relParts[i]);
+      const dir = items.find((it) => it.type === 'dir' && DocumentPaths.key(it.name) === DocumentPaths.key(relParts[i]));
       if (!dir) break;
       if (!expanded.has(dir.path)) {
         await loadDir(dir.path);
@@ -803,7 +802,8 @@ const Tree = (() => {
     if (structural) render();
     // 只有目标行不在可视区时才滚动（点击树内文件不上下跳动）
     setTimeout(() => {
-      const row = [...el.querySelectorAll('.tree-row')].find((r) => norm(r.querySelector('.nm').title) === fileN);
+      const targetKey = DocumentPaths.key(filePath);
+      const row = [...el.querySelectorAll('.tree-row')].find((r) => DocumentPaths.key(r.querySelector('.nm')?.title) === targetKey);
       if (!row) return;
       const trect = el.getBoundingClientRect();
       const rrect = row.getBoundingClientRect();
@@ -1925,12 +1925,12 @@ const Tree = (() => {
     __testCtx: (x, y, item) => showCtxMenu(x, y, item),
     async refreshDirectories(){invalidateAll();await render();},
     async controlDirectory(target,value,verify){verify();if(value){await loadDir(target);verify();expanded.add(target);}else if(target!==rootPath)expanded.delete(target);await render();verify();persistExpanded();},
-    async revealTarget(target, verify, { openDirectory = false } = {}) {
+    async revealTarget(target, verify, { openDirectory = false, ensureVisible = false } = {}) {
       verify();
       if (!rootPath || !DocumentPaths.contains(rootPath, target)) throw Error('目标不在当前项目');
       const relative = DocumentPaths.normalize(target).slice(DocumentPaths.normalize(rootPath).length + 1);
       const parts = relative ? relative.split('/') : [];
-      if (openDirectory) {
+      if (openDirectory || ensureVisible) {
         if (searchState || document.getElementById('tree-search')?.value) endSearch();
         setFileView('project');
         if (hideMode === 'hidden' || isHiddenTree(target) || parts.some(part => part.startsWith('.'))) setHideMode('all');

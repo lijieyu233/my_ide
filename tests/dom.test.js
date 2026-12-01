@@ -174,7 +174,7 @@ function makeDom() {
         if (!directory && FAKE_FS[path]?.type !== 'file') return { ok: false, error: '链接目标不存在' };
         const matches = roots.filter(root => path === root || path.startsWith(root.replace(/\/$/, '') + '/'));
         const root = directory && matches[0] === roots[0] ? roots[0]
-          : matches.sort((a, b) => b.length - a.length)[0] || (directory ? path : '');
+          : matches.sort((a, b) => b.length - a.length)[0] || (directory ? path : path.slice(0, path.lastIndexOf('/')) || path);
         return { ok: true, directory, root, path };
       },
       readDir: async (p) => (FAKE_FS[p] ? FAKE_FS[p].children.map((c) => ({ name: c.split('/').pop(), type: FAKE_FS[c].type, path: c, mtime: FAKE_FS[c].mtime, ctime: FAKE_FS[c].ctime, size: FAKE_FS[c].size })) : []),
@@ -6173,7 +6173,12 @@ assert_(panel, 'CM6 搜索面板出现');
     const d = makeDom(), w = d.window;
     const nested = P + '/子项目';
     const file = nested + '/设计 说明.md';
+    const extDir = 'C:/ext-dir';
+    const extFile = extDir + '/demo.html';
+    FAKE_FS[nested] = { type: 'dir', children: [file] };
     FAKE_FS[file] = { type: 'file', content: '# 标题\n\n正文' };
+    FAKE_FS[extDir] = { type: 'dir', children: [extFile] };
+    FAKE_FS[extFile] = { type: 'file', content: '<h1>demo</h1>' };
     try {
       await loadApp(d);
       await w.App.openProject(nested);
@@ -6187,11 +6192,25 @@ assert_(panel, 'CM6 搜索面板出现');
       };
       let line;
       w.Viewer.revealLine = value => { line = value; };
+      click($(d, '[data-tree-view="open"]'));
+      w.App.showTool('sessions');
       click(link('/' + encodeURI(file) + '#L3'));
-      for (let i = 0; i < 25 && line !== 3; i++) await tick();
+      for (let i = 0; i < 25 && (line !== 3 || w.Tree.selectedPath !== file); i++) await tick();
       assert.equal(w.App.root, nested);
       assert.equal(w.Viewer.activeTab?.path, file);
       assert.equal(line, 3);
+      assert.equal(w.App.getTool(), 'project');
+      assert.equal(w.Tree.selectedPath, file);
+      assert.equal(w.Tree.selectedType, 'file');
+
+      w.App.showTool('sessions');
+      click(link('/' + encodeURI(extFile)));
+      for (let i = 0; i < 25 && (w.App.root !== extDir || w.Tree.selectedPath !== extFile); i++) await tick();
+      assert.equal(w.App.root, extDir);
+      assert.equal(w.Viewer.activeTab?.path, extFile);
+      assert.equal(w.App.getTool(), 'project');
+      assert.equal(w.Tree.selectedPath, extFile);
+      assert.equal(w.Tree.selectedType, 'file');
 
       await w.App.openProject(P);
       const originalSave = w.Viewer.saveAllDirty;
@@ -6205,7 +6224,10 @@ assert_(panel, 'CM6 搜索面板出现');
         assert(!w.Viewer.openTabs.some(tab => tab.path === file));
       } finally { w.Viewer.saveAllDirty = originalSave; }
     } finally {
+      delete FAKE_FS[nested];
       delete FAKE_FS[file];
+      delete FAKE_FS[extDir];
+      delete FAKE_FS[extFile];
       w.close();
     }
   });

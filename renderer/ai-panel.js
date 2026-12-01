@@ -2426,6 +2426,7 @@ const AiPanel = (() => {
       const codex = currentCodexCatalog();
       const roots = [...new Set([App.root, sessionRoot(), ...App.knownProjects(),
         ...(codex?.projects || []).flatMap(project => project.roots),
+        ...(agyDesktopCatalog?.projects || []).flatMap(project => project.roots || []),
         ...(catalogUsable() ? [...dshCatalog.workspaces.values()].map(workspace => workspace.rootDir) : []),
       ].filter(Boolean))].slice(0, 256);
       const file = await window.myIDE.fs.locateFileProject(target.path, roots);
@@ -2446,8 +2447,18 @@ const AiPanel = (() => {
         return;
       }
       const result = await Viewer.openFile(file.path);
-      if (result?.ok && intent === replyLinkIntent && Number.isSafeInteger(target.line) && target.line > 0 &&
-          DocumentPaths.key(Viewer.activeTab?.path) === DocumentPaths.key(file.path)) Viewer.revealLine(target.line);
+      if (result?.ok && intent === replyLinkIntent) {
+        if (Number.isSafeInteger(target.line) && target.line > 0 &&
+            DocumentPaths.key(Viewer.activeTab?.path) === DocumentPaths.key(file.path)) Viewer.revealLine(target.line);
+        const targetRoot = destination || origin;
+        const current = () => intent === replyLinkIntent && (!targetRoot || DocumentPaths.key(App.root) === targetRoot);
+        App.showTool('project');
+        try {
+          await Tree.revealTarget(file.path, () => {
+            if (!current()) throw Error('文件跳转已取消');
+          }, { ensureVisible: true });
+        } catch (error) { if (current()) throw error; }
+      }
     } else if (target.url.startsWith('mailto:')) {
       await window.myIDE.shell.openExternal(target.url);
     } else {

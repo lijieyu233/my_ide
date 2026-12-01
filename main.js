@@ -778,7 +778,7 @@ ipcMain.handle('fs:locateFileProject', async (event, file, roots) => {
     }
     matches.sort((a, b) => b.real.length - a.real.length);
     const project = active || matches[0];
-    return { ok: true, directory, root: project?.root || (directory ? realFile : ''), path: project
+    return { ok: true, directory, root: project?.root || (directory ? realFile : path.dirname(realFile)), path: project
       ? path.join(project.root, path.relative(project.real, realFile)) : realFile };
   } catch (error) {
     const missing = error.code === 'ENOENT' || error.code === 'ENOTDIR';
