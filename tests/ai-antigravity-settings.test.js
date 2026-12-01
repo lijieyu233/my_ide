@@ -22,10 +22,11 @@ const source=fs.readFileSync(path.join(__dirname,'../renderer/settings.js'),'utf
   assert.equal(q('#ai-antigravity-open-app').classList.contains('hidden'),false);q('#ai-antigravity-open-app').click();await tick();assert.equal(calls.at(-1).kind,'openApp');
   q('#ai-antigravity-connect').click();await tick();assert.equal(calls.at(-1).kind,'connect');assert.equal(calls.at(-1).target.reconnect,undefined);assert.equal(calls.at(-1).target.rootId,'C:/业务项目');assert.match(q('#ai-antigravity-status').textContent,/已连接/);
   q('#ai-antigravity-connect').click();await tick();assert.equal(calls.at(-1).target.reconnect,true);
+  q('#ai-cfg-antigravity-proxy').value='http://127.0.0.1:10808';
   q('#ai-cfg-antigravity-project-mcp').checked=true;
   const before=calls.length;q('#ai-cfg-save').click();await tick();
   assert.deepEqual(calls.slice(before).map(call=>call.kind),['save']);
-  assert.equal(config.engine,'antigravity');assert.equal(config.antigravityProjectMcpEnabled,true);assert.equal(w.App.root,'C:/业务项目');
+  assert.equal(config.engine,'antigravity');assert.equal(config.antigravityProxy,'http://127.0.0.1:10808');assert.equal(config.antigravityProjectMcpEnabled,true);assert.equal(w.App.root,'C:/业务项目');
   assert.equal(config.antigravityPath,'C:/官方目录/agy.exe');assert.equal(config.codexModel,'codex-model');assert.equal(config.dshModel,'dsh-model');assert.equal(config.model,'ordinary-model');
   console.log('Antigravity 设置：模式选择、当前工程连接、重连和旧配置保留通过');
  }finally{w.close();}

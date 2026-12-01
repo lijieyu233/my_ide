@@ -675,6 +675,8 @@ const AiPanel = (() => {
   };
   const codexPermissionLabels = { 'read-only': '按操作确认', 'workspace-write': '工作区写入', 'danger-full-access': '完全权限' };
   const codexPermissionMode = () => authorityConfig?.codexPermission || 'read-only';
+  const antigravityPermissionLabels = { ask: '按操作确认', 'workspace-auto': '工作区自动', 'full-access': '完全权限' };
+  const antigravityPermissionMode = () => authorityConfig?.antigravityPermission || 'ask';
   let permPop = null, dshPermissionSelection = null;
   function nativePermissionTarget() {
     if (dshScopeMismatch()) return null;
@@ -699,9 +701,11 @@ const AiPanel = (() => {
       if(label)label.textContent=text;return;
     }
     if(getConfig().engine==='antigravity'){
-      const state=antigravityState(),reason=antigravitySandboxReason(state);b.classList.remove('on');
-      b.title=[state.permission?.label || '原生权限待确认',antigravitySandboxLabel(state),reason,'点击查看说明与快捷操作'].filter(Boolean).join('\n');
-      if(label)label.textContent=state.permission?.label || 'Antigravity 权限';return;
+      const state=antigravityState(),reason=antigravitySandboxReason(state);
+      const mode=antigravityPermissionMode(),text=antigravityPermissionLabels[mode]||state.permission?.label||'按操作确认';
+      b.classList.toggle('on',mode!=='ask');
+      b.title=['Antigravity 权限：'+text,antigravitySandboxLabel(state),reason,'点击管理权限档位与 CLI 规则'].filter(Boolean).join('\n');
+      if(label)label.textContent=text;return;
     }
     if (getConfig().engine === 'dsh') {
       const preset = nativePermissionTarget() && dshPermissionSelection?.key === inputScopeKey() ? dshPermissionSelection : null;
@@ -732,6 +736,10 @@ const AiPanel = (() => {
   function togglePermPop() { if (permPop) closePermPop(); else renderPermPop(); }
   function renderPermPop(localOpen = false) {
     closePermPop();
+    const segHtml = (key, cur, labels = myidePermissionLabels) => {
+      return '<div class="ai-seg">' + Object.entries(labels).map(([mode, label]) =>
+        '<button data-set="' + key + ':' + mode + '" class="' + (mode === cur ? 'on' : '') + '" aria-pressed="' + (mode === cur) + '">' + label + '</button>').join('') + '</div>';
+    };
     if(isAgyDesktop()){
       const st=agyDesktopBridgeStatus||{},pop=document.createElement('div');pop.className='ai-perm-pop';pop.dataset.scope=inputViewKey();
       const notes=[
@@ -757,14 +765,73 @@ const AiPanel = (() => {
     }
     if(getConfig().engine==='antigravity'){
       const state=antigravityState(),pop=document.createElement('div');pop.className='ai-perm-pop';pop.dataset.scope=inputViewKey();
+      const mode=antigravityPermissionMode();
+      const permSec=document.createElement('div');permSec.className='ai-perm-sec';
+      permSec.innerHTML='<span class="ai-perm-lb">Antigravity 权限</span>'+segHtml('antigravityPermission',mode,antigravityPermissionLabels);
+      pop.append(permSec);
       const notes=[
-        state.permission?.label || '原生权限待确认',
         antigravitySandboxLabel(state),
         antigravitySandboxReason(state),
-        state.readOnly?'当前会话只读':state.executionAllowed===false?'当前页面只读':'未命中白名单的工具操作会在本窗口弹出确认',
-        '减少重复弹窗：在终端运行 agy 执行 /permissions，或在 Antigravity 桌面端「设置 → 权限」配置共享白名单。',
+        state.readOnly?'当前会话只读':state.executionAllowed===false?'当前页面只读':mode==='full-access'?'已启用 --dangerously-skip-permissions（切换档位后自动重连生效）':mode==='workspace-auto'?'项目目录内文件读写自动放行；终端命令与项目外文件仍弹窗确认':'未命中白名单的工具操作会在本窗口弹出确认',
+        '减少重复弹窗：可在上方切换权限档位，或在下方管理 CLI 原生规则（/permissions / settings.json）。',
       ].filter(Boolean);
       for(const text of notes){const row=document.createElement('div');row.className='ai-perm-note';row.textContent=text;pop.append(row);}
+      const cliDetails=document.createElement('details');cliDetails.className='ai-perm-local';if(localOpen)cliDetails.open=true;
+      const cliSummary=document.createElement('summary');cliSummary.textContent='CLI 原生规则（settings.json）';
+      const cliBox=document.createElement('div');cliBox.className='ai-agy-cli-rules';
+      cliDetails.append(cliSummary,cliBox);pop.append(cliDetails);
+      const renderCliRules=data=>{
+        cliBox.replaceChildren();
+        if(!data||data.ok===false){const msg=document.createElement('div');msg.className='ai-perm-note';msg.textContent=data?.error||'读取 CLI 配置失败';cliBox.append(msg);return;}
+        const perms=data.permissions||{allow:[],ask:[],deny:[]};
+        const list=[['allow','Allow（自动放行）',perms.allow||[]],['ask','Ask（总是询问）',perms.ask||[]],['deny','Deny（拒绝）',perms.deny||[]]];
+        let hasAny=false;
+        for(const [bucket,title,rules] of list){
+          for(const rule of rules){
+            hasAny=true;
+            const row=document.createElement('div');row.className='ai-perm-item';
+            const span=document.createElement('span');span.textContent=bucket+': '+rule;span.title=title+' — '+rule;
+            const del=document.createElement('button');del.type='button';del.className='tb-btn';del.dataset.agyRuleRemove=bucket+':'+rule;del.textContent='删除';
+            del.onclick=async()=>{
+              del.disabled=true;
+              try{
+                const nextPerms={allow:[...(perms.allow||[])],ask:[...(perms.ask||[])],deny:[...(perms.deny||[])]};
+                nextPerms[bucket]=nextPerms[bucket].filter(item=>item!==rule);
+                const saved=await window.myIDE.ai.antigravityCliPermissionsSave({permissions:nextPerms});
+                if(saved?.ok===false){if(saved.errorCode!=='AI_PERMISSION_DENIED')MI.toast(saved.error||'保存失败','err');return;}
+                if(permPop===pop)renderCliRules(saved);
+                MI.toast('已删除规则','ok');
+              }catch(e){MI.toast(e?.message||'保存失败','err');}finally{del.disabled=false;}
+            };
+            row.append(span,del);cliBox.append(row);
+          }
+        }
+        if(!hasAny){const empty=document.createElement('div');empty.className='ai-perm-note';empty.textContent='暂无自定义 CLI 规则';cliBox.append(empty);}
+        if(typeof window.myIDE?.ai?.antigravityCliPermissionsSave==='function'){
+          const form=document.createElement('div');form.className='ai-perm-item';form.style.cssText='margin-top:6px;gap:4px';
+          const sel=document.createElement('select');sel.dataset.agyRuleBucket='1';sel.innerHTML='<option value="allow">allow</option><option value="ask">ask</option><option value="deny">deny</option>';
+          const inp=document.createElement('input');inp.type='text';inp.placeholder='如 command(git)';inp.dataset.agyRuleInput='1';inp.style.cssText='flex:1;min-width:0';
+          const addBtn=document.createElement('button');addBtn.type='button';addBtn.className='tb-btn';addBtn.dataset.agyRuleAdd='1';addBtn.textContent='添加';
+          addBtn.onclick=async()=>{
+            const rule=inp.value.trim(),bucket=sel.value;
+            if(!rule){MI.toast('请输入规则，例如 command(git)','err');return;}
+            addBtn.disabled=true;
+            try{
+              const nextPerms={allow:[...(perms.allow||[])],ask:[...(perms.ask||[])],deny:[...(perms.deny||[])]};
+              if(!nextPerms[bucket].includes(rule))nextPerms[bucket].push(rule);
+              const saved=await window.myIDE.ai.antigravityCliPermissionsSave({permissions:nextPerms});
+              if(saved?.ok===false){if(saved.errorCode!=='AI_PERMISSION_DENIED')MI.toast(saved.error||'保存失败','err');return;}
+              if(permPop===pop)renderCliRules(saved);
+              MI.toast('已添加 CLI 规则','ok');
+            }catch(e){MI.toast(e?.message||'保存失败','err');}finally{addBtn.disabled=false;}
+          };
+          form.append(sel,inp,addBtn);cliBox.append(form);
+        }
+      };
+      if(typeof window.myIDE?.ai?.antigravityCliPermissionsGet==='function'){
+        const loading=document.createElement('div');loading.className='ai-perm-note';loading.textContent='正在读取 CLI 配置…';cliBox.append(loading);
+        void window.myIDE.ai.antigravityCliPermissionsGet().then(data=>{if(permPop===pop)renderCliRules(data);}).catch(e=>{if(permPop===pop)renderCliRules({ok:false,error:e?.message});});
+      }
       const actions=document.createElement('div');actions.className='ai-perm-item';actions.style.cssText='margin-top:8px;gap:6px;flex-wrap:wrap;justify-content:flex-start';
       const addAction=(text,action,handler)=>{const btn=document.createElement('button');btn.type='button';btn.className='tb-btn';btn.dataset.antigravityPermAction=action;btn.textContent=text;btn.onclick=()=>{closePermPop();handler();};actions.append(btn);};
       addAction('切到桌面端模式','switch-desktop',()=>{void setConfig({engine:'antigravity-desktop'});});
@@ -775,12 +842,36 @@ const AiPanel = (() => {
       addAction('CLI 设置','settings',()=>{if(window.Settings?.open)Settings.open('ai');});
       addAction('重新连接','reconnect',()=>{void reconnectAntigravity();});
       pop.append(actions);
-      panel.append(pop);permPop=pop;document.getElementById('ai-perm')?.setAttribute('aria-expanded','true');return;
+      panel.append(pop);
+      const anchor=document.getElementById('ai-perm')?.getBoundingClientRect(),bounds=panel.getBoundingClientRect();
+      if(anchor&&bounds.width){
+        pop.style.top='auto';pop.style.bottom=Math.max(8,bounds.bottom-anchor.top+8)+'px';
+        pop.style.left=Math.max(8,Math.min(anchor.left-bounds.left,bounds.width-pop.offsetWidth-8))+'px';pop.style.right='auto';
+      }
+      permPop=pop;document.getElementById('ai-perm')?.setAttribute('aria-expanded','true');
+      pop.addEventListener('click',async e=>{
+        const t=e.target;
+        if(!t?.dataset?.set?.startsWith('antigravityPermission:')||t.disabled)return;
+        const nextMode=t.dataset.set.slice('antigravityPermission:'.length),prevMode=antigravityPermissionMode();
+        t.disabled=true;
+        try{
+          await setConfig({antigravityPermission:nextMode});
+          if(permPop===pop)renderPermPop(pop.querySelector('.ai-perm-local')?.open);
+          syncPermBtn();
+          MI.toast('Antigravity 权限：'+(antigravityPermissionLabels[nextMode]||nextMode),'ok');
+          if((prevMode==='full-access'||nextMode==='full-access')&&prevMode!==nextMode&&!busy)void reconnectAntigravity();
+        }catch(error){
+          if(error.code!=='AI_PERMISSION_DENIED')MI.toast(error.message,'err');
+        }finally{t.disabled=false;}
+      });
+      document.addEventListener('mousedown',function onOut(ev){
+        if(!permPop){document.removeEventListener('mousedown',onOut);return;}
+        if(!permPop.contains(ev.target)&&!(ev.target.closest&&ev.target.closest('#ai-perm'))){
+          closePermPop();document.removeEventListener('mousedown',onOut);
+        }
+      });
+      return;
     }
-    const segHtml = (key, cur, labels = myidePermissionLabels) => {
-      return '<div class="ai-seg">' + Object.entries(labels).map(([mode, label]) =>
-        '<button data-set="' + key + ':' + mode + '" class="' + (mode === cur ? 'on' : '') + '" aria-pressed="' + (mode === cur) + '">' + label + '</button>').join('') + '</div>';
-    };
     const pop = document.createElement('div');
     pop.className = 'ai-perm-pop';
     const engine = getConfig().engine;
@@ -1420,7 +1511,7 @@ const AiPanel = (() => {
       } else codexModeSelections.delete(key);
     }
     if(switching){resetDshWatch();persistSession();if(['codex','codex-cli','antigravity'].includes(currentRun?.engine))detachRun();else stopRun(true);dshOptionsTicket++;dshConfigOptions=[];dshOptionsState='idle';}
-    const keys = ['permWrite','permRun','allowPaths','denyCmds','codexPermission'];
+    const keys = ['permWrite','permRun','allowPaths','denyCmds','codexPermission','antigravityPermission'];
     const other = Object.fromEntries(Object.entries(c || {}).filter(([key])=>!keys.includes(key)));
     if(Object.hasOwn(other,'dshModel')||Object.hasOwn(other,'dshReasoning'))other.dshConnection='desktop-native-v1';
     let result = { ok: true };
@@ -1432,6 +1523,7 @@ const AiPanel = (() => {
     }
     // 确认取消时保留整份草稿；等待期间的新模型选择也不能被旧配置快照覆盖。
     localStorage.setItem(LS_CFG, JSON.stringify({ ...getConfig(), ...other }));
+    const agyProxyChanged = (previousConfig.antigravityProxy || '') !== (getConfig().antigravityProxy || '');
     if(switching && !isAgyDesktop(getConfig().engine)){agyDesktopActiveId='';agyDesktopActiveData=null;stopAgyDesktopRunState(true);void window.myIDE?.ai?.antigravityDesktopWatch?.('');}
     if(switching)onProjectChange(true);
     if (switching || previousConfig.dshPath !== getConfig().dshPath || previousConfig.codexPath !== getConfig().codexPath || previousConfig.antigravityPath !== getConfig().antigravityPath) {
@@ -1443,7 +1535,7 @@ const AiPanel = (() => {
     if (!msgs.length && !busy && msgsEl?.querySelector('.ai-welcome')) { msgsEl.querySelector('.ai-welcome').remove(); showWelcome(); }
     if(contextChanged&&other.autoIdeContext!==true){ctxFiles=ctxFiles.filter(f=>!f.auto);followPath=null;renderChips();}
     if(injectionChanged&&other.injectMyideRules!==true){rulesRequest++;rulesText='';rulesFile='';rulesRoot=null;}
-    if(nativeEngine(other.engine||'standard')||nativeEngine()&&injectionChanged)refreshDshOptions();return result;
+    if(nativeEngine(other.engine||'standard')||nativeEngine()&&injectionChanged||(getConfig().engine==='antigravity'&&agyProxyChanged))refreshDshOptions();return result;
   }
 
   // ACP capabilities and queue receipts belong to a project/session, never the last selected engine.
@@ -1479,7 +1571,7 @@ const AiPanel = (() => {
       const readOnly = state.executionAllowed === false || state.readOnly === true;
       const sandboxUnavailable = state.sandbox?.available === false || ['unavailable', 'unsupported'].includes(state.sandbox?.status || state.sandbox?.state);
       const access = readOnly ? '只读' : sandboxUnavailable ? '无沙箱' : sandbox;
-      const failure = state.errorCode === 'AGY_PROXY_UNREACHABLE' ? '本机代理不可达' : '未连接';
+      const failure = state.errorCode === 'AGY_PROXY_UNREACHABLE' ? '本机代理不可达' : state.errorCode === 'AGY_INVALID_PROXY' ? '代理地址无效' : '未连接';
       info.textContent = antigravityCliStopped ? 'CLI 已关闭' : antigravitySignedOut ? '未登录' : dshOptionsState === 'loading' ? '连接中…' : state.ok ? '已连接 · ' + access : failure;
       const accessNote = state.readOnly ? '当前会话只读'
         : readOnly && !currentPage().projectContext ? '当前页面只读，回到项目页可使用此工程的可用功能'

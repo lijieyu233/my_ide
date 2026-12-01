@@ -1,7 +1,7 @@
 const test = require('node:test'), assert = require('node:assert/strict');
 const fs = require('fs/promises'), path = require('path'), os = require('os');
 const { EventEmitter } = require('events'), { PassThrough } = require('stream');
-const { resolveAgyExecutable, probeAgy, spawnAgy, buildAgyEnvironment, environmentFromSystemProxy, verifyLocalProxy, reportedWorkspacePath, sandboxStatus } = require('../src/main/antigravity/agy-runtime');
+const { resolveAgyExecutable, probeAgy, spawnAgy, buildAgyEnvironment, normalizeProxyUrl, environmentWithProxy, isVersionAtLeast, environmentFromSystemProxy, verifyLocalProxy, reportedWorkspacePath, sandboxStatus } = require('../src/main/antigravity/agy-runtime');
 async function fixture(run) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'myide-agy-runtime-'));
   const projectRoot = path.join(root, 'project'), tools = path.join(root, '中文 CLI 空格');
@@ -154,3 +154,37 @@ test('direct launch refuses an executable residing in the project directory', as
   assert.throws(() => spawnAgy({ executablePath, cwd: data.projectRoot, spawnImpl: () => { invoked = true; } }), { code: 'AGY_INVALID_PATH' });
   assert.equal(invoked, false);
 }));
+
+test('spawn passes --dangerously-skip-permissions only for full-access mode', async () => fixture(async data => {
+  const calls = [];
+  spawnAgy({ ...data, cwd: data.projectRoot, env: { PATH: data.tools }, permissionMode: 'workspace-auto',
+    spawnImpl: (...args) => { calls.push(args); return 'child-1'; } });
+  assert.deepEqual(calls[0][1], ['acp']);
+  spawnAgy({ ...data, cwd: data.projectRoot, env: { PATH: data.tools }, processPerSession: true, permissionMode: 'full-access',
+    spawnImpl: (...args) => { calls.push(args); return 'child-2'; } });
+  assert.deepEqual(calls[1][1], ['acp', '--process-per-session', '--dangerously-skip-permissions']);
+  assert.equal(calls[1][2].shell, false);
+}));
+
+test('normalizeProxyUrl, environmentWithProxy and isVersionAtLeast behave safely', () => {
+  assert.equal(normalizeProxyUrl(''), '');
+  assert.equal(normalizeProxyUrl('127.0.0.1:10808'), 'http://127.0.0.1:10808');
+  assert.equal(normalizeProxyUrl('https://localhost:8443'), 'https://localhost:8443');
+  assert.equal(normalizeProxyUrl('socks5://127.0.0.1:10809'), 'socks5://127.0.0.1:10809');
+  for (const bad of ['http://user:pass@127.0.0.1:10808', 'http://127.0.0.1:70000', 'http://127.0.0.1:10808/path', 'ftp://127.0.0.1:21']) {
+    assert.throws(() => normalizeProxyUrl(bad), { code: 'AGY_INVALID_PROXY' });
+  }
+  const baseEnv = { SystemRoot: 'C:/Windows', http_proxy: 'http://old:1', HTTPS_PROXY: 'http://old:2' };
+  const proxyEnv = environmentWithProxy('127.0.0.1:10808', baseEnv);
+  assert.equal(baseEnv.HTTPS_PROXY, 'http://old:2');
+  assert.equal(proxyEnv.HTTPS_PROXY, 'http://127.0.0.1:10808');
+  assert.equal(proxyEnv.HTTP_PROXY, 'http://127.0.0.1:10808');
+  assert.equal(proxyEnv.ALL_PROXY, 'http://127.0.0.1:10808');
+  assert.equal(Object.hasOwn(proxyEnv, 'http_proxy'), false);
+
+  assert.equal(isVersionAtLeast('1.5.18', '1.5.18'), true);
+  assert.equal(isVersionAtLeast('1.5.21', '1.5.18'), true);
+  assert.equal(isVersionAtLeast('v1.6.0-preview.1', '1.5.18'), true);
+  assert.equal(isVersionAtLeast('1.5.17', '1.5.18'), false);
+  assert.equal(isVersionAtLeast('bad', '1.5.18'), false);
+});

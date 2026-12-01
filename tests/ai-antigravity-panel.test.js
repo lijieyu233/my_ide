@@ -10,12 +10,19 @@ function fixture(){
   const configOptions=()=>[{id:'model-selector',category:'model',currentValue:model,options:[{value:'gemini-test',name:'Gemini 测试'},{value:'gemini-next',name:'Gemini 另一个'}]},{id:'thinking-level',category:'thought_level',currentValue:reasoning,options:[{value:'high',name:'高'},{value:'low',name:'低'}]}];
   w.App={root:'C:/fixture/A',getPageContext:()=>({id:'project',name:'项目',projectContext:true}),showAi:()=>w.document.getElementById('ai-panel').classList.remove('hidden'),getProjects:()=>[],knownProjects:()=>[],showTool(){},refreshAll(){}};
   w.Viewer={activeTab:null};w.MI={toast:(text,type)=>f.notices.push({text,type}),log(){}};w.Settings={open:tab=>f.settingsOpens.push(tab)};w.Modal={show(){},hide(){},confirm:async()=>true};
-  const config=()=>({ok:true,executionAllowed:f.executionAllowed,capabilities:f.capabilities,permission:{label:'逐次确认'},sandbox:{state:'unavailable',label:'沙箱不可用',reason:'windows_build_unsupported'},configOptions:configOptions(),unknown:!!f.unknown});
+  const config=()=>({ok:true,executionAllowed:f.executionAllowed,capabilities:f.capabilities,permission:{mode:f.antigravityPermission||'ask',label:'逐次确认'},sandbox:{state:'unavailable',label:'沙箱不可用',reason:'windows_build_unsupported'},configOptions:configOptions(),unknown:!!f.unknown});
   f.cliRunning = false; f.cliStopped = false; f.cliActions = [];
+  f.antigravityPermission = 'ask';
+  f.cliSettings = { ok: true, exists: true, path: 'C:/fixture/.gemini/antigravity-cli/settings.json', toolPermission: '', agentMode: '', allowNonWorkspaceAccess: false, permissions: { allow: ['command(git)'], ask: ['command(*)'], deny: [] } };
+  f.cliSaved = []; f.policyUpdates = []; f.connectCalls = 0;
   w.myIDE={fs:{readFile:async()=>({error:'missing'}),readDir:async()=>[]},ai:{
-    permissions:async root=>({ok:true,root,config:{permWrite:'ask',permRun:'ask'},revision:0}),onPermissionsChanged(){},onStopped(){},
+    permissions:async root=>({ok:true,root,config:{permWrite:'confirm',permRun:'confirm',codexPermission:'read-only',antigravityPermission:f.antigravityPermission,allowPaths:[],denyCmds:[]},revision:0}),
+    updatePermissions:async(root,cfg)=>{f.policyUpdates.push(cfg);if(cfg.antigravityPermission)f.antigravityPermission=cfg.antigravityPermission;return {ok:true,root,config:{permWrite:'confirm',permRun:'confirm',codexPermission:'read-only',antigravityPermission:f.antigravityPermission,allowPaths:[],denyCmds:[]},revision:f.policyUpdates.length};},
+    onPermissionsChanged(){},onStopped(){},
     onChunk:fn=>f.chunk=fn,onDone:fn=>f.done=fn,onAntigravityEvent:fn=>f.event=fn,
-    antigravityConnect:async()=>config(),
+    antigravityConnect:async(_cfg,target)=>{if(target?.reconnect)f.connectCalls++;return config();},
+    antigravityCliPermissionsGet:async()=>JSON.parse(JSON.stringify(f.cliSettings)),
+    antigravityCliPermissionsSave:async payload=>{f.cliSaved.push(payload);f.cliSettings={...f.cliSettings,permissions:payload.permissions};return JSON.parse(JSON.stringify(f.cliSettings));},
     antigravityAccount:async(_cfg,_view,action)=>{
       f.accountAction=action;
       if(action.kind==='status')return {ok:true,methods:['oauth-personal','oauth-business'],canLogout:true};
@@ -182,6 +189,27 @@ async function test(name,fn){const f=fixture();fixtures.push(f);await fn(f);pass
   f.w.document.getElementById('ai-perm').click();
   f.w.document.querySelector('.ai-perm-pop [data-antigravity-perm-action="settings"]').click();
   assert.deepEqual(f.settingsOpens,['ai']);
+ });
+ await test('权限弹层支持切换 Antigravity 3 档权限及增删 CLI 原生规则',async f=>{
+  await f.enable();
+  const doc=f.w.document;
+  doc.getElementById('ai-perm').click();
+  await until(()=>doc.querySelector('[data-agy-rule-input]'));
+  assert.match(doc.querySelector('.ai-agy-cli-rules').textContent,/command\(git\)/);
+  doc.querySelector('[data-set="antigravityPermission:workspace-auto"]').click();
+  await until(()=>f.antigravityPermission==='workspace-auto'&&doc.getElementById('ai-perm').querySelector('.ai-perm-text').textContent==='工作区自动');
+  assert.equal(f.connectCalls,0);
+  doc.querySelector('[data-set="antigravityPermission:full-access"]').click();
+  await until(()=>f.antigravityPermission==='full-access'&&f.connectCalls===1&&doc.getElementById('ai-perm').querySelector('.ai-perm-text').textContent==='完全权限');
+  await until(()=>doc.querySelector('[data-agy-rule-input]'));
+  doc.querySelector('[data-agy-rule-input]').value='command(npm test)';
+  doc.querySelector('[data-agy-rule-add]').click();
+  await until(()=>f.cliSaved.length===1);
+  assert.deepEqual(JSON.parse(JSON.stringify(f.cliSaved[0].permissions.allow)),['command(git)','command(npm test)']);
+  await until(()=>doc.querySelector('[data-agy-rule-remove="allow:command(npm test)"]'));
+  doc.querySelector('[data-agy-rule-remove="allow:command(npm test)"]').click();
+  await until(()=>f.cliSaved.length===2);
+  assert.deepEqual(JSON.parse(JSON.stringify(f.cliSaved[1].permissions.allow)),['command(git)']);
  });
  console.log('Antigravity renderer: '+passed+' passed');
 })().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>fixtures.forEach(f=>f.close()));

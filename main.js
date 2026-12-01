@@ -98,8 +98,18 @@ async function antigravityDesktopPath() {
   }
 }
 const antigravityQueueReady = new Map();
-async function antigravityEnvironment() {
-  const { environmentFromSystemProxy, verifyLocalProxy } = require('./src/main/antigravity/agy-runtime');
+async function antigravityEnvironment(cfg = {}) {
+  const { environmentFromSystemProxy, environmentWithProxy, normalizeProxyUrl, verifyLocalProxy } = require('./src/main/antigravity/agy-runtime');
+  const explicit = normalizeProxyUrl(cfg?.antigravityProxy || '');
+  if (explicit) {
+    await verifyLocalProxy(explicit);
+    return environmentWithProxy(explicit, process.env);
+  }
+  const existing = Object.entries(process.env).find(([k, v]) => /^(https|all)_proxy$/i.test(k) && String(v || '').trim());
+  if (existing) {
+    try { await verifyLocalProxy(String(existing[1]).trim()); } catch {}
+    return process.env;
+  }
   let route;
   try {
     const isolated = session.fromPartition('antigravity-system-network', { cache: false });
@@ -108,8 +118,21 @@ async function antigravityEnvironment() {
     return process.env;
   }
   const environment = environmentFromSystemProxy(route);
-  if (environment !== process.env) await verifyLocalProxy(environment.HTTPS_PROXY);
-  return environment;
+  if (environment !== process.env) {
+    await verifyLocalProxy(environment.HTTPS_PROXY);
+    return environment;
+  }
+  try {
+    const bp = typeof browserProxy !== 'undefined' ? browserProxy?.read?.()?.config : null;
+    if (bp?.mode === 'custom' && bp.server) {
+      const fallback = normalizeProxyUrl(bp.server);
+      if (fallback) {
+        await verifyLocalProxy(fallback);
+        return environmentWithProxy(fallback, process.env);
+      }
+    }
+  } catch {}
+  return process.env;
 }
 const antigravityProjectMcp = require('./src/main/antigravity/antigravity-project-mcp').createProjectMcp({
   async projectTree(scope, active) {
@@ -133,7 +156,12 @@ const ANTIGRAVITY = require('./src/main/antigravity/ai-antigravity').createServi
   dataDir: () => path.join(app.getPath('userData'), 'antigravity'),
   resolveEnvironment: antigravityEnvironment,
   projectMcp: antigravityProjectMcp,
-  imageVerified: agent => agent?.version === '1.5.18',
+  getPermissionMode: () => aiPermissionsBridge.antigravityPermission(),
+  protectedFiles: () => [
+    path.join(UI_CHECK ? app.getPath('userData') : path.join(os.homedir(), '.myide'), 'ai-permissions.json'),
+    path.join(app.getPath('userData'), 'ai-permissions.json'),
+  ],
+  imageVerified: agent => require('./src/main/antigravity/agy-runtime').isVersionAtLeast(agent?.version, '1.5.18'),
   onQueueReady: ({ context, item }) => {
     const wc = mainWindow?.webContents;
     if (!wc || wc.isDestroyed()) return;
@@ -245,6 +273,7 @@ const ownsWindow = !HIDDEN_WINDOW && require('./src/main/app/app-instance').clai
 const aiPermissionsBridge = require('./src/main/ai/ai-permission-bridge').createBridge({ ipcMain, WebContentsView, tools: aiTools,
   ownerOf: (event,context) => aiSender(event,context), windowFor: owner => mainWindow && mainWindow.webContents.id === aiOwners.host(owner) ? mainWindow : null,
   policyFile: () => path.join(UI_CHECK ? app.getPath('userData') : path.join(os.homedir(), '.myide'), 'ai-permissions.json'),
+  onAntigravityPermissionChange: () => ANTIGRAVITY.syncPermissionMode(),
   stopRequest: (owner,context)=>{const result=aiRuns.finish(owner,context,'cancelled');if(result.ok){AI.abortChat(context.requestId);DSH.abort(context.requestId);CODEX.abort(context.requestId);CODEX_CLI.abort(context.requestId);cancelAiSearch(context.requestId);mainWindow?.webContents.send('ai:stopped',context);}},
 });
 
@@ -994,6 +1023,9 @@ function assertAntigravityRun(event, context) {
 const antigravityBridge = antigravityIpc.createIpc({
   ipcMain, service: ANTIGRAVITY, sender: (event, context) => aiSender(event, context), readView: antigravityView, assertRun: assertAntigravityRun,
   openApproval: (owner, scope, request) => aiPermissionsBridge.reviewAntigravity(owner, scope, request),
+  getPermissionMode: () => aiPermissionsBridge.antigravityPermission(),
+  reviewCliPermissions: (owner, before, after) => aiPermissionsBridge.reviewAntigravityCliRules(owner, before, after),
+  ensurePermissions: event => aiPermissionsBridge.initialize(event.sender),
   desktopPath: antigravityDesktopPath,
   openDesktop: target => shell.openPath(target),
   sendDesktopEvent: payload => { try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ai:antigravity-desktop-event', payload); } catch {} },
@@ -1066,7 +1098,7 @@ ipcMain.handle('ai:chat', async (e, cfg, messages, tools, context) => {
       antigravityAdmissions.add(admission);
       antigravityAdmission = admission;
     }
-    if (!antigravityScope) await aiPermissionsBridge.initialize(e.sender);
+    await aiPermissionsBridge.initialize(e.sender);
     const owner = aiOwners.register(e.sender.id, context, cfg?.engine);
     const start = aiRuns.begin(owner, context); record = start.record; context = record.context;
     if (antigravityScope) {

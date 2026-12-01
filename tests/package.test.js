@@ -45,8 +45,9 @@ async function test(name, fn) {
     production.push('src/main/browser/tool-shortcuts.js');
     production.push('src/main/reader/reader-notes.js','src/main/reader/reader-workspace.js','src/main/reader/reader-service.js','src/main/reader/reader-worker.js','src/main/files/file-read.js','src/main/browser/browser-interactions.js','src/main/browser/browser-frames.js','src/main/browser/browser-upload.js','src/main/browser/browser-capture.js');
     production.push('src/main/codex/codex-shared-host.js','src/main/codex/codex-desktop-bridge.cs');
-    production.push('src/main/browser/browser-proxy.js', 'src/main/codex/codex-questions.js');
+    production.push('src/main/browser/browser-proxy.js', 'src/main/codex/codex-questions.js', 'src/main/codex/codex-accounts.js', 'src/main/ai/ai-history-files.js');
     production.push('src/main/antigravity/antigravity-ipc.js', 'src/main/antigravity/ai-antigravity.js',
+      'src/main/antigravity/antigravity-permissions.js',
       'src/main/antigravity/antigravity-store.js', 'src/main/antigravity/agy-runtime.js', 'src/main/antigravity/acp-transport.js',
       'src/main/antigravity/antigravity-project-mcp.js',
       'src/main/antigravity/antigravity-desktop-reader.js', 'src/main/antigravity/antigravity-desktop-bridge.js');

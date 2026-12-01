@@ -15,7 +15,10 @@ async function fixture(t) {
   const view = { engine: 'antigravity', rootId: root, page: { id: 'project', projectContext: true }, sessionId: 'session-a', projectId: 'project-a' };
   const trusted = { frame: 'main' };
   let review = () => ({ approved: true });
+  let cliReview = () => ({ approved: true });
+  let permissionMode = 'ask';
   let available = true;
+  const cliSettingsPath = path.join(root, 'cli-settings.json');
   const service = {
     status: () => ({ installed: false }),
     connect: (_cfg, context) => { calls.push(['connect', context]); return { connected: true }; },
@@ -33,19 +36,24 @@ async function fixture(t) {
   createIpc({
     ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
     service,
-    sender: event => { if (event !== trusted) throw Object.assign(new Error('Untrusted'), { code: 'INVALID_AI_SENDER' }); },
+    sender: event => { if (event !== trusted) throw Object.assign(new Error('Untrusted'), { code: 'INVALID_AI_SENDER' }); return 'owner-a'; },
     readView: () => view,
     assertRun: (_event, request) => {
       if (request !== scope) throw Error('Missing run');
       return { owner: 'owner-a', scope };
     },
     openApproval: (...args) => review(...args),
+    getPermissionMode: () => permissionMode,
+    reviewCliPermissions: (...args) => cliReview(...args),
+    cliSettingsPath,
     desktopPath: () => path.join(root, 'Antigravity.exe'),
     openDesktop: opened => { calls.push(['openDesktop', opened]); return ''; },
   });
-  return { cfg, root, view, calls, scope, handlers, trusted, service,
+  return { cfg, root, view, calls, scope, handlers, trusted, service, cliSettingsPath,
     invoke: (name, ...args) => handlers.get('ai:antigravity-' + name)(trusted, ...args),
     changeReview: fn => { review = fn; },
+    changeCliReview: fn => { cliReview = fn; },
+    setPermissionMode: mode => { permissionMode = mode; },
     expire: () => { available = false; },
   };
 }
@@ -115,4 +123,33 @@ test('desktop launch uses only the installed application path and trusted sender
   assert.deepEqual(f.calls, []);
   assert.equal((await f.invoke('open-app', 'C:/unrelated.exe')).launchRequested, true);
   assert.deepEqual(f.calls, [['openDesktop', path.join(f.root, 'Antigravity.exe')]]);
+});
+
+test('runtimeState 反映当前权限档位，CLI 规则升权需确认、取消不落盘、降权直存', async t => {
+  const f = await fixture(t);
+  f.setPermissionMode('workspace-auto');
+  assert.deepEqual((await f.invoke('status', f.cfg)).permission, { mode: 'workspace-auto', label: '工作区自动' });
+
+  const initial = await f.invoke('cli-permissions-get');
+  assert.equal(initial.ok, true);
+  assert.equal(initial.exists, false);
+
+  let reviews = 0;
+  f.changeCliReview(() => { reviews++; return { approved: false }; });
+  const denied = await f.invoke('cli-permissions-save', { permissions: { allow: ['command(git)'], ask: [], deny: [] } });
+  assert.equal(denied.ok, false);
+  assert.equal(denied.errorCode, 'AI_PERMISSION_DENIED');
+  assert.equal(reviews, 1);
+  assert.equal((await f.invoke('cli-permissions-get')).exists, false);
+
+  f.changeCliReview(() => { reviews++; return { approved: true }; });
+  const saved = await f.invoke('cli-permissions-save', { permissions: { allow: ['command(git)'], ask: ['command(*)'], deny: [] } });
+  assert.equal(saved.ok, true);
+  assert.equal(reviews, 2);
+  assert.deepEqual(saved.permissions.allow, ['command(git)']);
+
+  const narrowed = await f.invoke('cli-permissions-save', { permissions: { allow: [], ask: ['command(*)'], deny: ['command(rm -rf)'] } });
+  assert.equal(narrowed.ok, true);
+  assert.equal(reviews, 2);
+  assert.deepEqual(narrowed.permissions.deny, ['command(rm -rf)']);
 });

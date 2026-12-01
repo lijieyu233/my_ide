@@ -2,7 +2,8 @@ const fs = require('fs/promises');
 const path = require('path');
 const crypto = require('crypto');
 const { createStore } = require('./antigravity-store');
-const { reportedWorkspacePath } = require('./agy-runtime');
+const { reportedWorkspacePath, normalizeProxyUrl, isVersionAtLeast } = require('./agy-runtime');
+const antigravityPermissions = require('./antigravity-permissions');
 const clone = value => JSON.parse(JSON.stringify(value));
 const browserAuthMethods = ['oauth-personal', 'oauth-business'];
 const error = (message, code, extra = {}) => Object.assign(Error(message), { code, ...extra });
@@ -74,6 +75,13 @@ function createService(options = {}) {
   let disposed = false, generation = 0;
   let cliStopped = false, cliStopping = false, queuedDispatches = 0;
   let accountOperation = null;
+  function permissionMode() {
+    const mode = typeof options.getPermissionMode === 'function' ? options.getPermissionMode() : antigravityPermissions.defaultMode;
+    return antigravityPermissions.valid(mode) ? mode : antigravityPermissions.defaultMode;
+  }
+  function protectedFiles() {
+    return typeof options.protectedFiles === 'function' ? (options.protectedFiles() || []) : [];
+  }
   async function identity(context, { connectionOnly = false } = {}) {
     if (!opaqueId(context?.sessionId) || context.engine && context.engine !== 'antigravity') throw error('Antigravity 会话身份无效', 'AGY_IDENTITY');
     const workspaceChat = !['reader', 'bookshelf', 'welcome'].includes(context.page?.id);
@@ -211,6 +219,17 @@ function createService(options = {}) {
       const hasOperation = projectTree || input && typeof input === 'object' && (commandFields.some(key => typeof input[key] === 'string' && input[key].trim()) || target && (['patch', 'diff', 'content'].some(key => typeof input[key] === 'string') || ['read', 'search', 'fetch'].includes(toolCall.kind))) ||
         Array.isArray(toolCall.content) && toolCall.content.some(block => block.type === 'diff' && typeof block.path === 'string' && (typeof block.newText === 'string' || typeof block.oldText === 'string'));
       const safeChoices = choices.filter(choice => choice.kind !== 'allow_once' || hasOperation);
+      const accept = safeChoices.find(choice => choice.kind === 'allow_once');
+      if (hasOperation && accept && antigravityPermissions.shouldAutoAllow({
+        mode: permissionMode(),
+        cwd: run.info.cwd,
+        toolCall,
+        projectTree: !!projectTree,
+        protectedFiles: protectedFiles(),
+      })) {
+        touch(run);
+        return { outcome: { outcome: 'selected', optionId: accept.optionId } };
+      }
       const details = freeze({ id, kind: 'permission', context: clone(run.context), nativeSessionId: run.record.id, cwd: run.info.cwd, projectId: run.info.projectId, toolCall, projectTree: !!projectTree, choices: safeChoices, canAllow: !!hasOperation });
       phase(run, 'permission', 'Antigravity 正在等待审批');
       return new Promise(resolve => {
@@ -237,10 +256,17 @@ function createService(options = {}) {
   async function connectInfo(cfg = {}, info, access) {
     assertCliAvailable(access);
     const current = connections.get(info.root), executablePath = cfg.antigravityPath || '';
+    const mode = permissionMode(), skipPermissions = antigravityPermissions.skipPermissions(mode);
+    const proxyUrl = normalizeProxyUrl(cfg.antigravityProxy || '');
     if (current && !current.rpc.closed) {
       if (current.executablePath !== executablePath) throw error('Antigravity 路径已变更，请先断开连接', 'AGY_PATH_CHANGED');
-      keepConnection(current);
-      return current;
+      if ((current.skipPermissions !== skipPermissions || (current.proxyUrl || '') !== proxyUrl) && !connectionBusy(current)) {
+        await closeConnection(current);
+        assertCliAvailable(access);
+      } else {
+        keepConnection(current);
+        return current;
+      }
     }
     if (starting.has(info.root)) {
       const pending = starting.get(info.root);
@@ -257,19 +283,19 @@ function createService(options = {}) {
     }
     const pending = (async () => {
       await store.load();
-      const conn = { root: info.root, cwd: info.cwd, generation: ++generation, executablePath, authentication: 'unconfirmed', goalCommands: new Set() };
-      if (options.connectFactory) Object.assign(conn, await options.connectFactory({ cfg, cwd: info.cwd, generation: conn.generation, onRequest: request => incoming(conn, request) }));
+      const conn = { root: info.root, cwd: info.cwd, generation: ++generation, executablePath, skipPermissions, proxyUrl, authentication: 'unconfirmed', goalCommands: new Set() };
+      if (options.connectFactory) Object.assign(conn, await options.connectFactory({ cfg, cwd: info.cwd, generation: conn.generation, permissionMode: mode, skipPermissions, onRequest: request => incoming(conn, request) }));
       else {
         const runtime = options.runtime || require('./agy-runtime');
         const { AcpTransport } = require('./acp-transport');
         const resolved = await runtime.resolveAgyExecutable({ executablePath: executablePath || undefined, projectRoot: info.cwd });
-        const env = await options.resolveEnvironment?.();
+        const env = await options.resolveEnvironment?.(cfg);
         const filename = resolved.executablePath || resolved.path || resolved;
         if (options.projectMcp) {
           const installation = await runtime.probeAgy({ executablePath: filename, projectRoot: info.cwd }).catch(() => null);
-          conn.workerMode = installation?.version === '1.5.18' && installation.processPerSession === true;
+          conn.workerMode = isVersionAtLeast(installation?.version, '1.5.18') && installation.processPerSession === true;
         }
-        conn.child = runtime.spawnAgy({ executablePath: filename, cwd: info.cwd, env, processPerSession: conn.workerMode === true });
+        conn.child = runtime.spawnAgy({ executablePath: filename, cwd: info.cwd, env, processPerSession: conn.workerMode === true, permissionMode: mode, skipPermissions });
         conn.rpc = new AcpTransport({ child: conn.child, generation: conn.generation, onRequest: request => incoming(conn, request), onDiagnostic: options.onDiagnostic });
       }
       if (!conn.rpc) throw error('Antigravity 传输未就绪', 'AGY_TRANSPORT');
@@ -288,7 +314,7 @@ function createService(options = {}) {
         conn.capabilities = clone(init.agentCapabilities || {}); conn.agentInfo = clone(init.agentInfo || {});
         conn.authMethods = browserAuthMethods.filter(id => Array.isArray(init.authMethods) &&
           init.authMethods.some(method => method?.id === id && (!method.type || method.type === 'agent')));
-        conn.projectMcp = conn.workerMode && conn.agentInfo.version === '1.5.18' && conn.capabilities.mcpCapabilities?.http === true;
+        conn.projectMcp = conn.workerMode && isVersionAtLeast(conn.agentInfo?.version, '1.5.18') && conn.capabilities.mcpCapabilities?.http === true;
         if (disposed) throw error('Antigravity 服务已关闭', 'AGY_CLOSED');
         connections.set(info.root, conn); keepConnection(conn); return conn;
       } catch (cause) { await closeConnection(conn, cause); throw cause; }
@@ -322,6 +348,19 @@ function createService(options = {}) {
     try { await Promise.all(active.map(conn => closeConnection(conn))); }
     finally { cliStopping = false; }
     return cliStatus();
+  }
+  async function syncPermissionMode() {
+    const wantSkip = antigravityPermissions.skipPermissions(permissionMode());
+    let closedIdle = 0, deferredBusy = 0;
+    for (const conn of [...connections.values()]) {
+      if (conn.rpc.closed || conn.skipPermissions === wantSkip) continue;
+      if (connectionBusy(conn)) deferredBusy++;
+      else {
+        await closeConnection(conn);
+        closedIdle++;
+      }
+    }
+    return { ok: true, closedIdle, deferredBusy, skipPermissions: wantSkip };
   }
   async function manageAccount(cfg, context, action) {
     if (action.kind === 'cancel') {
@@ -735,6 +774,6 @@ function createService(options = {}) {
   }
   const hasRun = context => [...runs.values()].some(run => run.context.sessionId === context?.sessionId &&
     run.context.projectId === context?.projectId && norm(run.context.rootId || '') === norm(context?.rootId || ''));
-  return { connect, disconnect, status, cliStatus, stopCli, manageAccount, chat, inspect, listHistory, catalog: listHistory, openHistory, history: openHistory, setConfig, changeInput, queue: changeInput, dispatchQueued, abort, permissionRequest, permissionResult, questionResult, renameHistory, setHistoryArchived, dispose, hasRun, toolResult: () => ({ ok: false }) };
+  return { connect, disconnect, status, cliStatus, stopCli, syncPermissionMode, manageAccount, chat, inspect, listHistory, catalog: listHistory, openHistory, history: openHistory, setConfig, changeInput, queue: changeInput, dispatchQueued, abort, permissionRequest, permissionResult, questionResult, renameHistory, setHistoryArchived, dispose, hasRun, toolResult: () => ({ ok: false }) };
 }
 module.exports = { createService, createAntigravityService: createService, promptContent, canonical, validateAnswers };

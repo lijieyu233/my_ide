@@ -1,6 +1,7 @@
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const Files = require('../files/file-write'), Authority = require('./ai-tool-authority');
 const codex = require('../codex/codex-permissions');
+const antigravity = require('../antigravity/antigravity-permissions');
 const fail = (code, message) => Object.assign(Error(message), { code });
 const copy = value => JSON.parse(JSON.stringify(value));
 const rootKey = root => crypto.createHash('sha256').update(process.platform === 'win32' ? path.resolve(root).toLowerCase() : path.resolve(root)).digest('hex');
@@ -8,10 +9,11 @@ const defaults = () => ({ schema: 1, revision: 0, config: { write: 'confirm', ru
 function checked(input) {
   if (!input || input.schema !== 1 || !Number.isSafeInteger(input.revision) || input.revision < 0 || !input.projects || typeof input.projects !== 'object' || Array.isArray(input.projects)
     || Object.keys(input).some(k => !['schema', 'revision', 'config', 'projects'].includes(k)) || Object.keys(input.projects).length > 2048) throw fail('INVALID_AI_POLICY', 'AI权限文件结构无效');
-  const { codexPermission = codex.defaultMode, ...toolConfig } = input.config;
+  const { codexPermission = codex.defaultMode, antigravityPermission = antigravity.defaultMode, ...toolConfig } = input.config;
   const p = Authority.policy({ revision: input.revision, ...toolConfig });
-  if (Object.keys(input.config).some(k => !['write', 'run', 'allowPaths', 'denyCommands', 'codexPermission'].includes(k))) throw fail('INVALID_AI_POLICY', 'AI全局权限字段无效');
+  if (Object.keys(input.config).some(k => !['write', 'run', 'allowPaths', 'denyCommands', 'codexPermission', 'antigravityPermission'].includes(k))) throw fail('INVALID_AI_POLICY', 'AI全局权限字段无效');
   if (!codex.valid(codexPermission)) throw fail('INVALID_AI_POLICY', 'Codex 权限档位无效');
+  if (!antigravity.valid(antigravityPermission)) throw fail('INVALID_AI_POLICY', 'Antigravity 权限档位无效');
   const projects = {};
   for (const [key, value] of Object.entries(input.projects)) {
     if (!value || typeof value.root !== 'string' || !path.isAbsolute(value.root) || Buffer.byteLength(value.root) > 4096 || key !== rootKey(value.root)
@@ -19,7 +21,7 @@ function checked(input) {
     const project = Authority.policy({ revision: input.revision, rememberedWrite: value.rememberedWrite, rememberedRun: value.rememberedRun, commands: value.commands });
     projects[key] = { root: value.root, rememberedWrite: project.rememberedWrite, rememberedRun: project.rememberedRun, commands: project.commands };
   }
-  return { schema: 1, revision: input.revision, config: { write: p.write, run: p.run, allowPaths: p.allowPaths, denyCommands: p.denyCommands, codexPermission }, projects };
+  return { schema: 1, revision: input.revision, config: { write: p.write, run: p.run, allowPaths: p.allowPaths, denyCommands: p.denyCommands, codexPermission, antigravityPermission }, projects };
 }
 function createStore(file, options = {}) {
   const io = options.io || fs, writer = options.writer || Files.createWriter(io).atomicWrite;
@@ -72,13 +74,13 @@ function createStore(file, options = {}) {
   }
   function view(root) {
     ready(); const p = root ? state.projects[rootKey(root)] : null;
-    return { revision: state.revision + sessionRevision, config: { permWrite: state.config.write, permRun: state.config.run, codexPermission: state.config.codexPermission, allowPaths: copy(state.config.allowPaths), denyCmds: copy(state.config.denyCommands) },
+    return { revision: state.revision + sessionRevision, config: { permWrite: state.config.write, permRun: state.config.run, codexPermission: state.config.codexPermission, antigravityPermission: state.config.antigravityPermission, allowPaths: copy(state.config.allowPaths), denyCmds: copy(state.config.denyCommands) },
       permissions: { write: p?.rememberedWrite || false, run: p?.rememberedRun || false, cmds: copy(p?.commands || []) } };
   }
   function updateConfig(config, expectedRevision, verify) {
     ready(); if (expectedRevision !== state.revision + sessionRevision) throw fail('AI_POLICY_CHANGED', 'AI权限已变化，未保存旧选择');
     const next = copy(state); next.revision++;
-    next.config = { write: config.permWrite, run: config.permRun, allowPaths: config.allowPaths, denyCommands: config.denyCmds, codexPermission: config.codexPermission ?? state.config.codexPermission };
+    next.config = { write: config.permWrite, run: config.permRun, allowPaths: config.allowPaths, denyCommands: config.denyCmds, codexPermission: config.codexPermission ?? state.config.codexPermission, antigravityPermission: config.antigravityPermission ?? state.config.antigravityPermission };
     save(next, verify);
   }
   function remember(owner, { context, call, scope }, signal, verify) {

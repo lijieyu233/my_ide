@@ -11,7 +11,7 @@
     if (request) return; request = data;
     document.body.classList.toggle('light', data.appearance?.light === true);
     $('stop').hidden=data.type!=='operation';
-    $('target').textContent = data.type === 'policy' ? 'AI 访问权限' : data.type === 'session' ? data.root : data.type === 'antigravity' ? data.context.rootId : data.effect.target;
+    $('target').textContent = data.type === 'policy' ? 'AI 访问权限' : data.type === 'antigravity-cli-rules' ? (data.before?.path || '~/.gemini/antigravity-cli/settings.json') : data.type === 'session' ? data.root : data.type === 'antigravity' ? data.context.rootId : data.effect.target;
     $('note').classList.toggle('danger', data.danger === true);
     if (data.type === 'antigravity') {
       $('title').textContent = 'Antigravity 请求确认';
@@ -34,6 +34,18 @@
         $('note').classList.toggle('danger', full);
         $('note').textContent = (full ? 'Codex 可在沙箱外执行命令和修改文件，无需逐次确认。' : '') + '适用于 MyIDE 内的 Codex 会话，从下一轮起生效。';
       }
+      if (data.antigravityChanged) {
+        const agyLabels = { ask: '按操作确认', 'workspace-auto': '工作区自动', 'full-access': '完全权限' };
+        line('Antigravity 权限：' + (agyLabels[data.before.antigravityPermission] || data.before.antigravityPermission || '按操作确认') + ' → ' + (agyLabels[data.after.antigravityPermission] || data.after.antigravityPermission));
+        if (data.after.antigravityPermission === 'full-access') {
+          $('note').classList.add('danger');
+          const agyNote = 'Antigravity CLI 将以 --dangerously-skip-permissions 启动，所有工具与命令无需确认自动执行。';
+          $('note').textContent = data.modeChanged ? $('note').textContent + '\n' + agyNote : agyNote;
+        } else if (data.after.antigravityPermission === 'workspace-auto') {
+          const agyNote = '当前项目目录内的文件读写与编辑将自动放行；终端命令及项目外文件仍会弹窗确认。';
+          $('note').textContent = data.modeChanged ? $('note').textContent + '\n' + agyNote : agyNote;
+        }
+      }
       if (data.myideChanged !== false) {
         const names = { confirm: '每次确认', auto: '自动', full: '完全权限', deny: '禁止' };
         for (const [key, label] of [['permWrite', '改文件'], ['permRun', '执行命令']]) line(label + '：' + names[data.before[key]] + ' → ' + names[data.after[key]]);
@@ -42,11 +54,30 @@
           const operations = [fullWrite && '清空文件', fullRun && '执行危险命令'].filter(Boolean).join('、');
           $('note').classList.add('danger');
           const note = 'MyIDE 工具权限适用于所有项目。' + operations + '也将免确认。';
-          $('note').textContent = data.modeChanged ? $('note').textContent + '\n' + note : note;
+          $('note').textContent = (data.modeChanged || data.antigravityChanged) ? $('note').textContent + '\n' + note : note;
         }
         line('写入路径白名单：\n' + (data.after.allowPaths.join('\n') || '无'));
         line('需确认的命令前缀' + (fullRun ? '（当前档位停用）' : '') + '：\n' + (data.after.denyCmds.join('\n') || '无'));
       }
+    } else if (data.type === 'antigravity-cli-rules') {
+      $('title').textContent = '更改 Antigravity CLI 规则';
+      $('accept').textContent = '保存规则';
+      $('note').classList.add('danger');
+      $('note').textContent = '将写入 Antigravity CLI 全局配置文件，放宽后的操作不再逐次弹窗。';
+      const before = data.before || {}, after = data.after || {};
+      if (after.toolPermission !== undefined && after.toolPermission !== (before.toolPermission || '')) {
+        line('toolPermission：' + (before.toolPermission || '默认') + ' → ' + (after.toolPermission || '默认'));
+      }
+      if (after.agentMode !== undefined && after.agentMode !== (before.agentMode || '')) {
+        line('agentMode：' + (before.agentMode || '默认') + ' → ' + (after.agentMode || '默认'));
+      }
+      if (after.allowNonWorkspaceAccess !== undefined && after.allowNonWorkspaceAccess !== Boolean(before.allowNonWorkspaceAccess)) {
+        line('允许工作区外访问：' + (before.allowNonWorkspaceAccess ? '是' : '否') + ' → ' + (after.allowNonWorkspaceAccess ? '是' : '否'));
+      }
+      const perms = after.permissions || {};
+      line('Allow 规则：\n' + ((perms.allow || []).join('\n') || '无'));
+      line('Ask 规则：\n' + ((perms.ask || []).join('\n') || '无'));
+      line('Deny 规则：\n' + ((perms.deny || []).join('\n') || '无'));
     } else if(data.effect.browser){
       $('title').textContent=data.effect.label;$('accept').textContent='确认操作';$('target').textContent=data.effect.url||'内置浏览器';
       $('note').textContent='仅批准本次浏览器操作；网页跳转或目标元素变化后请重新读取。点击可能提交表单或发送数据。';

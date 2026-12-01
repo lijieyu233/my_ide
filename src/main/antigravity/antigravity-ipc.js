@@ -1,6 +1,7 @@
 const path = require('node:path');
 const { realpath, stat } = require('node:fs/promises');
 const { sandboxStatus } = require('./agy-runtime');
+const antigravityPermissions = require('./antigravity-permissions');
 const defaultDesktopReader = require('./antigravity-desktop-reader');
 const defaultDesktopBridge = require('./antigravity-desktop-bridge');
 
@@ -42,8 +43,10 @@ function failure(error) {
   return { ok: false, errorCode: 'ANTIGRAVITY_FAILED', error: 'Antigravity 操作未完成，请检查连接与会话状态' };
 }
 
-function runtimeState(result) {
+function runtimeState(result, getPermissionMode) {
   const sandbox = result.sandbox || sandboxStatus();
+  const mode = typeof getPermissionMode === 'function' ? getPermissionMode() : antigravityPermissions.defaultMode;
+  const permission = antigravityPermissions.describe(mode);
   return {
     ...result,
     sandbox: {
@@ -51,11 +54,11 @@ function runtimeState(result) {
       state: sandbox.status,
       label: sandbox.available === false ? '终端沙箱不可用' : '终端沙箱待验证',
     },
-    permission: { label: 'Antigravity 原生权限由 CLI 管理' },
+    permission,
   };
 }
 
-function createIpc({ ipcMain, service, sender, readView, assertRun, openApproval, desktopPath, openDesktop, desktopReader = defaultDesktopReader, desktopBridge = defaultDesktopBridge, sendDesktopEvent, geminiDir }) {
+function createIpc({ ipcMain, service, sender, readView, assertRun, openApproval, desktopPath, openDesktop, desktopReader = defaultDesktopReader, desktopBridge = defaultDesktopBridge, sendDesktopEvent, geminiDir, getPermissionMode, reviewCliPermissions, cliSettingsPath, ensurePermissions }) {
   const activeReviews = new Set();
   const desktopWatcher = typeof desktopReader?.createWatcher === 'function'
     ? desktopReader.createWatcher({ geminiDir, onUpdate: payload => sendDesktopEvent?.(payload) })
@@ -108,10 +111,13 @@ function createIpc({ ipcMain, service, sender, readView, assertRun, openApproval
     });
   }
 
-  register('status', async (_event, cfg) => ({
-    ...runtimeState(await service.status(cfg?.antigravityPath)),
-    desktopAvailable: Boolean(await desktopPath?.()),
-  }));
+  register('status', async (event, cfg) => {
+    await ensurePermissions?.(event);
+    return {
+      ...runtimeState(await service.status(cfg?.antigravityPath), getPermissionMode),
+      desktopAvailable: Boolean(await desktopPath?.()),
+    };
+  });
   register('open-app', async () => {
     const executable = await desktopPath?.();
     if (!executable) throw reject('ANTIGRAVITY_APP_NOT_FOUND', '未找到本机 Antigravity 桌面应用');
@@ -119,9 +125,10 @@ function createIpc({ ipcMain, service, sender, readView, assertRun, openApproval
     return { ok: true, launchRequested: true };
   });
   register('connect', async (event, cfg, target) => {
+    await ensurePermissions?.(event);
     const context = await currentTarget(event, cfg, target, { requireSession: false, allowOtherMode: true, connectionOnly: true });
     if (target?.reconnect === true) await service.disconnect(cfg, context);
-    return runtimeState(await service.connect(cfg, context, { start: true }));
+    return runtimeState(await service.connect(cfg, context, { start: true }), getPermissionMode);
   });
   register('lifecycle', async (event, action, cfg, target) => {
     if (action === 'status') return service.cliStatus();
@@ -141,10 +148,11 @@ function createIpc({ ipcMain, service, sender, readView, assertRun, openApproval
     return service.manageAccount(cfg, context, action);
   });
   register('options', async (event, cfg, sessionId, apply) => {
+    await ensurePermissions?.(event);
     const applying = apply && typeof apply === 'object';
     const context = await currentTarget(event, cfg, { sessionId }, { requireSession: false, connectionOnly: !applying });
-    if (applying) return runtimeState(await service.setConfig(cfg, context, apply));
-    return runtimeState(await service.inspect(cfg, context));
+    if (applying) return runtimeState(await service.setConfig(cfg, context, apply), getPermissionMode);
+    return runtimeState(await service.inspect(cfg, context), getPermissionMode);
   });
   register('sessions', async (event, cfg, target, cursor) => service.listHistory(
     cfg, await currentTarget(event, cfg, target, { requireSession: false }), { cursor }
@@ -253,6 +261,20 @@ function createIpc({ ipcMain, service, sender, readView, assertRun, openApproval
     title: typeof params?.title === 'string' ? params.title : '',
     model: typeof params?.model === 'string' ? params.model : '',
   }));
+  register('cli-permissions-get', async () => antigravityPermissions.readCliSettings({ settingsPath: cliSettingsPath }));
+  register('cli-permissions-save', async (event, payload) => {
+    await ensurePermissions?.(event);
+    const before = await antigravityPermissions.readCliSettings({ settingsPath: cliSettingsPath });
+    const normalized = antigravityPermissions.normalizeCliPermissionsInput(payload);
+    if (antigravityPermissions.isCliSettingsEscalation(before, normalized) && typeof reviewCliPermissions === 'function') {
+      const owner = sender(event);
+      const answer = await reviewCliPermissions(owner, before, normalized);
+      if (!answer?.approved) {
+        return { ...before, ok: false, errorCode: 'AI_PERMISSION_DENIED', error: '用户取消了 Antigravity CLI 规则变更' };
+      }
+    }
+    return antigravityPermissions.updateCliSettings(normalized, { settingsPath: cliSettingsPath });
+  });
 
   function dispose() {
     desktopWatcher?.stop();

@@ -268,6 +268,7 @@ contextBridge.exposeInMainWorld('myIDE', {
       antigravityDesktopArtifact: 'desktop-artifact', antigravityDesktopWatch: 'desktop-watch',
       antigravityDesktopBridgeStatus: 'desktop-bridge-status', antigravityDesktopBridgeInstall: 'desktop-bridge-install',
       antigravityDesktopBridgeUninstall: 'desktop-bridge-uninstall', antigravityDesktopNew: 'desktop-new',
+      antigravityCliPermissionsGet: 'cli-permissions-get', antigravityCliPermissionsSave: 'cli-permissions-save',
     }).map(([method, operation]) => [method, (...args) => ipcRenderer.invoke('ai:antigravity-' + operation, ...args)])),
     onAntigravityEvent: callback => {
       const listener = (_event, value) => callback(value);

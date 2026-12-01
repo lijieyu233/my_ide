@@ -350,6 +350,100 @@ async function test(name, fn) { await fn(); passed++; console.log('PASS ' + name
       const store = createStore(), f = fixture({ options: { store } });
       try { await f.send(); await store.transaction(data => { Object.values(data.sessions)[0].configOptions.push({ id: 'mode', type: 'select', category: 'mode', options: [{ value: 'auto' }], currentValue: 'ask' }); Object.values(data.sessions)[0].configOptions.push({ id: 'thinking', type: 'select', category: 'thought_level', options: [{ value: 'high' }], currentValue: 'high' }); }); await assert.rejects(f.service.setConfig({}, f.context(), { configId: 'mode', value: 'auto' }), e => e.code === 'AGY_CONFIG_RESTRICTED'); assert(!f.calls.some(call => call.method === 'session/set_config_option' && call.params.configId === 'mode')); assert((await f.service.setConfig({}, f.context(), { configId: 'thinking', value: 'high' })).ok); } finally { await f.service.dispose(); }
     });
+    await test('workspace-auto auto-approves in-workspace file edits while still prompting for commands and outside paths', async () => {
+      const outcomes = [], events = [];
+      let currentMode = 'workspace-auto';
+      const f = fixture({
+        options: { getPermissionMode: () => currentMode },
+        onPrompt: async (rpc, params) => {
+          outcomes.push(await rpc.incoming('session/request_permission', {
+            sessionId: params.sessionId,
+            toolCall: { toolCallId: 'edit-in', kind: 'edit', rawInput: { path: 'inside.txt', content: 'ok' } },
+            options: [{ optionId: 'yes-edit', kind: 'allow_once' }, { optionId: 'no-edit', kind: 'reject_once' }],
+          }));
+          outcomes.push(await rpc.incoming('session/request_permission', {
+            sessionId: params.sessionId,
+            toolCall: { toolCallId: 'cmd-1', kind: 'execute', rawInput: { CommandLine: 'git status' } },
+            options: [{ optionId: 'yes-cmd', kind: 'allow_once' }, { optionId: 'no-cmd', kind: 'reject_once' }],
+          }));
+        },
+      });
+      const c = f.context(), promise = f.send(c, events);
+      await until(() => events.some(e => e.type === 'permission'));
+      try {
+        assert.equal(outcomes.length, 1);
+        assert.deepEqual(outcomes[0], { outcome: { outcome: 'selected', optionId: 'yes-edit' } });
+        const permEvent = events.find(e => e.type === 'permission');
+        assert.equal(permEvent.toolCall.toolCallId, 'cmd-1');
+        assert(f.service.permissionResult(c, permEvent.id, 'yes-cmd').ok);
+        assert((await promise).complete);
+        assert.deepEqual(outcomes[1], { outcome: { outcome: 'selected', optionId: 'yes-cmd' } });
+      } finally { await f.service.dispose(); }
+    });
+    await test('full-access syncPermissionMode closes idle connections and defers busy ones', async () => {
+      let currentMode = 'ask';
+      const f = fixture({ hold: true, options: { getPermissionMode: () => currentMode } });
+      const c = f.context();
+      try {
+        await f.service.connect({}, c);
+        assert.equal(f.connections.length, 1);
+        assert.equal(f.connections[0].closed, false);
+        currentMode = 'full-access';
+        const idleSync = await f.service.syncPermissionMode();
+        assert.equal(idleSync.closedIdle, 1);
+        assert.equal(idleSync.deferredBusy, 0);
+        assert.equal(f.connections[0].closed, true);
+
+        const turn = f.send(c);
+        await until(() => f.pending.size === 1);
+        assert.equal(f.connections.length, 2);
+        currentMode = 'ask';
+        const busySync = await f.service.syncPermissionMode();
+        assert.equal(busySync.deferredBusy, 1);
+        assert.equal(f.connections[1].closed, false);
+        f.connections[1].complete();
+        await turn;
+        const afterSync = await f.service.syncPermissionMode();
+        assert.equal(afterSync.closedIdle, 1);
+        assert.equal(f.connections[1].closed, true);
+      } finally { await f.service.dispose(); }
+    });
+    await test('proxy config passes to resolveEnvironment, triggers idle reconnect, and 1.5.21 enables projectMcp', async () => {
+      const { PassThrough } = require('stream');
+      const seenEnvs = [], children = [];
+      const spawnChild = () => {
+        const child = new EventEmitter();
+        child.pid = children.length + 1; child.stdin = new PassThrough(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
+        child.kill = () => { child.emit('exit', 0); child.emit('close', 0); };
+        const send = value => child.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\n');
+        child.stdin.on('data', data => {
+          for (const line of data.toString().trim().split('\n')) {
+            const req = JSON.parse(line);
+            if (req.method === 'initialize') send({ id: req.id, result: { protocolVersion: 1, agentInfo: { name: 'Antigravity ACP Server', version: '1.5.21' }, agentCapabilities: { loadSession: true, mcpCapabilities: { http: true } } } });
+          }
+        });
+        children.push(child);
+        return child;
+      };
+      const service = createService({
+        idleWarningMs: 0,
+        projectMcp: { servers: async () => [], retire() {}, dispose() {} },
+        resolveEnvironment: async cfg => { seenEnvs.push(cfg.antigravityProxy || ''); return { HTTPS_PROXY: cfg.antigravityProxy || '' }; },
+        runtime: {
+          resolveAgyExecutable: async () => ({ executablePath: 'fixture' }),
+          probeAgy: async () => ({ version: '1.5.21', processPerSession: true }),
+          spawnAgy: spawnChild,
+        },
+      });
+      const c = fixture().context();
+      try {
+        await service.connect({ antigravityProxy: 'http://127.0.0.1:10808' }, c);
+        assert.deepEqual(seenEnvs, ['http://127.0.0.1:10808']);
+        await service.connect({ antigravityProxy: 'http://127.0.0.1:10809' }, c);
+        assert.deepEqual(seenEnvs, ['http://127.0.0.1:10808', 'http://127.0.0.1:10809']);
+        assert.equal(children.length, 2);
+      } finally { await service.dispose(); }
+    });
     await test('source files preserve UTF-8 Chinese text without encoding placeholders', async () => {
       for (const file of ['src/main/antigravity/ai-antigravity.js', 'src/main/antigravity/antigravity-store.js']) { const text = await fs.readFile(path.join(__dirname, '..', file), 'utf8'); assert(!/\?{3,}|\ufffd/.test(text), file); assert(/[\u4e00-\u9fff]/.test(text), file); }
     });

@@ -89,6 +89,53 @@ function reportedWorkspacePath(value, platform = process.platform) {
   try { return decodeURIComponent(local); } catch { return local; }
 }
 
+function normalizeProxyUrl(value) {
+  const input = String(value ?? '').trim();
+  if (!input) return '';
+  const match = /^(?:(https?|socks5h?):\/\/)?([a-z0-9.-]+|\[[0-9a-f:.]+\]):(\d{1,5})$/i.exec(input);
+  const port = match ? Number(match[3]) : NaN;
+  if (!match || !Number.isInteger(port) || port < 1 || port > 65535) {
+    throw failure('AGY_INVALID_PROXY', 'Antigravity 代理地址格式无效，例如 http://127.0.0.1:10808');
+  }
+  const scheme = (match[1] || 'http').toLowerCase();
+  try {
+    const parsed = new URL(`${scheme}://${match[2]}:${port}`);
+    if (!parsed.hostname || parsed.username || parsed.password) {
+      throw new Error('invalid');
+    }
+    return `${parsed.protocol}//${parsed.hostname}:${port}`;
+  } catch {
+    throw failure('AGY_INVALID_PROXY', 'Antigravity 代理地址格式无效，例如 http://127.0.0.1:10808');
+  }
+}
+
+function environmentWithProxy(proxyUrl, env = process.env) {
+  const normalized = normalizeProxyUrl(proxyUrl);
+  if (!normalized) return env;
+  const next = {};
+  for (const [key, val] of Object.entries(env)) {
+    if (!/^(https?|all)_proxy$/i.test(key)) next[key] = val;
+  }
+  next.HTTPS_PROXY = normalized;
+  next.HTTP_PROXY = normalized;
+  next.ALL_PROXY = normalized;
+  return next;
+}
+
+function parseSemver(version) {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.-]+)?$/.exec(String(version || '').trim());
+  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
+}
+
+function isVersionAtLeast(version, minVersion = '1.5.18') {
+  const actual = parseSemver(version), minimum = parseSemver(minVersion);
+  if (!actual || !minimum) return false;
+  for (let i = 0; i < 3; i++) {
+    if (actual[i] !== minimum[i]) return actual[i] > minimum[i];
+  }
+  return true;
+}
+
 function environmentFromSystemProxy(proxy, env = process.env) {
   // Go's HTTP client checks environment variables. Preserve an existing
   // override and translate only the system's first supported route.
@@ -103,7 +150,11 @@ async function verifyLocalProxy(proxy) {
   const url = new URL(proxy);
   const host = url.hostname.replace(/^\[|\]$/g, '');
   if (!['127.0.0.1', 'localhost', '::1'].includes(host)) return;
-  const port = Number(url.port || (url.protocol === 'https:' ? 443 : 80));
+  const fallbackPort = url.protocol === 'https:' ? 443 : url.protocol === 'http:' ? 80 : 0;
+  const port = Number(url.port || fallbackPort);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw failure('AGY_INVALID_PROXY', 'Antigravity 代理端口无效');
+  }
   await new Promise((resolve, reject) => {
     const socket = net.createConnection({ host, port });
     const timeout = setTimeout(unavailable, 1500);
@@ -144,8 +195,10 @@ function spawnAgy(options = {}) {
       throw failure('AGY_INVALID_PATH', 'Antigravity CLI 必须位于项目目录之外');
     }
   } catch { throw failure('AGY_INVALID_PATH', 'Antigravity CLI 路径或项目目录无效'); }
-  // Only the verified ACP worker flag is configurable, with no shell or permission override.
-  const args = options.processPerSession === true ? ['acp', '--process-per-session'] : ['acp'];
+  // Only the verified ACP worker and permission flags are configurable, with no shell override.
+  const args = ['acp'];
+  if (options.processPerSession === true) args.push('--process-per-session');
+  if (options.permissionMode === 'full-access' || options.skipPermissions === true) args.push('--dangerously-skip-permissions');
   return spawnImpl(executablePath, args, {
     cwd, env: buildAgyEnvironment(env, { platform, projectRoot: cwd }),
     shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
@@ -212,4 +265,16 @@ async function probeAgy(options = {}) {
   return { ok: true, ...runtime, version, acpAvailable: true, processPerSession: help.processPerSession || /--process-per-session\b/.test(help.output), authentication: 'unverified', sandbox: sandboxStatus(options) };
 }
 
-module.exports = { resolveAgyExecutable, probeAgy, spawnAgy, buildAgyEnvironment, environmentFromSystemProxy, verifyLocalProxy, reportedWorkspacePath, sandboxStatus };
+module.exports = {
+  resolveAgyExecutable,
+  probeAgy,
+  spawnAgy,
+  buildAgyEnvironment,
+  normalizeProxyUrl,
+  environmentWithProxy,
+  isVersionAtLeast,
+  environmentFromSystemProxy,
+  verifyLocalProxy,
+  reportedWorkspacePath,
+  sandboxStatus,
+};
