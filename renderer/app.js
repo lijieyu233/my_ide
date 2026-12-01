@@ -825,29 +825,31 @@ const App = (() => {
     if (projectMenuCurrent(projMenuState)) { if (focusInput) projMenuState.input.focus(); return; }
     projMenuState?.cleanup?.(); projMenuState = null;
     const menu = document.getElementById('ctx-menu'); menu.replaceChildren(); menu.classList.add('project-picker');
-    const input = document.createElement('input'); input.id = 'project-filter'; input.type = 'search'; input.placeholder = '搜索项目名称或路径…'; input.setAttribute('aria-label', '搜索全部项目');
-    const head = document.createElement('div'); head.className = 'project-picker-head';
-    const title = document.createElement('div'); title.className = 'project-picker-title'; title.textContent = '切换项目';
-    const cancelHint = document.createElement('span'); cancelHint.className = 'project-picker-cancel'; cancelHint.innerHTML = '<kbd class="project-picker-kbd">Esc</kbd> 关闭'; head.append(title, cancelHint);
+    const input = document.createElement('input'); input.id = 'project-filter'; input.type = 'search'; input.placeholder = '搜索项目或路径…'; input.setAttribute('aria-label', '搜索全部项目');
     const search = document.createElement('div'); search.className = 'project-picker-search';
     search.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5l3 3"/></svg>'; search.append(input);
     const status = document.createElement('p'); status.className = 'project-picker-status'; status.setAttribute('role', 'status');
+    const setStatus = (text, { visible = false, error = false } = {}) => {
+      status.textContent = text;
+      status.classList.toggle('is-visible', visible);
+      status.classList.toggle('is-error', error);
+    };
     const list = document.createElement('div'); list.className = 'project-picker-list';
     const state = { menu, input, anchor, status, list, selected: null, paths: [], composing: false, busy: false };
-    projMenuState = state; menu.append(head, search, status, list);
+    projMenuState = state; menu.append(search, status, list);
     const footer = document.createElement('div'); footer.className = 'project-picker-footer'; menu.append(footer);
     const actions = document.createElement('div'); actions.className = 'project-picker-actions'; footer.append(actions);
-    const keyHint = document.createElement('div'); keyHint.className = 'project-picker-key-hint'; keyHint.innerHTML = '<kbd class="project-picker-kbd">↑</kbd> <kbd class="project-picker-kbd">↓</kbd> 选择　<kbd class="project-picker-kbd">Enter</kbd> 打开'; footer.append(keyHint);
     const ACTION_ICONS = {
       open: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 12.5V4h4l1.2 1.6H13V8M2 12.5l2.3-5h10l-2.1 5z"/></svg>',
       create: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.8 4h4l1.2 1.6h7.2v6.9a1 1 0 0 1-1 1H2.8a1 1 0 0 1-1-1z"/><path d="M8 8.2v3.4M6.3 9.9h3.4"/></svg>',
-      copy: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8.5" height="8.5" rx="1.2"/><path d="M11 3.5H3.5a1 1 0 0 0-1 1V11"/></svg>',
+      copy: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8" height="8" rx="1.2"/><path d="M10.8 3.2H3.8a1 1 0 0 0-1 1v7"/></svg>',
       explorer: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5L7.5 8.5"/><path d="M12.5 9v4a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h4"/></svg>',
+      close: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6"/></svg>',
     };
-    const action = (label, run, icon = '') => {
+    const action = (label, run, icon = '', extraClass = '') => {
       const button = document.createElement('button');
       button.type = 'button';
-      button.className = 'project-picker-action';
+      button.className = 'project-picker-action' + (extraClass ? ' ' + extraClass : '');
       if (icon) button.innerHTML = icon;
       const text = document.createElement('span');
       text.textContent = label;
@@ -855,13 +857,8 @@ const App = (() => {
       button.onclick = run;
       actions.append(button);
     };
-    action('打开项目…', async () => { closeProjMenuNow(); if (await openFolder()) onOpened?.(); }, ACTION_ICONS.open);
+    action('打开项目…', async () => { closeProjMenuNow(); if (await openFolder()) onOpened?.(); }, ACTION_ICONS.open, 'primary');
     action('新建项目…', async () => { closeProjMenuNow(true); if (await createProject()) onOpened?.(); }, ACTION_ICONS.create);
-    if (root) {
-      const currentPath = root;
-      action('复制项目路径', async () => { try { await navigator.clipboard.writeText(currentPath); if (projectMenuCurrent(state)) status.textContent = '路径已复制'; } catch { if (projectMenuCurrent(state)) { status.textContent = '复制项目路径失败：' + currentPath; MI.toast('复制项目路径失败：' + currentPath, 'err'); } } }, ACTION_ICONS.copy);
-      action('在资源管理器中显示', () => window.myIDE.shell.showInFolder(currentPath), ACTION_ICONS.explorer);
-    }
     function markSelection(scroll = false) {
       for (const button of list.querySelectorAll('[data-project-open]')) {
         const selected = button.dataset.projectOpen === state.selected;
@@ -872,7 +869,7 @@ const App = (() => {
     async function accept(p) {
       if (!projectMenuCurrent(state) || state.busy || !state.paths.includes(p)) return;
       const query = input.value;
-      state.busy = true; status.textContent = '正在打开：' + p;
+      state.busy = true; setStatus('正在打开：' + p, { visible: true });
       // 项目按钮保留Tab与焦点；原生disabled会在失败时把当前键盘位置丢到body。
       list.querySelectorAll('button').forEach(button => { if (button.dataset.projectOpen) button.setAttribute('aria-disabled', 'true'); else button.disabled = true; });
       let failureMessage = '';
@@ -892,7 +889,8 @@ const App = (() => {
         if (projectMenuCurrent(state)) {
           if (input.value !== query) render();
           else {
-            status.textContent = failureMessage || projectResultCount(query, state.paths.length);
+            if (failureMessage) setStatus(failureMessage, { visible: true, error: true });
+            else setStatus(projectResultCount(query, state.paths.length));
             list.querySelectorAll('button').forEach(button => { button.removeAttribute('aria-disabled'); button.disabled = false; });
           }
         }
@@ -901,6 +899,20 @@ const App = (() => {
     function projectResultCount(query, count) {
       return query.trim() ? count + ' 个匹配项目' : count + ' 个项目 · 按名称或路径搜索';
     }
+    function makeRowAction(icon, label, title, onClick, extraClass = '') {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'project-picker-icon-btn' + (extraClass ? ' ' + extraClass : '');
+      btn.title = title;
+      btn.setAttribute('aria-label', title);
+      btn.innerHTML = icon;
+      const sr = document.createElement('span');
+      sr.className = 'sr-only';
+      sr.textContent = label;
+      btn.append(sr);
+      btn.onclick = event => { event.stopPropagation(); onClick(); };
+      return btn;
+    }
     function render() {
       if (state.busy) return;
       list.replaceChildren(); const needle = input.value.trim().toLocaleLowerCase().replace(/\\/g, '/');
@@ -908,35 +920,55 @@ const App = (() => {
       const matched = all.filter(p => !needle || p.toLocaleLowerCase().replace(/\\/g, '/').includes(needle));
       state.paths = [...opened.filter(p => matched.includes(p)), ...matched.filter(p => !openedKeys.has(projectPathKey(p)))];
       if (!state.paths.includes(state.selected)) state.selected = state.paths[0] || null;
-      status.textContent = projectResultCount(needle, matched.length);
-      const section = (label, paths) => {
-        if (!paths.length) return;
-        const title = document.createElement('div'); title.className = 'ctx-item ctx-title'; title.textContent = label;
-        const count = document.createElement('span'); count.className = 'project-picker-count'; count.textContent = paths.length; title.append(count); list.append(title);
+      setStatus(projectResultCount(needle, matched.length));
+      const appendRows = (paths, isRecentGroup = false) => {
         for (const p of paths) {
           const isOpened = openedKeys.has(projectPathKey(p)), isCurrent = !!rootKey && projectPathKey(p) === rootKey;
-          const row = document.createElement('div'); row.className = 'project-picker-row';
+          const label = projectLabel(p, all);
+          const row = document.createElement('div');
+          row.className = 'project-picker-row' + (isCurrent ? ' current' : '') + (isRecentGroup ? ' recent' : '');
+          row.title = p;
           const button = document.createElement('button'); button.type = 'button'; button.className = 'ctx-item proj-item'; button.title = p; button.dataset.projectOpen = p;
-          const icon = document.createElement('span'); icon.className = 'project-picker-icon'; icon.setAttribute('aria-hidden', 'true');
-          icon.innerHTML = isOpened ? '<svg class="ic" viewBox="0 0 16 16"><path d="M2 5V3h4l2 2h6v8H2z"/></svg>' : '<svg class="ic" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 4.5V8l2.5 1.5"/></svg>';
-          const content = document.createElement('span'); content.className = 'project-picker-content';
-          const headline = document.createElement('span'); headline.className = 'project-picker-headline';
-          const name = document.createElement('span'); name.className = 'proj-item-nm'; name.textContent = projectLabel(p, all); headline.append(name);
-          if (isCurrent) { const badge = document.createElement('span'); badge.className = 'project-picker-badge current'; badge.textContent = '当前'; headline.append(badge); }
-          const directory = document.createElement('span'); directory.className = 'project-picker-path'; directory.textContent = p;
-          content.append(headline, directory); button.append(icon, content); button.onclick = () => accept(p); button.onfocus = () => { state.selected = p; markSelection(); }; row.append(button);
+          const dotSlot = document.createElement('span'); dotSlot.className = 'project-picker-dot-slot'; dotSlot.setAttribute('aria-hidden', 'true');
+          if (isCurrent) { const dot = document.createElement('span'); dot.className = 'project-picker-dot'; dotSlot.append(dot); }
+          const name = document.createElement('span'); name.className = 'proj-item-nm'; name.textContent = label;
+          button.append(dotSlot, name); button.onclick = () => accept(p); button.onfocus = () => { state.selected = p; markSelection(); };
+          const rowActions = document.createElement('span'); rowActions.className = 'project-picker-row-actions';
+          rowActions.append(
+            makeRowAction(ACTION_ICONS.copy, '复制项目路径', '复制项目路径：' + p, async () => {
+              try {
+                await navigator.clipboard.writeText(p);
+                if (projectMenuCurrent(state)) setStatus('已复制路径：' + label, { visible: true });
+              } catch {
+                if (projectMenuCurrent(state)) {
+                  setStatus('复制项目路径失败：' + p, { visible: true, error: true });
+                  MI.toast('复制项目路径失败：' + p, 'err');
+                }
+              }
+            }),
+            makeRowAction(ACTION_ICONS.explorer, '在资源管理器中显示', '在资源管理器中显示：' + p, () => window.myIDE.shell.showInFolder(p))
+          );
           if (isOpened) {
-            const close = document.createElement('button'); close.type = 'button'; close.className = 'proj-item-x'; close.title = '关闭项目：' + p; close.setAttribute('aria-label', '关闭项目：' + projectLabel(p, all));
-            close.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
-            close.onclick = () => { closeProjMenuNow(); removeProject(p); }; row.append(close);
+            rowActions.append(makeRowAction(ACTION_ICONS.close, '关闭项目', '关闭项目：' + label, () => { closeProjMenuNow(); removeProject(p); }, 'proj-item-x'));
           }
+          row.append(button, rowActions);
           list.append(row);
         }
       };
-      section('已打开的项目', state.paths.filter(p => openedKeys.has(projectPathKey(p))));
-      section('最近项目', state.paths.filter(p => !openedKeys.has(projectPathKey(p))));
+      const openedPaths = state.paths.filter(p => openedKeys.has(projectPathKey(p)));
+      const recentList = state.paths.filter(p => !openedKeys.has(projectPathKey(p)));
+      appendRows(openedPaths, false);
+      if (recentList.length) {
+        if (openedPaths.length) {
+          const divider = document.createElement('div');
+          divider.className = 'project-picker-divider';
+          divider.textContent = '最近';
+          list.append(divider);
+        }
+        appendRows(recentList, true);
+      }
       if (!matched.length) {
-        const empty = document.createElement('p'); empty.className = 'project-picker-empty'; empty.textContent = needle ? '没有匹配项目；可清空搜索或打开其他文件夹。' : '暂无已打开或最近项目，可先打开文件夹。';
+        const empty = document.createElement('p'); empty.className = 'project-picker-empty'; empty.textContent = needle ? '没有匹配项目' : '暂无项目，可先打开文件夹。';
         const clear = document.createElement('button'); clear.type = 'button'; clear.textContent = '清空搜索';
         // 清空会移除当前按钮；树的共享菜单外部点击监听不能将这个旧目标误判为外部。
         clear.onclick = event => { event.stopPropagation(); input.value = ''; render(); input.focus(); }; empty.append(clear); list.append(empty);
@@ -957,7 +989,7 @@ const App = (() => {
         let index = state.paths.indexOf(state.selected);
         index = Math.max(0, Math.min(state.paths.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)));
         state.selected = state.paths[index] || null; markSelection(true);
-        status.textContent = state.selected ? '已选择：' + state.selected + '；按 Enter 打开' : '没有匹配项目';
+        setStatus(state.selected ? '已选择：' + state.selected + '；按 Enter 打开' : '没有匹配项目');
         const selected = [...list.querySelectorAll('[data-project-open]')].find(button => button.dataset.projectOpen === state.selected);
         if (event.target !== input) selected?.focus();
         selected?.scrollIntoView?.({ block: 'nearest' });

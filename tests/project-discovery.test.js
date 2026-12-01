@@ -105,16 +105,18 @@ async function test(name, fn, recent) { const f = await fixture(recent); try { a
     f.w.document.querySelector('.empty-list-all').click(); assert(!f.menu().classList.contains('hidden')); f.key(f.w.document.getElementById('project-filter'), 'Escape');
     f.w.document.querySelector('.empty-more').click(); assert(!f.menu().classList.contains('hidden'));
   }, ['D:/一', 'D:/二', 'D:/三', 'D:/四', 'D:/五', 'D:/六', 'D:/七']);
-  await test('大小写与斜杠差异的同路径去重且只给当前项目显示当前徽标，底部按钮不混入ctx-item样式', async f => {
+  await test('C2 极简单行：去重同路径、仅当前项显示圆点、悬停操作图标与极简底栏就绪', async f => {
     await f.w.App.openProject(projects[0]);
     f.open();
     const items = [...f.menu().querySelectorAll('[data-project-open]')];
     assert.equal(items.length, 3);
     assert.equal(items[1].querySelector('.proj-item-nm').textContent, 'alpha · 资料');
-    assert.equal(f.menu().querySelectorAll('.project-picker-badge.current').length, 1);
-    assert.equal(f.menu().querySelectorAll('.project-picker-badge').length, 1);
+    assert.equal(f.menu().querySelectorAll('.project-picker-head').length, 0);
+    assert.equal(f.menu().querySelectorAll('.project-picker-badge').length, 0);
+    assert.equal(f.menu().querySelectorAll('.project-picker-dot').length, 1);
+    assert.equal(f.menu().querySelectorAll('.project-picker-row')[0].querySelectorAll('.project-picker-icon-btn').length, 3);
     const footerBtns = [...f.menu().querySelectorAll('.project-picker-actions button')];
-    assert.equal(footerBtns.length, 4);
+    assert.equal(footerBtns.length, 2);
     assert(footerBtns.every(b => b.classList.contains('project-picker-action') && !b.classList.contains('ctx-item')));
   }, ['d:\\资料\\alpha', 'D:/资料/alpha/']);
   console.log('项目发现 ' + passed + ' 通过 / 0 失败');
