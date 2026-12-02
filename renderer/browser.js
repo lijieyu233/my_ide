@@ -1708,8 +1708,8 @@ const BrowserPanel = (() => {
     const list = favs();
     if (!list.length) {
       const d = document.createElement('div');
-      d.className = 'bw-sb-none';
-      d.textContent = '暂无收藏，浏览网页后点击地址栏收藏按钮即可收藏';
+      d.className = 'bw-sb-none sb-empty';
+      d.innerHTML = '<svg class="ic sb-empty-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.3l1.7 3.5 3.9.6-2.8 2.7.7 3.8L8 11.1l-3.5 1.8.7-3.8-2.8-2.7 3.9-.6z"/></svg><div class="sb-empty-title">暂无收藏</div><div class="sb-empty-sub">浏览网页后点击地址栏收藏按钮即可收藏</div>';
       sbListEl.appendChild(d);
       return;
     }

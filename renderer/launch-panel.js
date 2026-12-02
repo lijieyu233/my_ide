@@ -410,7 +410,7 @@ const LaunchPanel = (() => {
     const body = q('launch-body');
     if (!body) return;
     if (!cfg.entries.length) {
-      body.innerHTML = '<div class="launch-empty">还没有终端条目。<br>点「＋」手动添加。</div>';
+      body.innerHTML = '<div class="launch-empty sb-empty"><svg class="ic sb-empty-ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.4" y="2.6" width="11.2" height="10.8" rx="1.6"/><path d="M6.4 5.5l4 2.5-4 2.5z"/></svg><div class="sb-empty-title">还没有终端条目</div><div class="sb-empty-sub">点右上角「＋」添加常用服务或脚本</div></div>';
       return;
     }
     const m = new Map();
@@ -617,7 +617,12 @@ const LaunchPanel = (() => {
     }
     refreshDots(); renderMain();
     const cnt = q('launch-count');
-    if (cnt) { cnt.textContent = statusError ? '状态不可用' : cfg.entries.filter(e => stOf(e.id).processAlive || stOf(e.id).alive && stOf(e.id).by !== 'port' && stOf(e.id).by !== 'state').length + '/' + cfg.entries.length; cnt.title = '确认运行的进程 / 配置总数（端口响应与桥接登记不计入）'; }
+    if (cnt) {
+      const runN = statusError ? 0 : cfg.entries.filter(e => stOf(e.id).processAlive || stOf(e.id).alive && stOf(e.id).by !== 'port' && stOf(e.id).by !== 'state').length;
+      cnt.textContent = statusError ? '状态不可用' : runN + '/' + cfg.entries.length;
+      cnt.classList.toggle('on', !statusError && runN > 0);
+      cnt.title = '确认运行的进程 / 配置总数（端口响应与桥接登记不计入）';
+    }
   }
 
   async function load() {

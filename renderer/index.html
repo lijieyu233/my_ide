@@ -161,25 +161,31 @@
       </div>
     </div>
     <div id="panel-remote" class="hidden">
-      <div class="panel-title">远程服务器<span class="panel-title-actions"><button id="remote-add" class="vt-btn" title="新建服务器" aria-label="新建服务器"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button></span></div>
-      <div class="remote-side-heading"><span>已保存的连接</span><span id="remote-profile-count">0</span></div>
+      <div class="panel-title">远程服务器<span id="remote-profile-count" title="已保存的连接数">0</span>
+        <span class="panel-title-actions">
+          <button id="remote-edit" class="vt-btn" title="编辑服务器配置" aria-label="编辑服务器配置" disabled><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M11.2 2.6l2.2 2.2-7 7-2.6.4.4-2.6z"/><path d="M9.6 4.2l2.2 2.2"/></svg></button>
+          <button id="remote-delete" class="vt-btn" title="删除服务器配置" aria-label="删除服务器配置" disabled><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M6 4.5V3h4v1.5M5 4.5l.6 8.5h4.8l.6-8.5"/></svg></button>
+          <button id="remote-refresh" class="vt-btn remote-icon-button" title="刷新服务器列表" aria-label="刷新服务器列表"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 6a5 5 0 1 0 0 4M13 2v4H9"/></svg></button>
+          <button id="remote-add" class="vt-btn" title="新建服务器" aria-label="新建服务器"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
+        </span>
+      </div>
       <div id="remote-profiles"></div>
-      <div class="remote-side-actions"><button id="remote-edit" class="vt-btn" disabled>编辑</button><button id="remote-delete" class="vt-btn" disabled>删除配置</button><button id="remote-refresh" class="vt-btn remote-icon-button" title="刷新服务器列表" aria-label="刷新服务器列表"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 6a5 5 0 1 0 0 4M13 2v4H9"/></svg></button></div>
     </div>
     <div id="panel-db" class="hidden">
-      <div class="panel-title">数据库</div>
+      <div class="panel-title">数据库
+        <span id="db-status" class="db-st">未连接</span>
+        <span class="panel-title-actions">
+          <button id="db-conn-edit" class="vt-btn" title="新建 / 编辑连接" aria-label="新建 / 编辑连接"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M11.2 2.6l2.2 2.2-7 7-2.6.4.4-2.6z"/><path d="M9.6 4.2l2.2 2.2"/></svg></button>
+          <button id="db-conn-del" class="vt-btn" title="删除已保存的连接" aria-label="删除已保存的连接"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M6 4.5V3h4v1.5M5 4.5l.6 8.5h4.8l.6-8.5"/></svg></button>
+          <button id="db-tables-refresh" class="vt-btn" title="刷新表列表" aria-label="刷新表列表"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 3.2v3.2H9.8"/></svg></button>
+        </span>
+      </div>
       <div id="db-side-bar">
         <select id="db-conn-select" title="已保存的连接"></select>
         <button id="db-connect-btn" class="vt-btn" title="连接 / 断开">连接</button>
       </div>
-      <div id="db-side-bar2">
-        <button id="db-conn-edit" class="vt-btn" title="新建 / 编辑连接" aria-label="新建 / 编辑连接"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M11.2 2.6l2.2 2.2-7 7-2.6.4.4-2.6z"/><path d="M9.6 4.2l2.2 2.2"/></svg></button>
-        <button id="db-conn-del" class="vt-btn" title="删除已保存的连接" aria-label="删除已保存的连接"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M6 4.5V3h4v1.5M5 4.5l.6 8.5h4.8l.6-8.5"/></svg></button>
-        <button id="db-tables-refresh" class="vt-btn" title="刷新表列表" aria-label="刷新表列表"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 3.2v3.2H9.8"/></svg></button>
-      </div>
-      <div id="db-status" class="db-st">未连接</div>
-      <div class="db-side-head">表</div>
-      <div id="db-tables"><div class="db-hint">连接后此处显示表列表</div></div>
+      <div class="db-side-head">数据表</div>
+      <div id="db-tables"><div class="db-hint sb-empty"><svg class="ic sb-empty-ic" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 1.1 2.24 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.24 2 5 2s5-.9 5-2"/></svg><div class="sb-empty-title">尚未连接数据库</div><div class="sb-empty-sub">连接后此处显示表列表</div></div></div>
     </div>
     <!-- 浏览器侧栏：当前标签与手动标签组独立于收藏；网页在主区。 -->
     <div id="panel-browser" class="hidden">
@@ -205,7 +211,10 @@
         </span>
       </div>
       <div id="tasks-filter-bar" title="清单过滤：只影响左侧清单展示，右侧依赖图不受影响">
-        <input id="tasks-filter" type="text" placeholder="过滤任务标题…" spellcheck="false" autocomplete="off">
+        <span class="tasks-filter-wrap">
+          <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.4"/><path d="M10.4 10.4L14 14"/></svg>
+          <input id="tasks-filter" type="text" placeholder="过滤任务标题…" spellcheck="false" autocomplete="off">
+        </span>
         <select id="tasks-filter-prio" title="按优先级筛选">
           <option value="all">全部优先级</option>
           <option value="high">高</option>
@@ -215,7 +224,10 @@
       </div>
       <div id="tasks-body"></div>
       <div id="tasks-new-bar">
-        <input id="tasks-new-input" type="text" placeholder="新任务，回车添加" spellcheck="false" autocomplete="off">
+        <div class="tasks-new-card">
+          <input id="tasks-new-input" type="text" placeholder="新任务，回车添加" spellcheck="false" autocomplete="off">
+          <span class="tasks-new-kbd" aria-hidden="true">↵</span>
+        </div>
       </div>
     </div>
     <!-- 启动面板（侧栏；终端/脚本的启停与日志。后台保留：关 my_ide 不停止） -->

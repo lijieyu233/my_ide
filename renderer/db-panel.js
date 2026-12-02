@@ -70,6 +70,9 @@ window.DbPanel = (() => {
   function toggle() { App.switchTool('db'); }
 
   // ---------- 工具条（连接选择 / 状态） ----------
+  function dbEmptyHtml(title, sub) {
+    return '<div class="db-hint sb-empty"><svg class="ic sb-empty-ic" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 1.1 2.24 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.24 2 5 2s5-.9 5-2"/></svg><div class="sb-empty-title">' + title + '</div>' + (sub ? '<div class="sb-empty-sub">' + sub + '</div>' : '') + '</div>';
+  }
   function renderConnBar() {
     const sel = document.getElementById('db-conn-select');
     sel.innerHTML = '';
@@ -91,6 +94,8 @@ window.DbPanel = (() => {
       st.textContent = conns.length ? '未连接' : '尚无保存的连接';
       st.className = 'db-st';
     }
+    const panel = document.getElementById('panel-db');
+    if (panel) panel.classList.toggle('db-connected', !!connId);
     const btn = document.getElementById('db-connect-btn');
     btn.textContent = connId ? '断开' : '连接';
   }
@@ -207,7 +212,7 @@ window.DbPanel = (() => {
     schema = { tables: [], cols: {} };
     if (erOnMove) { window.removeEventListener('mousemove', erOnMove); erOnMove = null; }
     if (erOnUp) { window.removeEventListener('mouseup', erOnUp); erOnUp = null; }
-    document.getElementById('db-tables').innerHTML = '<div class="db-hint">连接数据库后此处显示表列表</div>';
+    document.getElementById('db-tables').innerHTML = dbEmptyHtml('尚未连接数据库', '连接数据库后此处显示表列表');
     document.getElementById('db-data').innerHTML = '<div class="db-hint">选择左侧表查看数据</div>';
     document.getElementById('db-ddl').innerHTML = '<div class="db-hint">选择左侧表查看结构</div>';
     renderConnBar();
@@ -217,15 +222,16 @@ window.DbPanel = (() => {
   async function renderTables() {
     if (!connId) return;
     const el = document.getElementById('db-tables');
-    el.innerHTML = '<div class="db-hint">加载表…</div>';
+    el.innerHTML = dbEmptyHtml('正在加载表列表…');
     const list = await call('tables', connId);
     if (!list) { el.replaceChildren(); return; }
     el.innerHTML = '';
-    if (!list.length) { el.innerHTML = '<div class="db-hint">数据库中没有表</div>'; return; }
+    if (!list.length) { el.innerHTML = dbEmptyHtml('数据库中没有表', '可执行 CREATE TABLE 或切换连接'); return; }
     list.forEach((t) => {
       const row = document.createElement('div');
       row.className = 'db-table-item' + (t.name === curTable ? ' active' : '');
-      row.textContent = t.name;
+      row.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.4" y="2.6" width="11.2" height="10.8" rx="1.4"/><path d="M2.4 6.2h11.2M6.8 6.2v7.2"/></svg>';
+      row.appendChild(document.createTextNode(t.name));
       row.title = t.name + (t.approx != null ? '（约 ' + t.approx + ' 行）' : '');
       row.onclick = () => openTable(t.name);
       el.appendChild(row);

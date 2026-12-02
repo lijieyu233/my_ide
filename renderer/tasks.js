@@ -1485,8 +1485,9 @@ const Tasks = (() => {
   function empty(msg, into) {
     const host = into || bodyEl;
     const d = document.createElement('div');
-    d.className = 'git-empty';
-    d.textContent = msg;
+    d.className = 'git-empty sb-empty';
+    d.innerHTML = '<svg class="ic sb-empty-ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.4" y="2.4" width="11.2" height="11.2" rx="2"/><path d="M5.2 8.2l1.9 1.9 3.8-4.2"/></svg><div class="sb-empty-title"></div><div class="sb-empty-sub">按 Enter 添加，或打开 DAG 依赖图</div>';
+    d.querySelector('.sb-empty-title').textContent = msg;
     host.appendChild(d);
   }
 

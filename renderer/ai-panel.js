@@ -6451,7 +6451,10 @@ const AiPanel = (() => {
     if (!groups.size && !histLoading) {
       const empty = activity && !query ? '没有运行中或已完成未查看的会话' :
         codex && codexArchiveOnly ? '暂无已归档会话' : '暂无会话';
-      html = '<div class="ai-hist-empty">' + empty + '</div>';
+      html = '<div class="ai-hist-empty sb-empty">' +
+        '<svg class="ic sb-empty-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.4 3.2h11.2v7.6H6.8l-2.8 2.6v-2.6H2.4z"/></svg>' +
+        '<div class="sb-empty-title">' + empty + '</div>' +
+        '<div class="sb-empty-sub">在右侧 AI 助手发起对话后归档于此</div></div>';
     }
     if (orderAdditions?.size) {
       try { saveCodexOrders(orderAdditions); } catch {}

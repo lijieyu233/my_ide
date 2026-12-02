@@ -463,8 +463,12 @@ const Outline = (() => {
   // ---------- 渲染 ----------
   function renderEmpty(msg) {
     const d = document.createElement('div');
-    d.className = 'git-empty';
-    d.textContent = msg;
+    d.className = 'git-empty sb-empty';
+    const ic = '<svg class="ic sb-empty-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.8 4.2h10.4M2.8 8h10.4M2.8 11.8h6.4"/></svg>';
+    const title = '<div class="sb-empty-title"></div>';
+    const sub = '<div class="sb-empty-sub">支持 Markdown 标题与 JSON 层级结构</div>';
+    d.innerHTML = ic + title + sub;
+    d.querySelector('.sb-empty-title').textContent = msg;
     el.appendChild(d);
   }
 
