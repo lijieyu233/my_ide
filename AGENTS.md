@@ -76,7 +76,7 @@
 **所有自检默认 headless（`show:false` + `skipTaskbar`）** —— 一跑就在用户桌面上弹窗抢焦点是绝对禁忌
 （用户原话：「你把桌面占据了我怎么用」）。要肉眼看着它跑才加 `-show` 后缀（`--check-ui-show` / `--check-live-show`）；
 自己写的一次性取证脚本记得带 `--headless`。headless 的两个坑见
-`docs/开发文档-083-Markdown实时预览与预览对齐.md` §4：隐藏窗口会被系统按工作区压矮（自检里显式
+`docs/archive/dev-logs/开发文档-083-Markdown实时预览与预览对齐.md` §4：隐藏窗口会被系统按工作区压矮（自检里显式
 `setContentSize` 复位），且拿不到 DOM 焦点（CM6 不绘制选区层/光标层 → 这类断言记 SKIP，别记 FAIL）。
 
 改了渲染层至少跑 `check:js` + `test:dom`；改 UI 细节再跑 `--check-ui` 并**看截图**，别只看断言。

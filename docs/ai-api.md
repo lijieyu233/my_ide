@@ -16,7 +16,7 @@ MyIDE exposes application tools to its in-app AI assistant for inspecting and op
 | 数据库 / Database | database_state, database_config, database_connect, database_query, database_job |
 | 设置 / Settings | settings_keys, settings_values, settings_write（统一键注册表，见下节） |
 | 阅读器 / Reader | reader_state, reader_library, reader_read, reader_control, reader_library_control |
-| 网页、远程与会话 / Browser, remote, sessions | 见[完整模块清单](开发文档-171-AI操作接口模块清单.md)与实际 schema |
+| 网页、远程与会话 / Browser, remote, sessions | 见[完整模块清单](archive/dev-logs/开发文档-171-AI操作接口模块清单.md)与实际 schema |
 
 ## 状态 → 操作 → 核对 / Read, act, verify
 
@@ -43,7 +43,7 @@ MyIDE exposes application tools to its in-app AI assistant for inspecting and op
 {"name":"editor_control","args":{"operation":"focus_group","group":0,"snapshot":"<fresh editor_state snapshot>"}}
 ~~~
 
-布局和焦点变化后重新读取状态。layout 包含 orientation、活动组 active、各组 path 与 tabs。完整行为见[编辑区分屏](编辑区左右与上下分屏.md)。
+布局和焦点变化后重新读取状态。layout 包含 orientation、活动组 active、各组 path 与 tabs。完整行为见[编辑区分屏](guides/编辑区左右与上下分屏.md)。
 
 ## 统一设置接口 / Unified settings registry
 
@@ -82,9 +82,9 @@ MyIDE exposes application tools to its in-app AI assistant for inspecting and op
 
 ## 源码与验收 / Source and verification
 
-- [模块清单](开发文档-171-AI操作接口模块清单.md)：逐项状态与未完成范围。
-- [接口实施](开发文档-173-AI工作台操作接口实施.md)：执行链路与分批验证。
+- [模块清单](archive/dev-logs/开发文档-171-AI操作接口模块清单.md)：逐项状态与未完成范围。
+- [接口实施](archive/dev-logs/开发文档-173-AI工作台操作接口实施.md)：执行链路与分批验证。
 - [工作台 schema](../renderer/ai-workbench-tools.js)、[编辑器工具](../renderer/ai-workbench-editor.js)、[主进程适配](../src/main/ai/ai-workbench-tools.js)。
-- [AI 浏览器扩展记录](AI浏览器剩余接口补全.md)。
+- [AI 浏览器扩展记录](guides/AI浏览器剩余接口补全.md)。
 
 [文档导航](README.md) · [快速开始](getting-started.md)

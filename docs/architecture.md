@@ -9,7 +9,7 @@ MyIDE 是 Electron 桌面应用：主进程提供操作系统与服务能力，�
 | 应用与 IPC | 窗口、生命周期、受控系统调用 | [main.js](../main.js)、[preload.js](../preload.js)、[src/main](../src/main) |
 | 文档工作台 | 文件树、标签、CM6、Markdown、预览、大纲与会话 | [renderer](../renderer) |
 | AI 执行 | 模型服务、DSH、权限、任务归属、工作台工具适配 | [主进程 AI](../src/main/ai)、[DSH](../src/main/dsh)、[工具 schema](../renderer/ai-workbench-tools.js) |
-| 开发服务 | Git、程序启动、远程、数据库、搜索、任务 | [后台模块目录](开发文档-172-后台源码模块目录整理.md) |
+| 开发服务 | Git、程序启动、远程、数据库、搜索、任务 | [后台模块目录](archive/dev-logs/开发文档-172-后台源码模块目录整理.md) |
 | 扩展渲染 | 按文件后缀注册格式渲染 | [plugins](../plugins/README.md) |
 
 ## 一次 AI 工作台操作
@@ -23,6 +23,6 @@ MyIDE 是 Electron 桌面应用：主进程提供操作系统与服务能力，�
 
 ## 扩展方式
 
-增加格式预览先参考[渲染器插件 API](../plugins/README.md)。增加 AI 工具需同时补 schema、权限与归属校验、实际执行和测试；只声明名称不算接入。具体约束见[模块清单](开发文档-171-AI操作接口模块清单.md)和[实施记录](开发文档-173-AI工作台操作接口实施.md)。
+增加格式预览先参考[渲染器插件 API](../plugins/README.md)。增加 AI 工具需同时补 schema、权限与归属校验、实际执行和测试；只声明名称不算接入。具体约束见[模块清单](archive/dev-logs/开发文档-171-AI操作接口模块清单.md)和[实施记录](archive/dev-logs/开发文档-173-AI工作台操作接口实施.md)。
 
 源码协作见 [CONTRIBUTING](../CONTRIBUTING.md) 与 [AGENTS](../AGENTS.md)，发布验收见[开发与发布](development.md)。

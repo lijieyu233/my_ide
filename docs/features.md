@@ -10,7 +10,7 @@ AI 工具覆盖当前界面、项目与文件树、文档缓冲区、大纲、�
 
 工具接入不等于所有操作可以无条件成功。未保存内容、过期快照、连接或权限问题可能阻止动作；应读取执行结果与实际状态。目前未提供独立公共 HTTP API/MCP 服务。
 
-[配置与使用](ai-guide.md) · [接口示例](ai-api.md) · [逐项实现状态](开发文档-171-AI操作接口模块清单.md)
+[配置与使用](ai-guide.md) · [接口示例](ai-api.md) · [逐项实现状态](archive/dev-logs/开发文档-171-AI操作接口模块清单.md)
 
 <a id="documents"></a>
 ## 本地文档与项目 / Documents and projects
@@ -38,7 +38,7 @@ AI 工具覆盖当前界面、项目与文件树、文档缓冲区、大纲、�
 
 单页、未压缩且使用支持元素的标准 draw.io 文件可以在本地打开，包含基本矩形、文字、嵌入图片和节点之间的普通或直角连线。其他图表可查看 XML 源码，或手动打开在线 draw.io 编辑。[draw.io 文件格式](https://github.com/jgraph/drawio/wiki/File-Format)
 
-[Markdown 预览依据](开发文档-083-Markdown实时预览与预览对齐.md) · [图片操作](Markdown图片复制与缩放.md) · [分屏操作](编辑区左右与上下分屏.md) · [JSON 结构](JSON大纲与分级折叠.md)
+[Markdown 预览依据](archive/dev-logs/开发文档-083-Markdown实时预览与预览对齐.md) · [图片操作](guides/Markdown图片复制与缩放.md) · [分屏操作](guides/编辑区左右与上下分屏.md) · [JSON 结构](guides/JSON大纲与分级折叠.md)
 
 <a id="development-tools"></a>
 ## 开发与运行工具 / Development tools
@@ -61,7 +61,7 @@ AI 工具覆盖当前界面、项目与文件树、文档缓冲区、大纲、�
 
 书架管理 TXT、基础重排 EPUB 和 CBZ 的最近阅读、位置与书签。书籍无需各自创建项目。未提供通用 PDF 转换、DRM 解密或漫画 OCR。
 
-[阅读器范围](小说与漫画阅读器.md) · [书架](书架与最近阅读.md) · [浏览器工具范围](AI浏览器剩余接口补全.md)
+[阅读器范围](guides/小说与漫画阅读器.md) · [书架](guides/书架与最近阅读.md) · [浏览器工具范围](guides/AI浏览器剩余接口补全.md)
 
 ## 自定义与扩展 / Customization
 
