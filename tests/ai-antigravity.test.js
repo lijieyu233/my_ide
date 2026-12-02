@@ -447,6 +447,52 @@ async function test(name, fn) { await fn(); passed++; console.log('PASS ' + name
     await test('source files preserve UTF-8 Chinese text without encoding placeholders', async () => {
       for (const file of ['src/main/antigravity/ai-antigravity.js', 'src/main/antigravity/antigravity-store.js']) { const text = await fs.readFile(path.join(__dirname, '..', file), 'utf8'); assert(!/\?{3,}|\ufffd/.test(text), file); assert(/[\u4e00-\u9fff]/.test(text), file); }
     });
+    await test('listHistory filters unloadable desktop ghost and unowned outside-of-project rows and supports multi-workspace catalog', async () => {
+      const cliDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'myide-cli-dir-'));
+      const otherTemp = await fs.mkdtemp(path.join(os.tmpdir(), 'myide-noise-temp-'));
+      const nonTemp = path.resolve(__dirname, '..');
+      await fs.mkdir(path.join(cliDataDir, 'conversations'), { recursive: true });
+      await fs.writeFile(path.join(cliDataDir, 'conversations', 'cli-cur.db'), '');
+      await fs.writeFile(path.join(cliDataDir, 'conversations', 'cli-other.db'), '');
+      await fs.writeFile(path.join(cliDataDir, 'conversations', 'cli-temp-noise.db'), '');
+      await fs.writeFile(path.join(cliDataDir, 'conversations', 'ghost-outside.db'), '');
+      const escapedTemp = process.platform === 'win32' ? '/' + temp.replace(/\\/g, '/') : temp;
+      const escapedOtherTemp = process.platform === 'win32' ? '/' + otherTemp.replace(/\\/g, '/') : otherTemp;
+      const escapedOther = process.platform === 'win32' ? '/' + nonTemp.replace(/\\/g, '/').replace(/^([a-z]):/i, '$1%3A') : nonTemp;
+      const f = fixture({
+        options: { cliDataDir },
+        foreign: [
+          { sessionId: 'desk-ghost', cwd: escapedTemp, title: 'Desktop Ghost', updatedAt: '2026-12-01T00:00:00Z' },
+          { sessionId: 'cli-cur', cwd: escapedTemp, title: 'Real Current CLI' },
+          { sessionId: 'cli-other', cwd: escapedOther, title: 'Real Other CLI', updatedAt: '2026-11-30T00:00:00Z' },
+          { sessionId: 'cli-temp-noise', cwd: escapedOtherTemp, title: 'Temp Noise CLI', updatedAt: '2026-11-29T00:00:00Z' },
+          ...(process.platform === 'win32' ? [{ sessionId: 'ghost-outside', cwd: temp, title: 'List Local And Global Memories' }] : []),
+        ],
+      });
+      try {
+        const curOnly = await f.service.listHistory({}, f.context());
+        const idsCur = curOnly.sessions.map(s => s.sessionId);
+        assert(!idsCur.includes('desk-ghost'), 'excludes desktop-only session without CLI .db');
+        if (process.platform === 'win32') assert(!idsCur.includes('ghost-outside'), 'excludes raw conn.cwd outside-of-project stamp on win32');
+        assert(idsCur.includes('cli-cur'), 'includes cli-cur in current project');
+        assert(curOnly.sessions.find(s => s.sessionId === 'cli-cur').updatedAt > 0, 'falls back to .db mtimeMs when ACP omits updatedAt');
+        assert(!idsCur.includes('cli-other'), 'default listHistory scopes strictly to current project');
+
+        const all = await f.service.listHistory({}, f.context(), { allWorkspaces: true });
+        assert.equal(all.allWorkspaces, true);
+        const ids = all.sessions.map(s => s.sessionId);
+        assert(!ids.includes('desk-ghost'), 'excludes desktop ghost even when cwd matches');
+        if (process.platform === 'win32') assert(!ids.includes('ghost-outside'), 'excludes unescaped win32 outside-of-project ghost');
+        assert(ids.includes('cli-cur'), 'keeps current workspace session');
+        assert(!ids.includes('cli-temp-noise'), 'isTempWorkspace excludes other os.tmpdir() noise in allWorkspaces mode');
+        assert(ids.includes('cli-other'), 'allWorkspaces includes real non-temp CLI session across %3A encoded cwd');
+        assert.equal(all.sessions.find(s => s.sessionId === 'cli-other').updatedAt, Date.parse('2026-11-30T00:00:00Z'));
+      } finally {
+        await f.service.dispose();
+        await fs.rm(otherTemp, { recursive: true, force: true });
+        await fs.rm(cliDataDir, { recursive: true, force: true });
+      }
+    });
     console.log(`Antigravity session service: ${passed} passed`);
   } finally { await fs.rm(temp, { recursive: true, force: true }); }
 })().catch(cause => { console.error(cause); process.exitCode = 1; });

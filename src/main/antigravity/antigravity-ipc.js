@@ -155,7 +155,7 @@ function createIpc({ ipcMain, service, sender, readView, assertRun, openApproval
     return runtimeState(await service.inspect(cfg, context), getPermissionMode);
   });
   register('sessions', async (event, cfg, target, cursor) => service.listHistory(
-    cfg, await currentTarget(event, cfg, target, { requireSession: false }), { cursor }
+    cfg, await currentTarget(event, cfg, target, { requireSession: false }), { cursor, allWorkspaces: true }
   ));
   register('history', async (event, cfg, target) => {
     const context = await currentTarget(event, cfg, target);

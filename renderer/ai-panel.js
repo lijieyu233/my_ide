@@ -1766,27 +1766,71 @@ const AiPanel = (() => {
     return request.promise;
   }
   function antigravitySessionsForHist() {
-    const running = runningSessionIds(), byId = new Map(loadSessions().map(item=>[item.id,{...item,rootDir:workspaceRoot()}]));
-    if (antigravityCatalog.scope === sessKey()) for (const item of antigravityCatalog.items) {
-      const rootDir = item.rootDir || item.cwd, nativeSessionId = item.nativeSessionId || item.sessionId;
-      if (!rootDir || pathKey(rootDir) !== pathKey(workspaceRoot()) || !nativeSessionId) continue;
-      const id = item.localId || item.localSessionId || [...byId.values()].find(entry=>entry.nativeSessionId===nativeSessionId)?.id || 'antigravity:'+nativeSessionId, local = byId.get(id);
-      byId.set(id,{...item,...local,id,nativeSessionId,antigravityProjectId:item.projectId || local?.antigravityProjectId,
-        title:local?.renamed ? local.title : item.title || local?.title || '未命名会话',ts:toEpochMs(item.updatedAt) || toEpochMs(local?.ts) || 0,rootDir,
-        readOnly:item.readOnly !== false,running:item.running || running.has(id)});
+    const running = runningSessionIds(), curRoot = workspaceRoot(), curRootKey = pathKey(curRoot);
+    const catalogActive = antigravityCatalog.scope === sessKey();
+    const catalogNativeIds = catalogActive ? new Set(antigravityCatalog.items.map(item => item.nativeSessionId || item.sessionId).filter(Boolean)) : null;
+    const byId = new Map();
+    let prunedCur = false;
+    for (const item of loadSessions()) {
+      // 若实时目录已加载且明确返回 supported，清掉以前泄露进本地缓存的幽灵只读会话
+      if (catalogNativeIds && antigravityCatalog.supported !== false && item.nativeSessionId && !catalogNativeIds.has(item.nativeSessionId)
+          && (item.external === true || (item.readOnly === true && String(item.id).startsWith('antigravity:'))) && !running.has(item.id)) {
+        if (item.id === curSessionId) prunedCur = true;
+        continue;
+      }
+      byId.set(item.id, { ...item, rootDir: curRoot });
     }
-    if (curSessionId && !byId.has(curSessionId)) byId.set(curSessionId,{id:curSessionId,title:msgs.length ? sessTitle(msgs) : '新会话',rootDir:workspaceRoot(),ts:Date.now()});
+    if (catalogActive) {
+      const otherLocalCache = new Map();
+      const localListFor = dir => {
+        const k = pathKey(dir);
+        if (!otherLocalCache.has(k)) otherLocalCache.set(k, loadSessions(LS_SESS + ':' + dir + ':antigravity'));
+        return otherLocalCache.get(k);
+      };
+      for (const item of antigravityCatalog.items) {
+        const rootDir = item.rootDir || item.cwd, nativeSessionId = item.nativeSessionId || item.sessionId;
+        if (!rootDir || !nativeSessionId) continue;
+        const sameCur = pathKey(rootDir) === curRootKey;
+        const peerList = sameCur ? [...byId.values()] : localListFor(rootDir);
+        const matched = (item.localId && (sameCur ? byId.get(item.localId) : peerList.find(entry => entry.id === item.localId)))
+          || (item.localSessionId && peerList.find(entry => entry.id === item.localSessionId))
+          || peerList.find(entry => entry.nativeSessionId === nativeSessionId);
+        const id = (sameCur && (item.localId || item.localSessionId)) || matched?.id || ('antigravity:' + nativeSessionId);
+        const local = sameCur ? byId.get(id) : matched;
+        byId.set(sameCur ? id : (pathKey(rootDir) + '::' + id), {
+          ...item,
+          ...local,
+          id,
+          nativeSessionId,
+          antigravityProjectId: item.projectId || local?.antigravityProjectId,
+          title: local?.renamed ? local.title : item.title || local?.title || '未命名会话',
+          ts: toEpochMs(item.updatedAt) || toEpochMs(local?.ts) || 0,
+          rootDir,
+          readOnly: item.readOnly !== false,
+          running: item.running || running.has(id),
+        });
+      }
+    }
+    if (curSessionId && !prunedCur && !byId.has(curSessionId)) byId.set(curSessionId,{id:curSessionId,title:msgs.length ? sessTitle(msgs) : '新会话',rootDir:curRoot,ts:Date.now()});
     for (const item of byId.values()) if (running.has(item.id) || item.running) {item.running=true;running.add(item.id);}
     const all=[...byId.values()].filter(item=>!!item.archived===antigravityArchiveOnly).sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)||(a.order ?? Infinity)-(b.order ?? Infinity)||(toEpochMs(b.ts)-toEpochMs(a.ts))||String(a.nativeSessionId||a.id||'').localeCompare(String(b.nativeSessionId||b.id||'')));
     return {all,running};
   }
   async function openAntigravitySession(target,showNotice = false) {
-    const id = target.id, scope = sessKey();
-    if (curSessionId === id && currentRun?.engine === 'antigravity' && runIsLive(currentRun)) return;
+    const id = target.id, targetRoot = target.rootDir || '';
+    if (curSessionId === id && (!targetRoot || pathKey(targetRoot) === pathKey(workspaceRoot())) && currentRun?.engine === 'antigravity' && runIsLive(currentRun)) return;
     const parked=parkedRecordOf(id);if(parked){restoreBackgroundRun({sessionId:id,hit:parked});return;}
-    saveAntigravityComposer();persistSession();detachRun();curSessionId=id;restoreAntigravityComposer();
+    saveAntigravityComposer();persistSession();detachRun();
+    if (targetRoot && pathKey(targetRoot) !== pathKey(workspaceRoot())) {
+      conversationRoot = targetRoot;
+      conversationPage = { id: 'project', name: sessionRootLabel(targetRoot), projectContext: true };
+      loadedSessionKey = sessKey();
+      if (antigravityCatalog.scope) antigravityCatalog.scope = loadedSessionKey;
+    }
+    const scope = sessKey();
+    curSessionId=id;restoreAntigravityComposer();
     const saved=loadSessions().find(item=>item.id===id), nativeId=target.nativeSessionId || saved?.nativeSessionId || (dshSessionAccess?.sessionId===id?dshSessionAccess.hostId:'');
-    const ticket=++sessionLoadTicket;msgs=saved?.msgs || [];clearMessageView();replayMsgs();rememberSession();
+    const ticket=++sessionLoadTicket;msgs=saved?.msgs || [];clearMessageView();replayMsgs();rememberSession();renderSessionOrigin();
     dshSessionAccess={sessionId:id,hostId:nativeId||'',state:nativeId?'loading':'ready',scope:dshScope(),epoch:pageEpoch,error:''};
     setBusyUI(false);
     if(!nativeId){void refreshAntigravityOptions();return;}
@@ -5618,13 +5662,14 @@ const AiPanel = (() => {
 
   function isHistorySessionSelected(session) {
     if (session.codexThreadId) return session.id === curSessionId && pathKey(session.rootDir) === pathKey(sessionRoot());
+    if (getConfig().engine === 'antigravity') return !dshSessionAccess?.foreign && session.id === curSessionId && (!session.rootDir || pathKey(session.rootDir) === pathKey(workspaceRoot()));
     return session.foreign
       ? dshSessionAccess?.hostId === session.hostId && pathKey(dshSessionAccess.rootDir) === pathKey(session.rootDir)
       : !dshSessionAccess?.foreign && session.id === curSessionId;
   }
 
   function defaultHistoryExpanded(key, items, root, running) {
-    return key === root || items.some(session => isHistorySessionSelected(session) || running.has(session.id));
+    return key === root || (getConfig().engine === 'antigravity' && items.length > 0) || items.some(session => isHistorySessionSelected(session) || running.has(session.id));
   }
 
   function historyTree(entries, expandedFor) {

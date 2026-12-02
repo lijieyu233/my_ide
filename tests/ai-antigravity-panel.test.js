@@ -232,5 +232,28 @@ async function test(name,fn){const f=fixture();fixtures.push(f);await fn(f);pass
   await until(()=>f.history.length===2);
   assert.deepEqual(catalogTitles(),['最新会话','较近会话','更早会话'],'再次点击较近会话仍不乱跳');
  });
+ await test('Antigravity 会话栏显示多工程真实 CLI 会话、清理过期幽灵缓存并支持跨工程打开',async f=>{
+  f.w.localStorage.setItem('myide-ai-sessions:C:/fixture/A:antigravity',JSON.stringify([
+   {id:'antigravity:stale-ghost',nativeSessionId:'stale-ghost',title:'List Local And Global Memories',external:true,readOnly:true,ts:9999999999999,msgs:[]},
+  ]));
+  f.items=[
+   {sessionId:'s-a',cwd:'C:/fixture/A',rootDir:'C:/fixture/A',title:'项目A会话',updatedAt:1796100000000,readOnly:false},
+   {sessionId:'s-b',cwd:'C:/fixture/B',rootDir:'C:/fixture/B',title:'项目B会话',updatedAt:1796150000000,readOnly:false},
+  ];
+  f.historyResult={ok:true,rootDir:'C:/fixture/B',readOnly:false,messages:[{role:'user',content:'b q'},{role:'assistant',content:'b a'}]};
+  await f.enable();
+  f.w.AiPanel.syncSessionSidebar(true);
+  await until(()=>f.w.document.querySelector('[data-id="antigravity:s-b"]'));
+  assert.equal(f.w.document.querySelector('[data-id="antigravity:stale-ghost"]'),null,'过期只读幽灵缓存被实时目录过滤清理');
+  const groups=[...f.w.document.querySelectorAll('.ai-hist-group')];
+  assert(groups.some(g=>g.textContent.includes('A')&&g.querySelector('[data-id="antigravity:s-a"]')),'A 组显示 s-a');
+  assert(groups.some(g=>g.textContent.includes('B')&&g.querySelector('[data-id="antigravity:s-b"]')),'B 组展开并显示 s-b');
+  const before=f.history.length;
+  f.w.document.querySelector('[data-id="antigravity:s-b"] .ai-hist-open').click();
+  await until(()=>f.history.length>before);
+  assert.equal(f.history.at(-1).target.rootId,'C:/fixture/B','跨工程点击自动切到对应项目加载历史');
+  assert.equal(f.w.AiPanel.dshView().rootId,'C:/fixture/B','当前会话归属切换到项目 B');
+  await until(()=>f.w.document.getElementById('ai-msgs').textContent.includes('b a'));
+ });
  console.log('Antigravity renderer: '+passed+' passed');
 })().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>fixtures.forEach(f=>f.close()));

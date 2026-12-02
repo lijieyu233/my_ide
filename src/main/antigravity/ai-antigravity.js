@@ -1,5 +1,6 @@
 const fs = require('fs/promises');
 const path = require('path');
+const os = require('os');
 const crypto = require('crypto');
 const { createStore } = require('./antigravity-store');
 const { reportedWorkspacePath, normalizeProxyUrl, isVersionAtLeast } = require('./agy-runtime');
@@ -8,6 +9,32 @@ const clone = value => JSON.parse(JSON.stringify(value));
 const browserAuthMethods = ['oauth-personal', 'oauth-business'];
 const error = (message, code, extra = {}) => Object.assign(Error(message), { code, ...extra });
 const norm = value => process.platform === 'win32' ? path.normalize(value).replace(/^\\\\\?\\/, '').toLowerCase() : path.normalize(value);
+const tempRoots = (() => {
+  const fss = require('fs'), list = new Set();
+  for (const fn of [() => os.tmpdir(), () => fss.realpathSync(os.tmpdir()), () => fss.realpathSync.native?.(os.tmpdir())]) {
+    try { const v = fn(); if (v) list.add(norm(v)); } catch {}
+  }
+  return [...list];
+})();
+const isTempWorkspace = cwd => {
+  const n = norm(cwd);
+  return tempRoots.some(root => n === root || n.startsWith(root + path.sep));
+};
+async function readCliConversationMap(cliDataDir) {
+  const dir = path.join(cliDataDir, 'conversations');
+  let entries;
+  try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch { return null; }
+  const map = new Map();
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith('.db')) continue;
+    const id = entry.name.slice(0, -3);
+    try {
+      const st = await fs.stat(path.join(dir, entry.name));
+      map.set(id, st.mtimeMs || 0);
+    } catch { map.set(id, 0); }
+  }
+  return map;
+}
 const opaqueId = value => typeof value === 'string' && value.length > 0 && value.length <= 4096 && !value.includes('\0');
 const parseTimeMs = value => {
   if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? (value > 1e12 ? value : Math.round(value * 1000)) : 0;
@@ -436,21 +463,47 @@ function createService(options = {}) {
   async function listHistory(cfg, context, pagination = {}) {
     const info = await identity(context), conn = await connectInfo(cfg, info);
     if (!conn.capabilities.sessionCapabilities?.list) return { ok: true, supported: false, sessions: localHistory(info), nextCursor: null };
+    const allWorkspaces = pagination?.allWorkspaces === true;
+    const cliDataDir = options.cliDataDir || (!options.connectFactory ? path.join(os.homedir(), '.gemini', 'antigravity-cli') : '');
+    const cliConvMap = cliDataDir ? await readCliConversationMap(cliDataDir) : null;
     const result = await conn.rpc.request('session/list', { cwd: info.cwd, ...(pagination.cursor ? { cursor: pagination.cursor } : {}) });
-    const sessions = [];
+    const sessions = [], storeEntries = Object.entries(store.snapshot().sessions);
     for (const row of result.sessions || result.items || []) {
       if (!opaqueId(row.sessionId) || typeof row.cwd !== 'string') continue;
       let cwd; try { cwd = await canonical(reportedWorkspacePath(row.cwd)); } catch { continue; }
-      if (norm(cwd) !== info.root) continue;
-      const entry = Object.entries(store.snapshot().sessions).find(([, record]) => record.id === row.sessionId && norm(record.cwd) === info.root && record.projectId === info.projectId);
+      const normCwd = norm(cwd);
+      if (!allWorkspaces && normCwd !== info.root) continue;
+      const entry = storeEntries.find(([, record]) => record.id === row.sessionId && norm(record.cwd) === normCwd && (allWorkspaces ? record.projectId === info.projectId : record.projectId === info.projectId))
+        || (allWorkspaces ? storeEntries.find(([, record]) => record.id === row.sessionId && norm(record.cwd) === normCwd) : null);
       const own = entry?.[1], localSessionId = own?.localSessionId || (entry ? JSON.parse(entry[0])[3] : undefined);
-      const updatedAt = parseTimeMs(row.updatedAt ?? row.lastModifiedTime ?? row.updated_at) || parseTimeMs(own?.updatedAt) || 0;
-      sessions.push({ ...clone(row), updatedAt, title: own?.localTitle || row.title, localArchived: own?.localArchived === true, id: row.sessionId, nativeSessionId: row.sessionId, localSessionId, cwd, projectId: info.projectId, external: !own || own.external === true, readOnly: !own || own.external === true });
+      if (cliConvMap) {
+        // agy acp 仅能恢复 antigravity-cli/conversations/<id>.db 中存在的会话；桌面端仅摘要会 -32002 失败
+        if (!own && !cliConvMap.has(row.sessionId)) continue;
+        // outside-of-project 的无目录会话会被 CLI 原样填成未转义的 Windows 路径（不带前导 /），不能污染任意工程
+        if (!own && process.platform === 'win32' && !row.cwd.startsWith('/') && normCwd === info.root) continue;
+        if (allWorkspaces && !own && normCwd !== info.root && isTempWorkspace(cwd)) continue;
+      }
+      const updatedAt = parseTimeMs(row.updatedAt ?? row.lastModifiedTime ?? row.updated_at)
+        || parseTimeMs(own?.updatedAt) || parseTimeMs(own?.lastLoadedAt) || (cliConvMap?.get(row.sessionId) || 0);
+      sessions.push({
+        ...clone(row),
+        updatedAt,
+        title: own?.localTitle || row.title,
+        localArchived: own?.localArchived === true,
+        id: row.sessionId,
+        nativeSessionId: row.sessionId,
+        localSessionId,
+        cwd,
+        rootDir: cwd,
+        projectId: own?.projectId || (normCwd === info.root ? info.projectId : cwd),
+        external: !own || own.external === true,
+        readOnly: !own || own.external === true,
+      });
     }
-    return { ok: true, supported: true, sessions, nextCursor: result.nextCursor || null };
+    return { ok: true, supported: true, allWorkspaces, sessions, nextCursor: result.nextCursor || null };
   }
   function localHistory(info) {
-    return Object.entries(store.snapshot().sessions).filter(([, record]) => record.projectId === info.projectId && norm(record.cwd) === info.root).map(([key, record]) => ({ ...record, updatedAt: parseTimeMs(record.updatedAt) || 0, localSessionId: record.localSessionId || JSON.parse(key)[3], sessionId: record.id, nativeSessionId: record.id, readOnly: record.external === true }));
+    return Object.entries(store.snapshot().sessions).filter(([, record]) => record.projectId === info.projectId && norm(record.cwd) === info.root).map(([key, record]) => ({ ...record, updatedAt: parseTimeMs(record.updatedAt) || parseTimeMs(record.lastLoadedAt) || 0, localSessionId: record.localSessionId || JSON.parse(key)[3], sessionId: record.id, nativeSessionId: record.id, readOnly: record.external === true }));
   }
   async function verifiedCatalog(conn, info, id) {
     if (!conn.capabilities.sessionCapabilities?.list) return false;
