@@ -412,6 +412,7 @@ async function test(name,fn){const f=fixture();fixtures.push(f);await fn(f);pass
     {sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'正在检索样式'}},
     {sessionUpdate:'tool_call',toolCallId:'det-1',title:'Get-ChildItem',status:'in_progress'},
     {sessionUpdate:'tool_call_update',toolCallId:'det-1',status:'completed'},
+    {sessionUpdate:'usage_update',used:32000,size:100000},
    ],
   };
   [...doc.querySelectorAll('.ai-hist-row')].find(r=>r.querySelector('.ai-hist-nm')?.textContent==='Md表格UI样式优化').querySelector('.ai-hist-open').click();
@@ -422,11 +423,31 @@ async function test(name,fn){const f=fixture();fixtures.push(f);await fn(f);pass
   assert.equal(msgsEl.querySelector('.ai-welcome'),null,'不应停留在欢迎页');
   assert(msgsEl.textContent.includes('正在检索样式'),'应渲染已有思考内容');
   assert.equal(inputEl.value,'','应清理与进行中用户消息重复的草稿');
+  assert.match(doc.querySelector('.ai-ctx-ring-pct')?.textContent || '',/32%/,'应同步 detached usage_update 用量');
+
+  // 触发一次 refreshAntigravityOptions 返回后，已有 toolCallId 不能重复渲染第二行
+  f.w.AiPanel.syncSessionSidebar(true);
+  await until(()=>[...doc.querySelectorAll('.ai-hist-row')].some(r=>r.querySelector('.ai-hist-nm')?.textContent==='Md表格UI样式优化'&&r.classList.contains('running')));
+  await f.event({type:'detachedUpdate',nativeSessionId:'native-t1',update:{sessionUpdate:'tool_call_update',toolCallId:'det-1',title:'Get-ChildItem',status:'completed'}});
+  assert.equal(msgsEl.querySelectorAll('[data-tool-call-id="det-1"]').length,1,'refreshOptions 不得清空 live 状态导致工具行重复');
 
   await f.event({type:'detachedUpdate',nativeSessionId:'native-t1',update:{sessionUpdate:'tool_call',toolCallId:'det-2',title:'git grep',status:'in_progress'}});
   await f.event({type:'detachedUpdate',nativeSessionId:'native-t1',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'正在输出修改方案'}}});
   assert(msgsEl.textContent.includes('git grep'),'实时追加 detached tool_call 到聊天过程区');
   assert(msgsEl.textContent.includes('正在输出修改方案'),'实时流式渲染 detached 正文回复');
+
+  // 新建/切换会话后重置用量，不残留上一会话的 32%
+  doc.getElementById('ai-new').click();
+  await until(()=>!(doc.querySelector('.ai-ctx-ring-pct')?.textContent || '').includes('32%'));
+ });
+ await test('Antigravity detach() 返回 unknown 时不把已发送草稿写回输入框或本地缓存',async f=>{
+  await f.enable();
+  f.type('正在执行的任务不要回填');
+  f.enter();
+  await until(()=>f.calls.length===1);
+  f.finish(0,{ok:false,status:'unknown',complete:false,submissionUnknown:true,detached:true,writeState:'written',text:'',error:'Antigravity 提交或停止状态待核对，未自动重发'});
+  await tick();
+  assert.equal(f.w.document.getElementById('ai-input').value,'','detach 收尾不回填已发送正文');
  });
  console.log('Antigravity renderer: '+passed+' passed');
 })().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>fixtures.forEach(f=>f.close()));

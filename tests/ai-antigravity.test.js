@@ -4,6 +4,7 @@ const os = require('os');
 const path = require('path');
 const { EventEmitter } = require('events');
 const { createService, promptContent } = require('../src/main/antigravity/ai-antigravity');
+const { createCliTranscriptWatcher } = require('../src/main/antigravity/antigravity-cli-watcher');
 const { createStore } = require('../src/main/antigravity/antigravity-store');
 let passed = 0, temp, sequence = 0;
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -779,6 +780,81 @@ async function test(name, fn) { await fn(); passed++; console.log('PASS ' + name
         assert.equal(result.outputTruncated, false);
       } finally {
         await service.dispose();
+        await fs.rm(cliDataDir, { recursive: true, force: true });
+      }
+    });
+    await test('CLI transcript watcher discovers active subagents on detached watch without duplicate backgroundReply', async () => {
+      const cliDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'myide-agy-detwatch-'));
+      const uuidSid = '33333333-4444-4555-8666-777777777777';
+      const doneSub = 'sub-done-1';
+      const liveSub = 'sub-det-1';
+      const events = [];
+      const watcher = createCliTranscriptWatcher({
+        cliDataDir,
+        pollMs: 20,
+        onEvent: ev => events.push(ev),
+      });
+      try {
+        const parentLogsDir = path.join(cliDataDir, 'brain', uuidSid, '.system_generated', 'logs');
+        await fs.mkdir(parentLogsDir, { recursive: true });
+        const parentFile = path.join(parentLogsDir, 'transcript.jsonl');
+        await fs.writeFile(parentFile, [
+          JSON.stringify({
+            step_index: 1,
+            type: 'PLANNER_RESPONSE',
+            status: 'DONE',
+            tool_calls: [
+              { name: 'invoke_subagent', args: { Role: '"Done Sub"' } },
+              { name: 'invoke_subagent', args: { Role: '"Live Sub"' } },
+            ],
+          }),
+          JSON.stringify({
+            step_index: 2,
+            type: 'GENERIC',
+            status: 'DONE',
+            content: `Created the following subagent:\n{ "conversationId": "${doneSub}" }`,
+          }),
+          JSON.stringify({
+            step_index: 3,
+            type: 'GENERIC',
+            status: 'DONE',
+            content: `Created the following subagent:\n{ "conversationId": "${liveSub}" }`,
+          }),
+          JSON.stringify({
+            step_index: 4,
+            type: 'SYSTEM_MESSAGE',
+            status: 'DONE',
+            content: `sender=${doneSub} finished`,
+          }),
+        ].join('\n') + '\n');
+
+        const subLogsDir = path.join(cliDataDir, 'brain', liveSub, '.system_generated', 'logs');
+        await fs.mkdir(subLogsDir, { recursive: true });
+        await fs.writeFile(path.join(subLogsDir, 'transcript.jsonl'), JSON.stringify({
+          step_index: 0,
+          type: 'PLANNER_RESPONSE',
+          status: 'DONE',
+          tool_calls: [{ name: 'edit_file', args: { Path: '"D:/repo/viewer.js"' } }],
+        }) + '\n');
+
+        await watcher.watch(uuidSid, { root: temp, cwd: temp, detachedActive: true });
+        await watcher.pollAll();
+
+        // Only liveSub should be emitted; doneSub was already completed in tail
+        assert(events.some(e => e.type === 'subagentUpdate' && e.subagentId === liveSub && e.summary.includes('修改 viewer.js')));
+        assert(!events.some(e => e.subagentId === doneSub));
+
+        // Appending a parent PLANNER_RESPONSE while detachedActive=true must NOT emit backgroundReply
+        await fs.appendFile(parentFile, JSON.stringify({
+          step_index: 5,
+          type: 'PLANNER_RESPONSE',
+          status: 'DONE',
+          content: 'detached turn reply should come from daemon',
+        }) + '\n');
+        await watcher.pollAll();
+        assert(!events.some(e => e.type === 'backgroundReply'));
+      } finally {
+        watcher.dispose();
         await fs.rm(cliDataDir, { recursive: true, force: true });
       }
     });

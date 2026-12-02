@@ -200,6 +200,28 @@ function createService(options = {}) {
         emit(fgRun, { type: 'native', update });
         return;
       }
+      const isDetachedActive = [...connections.values()].some(c =>
+        (!event.root || c.root === event.root) && Boolean(activeTurnFor(c, event.nativeSessionId)));
+      if (isDetachedActive) {
+        try {
+          options.onBackgroundEvent?.({
+            type: 'detachedUpdate',
+            cwd: event.cwd,
+            root: event.root,
+            nativeSessionId: event.nativeSessionId,
+            update: {
+              sessionUpdate: 'tool_call_update',
+              toolCallId: 'subagent:' + event.subagentId,
+              kind: 'other',
+              title: '子代理 · ' + (event.role || event.subagentId.slice(0, 8)),
+              status: event.status === 'completed' ? 'completed' : 'in_progress',
+              rawInput: { subagentId: event.subagentId, role: event.role || '' },
+              content: [{ type: 'content', content: { type: 'text', text: event.summary || '' } }],
+            },
+          });
+        } catch {}
+        return;
+      }
       try {
         options.onBackgroundEvent?.({
           type: 'backgroundUpdate',
@@ -455,6 +477,7 @@ function createService(options = {}) {
       const sid = event.params?.sessionId;
       if (opaqueId(sid)) {
         conn.daemonActiveTurns?.delete(sid);
+        void cliWatcher?.watch(sid, { root: conn.root, cwd: conn.cwd, detachedActive: false });
         conn.daemonCompletedTurns?.set(sid, {
           sessionId: sid,
           result: event.params?.result || null,
@@ -854,6 +877,13 @@ function createService(options = {}) {
     const cliDataDir = options.cliDataDir || (!options.connectFactory ? path.join(os.homedir(), '.gemini', 'antigravity-cli') : '');
     const cliConvMap = cliDataDir ? await readCliConversationMap(cliDataDir) : null;
     const result = await conn.rpc.request('session/list', { cwd: info.cwd, ...(pagination.cursor ? { cursor: pagination.cursor } : {}) });
+    const activeIds = new Set();
+    for (const r of runs.values()) if (!r.finished && r.record?.id) activeIds.add(r.record.id);
+    for (const c of connections.values()) for (const sid of c.daemonActiveTurns?.keys() || []) activeIds.add(sid);
+    if (getSharedHost()) {
+      const hostStatus = await getSharedHost().status().catch(() => null);
+      for (const w of hostStatus?.workers || []) for (const sid of w.activeTurns || []) activeIds.add(sid);
+    }
     const sessions = [], storeEntries = Object.entries(store.snapshot().sessions);
     for (const row of result.sessions || result.items || []) {
       if (!opaqueId(row.sessionId) || typeof row.cwd !== 'string') continue;
@@ -885,6 +915,7 @@ function createService(options = {}) {
         projectId: own?.projectId || (normCwd === info.root ? info.projectId : cwd),
         external: !own || own.external === true,
         readOnly: !own || own.external === true,
+        running: activeIds.has(row.sessionId),
       });
     }
     return { ok: true, supported: true, allWorkspaces, sessions, nextCursor: result.nextCursor || null };
@@ -1004,6 +1035,7 @@ function createService(options = {}) {
       const active = activeTurnFor(conn, record.id);
       const storeKey = resolveStoreKey(info);
       if (active) {
+        void cliWatcher?.watch(record.id, { root: info.root, cwd: info.cwd, detachedActive: true });
         const baseMessages = historyMessages(record.history);
         let mergedMessages = baseMessages;
         if (Array.isArray(record.pendingInput) && record.pendingInput.length) {
@@ -1061,7 +1093,7 @@ function createService(options = {}) {
     assertRecord(record, info, context);
     record = await reconcileCompletedTurn(conn, info, record);
     const active = activeTurnFor(conn, record.id);
-    if (!active) void cliWatcher?.watch(record.id, { root: info.root, cwd: info.cwd });
+    void cliWatcher?.watch(record.id, { root: info.root, cwd: info.cwd, detachedActive: Boolean(active) });
     const configOptions = clone(record.configOptions?.length ? record.configOptions : cachedConfigOptions(info.root, storeKey));
     return {
       ok: true,
@@ -1224,13 +1256,14 @@ function createService(options = {}) {
       const status = unknown ? 'unknown' : run.stopping ? 'aborted' : 'failed';
       phase(run, status, unknown ? 'Antigravity 提交或停止状态待核对，未自动重发' : cause.message);
       const needsLogin = cause.kind === 'authenticationRequired';
-      return result(status, { error: unknown ? 'Antigravity 提交或停止状态待核对，未自动重发' : needsLogin ? '请通过「账号」登录 Antigravity' : cause.message, errorCode: needsLogin ? 'AGY_AUTH_REQUIRED' : cause.code || 'AGY_ERROR', submissionUnknown: !!unknown, writeState: state });
+      return result(status, { detached: run.detached === true, error: unknown ? 'Antigravity 提交或停止状态待核对，未自动重发' : needsLogin ? '请通过「账号」登录 Antigravity' : cause.message, errorCode: needsLogin ? 'AGY_AUTH_REQUIRED' : cause.code || 'AGY_ERROR', submissionUnknown: !!unknown, writeState: state });
     } finally {
       if (run.projectMcpActive) options.projectMcp.deactivate(run.context, run.conn.generation);
       clearTimeout(run.cancelTimer); settlePending(run); run.finished = true; runs.delete(context.requestId);
       if (run.nativeKey && nativeRuns.get(run.nativeKey) === run) nativeRuns.delete(run.nativeKey);
       if (run.record?.id) run.conn?.daemonActiveTurns?.delete(run.record.id);
       if (run.detached && !disposed && run.record?.id && run.info) {
+        void cliWatcher?.watch(run.record.id, { root: run.info.root, cwd: run.info.cwd, detachedActive: false });
         try {
           options.onBackgroundEvent?.({
             type: 'detachedCompleted',
@@ -1286,6 +1319,7 @@ function createService(options = {}) {
     run.detached = true;
     run.onEvent = () => {};
     clearTimeout(run.idleTimer);
+    if (run.record?.id && run.info) void cliWatcher?.watch(run.record.id, { root: run.info.root, cwd: run.info.cwd, detachedActive: true });
     if (run.conn?.daemonActiveTurns && run.record?.id && !run.conn.daemonActiveTurns.has(run.record.id)) {
       run.conn.daemonActiveTurns.set(run.record.id, { sessionId: run.record.id, updates: run.updates.slice() });
     }

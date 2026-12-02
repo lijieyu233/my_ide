@@ -221,7 +221,7 @@ function createCliTranscriptWatcher({
       let victimKey = null;
       let oldest = Infinity;
       for (const [id, entry] of watched) {
-        if (id === keepId || entry.pendingTasks.size > 0 || entry.foregroundActive || activeSubagentCount(entry) > 0) continue;
+        if (id === keepId || entry.pendingTasks.size > 0 || entry.foregroundActive || entry.detachedActive || activeSubagentCount(entry) > 0) continue;
         if (entry.lastActivityAt < oldest) {
           oldest = entry.lastActivityAt;
           victimKey = id;
@@ -254,6 +254,7 @@ function createCliTranscriptWatcher({
         remainder: '',
         lastStepIndex: -1,
         foregroundActive: false,
+        detachedActive: false,
         lastForegroundText: '',
         foregroundEndedAt: 0,
         lastEmittedText: '',
@@ -293,7 +294,7 @@ function createCliTranscriptWatcher({
     });
   }
 
-  function trackSubagentsFromParentRow(entry, row) {
+  function trackSubagentsFromParentRow(entry, row, { silent = false } = {}) {
     if (!row || typeof row !== 'object') return;
     if (row.type === 'PLANNER_RESPONSE') {
       for (const role of extractInvokedSubagentRoles(row)) {
@@ -331,7 +332,7 @@ function createCliTranscriptWatcher({
           lastDigest: '',
         };
         entry.subagents.set(subId, sub);
-        emitSubagentUpdate(entry, sub, { force: true });
+        if (!silent) emitSubagentUpdate(entry, sub, { force: true });
       }
       return;
     }
@@ -342,7 +343,7 @@ function createCliTranscriptWatcher({
           if (sub.status === 'in_progress') {
             sub.status = 'completed';
             sub.latestAction = '已停止';
-            emitSubagentUpdate(entry, sub, { force: true });
+            if (!silent) emitSubagentUpdate(entry, sub, { force: true });
           }
         }
         return;
@@ -350,9 +351,18 @@ function createCliTranscriptWatcher({
       for (const [subId, sub] of entry.subagents) {
         if (sub.status === 'in_progress' && content.includes(subId)) {
           sub.status = 'completed';
-          emitSubagentUpdate(entry, sub, { force: true });
+          if (!silent) emitSubagentUpdate(entry, sub, { force: true });
         }
       }
+    }
+  }
+
+  function scanActiveSubagentsFromRows(entry, rows) {
+    for (const row of rows) {
+      trackSubagentsFromParentRow(entry, row, { silent: true });
+    }
+    for (const sub of entry.subagents.values()) {
+      if (sub.status === 'in_progress') emitSubagentUpdate(entry, sub, { force: true });
     }
   }
 
@@ -429,15 +439,29 @@ function createCliTranscriptWatcher({
           },
         });
       }
+      return rows;
     } catch {
       entry.initialized = true;
+      return [];
     }
   }
 
   async function watch(sessionId, meta = {}) {
     if (disposed || !cliDataDir || !isSafeSessionId(sessionId)) return;
     const entry = upsertEntry(sessionId, meta);
-    if (!entry.initialized) await initBaseline(entry, { emitWaiting: false });
+    if (typeof meta.detachedActive === 'boolean') entry.detachedActive = meta.detachedActive;
+    if (!entry.initialized) {
+      const rows = await initBaseline(entry, { emitWaiting: false });
+      if (entry.detachedActive && entry.subagents.size === 0 && rows.length) {
+        scanActiveSubagentsFromRows(entry, rows);
+      }
+    } else if (entry.detachedActive && entry.subagents.size === 0) {
+      try {
+        const { text } = await readTailChunk(entry.filePath);
+        const { rows } = parseJsonLines(text);
+        if (rows.length) scanActiveSubagentsFromRows(entry, rows);
+      } catch {}
+    }
     ensureTimer();
   }
 
@@ -445,6 +469,7 @@ function createCliTranscriptWatcher({
     if (disposed || !cliDataDir || !isSafeSessionId(sessionId)) return;
     const entry = upsertEntry(sessionId, meta);
     entry.foregroundActive = true;
+    entry.detachedActive = false;
     entry.pendingTasks.clear();
     entry.pendingSubagentRoles = [];
     entry.subagents.clear();
@@ -458,6 +483,7 @@ function createCliTranscriptWatcher({
     if (disposed || !cliDataDir || !isSafeSessionId(sessionId)) return;
     const entry = upsertEntry(sessionId, meta);
     entry.foregroundActive = false;
+    entry.detachedActive = false;
     entry.lastForegroundText = typeof meta.foregroundText === 'string' ? meta.foregroundText.trim() : '';
     entry.foregroundEndedAt = Date.now();
     entry.lastActivityAt = Date.now();
@@ -621,8 +647,9 @@ function createCliTranscriptWatcher({
     entry.polling = true;
     try {
       const fg = entry.foregroundActive || isForegroundActive(entry.sessionId);
+      const suppressBgReply = fg || entry.detachedActive;
       const now = Date.now();
-      if (idleExpireMs > 0 && !fg && entry.pendingTasks.size === 0 && activeSubagentCount(entry) === 0 && (now - entry.lastActivityAt) > idleExpireMs) {
+      if (idleExpireMs > 0 && !suppressBgReply && entry.pendingTasks.size === 0 && activeSubagentCount(entry) === 0 && (now - entry.lastActivityAt) > idleExpireMs) {
         watched.delete(entry.sessionId);
         maybeStopTimer();
         return;
@@ -631,7 +658,10 @@ function createCliTranscriptWatcher({
       try { st = await fsPromises.stat(entry.filePath); } catch {}
       if (st) {
         if (!entry.initialized) {
-          await initBaseline(entry, { emitWaiting: false });
+          const rows = await initBaseline(entry, { emitWaiting: false });
+          if (entry.detachedActive && entry.subagents.size === 0 && rows.length) {
+            scanActiveSubagentsFromRows(entry, rows);
+          }
         } else if (st.size < entry.offset) {
           entry.offset = st.size;
           entry.remainder = '';
@@ -643,7 +673,7 @@ function createCliTranscriptWatcher({
             entry.remainder = remainder;
             for (const row of rows) {
               if (disposed) break;
-              if (fg || entry.foregroundActive || isForegroundActive(entry.sessionId)) {
+              if (suppressBgReply || entry.foregroundActive || isForegroundActive(entry.sessionId) || entry.detachedActive) {
                 if (Number.isInteger(row.step_index) && row.step_index > entry.lastStepIndex) {
                   entry.lastStepIndex = row.step_index;
                 }

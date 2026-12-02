@@ -1780,6 +1780,12 @@ const AiPanel = (() => {
         touched = true;
         continue;
       }
+      if (update.sessionUpdate === 'usage_update' && Number.isFinite(update.used) && Number.isFinite(update.size) && update.used >= 0 && update.size > 0) {
+        usageSum.dshUsed = update.used;
+        usageSum.dshSize = update.size;
+        renderUsage();
+        continue;
+      }
       if (update.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text' && update.content.text) {
         if (!live.replyEl || live.afterActivity) {
           sealActivityGroup();
@@ -1917,7 +1923,16 @@ const AiPanel = (() => {
     dshConfigOptions = result?.ok ? antigravityOptions(result.configOptions) : [];
     const targetNativeId = result?.nativeSessionId || dshSessionAccess?.hostId || '';
     if (result?.ok && result.backgroundRunning === true && targetNativeId) {
-      agyDetachedRun = { nativeSessionId: targetNativeId, sessionId: curSessionId, rootDir: sessionRoot(), stopping: agyDetachedRun?.stopping === true, label: agyDetachedRun?.label || 'Antigravity 后台运行中…' };
+      const sameDetached = agyDetachedRun?.nativeSessionId === targetNativeId;
+      agyDetachedRun = {
+        nativeSessionId: targetNativeId,
+        sessionId: curSessionId,
+        rootDir: sessionRoot(),
+        stopping: sameDetached && agyDetachedRun.stopping === true,
+        label: (sameDetached && agyDetachedRun.label) || 'Antigravity 后台运行中…',
+        live: sameDetached ? (agyDetachedRun.live || null) : null,
+        queuedUpdates: sameDetached ? (agyDetachedRun.queuedUpdates || []) : [],
+      };
       renderAgyDetachedRunState(result.backgroundUpdates);
     } else if (result?.ok && agyDetachedRun && agyDetachedRun.nativeSessionId === targetNativeId && !result.backgroundRunning) {
       agyDetachedRun = null;
@@ -1987,6 +2002,7 @@ const AiPanel = (() => {
         if (item.id === curSessionId) prunedCur = true;
         continue;
       }
+      if (agyDetachedRun?.nativeSessionId && item.nativeSessionId === agyDetachedRun.nativeSessionId) running.add(item.id);
       byId.set(item.id, { ...item, rootDir: curRoot });
     }
     if (catalogActive) {
@@ -2016,7 +2032,7 @@ const AiPanel = (() => {
           ts: toEpochMs(item.updatedAt) || toEpochMs(local?.ts) || 0,
           rootDir,
           readOnly: item.readOnly !== false,
-          running: item.running || running.has(id),
+          running: Boolean(item.running || running.has(id) || (agyDetachedRun?.nativeSessionId && agyDetachedRun.nativeSessionId === nativeSessionId)),
         });
       }
     }
@@ -2027,7 +2043,7 @@ const AiPanel = (() => {
   }
   async function openAntigravitySession(target,showNotice = false) {
     const id = target.id, targetRoot = target.rootDir || '';
-    if (!target.forceReload && curSessionId === id && (!targetRoot || pathKey(targetRoot) === pathKey(workspaceRoot()))
+    if (!target.forceReload && curSessionId === id && (!targetRoot || pathKey(targetRoot) === pathKey(sessionRoot()))
         && ((currentRun?.engine === 'antigravity' && runIsLive(currentRun))
           || (dshSessionAccess?.sessionId === id && dshSessionAccess?.state === 'ready' && dshSessionAccess?.hasHistory))) return;
     const parked=parkedRecordOf(id);if(parked){restoreBackgroundRun({sessionId:id,hit:parked});return;}
@@ -2042,7 +2058,7 @@ const AiPanel = (() => {
     curSessionId=id;restoreAntigravityComposer();
     dshOptionsTicket++;
     const saved=loadSessions().find(item=>item.id===id), nativeId=target.nativeSessionId || saved?.nativeSessionId || (dshSessionAccess?.sessionId===id?dshSessionAccess.hostId:'');
-    const ticket=++sessionLoadTicket;msgs=saved?.msgs || [];clearMessageView();replayMsgs();rememberSession();renderSessionOrigin();
+    const ticket=++sessionLoadTicket;msgs=saved?.msgs || [];usageSum={in:0,out:0,cacheHit:0,cacheMiss:0};clearMessageView();replayMsgs();renderUsage();rememberSession();renderSessionOrigin();
     dshSessionAccess={sessionId:id,hostId:nativeId||'',state:nativeId?'loading':'ready',scope:dshScope(),epoch:pageEpoch,error:''};
     setBusyUI(false);
     if(!nativeId){void refreshAntigravityOptions();return;}
@@ -4775,7 +4791,7 @@ const AiPanel = (() => {
         if (!backgroundView) antigravityConnectionInfo();
       }
       if (run.codexDraft) {
-        if (run.antigravityUnknown || r?.status === 'failed' || r?.error && !r?.aborted || r?.writeState === 'not_written') restoreAntigravityDraft(run, r);
+        if (!r?.detached && (run.antigravityUnknown || r?.status === 'failed' || r?.error && !r?.aborted || r?.writeState === 'not_written')) restoreAntigravityDraft(run, r);
         else run.codexDraft = null;
       }
     }

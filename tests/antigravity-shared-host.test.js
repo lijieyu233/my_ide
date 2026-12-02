@@ -323,12 +323,18 @@ async function withEnv(fn) {
         assert.equal(info.backgroundRunning, true);
         assert.equal(info.capabilities.send, false);
 
+        const listRunning = await svc2.listHistory({ antigravityPath: env.exePath }, ctx);
+        assert.equal(listRunning.sessions.find(s => s.nativeSessionId === info.nativeSessionId)?.running, true);
+
         await assert.rejects(svc2.stopCli(), { code: 'AGY_BUSY' });
 
         await until(() => bgEvents.some(e => e.type === 'detachedCompleted'), 6000);
         const infoAfter = await svc2.inspect({ antigravityPath: env.exePath }, ctx);
         assert.equal(infoAfter.unknown, false);
         assert.equal(infoAfter.capabilities.send, true);
+
+        const listAfter = await svc2.listHistory({ antigravityPath: env.exePath }, ctx);
+        assert.equal(listAfter.sessions.find(s => s.nativeSessionId === info.nativeSessionId)?.running, false);
 
         // Start a second slow turn, dispose/detach, then cancel-detached
         const svc2b = svc2;
