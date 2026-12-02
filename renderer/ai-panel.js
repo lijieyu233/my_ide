@@ -1659,6 +1659,7 @@ const AiPanel = (() => {
   let agyDetachedRun = null;
   let agyBgActivity = null;
   const agyBgRenderedSteps = new Map();
+  const agyDetachedCompletedAt = new Map();
   function agyDetachedRunning() {
     return !busy && getConfig().engine === 'antigravity' && !!agyDetachedRun
       && agyDetachedRun.nativeSessionId === dshSessionAccess?.hostId
@@ -1821,7 +1822,7 @@ const AiPanel = (() => {
       result = await requestOptions(false);
       if (!current()) return;
     }
-    result = {...antigravityStates.get(key), error: '', errorCode: '', ...result};
+    result = {...antigravityStates.get(key), error: '', errorCode: '', backgroundRunning: false, backgroundUpdates: [], ...result};
     antigravityStates.set(key, result);
     dshOptionsState = result?.ok ? 'ready' : 'error';
     dshConfigOptions = result?.ok ? antigravityOptions(result.configOptions) : [];
@@ -1950,6 +1951,7 @@ const AiPanel = (() => {
     }
     const scope = sessKey();
     curSessionId=id;restoreAntigravityComposer();
+    dshOptionsTicket++;
     const saved=loadSessions().find(item=>item.id===id), nativeId=target.nativeSessionId || saved?.nativeSessionId || (dshSessionAccess?.sessionId===id?dshSessionAccess.hostId:'');
     const ticket=++sessionLoadTicket;msgs=saved?.msgs || [];clearMessageView();replayMsgs();rememberSession();renderSessionOrigin();
     dshSessionAccess={sessionId:id,hostId:nativeId||'',state:nativeId?'loading':'ready',scope:dshScope(),epoch:pageEpoch,error:''};
@@ -1971,9 +1973,11 @@ const AiPanel = (() => {
     if (result.backgroundRunning === true) {
       agyDetachedRun = { nativeSessionId: resolvedNativeId, sessionId: id, rootDir: sessionRoot(), stopping: false, label: 'Antigravity 后台运行中…' };
       renderAgyDetachedRunState(result.backgroundUpdates);
-    } else if (agyDetachedRun?.nativeSessionId === resolvedNativeId) {
-      agyDetachedRun = null;
+    } else {
+      if (agyDetachedRun?.nativeSessionId === resolvedNativeId) agyDetachedRun = null;
+      if (agyBgActivity?.nativeSessionId === resolvedNativeId) agyBgActivity = null;
       renderAgyDetachedRunState(null, true);
+      setBusyUI(false);
     }
     dshSessionAccess={...dshSessionAccess,state:result.readOnly||(result.unknown&&!result.backgroundRunning)?'blocked':'ready',readOnly:result.readOnly,unknown:result.backgroundRunning?false:result.unknown,hasHistory:true,error:result.readOnly?'该外部会话只读':(result.unknown&&!result.backgroundRunning)?'原输入提交状态待核对':'',hostId:resolvedNativeId};
     const all=loadSessions();saveSessions([{...saved,...target,id,nativeSessionId:dshSessionAccess.hostId,msgs,ts:toEpochMs(target.ts) || toEpochMs(saved?.ts) || 0,title:target.title || saved?.title || sessTitle(msgs)},...all.filter(item=>item.id!==id)]);
@@ -7078,12 +7082,21 @@ const AiPanel = (() => {
   }
   async function stopDetachedAntigravity() {
     if (!agyDetachedRunning() || agyDetachedRun.stopping) return;
+    const targetNativeId = agyDetachedRun.nativeSessionId;
     agyDetachedRun.stopping = true;
     renderAgyDetachedRunState();
     setBusyUI(busy);
     try {
       const result = await window.myIDE.ai.antigravityInput({ ...getConfig(), ...dshView() }, antigravityTarget(), { kind: 'cancel-detached' });
       if (!result?.ok) throw Error(result?.error || '停止请求未确认');
+      if (result.alreadyFinished || result.sent === false) {
+        dshOptionsTicket++;
+        if (agyDetachedRun?.nativeSessionId === targetNativeId) agyDetachedRun = null;
+        if (agyBgActivity?.nativeSessionId === targetNativeId) agyBgActivity = null;
+        renderAgyDetachedRunState(null, true);
+        setBusyUI(busy);
+        if (targetNativeId) void openAntigravitySession({ id: curSessionId, nativeSessionId: targetNativeId, forceReload: true });
+      }
     } catch (error) {
       if (agyDetachedRun) agyDetachedRun.stopping = false;
       MI.toast(error.message, 'err');
@@ -8663,6 +8676,8 @@ const AiPanel = (() => {
     if (event.type === 'detachedUpdate') {
       if (!backgroundView && getConfig().engine === 'antigravity' && event.nativeSessionId &&
           (event.nativeSessionId === dshSessionAccess?.hostId || agyDetachedRun?.nativeSessionId === event.nativeSessionId)) {
+        const recentlyCompleted = !agyDetachedRun && (Date.now() - (agyDetachedCompletedAt.get(event.nativeSessionId) || 0)) < 2000;
+        if (recentlyCompleted) return;
         const hadRun = !!agyDetachedRun;
         if (!agyDetachedRun) {
           agyDetachedRun = { nativeSessionId: event.nativeSessionId, sessionId: curSessionId, rootDir: sessionRoot(), stopping: false, label: 'Antigravity 后台运行中…' };
@@ -8674,10 +8689,19 @@ const AiPanel = (() => {
     }
     if (event.type === 'detachedCompleted') {
       const matchesCurrent = !backgroundView && getConfig().engine === 'antigravity' && event.nativeSessionId && event.nativeSessionId === dshSessionAccess?.hostId;
+      if (event.nativeSessionId) {
+        agyDetachedCompletedAt.set(event.nativeSessionId, Date.now());
+        if (agyDetachedCompletedAt.size > 64) agyDetachedCompletedAt.delete(agyDetachedCompletedAt.keys().next().value);
+      }
+      dshOptionsTicket++;
       if (agyDetachedRun?.nativeSessionId === event.nativeSessionId) {
         agyDetachedRun = null;
-        renderAgyDetachedRunState(null, true);
       }
+      if (agyBgActivity?.nativeSessionId === event.nativeSessionId) {
+        agyBgActivity = null;
+      }
+      renderAgyDetachedRunState(null, true);
+      setBusyUI(busy);
       if (matchesCurrent) {
         void openAntigravitySession({ id: curSessionId, nativeSessionId: event.nativeSessionId, forceReload: true });
       } else {

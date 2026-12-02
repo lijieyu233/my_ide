@@ -910,11 +910,23 @@ function createService(options = {}) {
     return options.projectMcp.servers({ workspaceRoot: info.cwd, projectId: info.projectId, sessionId }, conn.generation);
   }
   async function reconcileCompletedTurn(conn, info, record) {
-    if (!record?.unknown || !conn?.detachedHost) return record;
-    let receipt = conn.daemonCompletedTurns?.get(record.id);
+    if (!record || !conn?.detachedHost) return record;
     const host = getSharedHost();
+    if (!record.unknown) {
+      if (!conn.daemonActiveTurns?.has(record.id)) return record;
+      if (host) {
+        const remote = await host.collectTurn(conn.root, record.id, false).catch(() => null);
+        if (remote && !remote.active) {
+          conn.daemonActiveTurns.delete(record.id);
+          if (remote.completed) await host.collectTurn(conn.root, record.id, true).catch(() => {});
+        }
+      }
+      return record;
+    }
+    let receipt = conn.daemonCompletedTurns?.get(record.id);
     if (!receipt && host) {
       const remote = await host.collectTurn(conn.root, record.id, false).catch(() => null);
+      if (remote && !remote.active) conn.daemonActiveTurns?.delete(record.id);
       if (remote?.active && !conn.daemonActiveTurns?.has(record.id)) {
         conn.daemonActiveTurns?.set(record.id, remote.active);
       }
@@ -1010,7 +1022,7 @@ function createService(options = {}) {
         const next = await restore(conn, info, record, true);
         const configOptions = clone(next.configOptions?.length ? next.configOptions : cachedConfigOptions(info.root, storeKey));
         void cliWatcher?.watch(next.id, { root: info.root, cwd: info.cwd });
-        return { ok: true, sessionId: next.id, nativeSessionId: next.id, history: clone(next.history || []), messages: historyMessages(next.history), configOptions, readOnly: next.external === true, unknown: next.unknown === true };
+        return { ok: true, sessionId: next.id, nativeSessionId: next.id, history: clone(next.history || []), messages: historyMessages(next.history), configOptions, readOnly: next.external === true, unknown: next.unknown === true, backgroundRunning: false };
       }
       catch (cause) { return { ok: false, error: cause.message, errorCode: cause.code, history: clone(old), messages: historyMessages(old), historyIncomplete: record.historyCacheFull === true || record.outputTruncated === true, latestTurn: clone(record.latestTurn || []), readOnly: record.external === true }; }
     });
@@ -1036,7 +1048,8 @@ function createService(options = {}) {
       configUnknown: record.configUnknown === true,
       readOnly: record.external === true,
       unknown: active ? false : record.unknown === true,
-      ...(active ? { backgroundRunning: true, backgroundUpdates: clone(active.updates || []) } : {}),
+      backgroundRunning: Boolean(active),
+      ...(active ? { backgroundUpdates: clone(active.updates || []) } : {}),
       ...featureFlags(info, conn, record.external === true, !!active),
     };
   }
@@ -1139,6 +1152,7 @@ function createService(options = {}) {
     if (!opaqueId(context?.requestId) || runs.has(context.requestId)) throw error('Antigravity 请求身份无效或重复', 'AGY_IDENTITY');
     const run = { context: freeze(clone(context)), onEvent, text: '', updates: [], updateBytes: 0, outputTruncated: false, tools: new Map(), pending: new Map(), stopping: false, finished: false, writeState: 'not_written', transportController: new AbortController() };
     runs.set(context.requestId, run);
+    let detachedTerminal = null;
     const result = (status, extra = {}) => ({ ok: status === 'completed', status, complete: status === 'completed', aborted: status === 'aborted', finishReason: status === 'completed' ? 'stop' : null, engine: 'antigravity', text: run.text, context: run.context, toolCalls: [], outputTruncated: run.outputTruncated, ...(run.outputTruncated ? { localStatus: 'content_limit', warning: '本轮本地显示内容已达上限，原生终态仍按真实回执记录' } : {}), ...extra });
     try {
       const info = await identity(context); run.info = info; const input = promptContent(messages, context.page);
@@ -1170,17 +1184,7 @@ function createService(options = {}) {
         const queue = data.outbox[storeKey]; if (queue && status !== 'completed') queue.paused = true;
       });
       if (run.conn?.daemonActiveTurns) run.conn.daemonActiveTurns.delete(record.id);
-      if (run.detached && !disposed) {
-        try {
-          options.onBackgroundEvent?.({
-            type: 'detachedCompleted',
-            cwd: info.cwd,
-            root: info.root,
-            nativeSessionId: record.id,
-            result: { stopReason: reason },
-          });
-        } catch {}
-      }
+      if (run.detached) detachedTerminal = { result: { stopReason: reason }, error: null };
       phase(run, status, { completed: 'Antigravity 已完成', aborted: 'Antigravity 已停止', incomplete: 'Antigravity 本轮未完整完成', refused: 'Antigravity 拒绝了本轮请求' }[status]);
       run.normalEnd = status === 'completed'; return result(status, { stopReason: reason, nativeSessionId: record.id });
     } catch (cause) {
@@ -1192,6 +1196,7 @@ function createService(options = {}) {
         catch { blocked.set(storeKey, run.record); }
       }
       if (run.conn?.daemonActiveTurns && run.record?.id) run.conn.daemonActiveTurns.delete(run.record.id);
+      if (run.detached) detachedTerminal = { result: null, error: { message: cause.message, code: cause.code } };
       const status = unknown ? 'unknown' : run.stopping ? 'aborted' : 'failed';
       phase(run, status, unknown ? 'Antigravity 提交或停止状态待核对，未自动重发' : cause.message);
       const needsLogin = cause.kind === 'authenticationRequired';
@@ -1200,6 +1205,19 @@ function createService(options = {}) {
       if (run.projectMcpActive) options.projectMcp.deactivate(run.context, run.conn.generation);
       clearTimeout(run.cancelTimer); settlePending(run); run.finished = true; runs.delete(context.requestId);
       if (run.nativeKey && nativeRuns.get(run.nativeKey) === run) nativeRuns.delete(run.nativeKey);
+      if (run.record?.id) run.conn?.daemonActiveTurns?.delete(run.record.id);
+      if (run.detached && !disposed && run.record?.id && run.info) {
+        try {
+          options.onBackgroundEvent?.({
+            type: 'detachedCompleted',
+            cwd: run.info.cwd,
+            root: run.info.root,
+            nativeSessionId: run.record.id,
+            result: detachedTerminal?.result || null,
+            error: detachedTerminal?.error || null,
+          });
+        } catch {}
+      }
       if (run.normalEnd && !run.detached && run.record?.id && run.info) {
         void cliWatcher?.syncAfterForeground(run.record.id, { root: run.info.root, cwd: run.info.cwd, foregroundText: run.text });
       }
@@ -1275,6 +1293,14 @@ function createService(options = {}) {
       const record = recordOf(info);
       const targetId = opaqueId(record?.id) ? record.id : opaqueId(context.nativeSessionId) ? context.nativeSessionId : '';
       if (!targetId) throw error('Antigravity 原生会话尚未建立', 'AGY_IDENTITY');
+      const localActive = [...runs.values()].some(r => r.detached && !r.finished && r.conn === conn && r.record?.id === targetId);
+      if (!localActive && getSharedHost()) {
+        const remote = await getSharedHost().collectTurn(info.root, targetId, false).catch(() => null);
+        if (remote && !remote.active) {
+          conn?.daemonActiveTurns?.delete(targetId);
+          return { ok: true, sent: false, alreadyFinished: true, nativeSessionId: targetId };
+        }
+      }
       let sent = false;
       if (conn && !conn.rpc.closed) {
         try { await conn.rpc.notify('session/cancel', { sessionId: targetId }); sent = true; } catch {}

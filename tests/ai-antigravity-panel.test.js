@@ -328,5 +328,66 @@ async function test(name,fn){const f=fixture();fixtures.push(f);await fn(f);pass
   await f.event({type:'backgroundReply',nativeSessionId:'native-bg-1',text:finalText,hasPendingTask:false});
   assert.equal(countMatches(),1,'重复回调不重复追加回复');
  });
+ await test('Antigravity 脱离后台完成后不被迟到 inspect 或乱序 detachedUpdate 复活为运行中，且已结束停止可自愈',async f=>{
+  const doc=f.w.document;
+  f.items=[
+   {localSessionId:'local-d1',sessionId:'native-detach-1',nativeSessionId:'native-detach-1',rootDir:'C:/fixture/A',cwd:'C:/fixture/A',title:'后台任务1',updatedAt:1796100002000,readOnly:false},
+   {localSessionId:'local-d2',sessionId:'native-detach-2',nativeSessionId:'native-detach-2',rootDir:'C:/fixture/A',cwd:'C:/fixture/A',title:'后台任务2',updatedAt:1796100001000,readOnly:false},
+  ];
+  await f.enable();
+  f.w.AiPanel.syncSessionSidebar(true);
+  await until(()=>[...doc.querySelectorAll('.ai-hist-open')].some(b=>b.textContent.includes('后台任务1')));
+
+  let resolveStaleOpt;
+  f.optionGate=()=>new Promise(resolve=>{resolveStaleOpt=resolve;});
+  f.historyResult={
+   ok:true,rootDir:'C:/fixture/A',nativeSessionId:'native-detach-1',readOnly:false,
+   backgroundRunning:true,backgroundUpdates:[{sessionUpdate:'agent_message_chunk'}],
+   messages:[{role:'user',content:'开始后台任务'}],
+  };
+  [...doc.querySelectorAll('.ai-hist-row')].find(r=>r.querySelector('.ai-hist-nm')?.textContent==='后台任务1').querySelector('.ai-hist-open').click();
+
+  const runState=doc.getElementById('ai-runstate');
+  const sendBtn=doc.getElementById('ai-send');
+  await until(()=>!!resolveStaleOpt&&sendBtn.getAttribute('aria-label')==='停止生成');
+  assert(!runState.classList.contains('hidden'));
+  assert.match(runState.textContent,/Antigravity 后台输出中/);
+
+  f.optionGate=null;
+  f.historyResult={
+   ok:true,rootDir:'C:/fixture/A',nativeSessionId:'native-detach-1',readOnly:false,
+   backgroundRunning:false,
+   messages:[{role:'user',content:'开始后台任务'},{role:'assistant',content:'最终回复'}],
+  };
+  await f.event({type:'detachedCompleted',nativeSessionId:'native-detach-1',result:{stopReason:'end_turn'}});
+  assert(runState.classList.contains('hidden'),'收到 detachedCompleted 立即隐藏运行条');
+  assert.equal(sendBtn.getAttribute('aria-label'),'发送消息','收到 detachedCompleted 立即恢复发送按钮');
+  await until(()=>f.history.length===2);
+
+  // 迟到的旧 antigravityOptions（带过时 backgroundRunning:true）和乱序 detachedUpdate 均不能复活运行态
+  resolveStaleOpt({ok:true,executionAllowed:true,capabilities:f.capabilities,nativeSessionId:'native-detach-1',backgroundRunning:true,backgroundUpdates:[{sessionUpdate:'agent_message_chunk'}],configOptions:[]});
+  await tick();
+  await f.event({type:'detachedUpdate',nativeSessionId:'native-detach-1',update:{sessionUpdate:'agent_message_chunk'}});
+  assert(runState.classList.contains('hidden'),'迟到响应不复活后台运行条');
+  assert.equal(sendBtn.getAttribute('aria-label'),'发送消息','迟到响应不恢复停止按钮');
+
+  // 对已经自然结束但界面残留运行态的会话点击停止，cancel-detached 返回 alreadyFinished 时应立即自愈
+  f.optionGate=()=>({ok:true,executionAllowed:true,capabilities:f.capabilities,nativeSessionId:'native-detach-2',backgroundRunning:true,backgroundUpdates:[{sessionUpdate:'agent_message_chunk'}],configOptions:[]});
+  f.historyResult={
+   ok:true,rootDir:'C:/fixture/A',nativeSessionId:'native-detach-2',readOnly:false,
+   backgroundRunning:true,backgroundUpdates:[{sessionUpdate:'agent_message_chunk'}],
+   messages:[{role:'user',content:'另一个任务'}],
+  };
+  [...doc.querySelectorAll('.ai-hist-row')].find(r=>r.querySelector('.ai-hist-nm')?.textContent==='后台任务2').querySelector('.ai-hist-open').click();
+  await until(()=>sendBtn.getAttribute('aria-label')==='停止生成');
+  f.optionGate=null;
+  f.inputGate=(_cfg,_target,action)=>{
+   assert.equal(action.kind,'cancel-detached');
+   return {ok:true,sent:false,alreadyFinished:true};
+  };
+  f.historyResult={ok:true,rootDir:'C:/fixture/A',nativeSessionId:'native-detach-2',readOnly:false,backgroundRunning:false,messages:[{role:'user',content:'另一个任务'},{role:'assistant',content:'已结束'}]};
+  sendBtn.click();
+  await until(()=>sendBtn.getAttribute('aria-label')==='发送消息'&&runState.classList.contains('hidden'));
+ });
  console.log('Antigravity renderer: '+passed+' passed');
 })().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>fixtures.forEach(f=>f.close()));

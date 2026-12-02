@@ -502,4 +502,47 @@ async function withEnv(fn) {
     const msg = { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: bigRaw } };
     assert.equal(compactUpdateForTurnBuffer(msg), msg);
   });
+
+  await test('cancel-detached reports alreadyFinished and inspect clears stale backgroundRunning once daemon completes', async () => withEnv(async env => {
+    const daemon = await createDaemonServer({ stateDir: env.stateDir, spawnAgyImpl: env.spawnAgyImpl });
+    try {
+      const sharedHost = createSharedHost({ stateDirectory: env.stateDir });
+      const ctx = {
+        sessionId: 'local-stale-prune',
+        rootId: env.workspace,
+        workspaceRoot: env.workspace,
+        projectId: env.workspace,
+        page: { id: 'project', projectContext: true, projectId: env.workspace },
+      };
+
+      const svc1 = createService({ storePath: env.storePath, runtime: env.runtime, sharedHost, connectionIdleMs: 0 });
+      const events1 = [];
+      const p1 = svc1.chat({ antigravityPath: env.exePath }, [{ role: 'user', content: 'SLOW_DETACH once' }], [], { ...ctx, requestId: 'req-stale-1' }, e => events1.push(e));
+      await until(() => events1.some(e => e.type === 'native'));
+      await svc1.dispose();
+      await p1;
+
+      const svc2 = createService({ storePath: env.storePath, runtime: env.runtime, sharedHost, connectionIdleMs: 0 });
+      try {
+        const runningInfo = await svc2.inspect({ antigravityPath: env.exePath }, ctx);
+        assert.equal(runningInfo.backgroundRunning, true);
+
+        await until(async () => (await sharedHost.status()).activeTurnCount === 0, 6000);
+        const cancelStale = await svc2.changeInput({ antigravityPath: env.exePath }, ctx, { kind: 'cancel-detached' });
+        assert.equal(cancelStale.ok, true);
+        assert.equal(cancelStale.sent, false);
+        assert.equal(cancelStale.alreadyFinished, true);
+
+        const afterInfo = await svc2.inspect({ antigravityPath: env.exePath }, ctx);
+        assert.equal(afterInfo.backgroundRunning, false);
+        assert.equal(afterInfo.capabilities.send, true);
+
+        await svc2.stopCli();
+      } finally {
+        await svc2.dispose();
+      }
+    } finally {
+      await daemon.close().catch(() => {});
+    }
+  }));
 })();
