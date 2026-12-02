@@ -742,6 +742,8 @@ const GitPanel = (() => {
   let renderedSignature=null;
   function render() {
     if (!filesEl) return;
+    const panelEl = document.getElementById('panel-git');
+    if (panelEl) panelEl.classList.toggle('git-not-repo', !state || !state.isRepo);
     // 快照ID每次扫描都变，但相同列表无需重建；保留行、展开状态、滚动与焦点。
     const signature=JSON.stringify([root,rootGeneration,state?.isRepo,state?.root,state?.branch,state?.completeness,state?.error,state?.changed,op,conflictFiles,cls,groupByDir,showIgnored,secCollapsed,dirCollapsed,dirAllCollapsed]);
     if(signature===renderedSignature&&filesEl.childElementCount){updateCheckUI();return;}
@@ -755,8 +757,10 @@ const GitPanel = (() => {
     filesEl.innerHTML = '';
     if (!state || !state.isRepo) {
       const d = document.createElement('div');
-      d.className = 'git-empty';
-      d.innerHTML = '当前目录不是 Git 仓库<br><button class="tb-btn gbtn" id="git-init-btn">初始化仓库</button>';
+      d.className = 'git-empty git-empty-norepo';
+      d.innerHTML = '<svg class="ic git-empty-ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="4.2" cy="12" r="1.7"/><circle cx="4.2" cy="4" r="1.7"/><circle cx="11.8" cy="7" r="1.7"/><path d="M4.2 5.7v4.6M5.9 12h2.5a3.4 3.4 0 0 0 3.4-3.4v-.1"/></svg>'
+        + '<div class="git-empty-title">当前目录不是 Git 仓库</div>'
+        + '<button class="tb-btn gbtn" id="git-init-btn">初始化仓库</button>';
       filesEl.appendChild(d);
       const b = document.getElementById('git-init-btn');
       if (b) b.onclick = async () => {
@@ -813,6 +817,7 @@ const GitPanel = (() => {
   // ---------- 「忽略的文件」节点（PyCharm）：默认收起，展开时才遍历工作区 ----------
   function renderIgnoredSection() {
     const wrap = document.createElement('div');
+    wrap.className = 'git-sec-wrap is-ignored';
     const head = document.createElement('div');
     head.className = 'git-sec-title';
     const caret = document.createElement('span');
@@ -821,6 +826,7 @@ const GitPanel = (() => {
     caret.innerHTML = caretHtml(collapsed);
     const cb = document.createElement('input');
     cb.type = 'checkbox';
+    if (collapsed && !ignoredFiles) cb.disabled = true;
     const label = document.createElement('span');
     label.className = 'sec-name';
     label.textContent = '忽略的文件';
@@ -830,7 +836,7 @@ const GitPanel = (() => {
     head.appendChild(cb);
     head.appendChild(label);
     head.appendChild(hint);
-    head.title = '被 .gitignore 忽略、且未跟踪的文件（勾选可强制加入提交；右键「不再忽略」）';
+    head.title = '被 .gitignore 忽略、且未跟踪的文件（点击展开并勾选可强制加入提交；右键「不再忽略」）';
 
     const body = document.createElement('div');
     body.className = 'git-sec-body';
@@ -838,7 +844,7 @@ const GitPanel = (() => {
     wrap.appendChild(body);
 
     const syncHint = () => {
-      if (!ignoredFiles) { hint.textContent = '点击展开'; return; }
+      if (!ignoredFiles) { hint.textContent = ''; return; }
       const n = ignoredFiles.length;
       hint.textContent = (ignoredTruncated ? n + '+ 个' : n + ' 个文件');
     };
@@ -1574,6 +1580,7 @@ const GitPanel = (() => {
   // ---------- 分节（更改 / 未进行版本管理的文件）：标题行三态复选框 + 展开收起 ----------
   function renderSection(sec) {
     const wrap = document.createElement('div');
+    wrap.className = 'git-sec-wrap' + (sec.readonly ? ' is-ro' : '');
     const head = document.createElement('div');
     head.className = 'git-sec-title' + (sec.readonly ? ' ro' : '');
     const caret = document.createElement('span');
@@ -1581,15 +1588,18 @@ const GitPanel = (() => {
     caret.innerHTML = caretHtml(secCollapsed[sec.key]);
     const label = document.createElement('span');
     label.className = 'sec-name';
-    label.textContent = sec.title + ' ' + sec.items.length + ' 个文件';
+    label.textContent = sec.title;
+    const countEl = document.createElement('span');
+    countEl.className = 'sec-count';
+    countEl.textContent = ' ' + sec.items.length + ' 个文件';
     head.appendChild(caret);
     // 只读分节（「已暂存」）：没有复选框 —— 里面的内容是 index 里已有的，M1 不替用户增删
+    let ro = null;
     if (sec.readonly) {
-      const ro = document.createElement('span');
+      ro = document.createElement('span');
       ro.className = 'sec-ro';
       ro.textContent = '只读';
-      ro.title = sec.roTip || '这些内容已经在 Git 暂存区（index）里。提交本次勾选时它们原样保留，不会被 unstage。';
-      head.appendChild(ro);
+      ro.title = sec.roTip || '这些内容已经在 Git 暂存区（index）里，本次提交原样保留。';
     } else {
       const cb = document.createElement('input');
       cb.type = 'checkbox';
@@ -1602,13 +1612,15 @@ const GitPanel = (() => {
       head.dataset.cb = '1';
     }
     head.appendChild(label);
+    head.appendChild(countEl);
+    if (ro) head.appendChild(ro);
     if (sec.note) {
       const nt = document.createElement('span');
       nt.className = 'sec-note';
       nt.textContent = sec.note;
       head.appendChild(nt);
     }
-    head.title = sec.readonly ? label.title : '点击标题收起 / 展开此节';
+    head.title = sec.readonly ? (ro ? ro.title : sec.title) : '点击标题收起 / 展开此节';
     // 非活动变更列表的分节头：右键 = 设为活动列表 / 整节移回 Default
     if (sec.cl) {
       head.oncontextmenu = (e) => {
@@ -1722,7 +1734,7 @@ const GitPanel = (() => {
         roTip: '这个变更列表不是活动列表，本次提交不包含它 —— 右键本节可「设为活动列表」' });
     }
     out.push({ key: 'untracked', title: '未进行版本管理的文件', items: untracked });
-    out.push({ key: 'staged', title: '已暂存（外部）', items: staged, readonly: true, note: '保持不动' });
+    out.push({ key: 'staged', title: '已暂存（外部）', items: staged, readonly: true });
     return out.filter((s) => s.items.length);
   }
 
@@ -1888,7 +1900,7 @@ const GitPanel = (() => {
       if (ro) {
         const lk = document.createElement('span');
         lk.className = 'cf-lock';
-        lk.textContent = '·';
+        lk.setAttribute('aria-hidden', 'true');
         gTitle.appendChild(lk);
       } else {
         cb = document.createElement('input');
@@ -2046,7 +2058,7 @@ const GitPanel = (() => {
     // ⚠ 行内顺序（用户 2026-09-24 定稿）：**徽章在名字前面** —— `☑ [M] 名字 路径`。
     //   层级靠**缩进**表达：树形 = 每级 20px；平铺 = 分节标题(文件夹)下一级，所有文件行同为一级。
     f.innerHTML = '<span class="caret-spacer" aria-hidden="true"></span>' +
-      (ro ? '<span class="cf-lock" title="已在 Git 暂存区：只展示，不做增删">·</span>'
+      (ro ? '<span class="cf-lock" aria-hidden="true" title="已在 Git 暂存区：只展示，不做增删"></span>'
                       : `<input type="checkbox" class="cf-check" data-file="${esc(c.file)}"${checked.has(c.file) ? ' checked' : ''}>`) +
       `<span class="badge ${c.status}${isStaged ? ' staged' : ''}" title="${esc(c.label)}">${letter}</span>` +
       `<span class="nm" title="${esc(c.file)}">${esc(shown)}</span>` +
@@ -2176,7 +2188,7 @@ const GitPanel = (() => {
       message: finalMsg, files, amend, author: authorOverride || undefined,
     });
     if(root!==operationRoot||rootGeneration!==epoch)return;
-    if (btn) { btn.disabled = !checked.size||!statusComplete(); btn.textContent = '提交 (I)'; }
+    if (btn) { btn.disabled = !checked.size||!statusComplete(); btn.textContent = '提交'; }
     if (r.ok) {
       pushMsgHistory(text);            // 提交消息进历史（🕘 下拉）
       commitMsg = '';
