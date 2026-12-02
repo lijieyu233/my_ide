@@ -7,6 +7,35 @@ const { reportedWorkspacePath, normalizeProxyUrl, isVersionAtLeast } = require('
 const antigravityPermissions = require('./antigravity-permissions');
 const { createCliTranscriptWatcher } = require('./antigravity-cli-watcher');
 const clone = value => JSON.parse(JSON.stringify(value));
+function compactTurnUpdate(update) {
+  if (!update || typeof update !== 'object') return update;
+  if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return update;
+  const out = { ...update };
+  for (const field of ['rawInput', 'rawOutput']) {
+    if (out[field] === undefined || out[field] === null) continue;
+    const val = out[field];
+    const encoded = typeof val === 'string' ? val : JSON.stringify(val);
+    if (typeof encoded === 'string') {
+      const bytes = Buffer.byteLength(encoded);
+      if (bytes > 4096) {
+        out[field] = typeof val === 'string' ? val.slice(0, 2048) + '…' : { _truncated: true, bytes };
+      }
+    }
+  }
+  if (Array.isArray(out.content)) {
+    out.content = out.content.map(block => {
+      if (!block || typeof block !== 'object') return block;
+      if (block.type === 'diff' && (String(block.oldText || '').length + String(block.newText || '').length) > 2048) {
+        return { type: 'diff', path: block.path, truncated: true };
+      }
+      if (block.type === 'text' && typeof block.text === 'string' && block.text.length > 2048) {
+        return { ...block, text: block.text.slice(0, 2048) + '…', truncated: true };
+      }
+      return block;
+    });
+  }
+  return out;
+}
 const browserAuthMethods = ['oauth-personal', 'oauth-business'];
 const error = (message, code, extra = {}) => Object.assign(Error(message), { code, ...extra });
 const norm = value => process.platform === 'win32' ? path.normalize(value).replace(/^\\\\\?\\/, '').toLowerCase() : path.normalize(value);
@@ -183,8 +212,8 @@ function createService(options = {}) {
       bg = { text: '', bytes: 0, pendingTools: new Set(), timer: null };
       conn.bgFollowups.set(id, bg);
     }
-    const size = Buffer.byteLength(JSON.stringify(update));
-    if (bg.bytes + size <= (options.maxTurnBytes || 4 * 1024 * 1024)) {
+    const size = Buffer.byteLength(JSON.stringify(compactTurnUpdate(update)));
+    if (bg.bytes + size <= (options.maxTurnBytes || 16 * 1024 * 1024)) {
       bg.bytes += size;
       if (update.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text') {
         bg.text += String(update.content.text || '');
@@ -426,10 +455,11 @@ function createService(options = {}) {
     if (!run || run.conn !== conn || run.finished || run.stopping) {
       const dt = conn.daemonActiveTurns?.get(id);
       if (dt) {
-        const size = Buffer.byteLength(JSON.stringify(update));
+        const storedUpdate = compactTurnUpdate(update);
+        const size = Buffer.byteLength(JSON.stringify(storedUpdate));
         dt.updates ||= [];
         dt.bytes = (dt.bytes || 0) + size;
-        if (dt.bytes <= (options.maxTurnBytes || 4 * 1024 * 1024)) dt.updates.push(clone(update));
+        if (dt.bytes <= (options.maxTurnBytes || 16 * 1024 * 1024)) dt.updates.push(clone(storedUpdate));
         try {
           options.onBackgroundEvent?.({
             type: 'detachedUpdate',
@@ -444,11 +474,24 @@ function createService(options = {}) {
       }
       return;
     }
-    if (run.outputTruncated) return;
-    const bytes = Buffer.byteLength(JSON.stringify(update));
-    if (run.updateBytes + bytes > (options.maxTurnBytes || 4 * 1024 * 1024)) {
+    if (run.outputTruncated) {
+      if (update.sessionUpdate === 'config_option_update' && Array.isArray(update.configOptions)) {
+        run.configOptions = clone(update.configOptions);
+        emit(run, { type: 'config', configOptions: run.configOptions });
+      }
+      if (opaqueId(update.toolCallId) && (run.tools.has(update.toolCallId) || run.tools.size < (options.maxToolEntries || 512))) {
+        run.tools.set(update.toolCallId, { ...(run.tools.get(update.toolCallId) || {}), ...clone(update) });
+      }
+      if (run.phase === 'inactive') phase(run, 'content_limit', 'Antigravity 本轮显示内容已达本地上限，已保留收到的内容并等待原生终态');
+      touch(run);
+      return;
+    }
+    const storedUpdate = compactTurnUpdate(update);
+    const bytes = Buffer.byteLength(JSON.stringify(storedUpdate));
+    if (run.updateBytes + bytes > (options.maxTurnBytes || 16 * 1024 * 1024)) {
       run.outputTruncated = true;
       phase(run, 'content_limit', 'Antigravity 本轮显示内容已达本地上限，已保留收到的内容并等待原生终态');
+      touch(run);
       return;
     }
     run.updateBytes += bytes;
@@ -472,7 +515,7 @@ function createService(options = {}) {
         });
       } catch {}
     }
-    run.updates.push(clone(update)); touch(run);
+    run.updates.push(clone(storedUpdate)); touch(run);
   }
   async function incoming(conn, request) {
     const { method, params, signal } = request;

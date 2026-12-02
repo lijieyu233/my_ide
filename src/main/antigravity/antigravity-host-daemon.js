@@ -12,9 +12,39 @@ const antigravityPermissions = require('./antigravity-permissions');
 const DAEMON_VERSION = 1;
 const MAX_CONTROL_BYTES = 4 * 1024 * 1024;
 const MAX_FRAME_BYTES = 32 * 1024 * 1024;
-const MAX_TURN_UPDATES_BYTES = 4 * 1024 * 1024;
+const MAX_TURN_UPDATES_BYTES = 16 * 1024 * 1024;
 const MAX_COMPLETED_TURNS = 64;
 const COMPLETED_TTL_MS = 30 * 60 * 1000;
+
+function compactUpdateForTurnBuffer(update) {
+  if (!update || typeof update !== 'object') return update;
+  if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return update;
+  const out = { ...update };
+  for (const field of ['rawInput', 'rawOutput']) {
+    if (out[field] === undefined || out[field] === null) continue;
+    const val = out[field];
+    const encoded = typeof val === 'string' ? val : JSON.stringify(val);
+    if (typeof encoded === 'string') {
+      const bytes = Buffer.byteLength(encoded);
+      if (bytes > 4096) {
+        out[field] = typeof val === 'string' ? val.slice(0, 2048) + '…' : { _truncated: true, bytes };
+      }
+    }
+  }
+  if (Array.isArray(out.content)) {
+    out.content = out.content.map(block => {
+      if (!block || typeof block !== 'object') return block;
+      if (block.type === 'diff' && (String(block.oldText || '').length + String(block.newText || '').length) > 2048) {
+        return { type: 'diff', path: block.path, truncated: true };
+      }
+      if (block.type === 'text' && typeof block.text === 'string' && block.text.length > 2048) {
+        return { ...block, text: block.text.slice(0, 2048) + '…', truncated: true };
+      }
+      return block;
+    });
+  }
+  return out;
+}
 
 function normRoot(value) {
   let resolved = path.normalize(String(value || '')).replace(/^\\\\\?\\/, '');
@@ -287,10 +317,11 @@ async function createDaemonServer({
             }
             const turn = w.activeTurns.get(sid);
             if (turn && !turn.outputTruncated) {
-              const size = Buffer.byteLength(JSON.stringify(update));
+              const buffered = compactUpdateForTurnBuffer(update);
+              const size = Buffer.byteLength(JSON.stringify(buffered));
               if (turn.updateBytes + size <= MAX_TURN_UPDATES_BYTES) {
                 turn.updateBytes += size;
-                turn.updates.push(update);
+                turn.updates.push(buffered);
               } else {
                 turn.outputTruncated = true;
               }
@@ -718,4 +749,4 @@ if (require.main === module) {
   }).then(res => { instance = res; }).catch(() => process.exit(1));
 }
 
-module.exports = { createDaemonServer, normRoot };
+module.exports = { createDaemonServer, normRoot, compactUpdateForTurnBuffer };

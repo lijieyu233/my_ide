@@ -8,7 +8,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 
-const { createDaemonServer } = require('../src/main/antigravity/antigravity-host-daemon');
+const { createDaemonServer, compactUpdateForTurnBuffer } = require('../src/main/antigravity/antigravity-host-daemon');
 const { createSharedHost, isRunning } = require('../src/main/antigravity/antigravity-shared-host');
 const { createService } = require('../src/main/antigravity/ai-antigravity');
 
@@ -471,4 +471,35 @@ async function withEnv(fn) {
       await svc.dispose();
     }
   }));
+
+  await test('compactUpdateForTurnBuffer bounds oversized tool_call payloads while leaving agent_message_chunk untouched', async () => {
+    const bigRaw = 'r'.repeat(8192);
+    const compactedTool = compactUpdateForTurnBuffer({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'call-99',
+      title: 'File tools/my_ide/renderer/styles.css',
+      kind: 'edit',
+      status: 'in_progress',
+      rawInput: { path: 'styles.css', patch: bigRaw },
+      rawOutput: bigRaw,
+      content: [
+        { type: 'diff', path: 'styles.css', oldText: bigRaw, newText: bigRaw },
+        { type: 'text', text: bigRaw },
+      ],
+    });
+    assert.equal(compactedTool.toolCallId, 'call-99');
+    assert.equal(compactedTool.title, 'File tools/my_ide/renderer/styles.css');
+    assert.equal(compactedTool.kind, 'edit');
+    assert.equal(compactedTool.status, 'in_progress');
+    assert.equal(compactedTool.rawInput._truncated, true);
+    assert(compactedTool.rawInput.bytes > 4096);
+    assert.equal(compactedTool.rawOutput.length, 2049);
+    assert(compactedTool.rawOutput.endsWith('…'));
+    assert.deepEqual(compactedTool.content[0], { type: 'diff', path: 'styles.css', truncated: true });
+    assert.equal(compactedTool.content[1].truncated, true);
+    assert.equal(compactedTool.content[1].text.length, 2049);
+
+    const msg = { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: bigRaw } };
+    assert.equal(compactUpdateForTurnBuffer(msg), msg);
+  });
 })();

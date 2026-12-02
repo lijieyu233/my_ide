@@ -329,6 +329,69 @@ async function test(name, fn) { await fn(); passed++; console.log('PASS ' + name
       const f = fixture({ options: { maxTurnBytes: 160 }, onPrompt: async (rpc, params) => { for (let i = 0; i < 100; i++) rpc.update(params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'prefix-' + i } }); } });
       try { const events = [], result = await f.send(f.context(), events); assert(result.complete); assert.equal(result.outputTruncated, true); assert.equal(result.localStatus, 'content_limit'); assert(result.text.startsWith('prefix-0')); assert(result.text.length < 30); assert.equal(events.filter(e => e.phase === 'content_limit').length, 1); assert.equal(f.calls.filter(c => c.method === 'session/prompt').length, 1); } finally { await f.service.dispose(); }
     });
+    await test('bulky tool_call diffs are compacted so large refactors do not hit outputTruncated or lose final reply', async () => {
+      let permOutcome = null;
+      const bigPatch = 'p'.repeat(10 * 1024);
+      const bigDiff = 'd'.repeat(10 * 1024);
+      const f = fixture({
+        options: { maxTurnBytes: 16 * 1024, getPermissionMode: () => 'workspace-auto' },
+        onPrompt: async (rpc, params) => {
+          for (let i = 0; i < 20; i++) {
+            const id = 'bulk-' + i;
+            rpc.update(params.sessionId, {
+              sessionUpdate: 'tool_call',
+              toolCallId: id,
+              kind: 'edit',
+              title: 'File tools/my_ide/renderer/styles.css',
+              status: 'in_progress',
+              rawInput: { path: 'inside.css', patch: bigPatch },
+              content: [{ type: 'diff', path: 'inside.css', oldText: bigDiff, newText: bigDiff }],
+            });
+            rpc.update(params.sessionId, {
+              sessionUpdate: 'tool_call_update',
+              toolCallId: id,
+              kind: 'edit',
+              title: 'File tools/my_ide/renderer/styles.css',
+              status: 'completed',
+            });
+          }
+          permOutcome = await rpc.incoming('session/request_permission', {
+            sessionId: params.sessionId,
+            toolCall: { toolCallId: 'bulk-19' },
+            options: [{ optionId: 'yes-edit', kind: 'allow_once' }, { optionId: 'no-edit', kind: 'reject_once' }],
+          });
+          rpc.update(params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'final refactor summary' } });
+        },
+      });
+      try {
+        const events = [], result = await f.send(f.context(), events);
+        assert.equal(result.complete, true);
+        assert.equal(result.outputTruncated, false);
+        assert(result.text.includes('final refactor summary'));
+        assert.deepEqual(permOutcome, { outcome: { outcome: 'selected', optionId: 'yes-edit' } });
+      } finally { await f.service.dispose(); }
+    });
+    await test('outputTruncated keeps heartbeat alive on incoming updates and does not overwrite content_limit with inactive', async () => {
+      const f = fixture({
+        options: { maxTurnBytes: 160, idleWarningMs: 45 },
+        onPrompt: async (rpc, params) => {
+          for (let i = 0; i < 20; i++) {
+            rpc.update(params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'prefix-' + i + '-' } });
+          }
+          for (let i = 0; i < 6; i++) {
+            await new Promise(resolve => setTimeout(resolve, 20));
+            rpc.update(params.sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'tc-' + i, status: 'completed' });
+          }
+        },
+      });
+      try {
+        const events = [], result = await f.send(f.context(), events);
+        assert.equal(result.complete, true);
+        assert.equal(result.outputTruncated, true);
+        assert.equal(events.filter(e => e.phase === 'content_limit').length, 1);
+        assert.equal(events.filter(e => e.phase === 'inactive').length, 0);
+      } finally { await f.service.dispose(); }
+    });
     await test('aggregate replay limit retains previous complete cache and cannot confirm unknown', async () => {
       const f = fixture({ options: { maxReplayBytes: 10 } });
       try { await f.send(); const opened = await f.service.openHistory({}, f.context()); assert.equal(opened.ok, false); assert.equal(opened.errorCode, 'AGY_HISTORY_LIMIT'); assert(opened.messages.some(item => item.content === 'live answer')); } finally { await f.service.dispose(); }
