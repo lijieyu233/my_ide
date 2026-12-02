@@ -212,5 +212,25 @@ async function test(name,fn){const f=fixture();fixtures.push(f);await fn(f);pass
   await until(()=>f.cliSaved.length===2);
   assert.deepEqual(JSON.parse(JSON.stringify(f.cliSaved[1].permissions.allow)),['command(git)']);
  });
+ await test('Antigravity 会话栏按真实时间戳降序稳定排列，点击切换不乱跳位置',async f=>{
+  f.items=[
+   {sessionId:'s-old',cwd:'C:/fixture/A',title:'更早会话',updatedAt:'2026-11-28T10:00:00Z',readOnly:false},
+   {sessionId:'s-new',cwd:'C:/fixture/A',title:'最新会话',updatedAt:'2026-12-01T10:00:00Z',readOnly:false},
+   {sessionId:'s-mid',cwd:'C:/fixture/A',title:'较近会话',updatedAt:'2026-11-30T10:00:00Z',readOnly:false},
+  ];
+  f.historyResult={ok:true,rootDir:'C:/fixture/A',readOnly:false,messages:[{role:'user',content:'hi'},{role:'assistant',content:'hello'}]};
+  await f.enable();
+  f.w.AiPanel.syncSessionSidebar(true);
+  await until(()=>[...f.w.document.querySelectorAll('.ai-hist-row .ai-hist-nm')].some(el=>el.textContent==='最新会话'));
+  const catalogTitles=()=>[...f.w.document.querySelectorAll('.ai-hist-row .ai-hist-nm')].map(el=>el.textContent).filter(t=>t!=='新会话');
+  assert.deepEqual(catalogTitles(),['最新会话','较近会话','更早会话'],'ISO 字符串时间戳正确按降序排列');
+  const buttonFor=t=>[...f.w.document.querySelectorAll('.ai-hist-row')].find(r=>r.querySelector('.ai-hist-nm')?.textContent===t)?.querySelector('.ai-hist-open');
+  buttonFor('更早会话').click();
+  await until(()=>f.history.length===1);
+  assert.deepEqual(catalogTitles(),['最新会话','较近会话','更早会话'],'点击更早会话后行顺序保持不变');
+  buttonFor('较近会话').click();
+  await until(()=>f.history.length===2);
+  assert.deepEqual(catalogTitles(),['最新会话','较近会话','更早会话'],'再次点击较近会话仍不乱跳');
+ });
  console.log('Antigravity renderer: '+passed+' passed');
 })().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>fixtures.forEach(f=>f.close()));

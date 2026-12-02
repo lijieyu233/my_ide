@@ -1772,12 +1772,12 @@ const AiPanel = (() => {
       if (!rootDir || pathKey(rootDir) !== pathKey(workspaceRoot()) || !nativeSessionId) continue;
       const id = item.localId || item.localSessionId || [...byId.values()].find(entry=>entry.nativeSessionId===nativeSessionId)?.id || 'antigravity:'+nativeSessionId, local = byId.get(id);
       byId.set(id,{...item,...local,id,nativeSessionId,antigravityProjectId:item.projectId || local?.antigravityProjectId,
-        title:local?.renamed ? local.title : item.title || local?.title || '未命名会话',ts:item.updatedAt || local?.ts || 0,rootDir,
+        title:local?.renamed ? local.title : item.title || local?.title || '未命名会话',ts:toEpochMs(item.updatedAt) || toEpochMs(local?.ts) || 0,rootDir,
         readOnly:item.readOnly !== false,running:item.running || running.has(id)});
     }
     if (curSessionId && !byId.has(curSessionId)) byId.set(curSessionId,{id:curSessionId,title:msgs.length ? sessTitle(msgs) : '新会话',rootDir:workspaceRoot(),ts:Date.now()});
     for (const item of byId.values()) if (running.has(item.id) || item.running) {item.running=true;running.add(item.id);}
-    const all=[...byId.values()].filter(item=>!!item.archived===antigravityArchiveOnly).sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)||(a.order ?? Infinity)-(b.order ?? Infinity)||(b.ts||0)-(a.ts||0));
+    const all=[...byId.values()].filter(item=>!!item.archived===antigravityArchiveOnly).sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)||(a.order ?? Infinity)-(b.order ?? Infinity)||(toEpochMs(b.ts)-toEpochMs(a.ts))||String(a.nativeSessionId||a.id||'').localeCompare(String(b.nativeSessionId||b.id||'')));
     return {all,running};
   }
   async function openAntigravitySession(target,showNotice = false) {
@@ -1798,7 +1798,7 @@ const AiPanel = (() => {
     if(result.rootDir && pathKey(result.rootDir)!==pathKey(sessionRoot())){dshSessionAccess.state='blocked';dshSessionAccess.error='原会话目录不一致';setBusyUI(false);return;}
     msgs=Array.isArray(result.messages)?result.messages:dshTurnsMessages(result.turns||[]);
     dshSessionAccess={...dshSessionAccess,state:result.readOnly||result.unknown?'blocked':'ready',readOnly:result.readOnly,unknown:result.unknown,hasHistory:true,error:result.readOnly?'该外部会话只读':result.unknown?'原输入提交状态待核对':'',hostId:result.nativeSessionId || nativeId};
-    const all=loadSessions();saveSessions([{...saved,...target,id,nativeSessionId:dshSessionAccess.hostId,msgs,ts:target.ts || Date.now(),title:target.title || saved?.title || sessTitle(msgs)},...all.filter(item=>item.id!==id)]);
+    const all=loadSessions();saveSessions([{...saved,...target,id,nativeSessionId:dshSessionAccess.hostId,msgs,ts:toEpochMs(target.ts) || toEpochMs(saved?.ts) || 0,title:target.title || saved?.title || sessTitle(msgs)},...all.filter(item=>item.id!==id)]);
     await replayHistory(()=>ticket===sessionLoadTicket&&scope===sessKey()&&id===curSessionId);
     renderUsage();refreshHistInPlace();void refreshAntigravityOptions();
     if(showNotice)MI.toast(result.readOnly?'已载入会话（只读）':'已恢复 Antigravity 原会话','ok');
@@ -2059,7 +2059,7 @@ const AiPanel = (() => {
         id,
         nativeSessionId: item.id,
         title: item.title || item.preview || item.id.slice(0, 8),
-        ts: item.updatedAt || 0,
+        ts: toEpochMs(item.updatedAt),
         rootDir: item.roots?.[0] || '',
         cwd: item.roots?.[0] || '',
         projectName: item.projectName || '',
@@ -2071,7 +2071,7 @@ const AiPanel = (() => {
     if (curSessionId && !agyDesktopActiveId && !all.some(item => item.id === curSessionId)) {
       all.unshift({ id: curSessionId, title: '新建桌面会话', rootDir: workspaceRoot(), cwd: workspaceRoot(), ts: Date.now(), virtual: true });
     }
-    all.sort((a, b) => Number(b.id === curSessionId) - Number(a.id === curSessionId) || (b.ts || 0) - (a.ts || 0));
+    all.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || (toEpochMs(b.ts) - toEpochMs(a.ts)) || String(a.nativeSessionId || a.id || '').localeCompare(String(b.nativeSessionId || b.id || '')));
     return { all, running };
   }
   async function openAntigravityDesktopSession(target, showNotice = false) {
@@ -4634,8 +4634,20 @@ const AiPanel = (() => {
     const t = (first && (first._text || (typeof first.content === 'string' ? first.content : ''))) || '';
     return t.replace(/\s+/g, ' ').trim().slice(0, 40) || '（空对话）';
   }
+  function toEpochMs(value) {
+    if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? (value > 1e12 ? value : Math.round(value * 1000)) : 0;
+    if (typeof value === 'string' && value.trim()) {
+      const num = Number(value);
+      if (Number.isFinite(num) && num > 0) return num > 1e12 ? num : Math.round(num * 1000);
+      const parsed = Date.parse(value);
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+    }
+    return 0;
+  }
   function relTime(ts) {
-    const d = Date.now() - (ts || 0);
+    ts = toEpochMs(ts);
+    if (!ts) return '';
+    const d = Date.now() - ts;
     if (d < 60000) return '刚刚';
     if (d < 3600000) return Math.floor(d / 60000) + ' 分钟前';
     if (d < 86400000) return Math.floor(d / 3600000) + ' 小时前';
@@ -4650,13 +4662,19 @@ const AiPanel = (() => {
     if (!has) return;
     if (!curSessionId) curSessionId = 's' + Date.now().toString(36);
     const all = loadSessions(), previous = all.find(x => x.id === curSessionId);
-    const rest = all.filter((x) => x.id !== curSessionId);
+    const prevMsgs = Array.isArray(previous?.msgs) ? previous.msgs : null;
+    const sameMsg = (a, b) => a?.role === b?.role && JSON.stringify(a?.content ?? null) === JSON.stringify(b?.content ?? null);
+    const sameMsgs = !!prevMsgs && prevMsgs.length === msgs.length
+      && (!msgs.length || (sameMsg(prevMsgs[0], msgs[0]) && sameMsg(prevMsgs[prevMsgs.length - 1], msgs[msgs.length - 1])));
+    const preserveTs = !!previous && sameMsgs && previous.ts !== undefined;
     const codexProjectId = isCodex() && codexDraftProjectId();
     const antigravityFields=getConfig().engine==='antigravity'?{nativeSessionId:dshSessionAccess?.hostId || previous?.nativeSessionId,antigravityProjectId:antigravityDraftProjectId() || previous?.antigravityProjectId}:{};
-    rest.unshift({ ...previous,...antigravityFields, ...(codexProjectId ? { codexProjectId } : {}), id: curSessionId,
-      ts: Date.now(), title: ((previous?.renamed || nativeEngine()) && previous?.title) || sessTitle(msgs),
-      msgs: msgs.slice(), usage: { ...usageSum } });
-    saveSessions(rest);
+    const nextEntry = { ...previous, ...antigravityFields, ...(codexProjectId ? { codexProjectId } : {}), id: curSessionId,
+      ts: preserveTs ? toEpochMs(previous.ts) : Date.now(),
+      title: ((previous?.renamed || nativeEngine()) && previous?.title) || sessTitle(msgs),
+      msgs: msgs.slice(), usage: { ...usageSum } };
+    const nextAll = preserveTs ? all.map(x => x.id === curSessionId ? nextEntry : x) : [nextEntry, ...all.filter(x => x.id !== curSessionId)];
+    saveSessions(nextAll);
     if (!backgroundView) { renderCurrentSessionTitle(); refreshHistInPlace(); }
     rememberSession();
     if(backgroundView||nativeEngine())localStorage.removeItem(sessKey()+':draft');
@@ -5328,10 +5346,10 @@ const AiPanel = (() => {
       all.push({id,hostId:item.sessionId,title:item.title || '（未命名会话）',ts:item.updatedAt || 0,
         cwd:item.cwd || '',rootDir,archived:archived.has(item.sessionId),foreign:true,unknownRoot:!rootDir,running:running.has(id),virtual:true});
     }
-    // 全部工作区列表按时间排列，避免当前会话换到别的项目时行顺序跟着跳动。
+    // 保持按时间排列，避免点击/切换会话时行顺序跟着跳动。
     const currentOnly = getConfig().engine !== 'dsh';
-    all.sort((a, b) => (currentOnly ? Number(b.id === curSessionId) - Number(a.id === curSessionId)
-      || Number(!!b.running) - Number(!!a.running) : 0) || (b.ts || 0) - (a.ts || 0)
+    all.sort((a, b) => (currentOnly ? Number(!!b.running) - Number(!!a.running) : 0)
+      || (toEpochMs(b.ts) - toEpochMs(a.ts))
       || String(a.hostId || a.id || '').localeCompare(String(b.hostId || b.id || '')));
     const filter = getConfig().engine === 'dsh' ? historyPrefs.archive : 'active';
     return { all: all.filter(item => filter === 'all' || !!item.archived === (filter === 'archived')), running };

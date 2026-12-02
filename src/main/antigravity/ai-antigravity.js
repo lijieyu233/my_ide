@@ -9,6 +9,16 @@ const browserAuthMethods = ['oauth-personal', 'oauth-business'];
 const error = (message, code, extra = {}) => Object.assign(Error(message), { code, ...extra });
 const norm = value => process.platform === 'win32' ? path.normalize(value).replace(/^\\\\\?\\/, '').toLowerCase() : path.normalize(value);
 const opaqueId = value => typeof value === 'string' && value.length > 0 && value.length <= 4096 && !value.includes('\0');
+const parseTimeMs = value => {
+  if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? (value > 1e12 ? value : Math.round(value * 1000)) : 0;
+  if (typeof value === 'string' && value.trim()) {
+    const num = Number(value);
+    if (Number.isFinite(num) && num > 0) return num > 1e12 ? num : Math.round(num * 1000);
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  }
+  return 0;
+};
 const same = (a, b) => !!a && !!b && ['requestId', 'sessionId', 'rootId', 'workspaceRoot', 'projectId', 'generation', 'round'].every(k => a[k] === b[k]);
 const freeze = value => { if (value && typeof value === 'object') { for (const item of Object.values(value)) freeze(item); Object.freeze(value); } return value; };
 async function canonical(value) {
@@ -434,12 +444,13 @@ function createService(options = {}) {
       if (norm(cwd) !== info.root) continue;
       const entry = Object.entries(store.snapshot().sessions).find(([, record]) => record.id === row.sessionId && norm(record.cwd) === info.root && record.projectId === info.projectId);
       const own = entry?.[1], localSessionId = own?.localSessionId || (entry ? JSON.parse(entry[0])[3] : undefined);
-      sessions.push({ ...clone(row), title: own?.localTitle || row.title, localArchived: own?.localArchived === true, id: row.sessionId, nativeSessionId: row.sessionId, localSessionId, cwd, projectId: info.projectId, external: !own || own.external === true, readOnly: !own || own.external === true });
+      const updatedAt = parseTimeMs(row.updatedAt ?? row.lastModifiedTime ?? row.updated_at) || parseTimeMs(own?.updatedAt) || 0;
+      sessions.push({ ...clone(row), updatedAt, title: own?.localTitle || row.title, localArchived: own?.localArchived === true, id: row.sessionId, nativeSessionId: row.sessionId, localSessionId, cwd, projectId: info.projectId, external: !own || own.external === true, readOnly: !own || own.external === true });
     }
     return { ok: true, supported: true, sessions, nextCursor: result.nextCursor || null };
   }
   function localHistory(info) {
-    return Object.entries(store.snapshot().sessions).filter(([, record]) => record.projectId === info.projectId && norm(record.cwd) === info.root).map(([key, record]) => ({ ...record, localSessionId: record.localSessionId || JSON.parse(key)[3], sessionId: record.id, nativeSessionId: record.id, readOnly: record.external === true }));
+    return Object.entries(store.snapshot().sessions).filter(([, record]) => record.projectId === info.projectId && norm(record.cwd) === info.root).map(([key, record]) => ({ ...record, updatedAt: parseTimeMs(record.updatedAt) || 0, localSessionId: record.localSessionId || JSON.parse(key)[3], sessionId: record.id, nativeSessionId: record.id, readOnly: record.external === true }));
   }
   async function verifiedCatalog(conn, info, id) {
     if (!conn.capabilities.sessionCapabilities?.list) return false;
