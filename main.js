@@ -152,10 +152,20 @@ const antigravityProjectMcp = require('./src/main/antigravity/antigravity-projec
     return aiProjectTools.execute(proof, () => { check(); proof.verify(); });
   },
 });
+const cliAntigravityHost = require('./src/main/antigravity/antigravity-shared-host').createSharedHost({
+  stateDirectory: () => path.join(process.env.LOCALAPPDATA || app.getPath('userData'), 'MyIDE', 'antigravity-cli'),
+});
+function cliAntigravityLifecycle() {
+  return ownsWindow && !UI_CHECK && !LIVE_CHECK && !SMOKE;
+}
 const ANTIGRAVITY = require('./src/main/antigravity/ai-antigravity').createService({
   dataDir: () => path.join(app.getPath('userData'), 'antigravity'),
   resolveEnvironment: antigravityEnvironment,
   projectMcp: antigravityProjectMcp,
+  sharedHost: () => cliAntigravityLifecycle() ? cliAntigravityHost : null,
+  onBackgroundEvent: event => {
+    try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ai:antigravity-event', event); } catch {}
+  },
   getPermissionMode: () => aiPermissionsBridge.antigravityPermission(),
   protectedFiles: () => [
     path.join(UI_CHECK ? app.getPath('userData') : path.join(os.homedir(), '.myide'), 'ai-permissions.json'),
@@ -389,7 +399,7 @@ function createWindow() {
   launchExit.bindWindow(mainWindow);
   const aiHost = mainWindow.webContents;
   const aiHostId = aiHost.id;
-  const resetAi = () => { for(const owner of aiOwners.reset(aiHostId)){const context = aiRuns.reset(owner);aiTools.reset(owner);aiPermissionsBridge.reset(owner);if(context){AI.abortChat(context.requestId);DSH.abort(context.requestId);CODEX.detach(context.requestId);CODEX_CLI.detach(context.requestId);ANTIGRAVITY.abort(context.requestId);cancelAiSearch(context.requestId);}} antigravityQueueReady.clear(); };
+  const resetAi = () => { for(const owner of aiOwners.reset(aiHostId)){const context = aiRuns.reset(owner);aiTools.reset(owner);aiPermissionsBridge.reset(owner);if(context){AI.abortChat(context.requestId);DSH.abort(context.requestId);CODEX.detach(context.requestId);CODEX_CLI.detach(context.requestId);ANTIGRAVITY.detach(context.requestId);cancelAiSearch(context.requestId);}} antigravityQueueReady.clear(); };
   // ── 宿主窗口不许被导航走（2026-10-29）────────────────────────────────
   // 事故：用户点击 AI 回复里的普通 <a href="..."> 链接，整个窗口从
   // file:///.../index.html 导航到外网地址 —— 应用界面全消失，只剩一片空白，

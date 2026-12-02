@@ -9,6 +9,8 @@ const clone = value => JSON.parse(JSON.stringify(value));
 const browserAuthMethods = ['oauth-personal', 'oauth-business'];
 const error = (message, code, extra = {}) => Object.assign(Error(message), { code, ...extra });
 const norm = value => process.platform === 'win32' ? path.normalize(value).replace(/^\\\\\?\\/, '').toLowerCase() : path.normalize(value);
+const isWinAbsPath = value => process.platform === 'win32' && typeof value === 'string' && /^[a-z]:[\\/]/i.test(value);
+const sameProjectId = (a, b) => a === b || (isWinAbsPath(a) && isWinAbsPath(b) && norm(a) === norm(b));
 const tempRoots = (() => {
   const fss = require('fs'), list = new Set();
   for (const fn of [() => os.tmpdir(), () => fss.realpathSync(os.tmpdir()), () => fss.realpathSync.native?.(os.tmpdir())]) {
@@ -108,7 +110,8 @@ function createService(options = {}) {
     return value || (dataDir ? path.join(dataDir, 'antigravity-sessions.json') : undefined);
   };
   const store = options.store || createStore(storeFile, options.storeOptions);
-  const connections = new Map(), starting = new Map(), attached = new Map(), runs = new Map(), nativeRuns = new Map(), locks = new Map(), replay = new Map(), blocked = new Map(), queueNotified = new Set(), closing = new Set();
+  const getSharedHost = () => (typeof options.sharedHost === 'function' ? options.sharedHost() : options.sharedHost) || null;
+  const connections = new Map(), starting = new Map(), attached = new Map(), runs = new Map(), nativeRuns = new Map(), locks = new Map(), replay = new Map(), blocked = new Map(), queueNotified = new Set(), closing = new Set(), draftConfig = new Map();
   let disposed = false, generation = 0;
   let cliStopped = false, cliStopping = false, queuedDispatches = 0;
   let accountOperation = null;
@@ -128,14 +131,54 @@ function createService(options = {}) {
     const cwd = await canonical(context.workspaceRoot || context.rootId);
     if (context.rootId && norm(await canonical(context.rootId)) !== norm(cwd)) throw error('Antigravity 项目目录身份不一致', 'AGY_SCOPE');
     const root = norm(cwd), key = JSON.stringify(['antigravity', projectId, root, context.sessionId]);
-    return { projectId, cwd, root, key, workspaceChat };
+    return { projectId, cwd, root, key, sessionId: context.sessionId, workspaceChat };
+  }
+  function resolveStoreKey(info) {
+    const sessions = store.snapshot().sessions || {};
+    if (Object.hasOwn(sessions, info.key)) return info.key;
+    if (process.platform === 'win32') {
+      for (const [candidate, rec] of Object.entries(sessions)) {
+        try {
+          const parsed = JSON.parse(candidate);
+          if (parsed[0] === 'antigravity' && parsed[2] === info.root && parsed[3] === info.sessionId && sameProjectId(rec?.projectId, info.projectId)) {
+            return candidate;
+          }
+        } catch {}
+      }
+    }
+    return info.key;
+  }
+  function cachedConfigOptions(root, storeKey) {
+    const sessions = Object.values(store.snapshot().sessions || {});
+    const pick = list => list
+      .filter(rec => Array.isArray(rec?.configOptions) && rec.configOptions.length > 0)
+      .sort((a, b) => (b.lastLoadedAt || b.createdAt || 0) - (a.lastLoadedAt || a.createdAt || 0))[0];
+    const match = pick(sessions.filter(rec => rec?.cwd && norm(rec.cwd) === root)) || pick(sessions);
+    if (!match) return [];
+    const opts = clone(match.configOptions);
+    const draft = storeKey ? draftConfig.get(storeKey) : null;
+    if (draft) {
+      for (const opt of opts) {
+        if (Object.hasOwn(draft, opt.id)) opt.currentValue = draft[opt.id];
+      }
+    }
+    return opts;
+  }
+  function activeTurnFor(conn, nativeSessionId) {
+    if (!opaqueId(nativeSessionId)) return null;
+    for (const run of runs.values()) {
+      if (run.detached && !run.finished && run.conn === conn && run.record?.id === nativeSessionId) {
+        return { sessionId: nativeSessionId, updates: run.updates, outputTruncated: run.outputTruncated };
+      }
+    }
+    return conn?.daemonActiveTurns?.get(nativeSessionId) || null;
   }
   async function serial(key, task) {
     const next = (locks.get(key) || Promise.resolve()).catch(() => {}).then(task); locks.set(key, next);
     try { return await next; } finally { if (locks.get(key) === next) locks.delete(key); }
   }
   function emit(run, event) {
-    if (!disposed && !run.finished) { try { run.onEvent({ ...event, context: run.context }); } catch (cause) { options.onDiagnostic?.({ code: 'AGY_EVENT_HANDLER', message: cause.message }); } }
+    if (!disposed && !run.finished && !run.detached) { try { run.onEvent({ ...event, context: run.context }); } catch (cause) { options.onDiagnostic?.({ code: 'AGY_EVENT_HANDLER', message: cause.message }); } }
   }
   function phase(run, value, text) {
     const nativeSessionId = run.record?.id;
@@ -145,9 +188,9 @@ function createService(options = {}) {
     emit(run, { type: 'status', phase: value, text, ...(nativeSessionId ? { nativeSessionId } : {}) });
   }
   const nativeKey = (conn, id) => JSON.stringify([conn.root, id]);
-  const recordOf = info => store.snapshot().sessions[info.key];
+  const recordOf = info => store.snapshot().sessions[resolveStoreKey(info)];
   function assertRecord(record, info, context) {
-    if (!record || record.projectId !== info.projectId || norm(record.cwd) !== info.root) throw error('Antigravity 会话项目归属不一致', 'AGY_IDENTITY');
+    if (!record || !sameProjectId(record.projectId, info.projectId) || norm(record.cwd) !== info.root) throw error('Antigravity 会话项目归属不一致', 'AGY_IDENTITY');
     const expected = context.expectedNativeId || context.expectedHostId || context.nativeSessionId;
     if (expected && expected !== record.id) throw error('Antigravity 原生会话身份不一致', 'AGY_IDENTITY');
   }
@@ -164,7 +207,7 @@ function createService(options = {}) {
   }
   function connectionBusy(conn, includeUnresolved = true) {
     const root = conn.root;
-    return starting.has(root) || closing.has(root) || conn.rpc.pending?.size > 0 || conn.rpc.inbound?.size > 0 || [...runs.values()].some(run => run.info?.root === root) ||
+    return starting.has(root) || closing.has(root) || conn.rpc.pending?.size > 0 || conn.rpc.inbound?.size > 0 || (conn.daemonActiveTurns?.size || 0) > 0 || [...runs.values()].some(run => run.info?.root === root) ||
       [...locks.keys()].some(key => JSON.parse(key)[2] === root) || [...replay.keys()].some(key => JSON.parse(key)[0] === root) ||
       includeUnresolved && (Object.values(store.snapshot().sessions).some(record => norm(record.cwd) === root && record.unknown) ||
       Object.entries(store.snapshot().creations || {}).some(([key]) => JSON.parse(key)[2] === root));
@@ -179,10 +222,19 @@ function createService(options = {}) {
       const force = setTimeout(() => { try { child.kill(); } catch { done(); } }, 300);
     });
   }
-  async function closeConnection(conn, cause = error('Antigravity 连接已关闭', 'AGY_DISCONNECTED')) {
+  async function closeConnection(conn, cause = error('Antigravity 连接已关闭', 'AGY_DISCONNECTED'), { closeWorker = false } = {}) {
     clearTimeout(conn.idleTimer); closing.add(conn.root);
-    try { conn.rpc.close(cause); await stopChild(conn.child); }
-    finally { if (connections.get(conn.root) === conn) connections.delete(conn.root); closing.delete(conn.root); }
+    try {
+      conn.rpc.close(cause);
+      if (conn.detachedHost) {
+        try { conn.child?.kill?.(); } catch {}
+      } else {
+        await stopChild(conn.child);
+      }
+      if (closeWorker && conn.detachedHost && getSharedHost()) {
+        await getSharedHost().closeWorker(conn.root).catch(() => {});
+      }
+    } finally { if (connections.get(conn.root) === conn) connections.delete(conn.root); closing.delete(conn.root); }
   }
   function keepConnection(conn) {
     conn.lastUsedAt = Date.now(); clearTimeout(conn.idleTimer);
@@ -196,7 +248,30 @@ function createService(options = {}) {
     conn.idleTimer.unref?.();
   }
   function notification(conn, event) {
-    if (event.generation != null && event.generation !== conn.generation || event.method !== 'session/update') return;
+    if (event.generation != null && event.generation !== conn.generation) return;
+    if (event.method === 'myide/detached_turn_completed') {
+      const sid = event.params?.sessionId;
+      if (opaqueId(sid)) {
+        conn.daemonActiveTurns?.delete(sid);
+        conn.daemonCompletedTurns?.set(sid, {
+          sessionId: sid,
+          result: event.params?.result || null,
+          error: event.params?.error || null,
+        });
+        try {
+          options.onBackgroundEvent?.({
+            type: 'detachedCompleted',
+            cwd: conn.cwd,
+            root: conn.root,
+            nativeSessionId: sid,
+            result: event.params?.result || null,
+            error: event.params?.error || null,
+          });
+        } catch {}
+      }
+      return;
+    }
+    if (event.method !== 'session/update') return;
     const id = event.params?.sessionId, update = event.params?.update;
     if (!opaqueId(id) || !update || typeof update.sessionUpdate !== 'string') return;
     if (update.sessionUpdate === 'available_commands_update' && Array.isArray(update.availableCommands)) {
@@ -214,7 +289,25 @@ function createService(options = {}) {
       return;
     }
     const run = nativeRuns.get(key);
-    if (!run || run.conn !== conn || run.finished || run.stopping) return;
+    if (!run || run.conn !== conn || run.finished || run.stopping) {
+      const dt = conn.daemonActiveTurns?.get(id);
+      if (dt) {
+        const size = Buffer.byteLength(JSON.stringify(update));
+        dt.updates ||= [];
+        dt.bytes = (dt.bytes || 0) + size;
+        if (dt.bytes <= (options.maxTurnBytes || 4 * 1024 * 1024)) dt.updates.push(clone(update));
+        try {
+          options.onBackgroundEvent?.({
+            type: 'detachedUpdate',
+            cwd: conn.cwd,
+            root: conn.root,
+            nativeSessionId: id,
+            update: clone(update),
+          });
+        } catch {}
+      }
+      return;
+    }
     if (run.outputTruncated) return;
     const bytes = Buffer.byteLength(JSON.stringify(update));
     if (run.updateBytes + bytes > (options.maxTurnBytes || 4 * 1024 * 1024)) {
@@ -231,6 +324,17 @@ function createService(options = {}) {
       if (['agent_thought_chunk', 'tool_call', 'tool_call_update'].includes(update.sessionUpdate)) phase(run, 'running', 'Antigravity 正在处理');
       if (opaqueId(update.toolCallId) && (run.tools.has(update.toolCallId) || run.tools.size < (options.maxToolEntries || 512))) run.tools.set(update.toolCallId, { ...(run.tools.get(update.toolCallId) || {}), ...clone(update) });
       emit(run, { type: 'native', update });
+    }
+    if (run.detached) {
+      try {
+        options.onBackgroundEvent?.({
+          type: 'detachedUpdate',
+          cwd: conn.cwd,
+          root: conn.root,
+          nativeSessionId: id,
+          update: clone(update),
+        });
+      } catch {}
     }
     run.updates.push(clone(update)); touch(run);
   }
@@ -298,7 +402,7 @@ function createService(options = {}) {
     if (current && !current.rpc.closed) {
       if (current.executablePath !== executablePath) throw error('Antigravity 路径已变更，请先断开连接', 'AGY_PATH_CHANGED');
       if ((current.skipPermissions !== skipPermissions || (current.proxyUrl || '') !== proxyUrl) && !connectionBusy(current)) {
-        await closeConnection(current);
+        await closeConnection(current, undefined, { closeWorker: true });
         assertCliAvailable(access);
       } else {
         keepConnection(current);
@@ -322,7 +426,33 @@ function createService(options = {}) {
       await store.load();
       const conn = { root: info.root, cwd: info.cwd, generation: ++generation, executablePath, skipPermissions, proxyUrl, authentication: 'unconfirmed', goalCommands: new Set() };
       if (options.connectFactory) Object.assign(conn, await options.connectFactory({ cfg, cwd: info.cwd, generation: conn.generation, permissionMode: mode, skipPermissions, onRequest: request => incoming(conn, request) }));
-      else {
+      else if (getSharedHost()) {
+        const runtime = options.runtime || require('./agy-runtime');
+        const { AcpTransport } = require('./acp-transport');
+        const resolved = await runtime.resolveAgyExecutable({ executablePath: executablePath || undefined, projectRoot: info.cwd });
+        const env = await options.resolveEnvironment?.(cfg);
+        const filename = resolved.executablePath || resolved.path || resolved;
+        if (options.projectMcp) {
+          const installation = await runtime.probeAgy({ executablePath: filename, projectRoot: info.cwd }).catch(() => null);
+          conn.workerMode = isVersionAtLeast(installation?.version, '1.5.18') && installation.processPerSession === true;
+        }
+        const agyEnv = runtime.buildAgyEnvironment(env || process.env, { platform: process.platform, projectRoot: info.cwd });
+        const attachedHost = await getSharedHost().attach({
+          cwd: info.cwd,
+          executablePath: filename,
+          env: agyEnv,
+          permissionMode: mode,
+          skipPermissions,
+          proxyUrl,
+          workerMode: conn.workerMode === true,
+          protectedFiles: protectedFiles(),
+        });
+        conn.detachedHost = true;
+        conn.child = attachedHost.child;
+        conn.daemonActiveTurns = new Map((attachedHost.activeTurns || []).map(item => [item.sessionId, item]));
+        conn.daemonCompletedTurns = new Map((attachedHost.completedTurns || []).map(item => [item.sessionId, item]));
+        conn.rpc = new AcpTransport({ child: conn.child, generation: conn.generation, onRequest: request => incoming(conn, request), onDiagnostic: options.onDiagnostic });
+      } else {
         const runtime = options.runtime || require('./agy-runtime');
         const { AcpTransport } = require('./acp-transport');
         const resolved = await runtime.resolveAgyExecutable({ executablePath: executablePath || undefined, projectRoot: info.cwd });
@@ -362,9 +492,11 @@ function createService(options = {}) {
     const verified = typeof options.imageVerified === 'function' ? options.imageVerified(conn.agentInfo) : options.imageVerified === true;
     return verified && conn.capabilities.promptCapabilities?.image === true;
   }
-  function featureFlags(info, conn, readOnly = false) {
+  function featureFlags(info, conn, readOnly = false, overrideActive = false) {
     const executionAllowed = info.workspaceChat && !readOnly;
-    const record = recordOf(info), pending = record?.unknown || record?.configUnknown || blocked.has(info.key) || !!store.snapshot().creations?.[info.key];
+    const storeKey = resolveStoreKey(info);
+    const record = store.snapshot().sessions[storeKey];
+    const pending = overrideActive || (!overrideActive && record?.unknown) || record?.configUnknown || blocked.has(storeKey) || !!store.snapshot().creations?.[storeKey];
     return { executionAllowed, capabilities: { ...clone(conn.capabilities), send: executionAllowed && !pending, config: executionAllowed && !pending, queue: executionAllowed, steering: false, goal: executionAllowed && !!record?.id && conn.goalCommands.has(record.id), image: imageSupported(conn) }, readOnly };
   }
   async function connect(cfg, context, { start = false } = {}) {
@@ -373,7 +505,8 @@ function createService(options = {}) {
     return { ok: true, connected: true, protocolVersion: 1, generation: conn.generation, agentInfo: conn.agentInfo, capabilities: conn.capabilities, authentication: conn.authentication, steering: false, ...featureFlags(info, conn) };
   }
   function cliStatus() {
-    return { ok: true, supported: true, cliRunning: cliStopping || [...connections.values()].some(conn => !conn.rpc.closed), stopped: cliStopped };
+    const daemonLive = Boolean(getSharedHost()?.isRunningSync?.());
+    return { ok: true, supported: true, cliRunning: cliStopping || daemonLive || [...connections.values()].some(conn => !conn.rpc.closed), stopped: cliStopped };
   }
   async function stopCli() {
     const active = [...connections.values()];
@@ -381,9 +514,12 @@ function createService(options = {}) {
       throw error('请等待 Antigravity 的任务处理完毕，再关闭 CLI', 'AGY_BUSY');
     }
     cliStopping = true;
-    cliStopped = true;
-    try { await Promise.all(active.map(conn => closeConnection(conn))); }
-    finally { cliStopping = false; }
+    try {
+      const host = getSharedHost();
+      if (host) await host.shutdown();
+      cliStopped = true;
+      await Promise.all(active.map(conn => closeConnection(conn)));
+    } finally { cliStopping = false; }
     return cliStatus();
   }
   async function syncPermissionMode() {
@@ -393,7 +529,7 @@ function createService(options = {}) {
       if (conn.rpc.closed || conn.skipPermissions === wantSkip) continue;
       if (connectionBusy(conn)) deferredBusy++;
       else {
-        await closeConnection(conn);
+        await closeConnection(conn, undefined, { closeWorker: true });
         closedIdle++;
       }
     }
@@ -420,7 +556,7 @@ function createService(options = {}) {
     }
     const operation = new AbortController();
     accountOperation = operation;
-    const closeAll = () => Promise.all([...connections.values()].map(connection => closeConnection(connection)));
+    const closeAll = () => Promise.all([...connections.values()].map(connection => closeConnection(connection, undefined, { closeWorker: true })));
     let signedOut = false;
     try {
       if (signOut) {
@@ -457,7 +593,7 @@ function createService(options = {}) {
     const info = await identity(context, { connectionOnly: true }); await store.load();
     const conn = connections.get(info.root);
     if (starting.has(info.root) || closing.has(info.root) || conn && connectionBusy(conn)) throw error('Antigravity 当前项目仍有运行、恢复或待核对提交，请先完成处理', 'AGY_BUSY');
-    if (conn) await closeConnection(conn);
+    if (conn) await closeConnection(conn, undefined, { closeWorker: true });
     return { ok: true, connected: false };
   }
   async function listHistory(cfg, context, pagination = {}) {
@@ -473,7 +609,7 @@ function createService(options = {}) {
       let cwd; try { cwd = await canonical(reportedWorkspacePath(row.cwd)); } catch { continue; }
       const normCwd = norm(cwd);
       if (!allWorkspaces && normCwd !== info.root) continue;
-      const entry = storeEntries.find(([, record]) => record.id === row.sessionId && norm(record.cwd) === normCwd && (allWorkspaces ? record.projectId === info.projectId : record.projectId === info.projectId))
+      const entry = storeEntries.find(([, record]) => record.id === row.sessionId && norm(record.cwd) === normCwd && sameProjectId(record.projectId, info.projectId))
         || (allWorkspaces ? storeEntries.find(([, record]) => record.id === row.sessionId && norm(record.cwd) === normCwd) : null);
       const own = entry?.[1], localSessionId = own?.localSessionId || (entry ? JSON.parse(entry[0])[3] : undefined);
       if (cliConvMap) {
@@ -503,7 +639,7 @@ function createService(options = {}) {
     return { ok: true, supported: true, allWorkspaces, sessions, nextCursor: result.nextCursor || null };
   }
   function localHistory(info) {
-    return Object.entries(store.snapshot().sessions).filter(([, record]) => record.projectId === info.projectId && norm(record.cwd) === info.root).map(([key, record]) => ({ ...record, updatedAt: parseTimeMs(record.updatedAt) || parseTimeMs(record.lastLoadedAt) || 0, localSessionId: record.localSessionId || JSON.parse(key)[3], sessionId: record.id, nativeSessionId: record.id, readOnly: record.external === true }));
+    return Object.entries(store.snapshot().sessions).filter(([, record]) => sameProjectId(record.projectId, info.projectId) && norm(record.cwd) === info.root).map(([key, record]) => ({ ...record, updatedAt: parseTimeMs(record.updatedAt) || parseTimeMs(record.lastLoadedAt) || 0, localSessionId: record.localSessionId || JSON.parse(key)[3], sessionId: record.id, nativeSessionId: record.id, readOnly: record.external === true }));
   }
   async function verifiedCatalog(conn, info, id) {
     if (!conn.capabilities.sessionCapabilities?.list) return false;
@@ -522,6 +658,41 @@ function createService(options = {}) {
     if (external || !conn.projectMcp) return [];
     return options.projectMcp.servers({ workspaceRoot: info.cwd, projectId: info.projectId, sessionId }, conn.generation);
   }
+  async function reconcileCompletedTurn(conn, info, record) {
+    if (!record?.unknown || !conn?.detachedHost) return record;
+    let receipt = conn.daemonCompletedTurns?.get(record.id);
+    const host = getSharedHost();
+    if (!receipt && host) {
+      const remote = await host.collectTurn(conn.root, record.id, false).catch(() => null);
+      if (remote?.active && !conn.daemonActiveTurns?.has(record.id)) {
+        conn.daemonActiveTurns?.set(record.id, remote.active);
+      }
+      receipt = remote?.completed || null;
+    }
+    if (!receipt) return record;
+    const reason = receipt.result?.stopReason;
+    const statuses = { end_turn: 'completed', cancelled: 'aborted', max_tokens: 'incomplete', max_turn_requests: 'incomplete', refusal: 'refused' };
+    const status = statuses[reason];
+    if (!status) return record;
+    conn.daemonCompletedTurns?.delete(record.id);
+    await host?.collectTurn(conn.root, record.id, true).catch(() => {});
+    const storeKey = resolveStoreKey(info);
+    let updated = record;
+    await store.transaction(data => {
+      const own = data.sessions[storeKey];
+      if (!own) return;
+      own.unknown = false;
+      own.clean = true;
+      own.lastStopReason = reason;
+      delete own.pendingInput;
+      delete own.unconfirmedUpdates;
+      updated = own;
+    });
+    if (status === 'completed') {
+      await queueReady(info, { ...info, engine: 'antigravity', sessionId: info.sessionId, page: { id: 'project', projectContext: true, projectId: info.projectId } }).catch(() => {});
+    }
+    return updated;
+  }
   async function restore(conn, info, record, forceLoad = false) {
     const key = nativeKey(conn, record.id);
     if (nativeRuns.has(key)) throw error('Antigravity 此会话仍有活动轮次', 'AGY_BUSY');
@@ -534,13 +705,14 @@ function createService(options = {}) {
     const updates = [], loading = { updates, bytes: 0, error: null };
     if (replay.has(key)) throw error('Antigravity 会话正在恢复', 'AGY_BUSY');
     replay.set(key, loading);
+    const storeKey = resolveStoreKey(info);
     try {
-      const response = await conn.rpc.request(method, { sessionId: record.id, cwd: info.cwd, mcpServers: await mcpServers(conn, info, record.localSessionId || JSON.parse(info.key)[3], record.external) }, { timeoutMs: options.historyTimeoutMs || 30000 });
+      const response = await conn.rpc.request(method, { sessionId: record.id, cwd: info.cwd, mcpServers: await mcpServers(conn, info, record.localSessionId || JSON.parse(storeKey)[3], record.external) }, { timeoutMs: options.historyTimeoutMs || 30000 });
       if (loading.error) throw loading.error;
       if (response?.sessionId && response.sessionId !== record.id || response?.cwd && norm(await canonical(reportedWorkspacePath(response.cwd))) !== info.root) throw error('Antigravity 恢复了另一条会话', 'AGY_IDENTITY');
       const next = { ...record, configOptions: clone(response?.configOptions || record.configOptions || []), ...(Array.isArray(response?.configOptions) ? { configUnknown: false } : {}), ...(canResume ? {} : { history: updates, lastHistoryLoadedAt: Date.now() }), lastLoadedAt: Date.now() };
       if (!canResume) { next.historyCacheFull = false; next.outputTruncated = false; delete next.latestTurn; }
-      await store.transaction(data => { data.sessions[info.key] = next; });
+      await store.transaction(data => { data.sessions[storeKey] = next; });
       attached.set(key, conn.generation); return next;
     } finally { replay.delete(key); }
   }
@@ -565,25 +737,75 @@ function createService(options = {}) {
         record = { id: requested, localSessionId: context.sessionId, cwd: info.cwd, projectId: info.projectId, external: true, clean: false, history: [], configOptions: [] };
       }
       assertRecord(record, info, context);
+      record = await reconcileCompletedTurn(conn, info, record);
+      const active = activeTurnFor(conn, record.id);
+      const storeKey = resolveStoreKey(info);
+      if (active) {
+        return {
+          ok: true,
+          sessionId: record.id,
+          nativeSessionId: record.id,
+          history: clone(record.history || []),
+          messages: historyMessages(record.history),
+          configOptions: clone(record.configOptions?.length ? record.configOptions : cachedConfigOptions(info.root, storeKey)),
+          readOnly: record.external === true,
+          unknown: false,
+          backgroundRunning: true,
+          backgroundUpdates: clone(active.updates || []),
+        };
+      }
       const old = record.history || [];
-      try { const next = await restore(conn, info, record, true); return { ok: true, sessionId: next.id, nativeSessionId: next.id, history: clone(next.history || []), messages: historyMessages(next.history), configOptions: next.configOptions || [], readOnly: next.external === true, unknown: next.unknown === true }; }
+      try {
+        const next = await restore(conn, info, record, true);
+        const configOptions = clone(next.configOptions?.length ? next.configOptions : cachedConfigOptions(info.root, storeKey));
+        return { ok: true, sessionId: next.id, nativeSessionId: next.id, history: clone(next.history || []), messages: historyMessages(next.history), configOptions, readOnly: next.external === true, unknown: next.unknown === true };
+      }
       catch (cause) { return { ok: false, error: cause.message, errorCode: cause.code, history: clone(old), messages: historyMessages(old), historyIncomplete: record.historyCacheFull === true || record.outputTruncated === true, latestTurn: clone(record.latestTurn || []), readOnly: record.external === true }; }
     });
   }
   async function inspect(cfg, context) {
     const info = await identity(context, { connectionOnly: true }); await store.load();
-    const conn = await connectInfo(cfg, info), record = recordOf(info);
-    if (!record) return { ok: true, draft: true, configOptions: [], creationUnknown: !!store.snapshot().creations?.[info.key], ...featureFlags(info, conn) };
+    const conn = await connectInfo(cfg, info); let record = recordOf(info);
+    const storeKey = resolveStoreKey(info);
+    if (!record) {
+      return { ok: true, draft: true, configOptions: cachedConfigOptions(info.root, storeKey), creationUnknown: !!store.snapshot().creations?.[storeKey], ...featureFlags(info, conn) };
+    }
     assertRecord(record, info, context);
-    return { ok: true, sessionId: record.id, nativeSessionId: record.id, configOptions: clone(record.configOptions || []), historyIncomplete: record.historyCacheFull === true || record.outputTruncated === true, configUnknown: record.configUnknown === true, readOnly: record.external === true, unknown: record.unknown === true, ...featureFlags(info, conn, record.external === true) };
+    record = await reconcileCompletedTurn(conn, info, record);
+    const active = activeTurnFor(conn, record.id);
+    const configOptions = clone(record.configOptions?.length ? record.configOptions : cachedConfigOptions(info.root, storeKey));
+    return {
+      ok: true,
+      sessionId: record.id,
+      nativeSessionId: record.id,
+      configOptions,
+      historyIncomplete: record.historyCacheFull === true || record.outputTruncated === true,
+      configUnknown: record.configUnknown === true,
+      readOnly: record.external === true,
+      unknown: active ? false : record.unknown === true,
+      ...(active ? { backgroundRunning: true, backgroundUpdates: clone(active.updates || []) } : {}),
+      ...featureFlags(info, conn, record.external === true, !!active),
+    };
   }
   async function setConfig(cfg, context, choice) {
     const info = await identity(context); await store.load();
     return serial(info.key, async () => {
-      const conn = await connectInfo(cfg, info); let record = recordOf(info); assertRecord(record, info, context);
+      const conn = await connectInfo(cfg, info); let record = recordOf(info);
+      const storeKey = resolveStoreKey(info);
+      if (!record) {
+        const fallback = cachedConfigOptions(info.root, storeKey);
+        if (!fallback.length) assertRecord(record, info, context);
+        const config = fallback.find(option => option.id === choice?.configId);
+        if (!config || !['model', 'thought_level'].includes(config.category) || config.type !== 'select') throw error('Antigravity 首版仅允许修改服务确认的模型和思考强度', 'AGY_CONFIG_RESTRICTED');
+        if (!(config.options || []).flatMap(option => option.options || [option]).some(option => option.value === choice.value)) throw error('Antigravity 配置值不在本会话可用范围内', 'AGY_CONFIG');
+        draftConfig.set(storeKey, { ...(draftConfig.get(storeKey) || {}), [choice.configId]: choice.value });
+        return { ok: true, configOptions: cachedConfigOptions(info.root, storeKey) };
+      }
+      assertRecord(record, info, context);
+      record = await reconcileCompletedTurn(conn, info, record);
       if (record.external) throw error('Antigravity 外部会话首版仅供浏览', 'AGY_READ_ONLY');
-      if (record.unknown || blocked.has(info.key)) throw error('Antigravity 上次提交状态待核对', 'AGY_SUBMISSION_UNKNOWN');
-      if (nativeRuns.has(nativeKey(conn, record.id))) throw error('请在 Antigravity 本轮结束后更改配置', 'AGY_BUSY');
+      if (record.unknown || blocked.has(storeKey)) throw error('Antigravity 上次提交状态待核对', 'AGY_SUBMISSION_UNKNOWN');
+      if (nativeRuns.has(nativeKey(conn, record.id)) || activeTurnFor(conn, record.id)) throw error('请在 Antigravity 本轮结束后更改配置', 'AGY_BUSY');
       record = await restore(conn, info, record);
       const config = record.configOptions?.find(option => option.id === choice?.configId);
       if (!config || !['model', 'thought_level'].includes(config.category) || config.type !== 'select') throw error('Antigravity 首版仅允许修改服务确认的模型和思考强度', 'AGY_CONFIG_RESTRICTED');
@@ -592,17 +814,17 @@ function createService(options = {}) {
       try { response = await conn.rpc.request('session/set_config_option', { sessionId: record.id, configId: choice.configId, value: choice.value }); }
       catch (cause) {
         if (!cause.rpcResponseReceived && cause.writeState !== 'not_written') {
-          await store.transaction(data => { data.sessions[info.key].configUnknown = true; });
+          await store.transaction(data => { data.sessions[storeKey].configUnknown = true; });
           attached.delete(nativeKey(conn, record.id));
         }
         throw cause;
       }
       if (!Array.isArray(response?.configOptions)) {
-        await store.transaction(data => { data.sessions[info.key].configUnknown = true; });
+        await store.transaction(data => { data.sessions[storeKey].configUnknown = true; });
         attached.delete(nativeKey(conn, record.id));
         throw error('Antigravity 未确认配置结果', 'AGY_CONFIG');
       }
-      await store.transaction(data => { data.sessions[info.key].configOptions = clone(response.configOptions); });
+      await store.transaction(data => { data.sessions[storeKey].configOptions = clone(response.configOptions); });
       if (response.configOptions.find(option => option.id === choice.configId)?.currentValue !== choice.value) throw error('Antigravity 配置未生效', 'AGY_CONFIG');
       return { ok: true, configOptions: clone(response.configOptions) };
     });
@@ -610,20 +832,22 @@ function createService(options = {}) {
   async function attach(cfg, context, info, run) {
     await store.load();
     return serial(info.key, async () => {
-      if (blocked.has(info.key)) throw error('Antigravity 原会话绑定保存失败，等待恢复账本', 'AGY_STORE_WRITE');
+      const storeKey = resolveStoreKey(info);
+      if (blocked.has(storeKey)) throw error('Antigravity 原会话绑定保存失败，等待恢复账本', 'AGY_STORE_WRITE');
       const conn = await connectInfo(cfg, info); let record = recordOf(info);
-      if (!record && store.snapshot().creations?.[info.key]) throw error('Antigravity 上次会话创建状态待核对，不能新建替代会话', 'AGY_CREATION_UNKNOWN');
+      if (!record && store.snapshot().creations?.[storeKey]) throw error('Antigravity 上次会话创建状态待核对，不能新建替代会话', 'AGY_CREATION_UNKNOWN');
       if (run.stopping) throw error('Antigravity 请求已停止', 'AGY_CANCELLED');
       if (record) {
         assertRecord(record, info, context);
+        record = await reconcileCompletedTurn(conn, info, record);
         if (record.external) throw error('Antigravity 外部会话首版仅供浏览', 'AGY_READ_ONLY');
-        if (nativeRuns.has(nativeKey(conn, record.id))) throw error('Antigravity 此会话仍有活动轮次', 'AGY_BUSY');
+        if (nativeRuns.has(nativeKey(conn, record.id)) || activeTurnFor(conn, record.id)) throw error('Antigravity 此会话仍有活动轮次', 'AGY_BUSY');
         if (record.unknown) throw error('Antigravity 上次提交状态待核对，已暂停发送', 'AGY_SUBMISSION_UNKNOWN');
         if (record.configUnknown) throw error('Antigravity 配置结果待核对，请先重新加载会话历史', 'AGY_CONFIG_UNKNOWN');
         record = await restore(conn, info, record);
       } else {
         if (context.nativeSessionId || context.expectedNativeId || context.expectedHostId || context.foreign) throw error('Antigravity 历史会话尚未绑定', 'AGY_READ_ONLY');
-        await store.transaction(data => { (data.creations ||= {})[info.key] = { cwd: info.cwd, projectId: info.projectId, state: 'creating', createdAt: Date.now() }; });
+        await store.transaction(data => { (data.creations ||= {})[storeKey] = { cwd: info.cwd, projectId: info.projectId, state: 'creating', createdAt: Date.now() }; });
         let created;
         try {
           const servers = await mcpServers(conn, info, context.sessionId);
@@ -631,19 +855,29 @@ function createService(options = {}) {
           created = await conn.rpc.request('session/new', { cwd: info.cwd, mcpServers: servers });
         }
         catch (cause) {
-          if (cause.writeState === 'not_written' || cause.rpcResponseReceived) await store.transaction(data => { delete data.creations[info.key]; });
+          if (cause.writeState === 'not_written' || cause.rpcResponseReceived) await store.transaction(data => { delete data.creations[storeKey]; });
           throw cause;
         }
         if (!opaqueId(created?.sessionId)) throw error('Antigravity 未返回有效会话身份', 'AGY_IDENTITY');
+        const pendingDraft = draftConfig.get(storeKey);
+        if (pendingDraft) {
+          draftConfig.delete(storeKey);
+          for (const [configId, value] of Object.entries(pendingDraft)) {
+            try {
+              const cfgRes = await conn.rpc.request('session/set_config_option', { sessionId: created.sessionId, configId, value });
+              if (Array.isArray(cfgRes?.configOptions)) created.configOptions = cfgRes.configOptions;
+            } catch {}
+          }
+        }
         record = { id: created.sessionId, localSessionId: context.sessionId, cwd: info.cwd, projectId: info.projectId, external: false, clean: true, history: [], configOptions: clone(created.configOptions || []), createdAt: Date.now() };
-        try { await store.transaction(data => { data.sessions[info.key] = record; delete data.creations[info.key]; }); }
-        catch (cause) { blocked.set(info.key, record); throw cause; }
+        try { await store.transaction(data => { data.sessions[storeKey] = record; delete data.creations[storeKey]; }); }
+        catch (cause) { blocked.set(storeKey, record); throw cause; }
         attached.set(nativeKey(conn, record.id), conn.generation);
       }
       if (run.stopping) throw error('Antigravity 请求已停止', 'AGY_CANCELLED');
       const key = nativeKey(conn, record.id);
       if (nativeRuns.has(key) || replay.has(key)) throw error('Antigravity 同一会话已有活动轮次', 'AGY_BUSY');
-      nativeRuns.set(key, run); run.nativeKey = key; run.conn = conn; run.record = record; return { conn, record };
+      nativeRuns.set(key, run); run.nativeKey = key; run.conn = conn; run.record = record; run.storeKey = storeKey; return { conn, record };
     });
   }
   async function chat(cfg = {}, messages, tools, context, onEvent = () => {}) {
@@ -657,7 +891,8 @@ function createService(options = {}) {
       const available = await connectInfo(cfg, info);
       if (input.some(block => block.type === 'image') && !imageSupported(available)) throw error('当前 Antigravity 图片能力尚未通过验证，请保留附件', 'AGY_IMAGE_UNVERIFIED');
       const { conn, record } = await attach(cfg, context, info, run);
-      await store.transaction(data => { data.sessions[info.key].clean = false; data.sessions[info.key].unknown = true; data.sessions[info.key].unknownSince = Date.now(); data.sessions[info.key].pendingInput = input; });
+      const storeKey = run.storeKey || resolveStoreKey(info);
+      await store.transaction(data => { data.sessions[storeKey].clean = false; data.sessions[storeKey].unknown = true; data.sessions[storeKey].unknownSince = Date.now(); data.sessions[storeKey].pendingInput = input; });
       if (run.stopping) throw error('Antigravity 请求已停止', 'AGY_CANCELLED', { writeState: 'not_written' });
       if (conn.projectMcp && cfg.antigravityProjectMcpEnabled === true && context.page?.projectContext !== false) {
         run.projectMcpActive = options.projectMcp.activate(run.context, conn.generation);
@@ -669,24 +904,38 @@ function createService(options = {}) {
       const status = statuses[reason];
       if (!status) throw error('Antigravity 轮次终态未知，需要核对原会话', 'AGY_TERMINAL_UNKNOWN', { submissionUnknown: true });
       await store.transaction(data => {
-        const own = data.sessions[info.key]; own.unknown = false; own.clean = true; delete own.pendingInput; delete own.unconfirmedUpdates;
+        const own = data.sessions[storeKey]; own.unknown = false; own.clean = true; delete own.pendingInput; delete own.unconfirmedUpdates;
         const latestTurn = [...input.map(content => ({ sessionUpdate: 'user_message_chunk', content })), ...run.updates];
         const nextHistory = [...(own.history || []), ...latestTurn];
         if (!own.historyCacheFull && Buffer.byteLength(JSON.stringify(nextHistory)) <= (options.maxCachedHistoryBytes || 16 * 1024 * 1024)) own.history = nextHistory;
         else { own.historyCacheFull = true; own.latestTurn = latestTurn; }
         own.outputTruncated = run.outputTruncated;
         own.lastStopReason = reason; if (run.configOptions) own.configOptions = run.configOptions;
-        const queue = data.outbox[info.key]; if (queue && status !== 'completed') queue.paused = true;
+        const queue = data.outbox[storeKey]; if (queue && status !== 'completed') queue.paused = true;
       });
+      if (run.conn?.daemonActiveTurns) run.conn.daemonActiveTurns.delete(record.id);
+      if (run.detached && !disposed) {
+        try {
+          options.onBackgroundEvent?.({
+            type: 'detachedCompleted',
+            cwd: info.cwd,
+            root: info.root,
+            nativeSessionId: record.id,
+            result: { stopReason: reason },
+          });
+        } catch {}
+      }
       phase(run, status, { completed: 'Antigravity 已完成', aborted: 'Antigravity 已停止', incomplete: 'Antigravity 本轮未完整完成', refused: 'Antigravity 拒绝了本轮请求' }[status]);
       run.normalEnd = status === 'completed'; return result(status, { stopReason: reason, nativeSessionId: record.id });
     } catch (cause) {
+      const storeKey = run.storeKey || (run.info ? resolveStoreKey(run.info) : null);
       const state = cause.writeState || run.writeState;
       const unknown = cause.submissionUnknown === true || !!(run.conn && run.record && (!cause.rpcResponseReceived && (run.disconnected || state !== 'not_written') || cause.code === 'AGY_STORE_WRITE' && run.phase !== 'connecting'));
-      if (run.info && run.record) {
-        try { await store.transaction(data => { const record = data.sessions[run.info.key]; if (record) { record.unknown = !!unknown; record.clean = !unknown; if (unknown) record.unconfirmedUpdates = run.updates; else { delete record.pendingInput; delete record.unconfirmedUpdates; } } if (data.outbox[run.info.key]) data.outbox[run.info.key].paused = true; }); }
-        catch { blocked.set(run.info.key, run.record); }
+      if (run.info && run.record && storeKey) {
+        try { await store.transaction(data => { const record = data.sessions[storeKey]; if (record) { record.unknown = !!unknown; record.clean = !unknown; if (unknown) record.unconfirmedUpdates = run.updates; else { delete record.pendingInput; delete record.unconfirmedUpdates; } } if (data.outbox[storeKey]) data.outbox[storeKey].paused = true; }); }
+        catch { blocked.set(storeKey, run.record); }
       }
+      if (run.conn?.daemonActiveTurns && run.record?.id) run.conn.daemonActiveTurns.delete(run.record.id);
       const status = unknown ? 'unknown' : run.stopping ? 'aborted' : 'failed';
       phase(run, status, unknown ? 'Antigravity 提交或停止状态待核对，未自动重发' : cause.message);
       const needsLogin = cause.kind === 'authenticationRequired';
@@ -729,9 +978,22 @@ function createService(options = {}) {
     }
     return true;
   }
+  function detach(requestId) {
+    const run = runs.get(requestId);
+    if (!run || run.finished) return false;
+    if (!run.conn?.detachedHost && !getSharedHost()) return abort(requestId);
+    run.detached = true;
+    run.onEvent = () => {};
+    clearTimeout(run.idleTimer);
+    if (run.conn?.daemonActiveTurns && run.record?.id && !run.conn.daemonActiveTurns.has(run.record.id)) {
+      run.conn.daemonActiveTurns.set(run.record.id, { sessionId: run.record.id, updates: run.updates.slice() });
+    }
+    return true;
+  }
   async function queueReady(info, context) {
-    const queue = store.snapshot().outbox[info.key], record = recordOf(info);
-    if (disposed || cliStopped || accountOperation || !queue || queue.paused || queue.items.some(item => ['submitting', 'accepted', 'unknown'].includes(item.state)) || record?.unknown || blocked.has(info.key) || [...runs.values()].some(run => run.info?.key === info.key)) return;
+    const storeKey = resolveStoreKey(info);
+    const queue = store.snapshot().outbox[storeKey], record = recordOf(info);
+    if (disposed || cliStopped || accountOperation || !queue || queue.paused || queue.items.some(item => ['submitting', 'accepted', 'unknown'].includes(item.state)) || record?.unknown || blocked.has(storeKey) || [...runs.values()].some(run => (run.storeKey || run.info?.key) === storeKey)) return;
     const item = queue.items.find(item => item.state === 'queued');
     if (!item || queueNotified.has(item.id)) return; queueNotified.add(item.id);
     try { options.onQueueReady?.({ context: clone(context), item: clone(item) }); }
@@ -747,24 +1009,40 @@ function createService(options = {}) {
   async function changeInput(cfg, context, action = {}) {
     if (['steer', 'steerQueued'].includes(action.kind)) throw error('当前 Antigravity 接口无法限定插入的原轮次，输入已保留，可排队发送', 'AGY_STEERING_UNVERIFIED');
     const info = await identity(context); await store.load();
+    const storeKey = resolveStoreKey(info);
     if (recordOf(info)?.external && !['list', 'remove', 'pause'].includes(action.kind)) throw error('Antigravity 外部会话首版仅供浏览', 'AGY_READ_ONLY');
+    if (action.kind === 'cancel-detached') {
+      const conn = await connectInfo(cfg, info);
+      const record = recordOf(info);
+      const targetId = opaqueId(record?.id) ? record.id : opaqueId(context.nativeSessionId) ? context.nativeSessionId : '';
+      if (!targetId) throw error('Antigravity 原生会话尚未建立', 'AGY_IDENTITY');
+      let sent = false;
+      if (conn && !conn.rpc.closed) {
+        try { await conn.rpc.notify('session/cancel', { sessionId: targetId }); sent = true; } catch {}
+      }
+      if (!sent && getSharedHost()) {
+        const res = await getSharedHost().cancelTurn(info.root, targetId);
+        sent = Boolean(res?.sent);
+      }
+      return { ok: true, sent, nativeSessionId: targetId };
+    }
     if (action.kind === 'reconcile') {
       if (action.resolution !== 'abandon' || action.confirm !== true) throw error('请明确确认放弃本地待核对回执，再发送新的输入', 'AGY_RECONCILE_CONFIRM');
       const conn = connections.get(info.root);
       await store.transaction(data => {
-        const record = data.sessions[info.key]; assertRecord(record, info, context);
+        const record = data.sessions[storeKey]; assertRecord(record, info, context);
         if (!record.unknown || !record.lastHistoryLoadedAt || record.lastHistoryLoadedAt < (record.unknownSince || record.createdAt || 0) || conn && nativeRuns.has(nativeKey(conn, record.id))) throw error('请先成功加载原会话历史并确认没有本地活动轮次', 'AGY_RECONCILE_HISTORY');
         (record.abandonedReceipts ||= []).push({ input: record.pendingInput || [], updates: record.unconfirmedUpdates || [], at: Date.now() });
         record.unknown = false; record.clean = true; delete record.pendingInput; delete record.unconfirmedUpdates;
-        const queue = data.outbox[info.key];
+        const queue = data.outbox[storeKey];
         if (queue) { queue.paused = true; for (const item of queue.items) if (item.state === 'unknown') item.state = 'abandoned'; }
       });
       return { ok: true, abandonedReceipt: true, resubmitted: false };
     }
-    if (action.kind === 'list') { const queue = store.snapshot().outbox[info.key] || { items: [], paused: true }; return { ok: true, ...queue, queue: { available: true, ...queue, items: queue.items.map(item => ({ ...item, text: item.message?._text || (typeof item.message?.content === 'string' ? item.message.content : '') })) } }; }
+    if (action.kind === 'list') { const queue = store.snapshot().outbox[storeKey] || { items: [], paused: true }; return { ok: true, ...queue, queue: { available: true, ...queue, items: queue.items.map(item => ({ ...item, text: item.message?._text || (typeof item.message?.content === 'string' ? item.message.content : '') })) } }; }
     if (action.kind === 'dispatch') return dispatchQueued(cfg, context, action.itemId, action.onEvent);
     const result = await store.transaction(data => {
-      const queue = data.outbox[info.key] ||= { paused: false, items: [] };
+      const queue = data.outbox[storeKey] ||= { paused: false, items: [] };
       if (['queue', 'enqueue'].includes(action.kind)) {
         if (queue.items.filter(item => !['completed', 'failed', 'abandoned'].includes(item.state)).length >= 100) throw error('Antigravity 待发队列已满', 'AGY_QUEUE_LIMIT');
         const id = action.localMessageId || action.requestId || crypto.randomUUID();
@@ -776,7 +1054,7 @@ function createService(options = {}) {
       }
       if (action.kind === 'pause') { queue.paused = true; for (const item of queue.items) queueNotified.delete(item.id); }
       else if (action.kind === 'resume') {
-        if (queue.items.some(item => ['unknown', 'submitting', 'accepted'].includes(item.state)) || data.sessions[info.key]?.unknown) throw error('Antigravity 存在待核对提交，不能自动继续队列', 'AGY_SUBMISSION_UNKNOWN');
+        if (queue.items.some(item => ['unknown', 'submitting', 'accepted'].includes(item.state)) || data.sessions[storeKey]?.unknown) throw error('Antigravity 存在待核对提交，不能自动继续队列', 'AGY_SUBMISSION_UNKNOWN');
         queue.paused = false;
       } else if (['edit', 'remove'].includes(action.kind)) {
         const item = queue.items.find(item => item.id === action.itemId);
@@ -797,18 +1075,19 @@ function createService(options = {}) {
   }
   async function runQueued(cfg, context, itemId, onEvent) {
     const info = await identity(context); await store.load();
+    const storeKey = resolveStoreKey(info);
     if (!opaqueId(context.requestId) || runs.has(context.requestId)) throw error('Antigravity 队列执行需要全新的请求身份', 'AGY_IDENTITY');
     let message;
     await store.transaction(data => {
-      const queue = data.outbox[info.key], item = queue?.items.find(item => item.id === itemId);
-      if (!item || queue.paused || item.state !== 'queued' || queue.items.find(row => row.state === 'queued') !== item || data.sessions[info.key]?.unknown || [...runs.values()].some(run => run.info?.key === info.key)) throw error('Antigravity 队列当前不可派发', 'AGY_QUEUE_STATE');
-      if (item.projectId !== info.projectId || norm(item.cwd) !== info.root || item.localSessionId !== context.sessionId) throw error('Antigravity 待发消息项目归属不一致', 'AGY_IDENTITY');
+      const queue = data.outbox[storeKey], item = queue?.items.find(item => item.id === itemId);
+      if (!item || queue.paused || item.state !== 'queued' || queue.items.find(row => row.state === 'queued') !== item || data.sessions[storeKey]?.unknown || [...runs.values()].some(run => (run.storeKey || run.info?.key) === storeKey)) throw error('Antigravity 队列当前不可派发', 'AGY_QUEUE_STATE');
+      if (!sameProjectId(item.projectId, info.projectId) || norm(item.cwd) !== info.root || item.localSessionId !== context.sessionId) throw error('Antigravity 待发消息项目归属不一致', 'AGY_IDENTITY');
       item.state = 'submitting'; item.requestId = context.requestId; message = clone(item.message);
     });
     queueNotified.delete(itemId);
     const result = await chat(cfg, [message], [], context, onEvent);
     await store.transaction(data => {
-      const queue = data.outbox[info.key], item = queue.items.find(item => item.id === itemId);
+      const queue = data.outbox[storeKey], item = queue.items.find(item => item.id === itemId);
       item.state = result.submissionUnknown ? 'unknown' : result.complete ? 'completed' : 'failed';
       if (!result.complete) queue.paused = true;
     });
@@ -817,27 +1096,34 @@ function createService(options = {}) {
   }
   async function renameHistory(cfg, context, title) {
     const info = await identity(context); await store.load();
+    const storeKey = resolveStoreKey(info);
     if (typeof title !== 'string' || !title.trim() || title.length > 300) throw error('Antigravity 本地会话名称无效', 'AGY_INPUT');
-    await store.transaction(data => { const record = data.sessions[info.key]; assertRecord(record, info, context); record.localTitle = title.trim(); }); return { ok: true, localOnly: true };
+    await store.transaction(data => { const record = data.sessions[storeKey]; assertRecord(record, info, context); record.localTitle = title.trim(); }); return { ok: true, localOnly: true };
   }
   async function setHistoryArchived(cfg, context, archived) {
     const info = await identity(context); await store.load();
-    await store.transaction(data => { const record = data.sessions[info.key]; assertRecord(record, info, context); record.localArchived = archived === true; }); return { ok: true, localOnly: true };
+    const storeKey = resolveStoreKey(info);
+    await store.transaction(data => { const record = data.sessions[storeKey]; assertRecord(record, info, context); record.localArchived = archived === true; }); return { ok: true, localOnly: true };
   }
   async function dispose() {
     disposed = true;
     accountOperation?.abort();
-    for (const run of runs.values()) { run.stopping = true; run.transportController.abort(); settlePending(run); }
+    for (const run of runs.values()) {
+      run.stopping = true;
+      if (run.conn?.detachedHost) run.detached = true;
+      run.transportController.abort();
+      settlePending(run);
+    }
     const reason = error('MyIDE 正在关闭，原生提交状态待核对', 'AGY_CLOSED');
     await Promise.allSettled([
-      ...[...connections.values()].map(conn => closeConnection(conn, reason)),
+      ...[...connections.values()].map(conn => closeConnection(conn, reason, { closeWorker: false })),
       ...starting.values(),
     ]);
     await options.projectMcp?.dispose();
     await store.flush();
   }
   const hasRun = context => [...runs.values()].some(run => run.context.sessionId === context?.sessionId &&
-    run.context.projectId === context?.projectId && norm(run.context.rootId || '') === norm(context?.rootId || ''));
-  return { connect, disconnect, status, cliStatus, stopCli, syncPermissionMode, manageAccount, chat, inspect, listHistory, catalog: listHistory, openHistory, history: openHistory, setConfig, changeInput, queue: changeInput, dispatchQueued, abort, permissionRequest, permissionResult, questionResult, renameHistory, setHistoryArchived, dispose, hasRun, toolResult: () => ({ ok: false }) };
+    sameProjectId(run.context.projectId, context?.projectId) && norm(run.context.rootId || '') === norm(context?.rootId || ''));
+  return { connect, disconnect, status, cliStatus, stopCli, syncPermissionMode, manageAccount, chat, inspect, listHistory, catalog: listHistory, openHistory, history: openHistory, setConfig, changeInput, queue: changeInput, dispatchQueued, abort, detach, permissionRequest, permissionResult, questionResult, renameHistory, setHistoryArchived, dispose, hasRun, toolResult: () => ({ ok: false }) };
 }
 module.exports = { createService, createAntigravityService: createService, promptContent, canonical, validateAnswers };

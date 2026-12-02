@@ -170,7 +170,7 @@ function createIpc({ ipcMain, service, sender, readView, assertRun, openApproval
   ));
   register('input', async (event, cfg, target, action) => {
     const context = await currentTarget(event, cfg, target);
-    if (!action || !['queue', 'enqueue', 'edit', 'remove', 'pause', 'resume', 'steer', 'reconcile'].includes(action.kind)) {
+    if (!action || !['queue', 'enqueue', 'edit', 'remove', 'pause', 'resume', 'steer', 'reconcile', 'cancel-detached'].includes(action.kind)) {
       throw reject('INVALID_ANTIGRAVITY_INPUT', '待发操作无效');
     }
     return service.changeInput(cfg, context, action.kind === 'queue' ? { ...action, kind: 'enqueue' } : action);
