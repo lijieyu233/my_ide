@@ -8666,16 +8666,19 @@ assert_(panel, 'CM6 搜索面板出现');
     assert_($(dom, '.mermaid-box svg'), '图 SVG 已生成');
     const fsBtn = $(dom, '.mermaid-box .mmd-fs-btn');
     assert_(fsBtn, '右上角全屏按钮已挂载');
-    click(fsBtn);
+    // 点击图表本体直接放大（无需专程找右上角按钮）
+    click(box);
     await tick();
     const ov = $(dom, '.svg-fullscreen');
-    assert_(ov, '全屏浮层打开');
-    assert_($(dom, '.svg-fullscreen svg'), '浮层内含 SVG');
+    assert_(ov, '点击图表打开全屏浮层');
+    assert_($(dom, '.svg-fullscreen .svg-fs-card svg'), '浮层内含带底色卡片的 SVG');
     assert_($allIn(ov, '.zoom-btn').map((b) => b.textContent).includes('1:1'), '浮层内含缩放控件');
+    assert_($allIn(ov, '.zoom-sep').length >= 2, '缩放条分组发丝线分隔');
+    assert_(!$(dom, '.img-lightbox-tip'), '全屏浮层不再常驻厚重说明横幅');
     dom.window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await tick();
     assert_(!$(dom, '.svg-fullscreen'), 'Esc 关闭全屏浮层');
-    // 点空白关闭
+    // 点右上角全屏按钮同样可打开，点空白关闭
     click(fsBtn);
     await tick();
     const ov2 = $(dom, '.svg-fullscreen');

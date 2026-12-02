@@ -298,7 +298,7 @@
       add('表格: 数据 3 行', tbl.querySelectorAll('tbody tr').length === 3, 'tr=' + tbl.querySelectorAll('tbody tr').length);
       add('表格: 表头背景', !transparent(css(ths[0], 'background-color')), css(ths[0], 'background-color'));
       const td0 = tbl.querySelector('tbody td');
-      add('表格: 单元格边框', parseFloat(css(td0, 'border-top-width') || '0') > 0, css(td0, 'border-top-width'));
+      add('表格: 单元格边框', parseFloat(css(td0, 'border-bottom-width') || '0') > 0, css(td0, 'border-bottom-width'));
       add('表格: 内容完整(单元格A1..C3)', tbl.textContent.includes('单元格A1') && tbl.textContent.includes('C3'), tbl.textContent.slice(0, 30));
     }
     // 光标进表格 → 对应单元格保持网格编辑

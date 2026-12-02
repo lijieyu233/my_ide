@@ -284,27 +284,40 @@ window.MdEditor = (() => {
       content: '""', position: 'absolute', left: '0.15em', top: '1px', bottom: '1px',
       width: '1px', background: 'color-mix(in srgb, var(--text) 22%, transparent)',
     },
-    // ===== 表格 widget（光标不在表内时的真 <table>）=====
-    // 表头刻意用 --md-heading + 面板底色 + 700：用户要的"起码标题颜色不同"就在这里
+    // ===== 表格 widget（方案B：圆角发丝线外框 + 柔和微网格，与 .md-view 同源）=====
     // ⚠ block widget 的垂直间距**只能用 padding 不能用 margin**：CM6 行高测量不含 margin，
     //   widget 实际占位会比高度模型高 → 下方所有行的选区/点击坐标整体错位
-    //   （用户看到的"选区前面少一截、后面多一截"就是它，与 fence 用 padding 是同一条铁律）
     '.cm-md-table': { position: 'relative', padding: '0.77em 0' },
-    '.cm-md-table table': { borderCollapse: 'collapse', width: '100%', fontSize: '0.96em' },
-    // ⚠ 表头底色别用纯 --bg-panel：它比正文底色只暗一点，截图里几乎看不出"这是表头"
-    //   → 掺一层 accent tint（用户要的"起码标题颜色不同"要一眼看得出来）
+    '.cm-md-table-scroll': {
+      overflowX: 'auto',
+      borderRadius: '8px',
+      border: '1px solid color-mix(in srgb, var(--text) 12%, transparent)',
+      background: 'color-mix(in srgb, var(--text) 1.8%, var(--bg))',
+    },
+    '.cm-md-table table': {
+      borderCollapse: 'separate', borderSpacing: '0', width: '100%',
+      fontSize: '0.94em', lineHeight: '1.55', fontVariantNumeric: 'tabular-nums',
+    },
     '.cm-md-table th': {
-      background: 'var(--md-table-head, color-mix(in srgb, var(--accent) 16%, var(--bg-panel)))',
+      background: 'var(--md-table-head, color-mix(in srgb, var(--text) 5.5%, var(--bg)))',
       color: 'var(--md-heading)', fontWeight: '700',
-      padding: '0.38em 0.77em', textAlign: 'left', whiteSpace: 'nowrap',
-      border: '1px solid color-mix(in srgb, var(--text) 22%, transparent)',
+      padding: '0.6em 0.92em', textAlign: 'left', whiteSpace: 'nowrap',
+      border: 'none',
+      borderBottom: '1px solid color-mix(in srgb, var(--text) 16%, transparent)',
+      borderRight: '1px solid color-mix(in srgb, var(--text) 7%, transparent)',
     },
+    '.cm-md-table th:last-child': { borderRight: 'none' },
     '.cm-md-table td': {
-      padding: '0.31em 0.77em', color: 'var(--text)', verticalAlign: 'top',
-      border: '1px solid color-mix(in srgb, var(--text) 13%, transparent)',
+      padding: '0.54em 0.92em', color: 'var(--text)', verticalAlign: 'top',
+      border: 'none',
+      borderBottom: '1px solid color-mix(in srgb, var(--text) 8%, transparent)',
+      borderRight: '1px solid color-mix(in srgb, var(--text) 6%, transparent)',
+      transition: 'background .1s ease',
     },
-    '.cm-md-table tbody tr:nth-child(even) td': { background: 'color-mix(in srgb, var(--bg-panel) 85%, transparent)' },
-    '.cm-md-table tbody tr:hover td': { background: 'var(--btn-hover)' },
+    '.cm-md-table td:last-child': { borderRight: 'none' },
+    '.cm-md-table tbody tr:last-child td': { borderBottom: 'none' },
+    '.cm-md-table tbody tr:nth-child(even) td': { background: 'color-mix(in srgb, var(--text) 2.2%, transparent)' },
+    '.cm-md-table tbody tr:hover td': { background: 'color-mix(in srgb, var(--accent) 7%, transparent)' },
     '.cm-md-table td code, .cm-md-table th code': {
       fontFamily: 'var(--font-mono)', fontSize: '0.92em', padding: '0.08em 0.38em',
       background: 'var(--btn-bg)', color: 'var(--code-text)', borderRadius: '3px',
@@ -319,17 +332,25 @@ window.MdEditor = (() => {
     '.cm-md-cell-editor .cm-scroller': { fontFamily: 'inherit', lineHeight: 'inherit', overflow: 'visible' },
     '.cm-md-cell-editor .cm-content': { padding: '0', minHeight: '1em', color: 'inherit' },
     '.cm-md-cell-editor .cm-line': { padding: '0', whiteSpace: 'pre-wrap' },
-    '.cm-md-table .cm-md-cell-active': { outline: '1px solid var(--accent)', outlineOffset: '-1px' },
-    '.cm-md-tablecopy': {
-      position: 'absolute', right: '0.15em', top: '-1.31em', fontSize: '0.85em', padding: '0.08em 0.69em',
-      background: 'var(--btn-bg)', color: 'var(--text)', border: '1px solid var(--btn-border)',
-      borderRadius: '3px', cursor: 'pointer', opacity: '0', transition: 'opacity .12s',
+    '.cm-md-table .cm-md-cell-active': {
+      outline: '1.5px solid var(--accent)', outlineOffset: '-1.5px',
+      background: 'color-mix(in srgb, var(--accent) 9%, transparent)',
     },
-    '.cm-md-table:hover .cm-md-tablecopy': { opacity: '1' },
-    // mermaid 实时渲染图（block widget）：居中，**不画容器底色**
-    // （用户 2026-09-28：图外面那块底色"有视觉影响" —— 面积一大就在正文中间压出一整块灰，
-    //   而且图本身已经有自己的方框，外面再套一层纯属多余）
-    '.cm-md-mermaid': { position: 'relative', padding: '1.08em 0 0.77em', textAlign: 'center' },
+    '.cm-md-tablecopy': {
+      position: 'absolute', right: '0.55em', top: 'calc(0.77em + 0.45em)', zIndex: '3',
+      display: 'inline-flex', alignItems: 'center', gap: '0.3em',
+      fontSize: '0.82em', padding: '0.2em 0.58em', lineHeight: '1.3',
+      background: 'color-mix(in srgb, var(--bg-panel) 92%, transparent)', color: 'var(--text-dim)',
+      border: '1px solid color-mix(in srgb, var(--text) 14%, transparent)',
+      borderRadius: '5px', cursor: 'pointer', backdropFilter: 'blur(4px)',
+      opacity: '0', transition: 'opacity .14s, color .12s, border-color .12s, background .12s',
+    },
+    '.cm-md-tablecopy svg.ic': { width: '1em', height: '1em' },
+    '.cm-md-table:hover .cm-md-tablecopy, .cm-md-tablecopy:focus-visible': { opacity: '1' },
+    '.cm-md-tablecopy:hover': { color: 'var(--text-bright)', borderColor: 'var(--accent)', background: 'var(--btn-hover)' },
+    // mermaid 实时渲染图（block widget）：外层用 padding 保持 CM6 高度模型精准，
+    // 内层 .cm-md-mermaid-card 承载柔和抬升微卡底色 + 极淡点阵（与 .mermaid-box 共用 styles.css 规则）
+    '.cm-md-mermaid': { position: 'relative', margin: '0', padding: '0.77em 0' },
     '.cm-md-mermaid svg': { maxWidth: '100%' },
     '.cm-md-mermaid .mermaid-err': { textAlign: 'left', color: 'var(--del-text)', whiteSpace: 'pre-wrap' },
     // 标题折叠箭头（Obsidian 式）：hover 标题行浮现，已折叠时常显 ▸
@@ -1094,12 +1115,17 @@ window.MdEditor = (() => {
       wrap.className = 'cm-md-table';
       wrap.contentEditable = 'false';
       if (!parsed) { wrap.textContent = this.src; return wrap; }
-      const table = document.createElement('table'); wrap.append(table);
+      const scroller = document.createElement('div');
+      scroller.className = 'cm-md-table-scroll';
+      const table = document.createElement('table');
+      scroller.append(table);
+      wrap.append(scroller);
       this.renderCells(wrap, view);
       // 复制整表（TSV —— 能直接粘进 Excel / 表格软件）
       const btn = document.createElement('button');
+      btn.type = 'button';
       btn.className = 'cm-md-tablecopy';
-      btn.textContent = '复制';
+      btn.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8.5" height="8.5" rx="1.5"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"/></svg><span>复制</span>';
       btn.title = '复制整表（TSV，可直接粘进 Excel）';
       btn.addEventListener('mousedown', (e) => e.preventDefault());
       btn.addEventListener('click', async (e) => {
@@ -1108,8 +1134,9 @@ window.MdEditor = (() => {
         const tsv = [current.head, ...current.rows].map((r) => r.join('\t')).join('\n');
         let ok = false;
         try { await navigator.clipboard.writeText(tsv); ok = true; } catch {}
-        btn.textContent = ok ? '已复制' : '失败';
-        setTimeout(() => { btn.textContent = '复制'; }, 1200);
+        const sp = btn.querySelector('span');
+        if (sp) sp.textContent = ok ? '已复制' : '失败';
+        setTimeout(() => { if (sp) sp.textContent = '复制'; }, 1200);
       });
       wrap.appendChild(btn);
       // 点击 → 光标精确落到该单元格的源码位置（捕获阶段：必须抢在 CM6 自己的
@@ -1178,9 +1205,21 @@ window.MdEditor = (() => {
     mmdTheme = want;
     mermaidCache.clear();
   }
-  // 渲染完成/命中缓存后挂「⛶ 全屏」按钮（浮层与缩放逻辑见 plugin-loader 的 MI.showSvgFullscreen）
-  function attachFs(wrap) {
-    if (window.MI && MI.attachMermaidFullscreen) MI.attachMermaidFullscreen(wrap, wrap.querySelector('svg'));
+  // 渲染完成/命中缓存后挂「点击放大」+ 右上角操作组（含 Live Preview 切源码按钮）
+  function attachFs(card, view, wrap) {
+    if (!window.MI || !MI.attachMermaidFullscreen) return;
+    const onEditSource = view ? () => {
+      try {
+        const pos = view.posAtDOM(wrap);
+        if (typeof pos !== 'number' || pos < 0) return;
+        const doc = view.state.doc;
+        const line = doc.lineAt(Math.min(pos, doc.length));
+        const nextLine = line.number < doc.lines ? doc.line(line.number + 1) : line;
+        view.dispatch({ selection: { anchor: nextLine.from }, scrollIntoView: true });
+        view.focus();
+      } catch {}
+    } : null;
+    MI.attachMermaidFullscreen(card, card.querySelector('svg'), onEditSource ? { onEditSource } : undefined);
   }
   class MermaidWidget extends WidgetType {
     constructor(code) { super(); this.code = code; }
@@ -1188,9 +1227,12 @@ window.MdEditor = (() => {
     toDOM(view) {
       const wrap = document.createElement('div');
       wrap.className = 'cm-md-mermaid';
+      const card = document.createElement('div');
+      card.className = 'cm-md-mermaid-card';
+      wrap.appendChild(card);
       const cached = mermaidCache.get(this.code);
-      if (cached != null) { wrap.innerHTML = cached; attachFs(wrap); return wrap; }
-      wrap.textContent = '渲染中…';
+      if (cached != null) { card.innerHTML = cached; attachFs(card, view, wrap); return wrap; }
+      card.textContent = '渲染中…';
       (async () => {
         try {
           if (window.VendorLoader) await VendorLoader.load('mermaid');
@@ -1199,11 +1241,11 @@ window.MdEditor = (() => {
           const id = 'mmd-lp-' + Math.random().toString(36).slice(2);
           const { svg } = await mermaid.render(id, this.code);
           mermaidCache.set(this.code, svg);
-          if (wrap.isConnected) { wrap.innerHTML = svg; attachFs(wrap); measureView(view); }
+          if (wrap.isConnected) { card.innerHTML = svg; attachFs(card, view, wrap); measureView(view); }
         } catch (e) {
           const msg = String((e && e.message) || e);
           mermaidCache.set(this.code, null);
-          if (wrap.isConnected) wrap.innerHTML = '<pre class="mermaid-err">mermaid 渲染失败: ' + msg.replace(/</g, '&lt;') + '</pre>';
+          if (wrap.isConnected) card.innerHTML = '<pre class="mermaid-err">mermaid 渲染失败: ' + msg.replace(/</g, '&lt;') + '</pre>';
         }
       })();
       return wrap;

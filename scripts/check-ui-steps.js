@@ -829,9 +829,10 @@ module.exports = {
         : '没找到那段长路径');
 
     const tbl = q('#viewer .md-view table');
+    const tblBox = (tbl && tbl.closest('.md-table-wrap')) || tbl;
     add('静态预览：宽表格自己在列内滚动（不是撑破布局）',
-      !!tbl && tbl.scrollWidth >= tbl.clientWidth && getComputedStyle(tbl).overflowX === 'auto',
-      tbl ? 'overflowX=' + getComputedStyle(tbl).overflowX + ' 表宽=' + Math.round(tbl.getBoundingClientRect().width) : '无表格');
+      !!tblBox && tblBox.scrollWidth >= tblBox.clientWidth && getComputedStyle(tblBox).overflowX === 'auto',
+      tblBox ? 'overflowX=' + getComputedStyle(tblBox).overflowX + ' 表宽=' + Math.round(tblBox.getBoundingClientRect().width) : '无表格');
     add('静态预览：长段落折行（段落高度 > 单行）',
       !!mv && [...mv.querySelectorAll('p')].some((p) => p.getBoundingClientRect().height > 34),
       mv ? mv.querySelectorAll('p').length + ' 段' : '无');
@@ -2128,8 +2129,9 @@ module.exports = {
       add('Live Preview 流程图块不超出正文列（不再铺满整宽 / 贴窗口边）',
         bR.left >= mvR.left - 1 && bR.right <= mvR.right + 1,
         '块=' + Math.round(bR.left) + '~' + Math.round(bR.right) + ' 列=' + Math.round(mvR.left) + '~' + Math.round(mvR.right));
-      const boxLum = lum(parseC(getComputedStyle(box, '::before').backgroundColor));
-      add('Live Preview 流程图底色贴近正文（不是页面中间的大黑块）',
+      const card = box.querySelector('.cm-md-mermaid-card') || box;
+      const boxLum = lum(parseC(getComputedStyle(card).backgroundColor));
+      add('Live Preview 流程图底色贴近正文（柔和抬升卡，不是大黑块）',
         boxLum >= 0 && Math.abs(boxLum - pageBgLum()) <= 12,
         '图=' + Math.round(boxLum) + ' 正文=' + Math.round(pageBgLum()));
     }

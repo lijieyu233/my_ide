@@ -225,16 +225,19 @@ MI.createZoomer = function (opts) {
       w -= (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
       h -= (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
     } catch {}
+    if (opts.padX) w -= opts.padX;
+    if (opts.padY) h -= opts.padY;
     return { w: Math.max(0, w), h: Math.max(0, h) };
   }
 
-  // 适应窗口：小图不放大（避免糊），大图缩到刚好放得下
+  // 适应窗口：位图默认不放大（避免糊）；矢量 SVG 可通过 maxFitScale 适度放大
+  const MAX_FIT = opts.maxFitScale || 1;
   function fitScale() {
     measure();
     const s = stageSize();
     if (!s.w || !s.h || !nat.w || !nat.h) return 1;
     const slack = 4; // 缩放元素按 content-box 计宽（边框不计入），留几像素余量免得「刚好」时冒出滚动条
-    return Math.min(1, (s.w - slack) / nat.w, (s.h - slack) / nat.h);
+    return Math.min(MAX_FIT, (s.w - slack) / nat.w, (s.h - slack) / nat.h);
   }
 
   function apply() {
@@ -293,13 +296,21 @@ MI.createZoomer = function (opts) {
       b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); fn(); });
       return b;
     };
+    const mkSep = () => {
+      const s = document.createElement('span');
+      s.className = 'zoom-sep';
+      s.setAttribute('aria-hidden', 'true');
+      return s;
+    };
     bar.appendChild(mkBtn('－', '缩小（Ctrl+滚轮向下 / -）', () => zoomBy(1 / STEP), '', IC_MINUS + '<span class="sr-only">－</span>'));
     pct.title = '当前缩放比例（点击恢复 100%）';
     pct.addEventListener('click', (e) => { e.stopPropagation(); reset(); });
     bar.appendChild(pct);
     bar.appendChild(mkBtn('＋', '放大（Ctrl+滚轮向上 / +）', () => zoomBy(STEP), '', IC_PLUS + '<span class="sr-only">＋</span>'));
+    bar.appendChild(mkSep());
     bar.appendChild(mkBtn('适应', '适应窗口（0）', () => fit()));
     bar.appendChild(mkBtn('1:1', '原始像素 100%（1）', () => reset()));
+    if ((opts.extra || []).length) bar.appendChild(mkSep());
     for (const [label, title, fn, html] of (opts.extra || [])) bar.appendChild(mkBtn(label, title, fn, 'zoom-extra', html));
   }
 
@@ -392,7 +403,7 @@ MI.buildImageViewer = function (src, alt) {
   root.appendChild(bar);
   const z = MI.createZoomer({
     stage, el: img, bar, dblclick: true,
-    extra: [['⛶ 全屏', '全屏查看（Esc 关闭）', () => MI.showImgLightbox(src, alt), '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true" style="width:12px;height:12px;vertical-align:-2px;margin-right:3px"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg><span class="sr-only">⛶ </span>全屏']],
+    extra: [['⛶ 全屏', '全屏查看（Esc 关闭）', () => MI.showImgLightbox(src, alt), '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true" style="width:12px;height:12px"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg><span class="sr-only">⛶ </span>全屏']],
   });
   // 图片解码完成才有真实尺寸：重新量一次并按适应态收口
   img.addEventListener('load', () => z.refresh(true));
@@ -420,10 +431,6 @@ MI.showImgLightbox = function (src, alt, onClose) {
   bar.className = 'zoom-bar img-bar img-lb-bar';
   box.appendChild(stage);
   box.appendChild(bar);
-  const tip = document.createElement('div');
-  tip.className = 'img-lightbox-tip';
-  tip.textContent = '滚轮滚动 · Ctrl+滚轮缩放 · 拖动平移 · 双击切换 · Esc 关闭';
-  box.appendChild(tip);
   document.body.appendChild(box);
   if (typeof box.showModal === 'function') box.showModal();
   else box.setAttribute('open', '');
@@ -437,7 +444,7 @@ MI.showImgLightbox = function (src, alt, onClose) {
   }
   const z = MI.createZoomer({
     stage, el: img, bar, initial: 'fit', keys: box, dblclick: true,
-    extra: [['关闭', '关闭（Esc）', close, '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true" style="width:12px;height:12px;vertical-align:-2px;margin-right:3px"><path d="M4 4l8 8M12 4l-8 8"/></svg>关闭']],
+    extra: [['关闭', '关闭（Esc）', close, '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true" style="width:12px;height:12px"><path d="M4 4l8 8M12 4l-8 8"/></svg>关闭']],
   });
   closeImgLightbox = close;
   img.addEventListener('load', () => z.refresh(true));
@@ -453,7 +460,7 @@ MI.showImgLightbox = function (src, alt, onClose) {
 };
 
 // ---------- SVG（mermaid 图）全屏查看 ----------
-// md 预览 / Live Preview 两处的 mermaid 图共用：克隆 SVG 进浮层，可缩放、Esc/点空白关闭
+// md 预览 / Live Preview 两处的 mermaid 图共用：克隆 SVG 进浮层，可缩放、双击切换、Esc/点空白关闭
 MI.showSvgFullscreen = function (svgEl) {
   if (!svgEl) return null;
   const old = document.querySelector('.svg-fullscreen');
@@ -462,6 +469,8 @@ MI.showSvgFullscreen = function (svgEl) {
   box.className = 'svg-fullscreen';
   const stage = document.createElement('div');
   stage.className = 'img-stage svg-fs-stage';
+  const card = document.createElement('div');
+  card.className = 'svg-fs-card';
   const svg = svgEl.cloneNode(true);
   // 清掉原图的尺寸约束（内联 max-width / width 属性），交给缩放器接管
   try {
@@ -470,15 +479,12 @@ MI.showSvgFullscreen = function (svgEl) {
     svg.style.maxWidth = 'none';
     svg.style.maxHeight = 'none';
   } catch {}
-  stage.appendChild(svg);
+  card.appendChild(svg);
+  stage.appendChild(card);
   const bar = document.createElement('div');
   bar.className = 'zoom-bar img-bar svg-fs-bar';
   box.appendChild(stage);
   box.appendChild(bar);
-  const tip = document.createElement('div');
-  tip.className = 'img-lightbox-tip';
-  tip.textContent = '滚轮滚动 · Ctrl+滚轮缩放 · 拖动平移 · Esc 关闭';
-  box.appendChild(tip);
   document.body.appendChild(box);
   function close() {
     box.remove();
@@ -487,18 +493,36 @@ MI.showSvgFullscreen = function (svgEl) {
   }
   function onKey(e) { if (e.key === 'Escape') { e.preventDefault(); close(); } }
   const z = MI.createZoomer({
-    stage, el: svg, bar, initial: 'fit', keys: true,
-    extra: [['关闭', '关闭（Esc）', () => close(), '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true" style="width:12px;height:12px;vertical-align:-2px;margin-right:3px"><path d="M4 4l8 8M12 4l-8 8"/></svg>关闭']],
+    stage, el: svg, bar, initial: 'fit', keys: true, dblclick: true, maxFitScale: 1.5, padX: 60, padY: 52,
+    extra: [['关闭', '关闭（Esc）', () => close(), '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true" style="width:12px;height:12px;vertical-align:-2px"><path d="M4 4l8 8M12 4l-8 8"/></svg>关闭']],
   });
   stage.addEventListener('click', (e) => { if (e.target === stage) close(); });
   window.addEventListener('keydown', onKey);
   return z;
 };
 
-// 给承载 mermaid 图的容器挂「全屏」按钮（md 预览 .mermaid-box / Live Preview .cm-md-mermaid）
-MI.attachMermaidFullscreen = function (container, svg) {
+// 给承载 mermaid 图的容器挂「点击放大」+ 右上角操作组（md 预览 .mermaid-box / Live Preview .cm-md-mermaid-card）
+MI.attachMermaidFullscreen = function (container, svg, opts) {
   if (!container || !svg) return;
   container.classList.add('has-fs-btn');
+  container.title = '点击放大查看';
+  const actions = document.createElement('div');
+  actions.className = 'mmd-actions';
+  if (opts && typeof opts.onEditSource === 'function') {
+    const srcBtn = document.createElement('button');
+    srcBtn.type = 'button';
+    srcBtn.className = 'mmd-src-btn';
+    srcBtn.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5M9 3l-2 10"/></svg><span>源码</span>';
+    srcBtn.setAttribute('aria-label', '编辑 Mermaid 源码');
+    srcBtn.title = '切换到源码编辑';
+    srcBtn.addEventListener('mousedown', (e) => e.preventDefault());
+    srcBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      opts.onEditSource();
+    });
+    actions.appendChild(srcBtn);
+  }
   const b = document.createElement('button');
   b.type = 'button';
   b.className = 'mmd-fs-btn';
@@ -511,7 +535,21 @@ MI.attachMermaidFullscreen = function (container, svg) {
     e.stopPropagation();
     MI.showSvgFullscreen(svg);
   });
-  container.appendChild(b);
+  actions.appendChild(b);
+  container.appendChild(actions);
+  const hint = document.createElement('span');
+  hint.className = 'mmd-zoom-hint';
+  hint.setAttribute('aria-hidden', 'true');
+  hint.textContent = '点击放大';
+  container.appendChild(hint);
+  container.addEventListener('click', (e) => {
+    if (e.target && e.target.closest && e.target.closest('.mmd-actions')) return;
+    const sel = window.getSelection && window.getSelection();
+    if (sel && sel.type === 'Range' && String(sel).trim()) return;
+    e.preventDefault();
+    e.stopPropagation();
+    MI.showSvgFullscreen(svg);
+  });
 };
 
 // Markdown
@@ -672,6 +710,14 @@ MI.registerRenderer(['md', 'markdown'], ({ path, content }) => {
   });
   // 脚注区：定义行已被块级扩展吃掉（渲染为空），这里在文末汇总成 Obsidian 同款脚注列表
   if (MI.renderFootnotes) MI.renderFootnotes(wrap);
+  // 表格包一层滚动容器：保证宽表横向滚动时不裁切圆角发丝线外框（与 Live Preview .cm-md-table-scroll 同源）
+  wrap.querySelectorAll('table').forEach((tbl) => {
+    if (tbl.parentElement && tbl.parentElement.classList.contains('md-table-wrap')) return;
+    const holder = document.createElement('div');
+    holder.className = 'md-table-wrap';
+    tbl.parentNode.insertBefore(holder, tbl);
+    holder.appendChild(tbl);
+  });
   // 代码块语法高亮 + 复制/运行按钮（运行 = run:code IPC 写临时文件新开 cmd 执行）
   const RUNNABLE = ['js', 'javascript', 'node', 'py', 'python', 'bat', 'cmd', 'batch', 'powershell', 'ps1', 'pwsh', 'sh', 'bash'];
   wrap.querySelectorAll('pre code').forEach((el) => {

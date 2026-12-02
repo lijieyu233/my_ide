@@ -229,19 +229,20 @@ app.whenReady().then(async () => {
       add('⑦b CM6 选区层有颜色（accent tint）', !!c.selBg && c.selBg !== 'rgba(0, 0, 0, 0)', 'selBg=' + c.selBg + ' accent=' + c.accent);
     }
 
-    // ---------- ⑧ mermaid 容器不再画底色 ----------
+    // ---------- ⑧ mermaid 容器带柔和底色卡片 + 外层保留 padding 高度模型 ----------
     {
       const m = await wc.executeJavaScript(probe(`
         const v = (window.Viewer.cm.view || window.Viewer.cm);
         const box = v.dom.querySelector('.cm-md-mermaid');
         if (!box) return { err: 'no mermaid box' };
+        const card = box.querySelector('.cm-md-mermaid-card');
         const cs = getComputedStyle(box);
-        const before = getComputedStyle(box, '::before');
-        return { margin: cs.margin, padding: cs.padding, beforeContent: before.content, beforeBg: before.backgroundColor,
-                 beforeDisplay: before.display };
+        const ccs = card ? getComputedStyle(card) : null;
+        return { margin: cs.margin, padding: cs.padding, hasCard: !!card,
+                 cardBg: ccs ? ccs.backgroundColor : '', cardBgImg: ccs ? ccs.backgroundImage : '' };
       `), true);
-      const noBg = !m.beforeBg || m.beforeBg === 'rgba(0, 0, 0, 0)' || m.beforeContent === 'none';
-      add('⑧ mermaid 容器不画底色（用户要求隐藏背景）', noBg, '::before content=' + m.beforeContent + ' bg=' + m.beforeBg);
+      const hasBg = !!m.hasCard && !!m.cardBg && m.cardBg !== 'rgba(0, 0, 0, 0)' && m.cardBg !== 'transparent';
+      add('⑧ mermaid 容器带柔和底色卡片（.cm-md-mermaid-card）', hasBg, 'bg=' + m.cardBg + ' img=' + (m.cardBgImg || '').slice(0, 24));
       add('⑧b mermaid 容器用 padding 而非 margin（CM6 高度模型）', String(m.margin).startsWith('0px'),
         'margin=' + m.margin + ' padding=' + m.padding);
     }
