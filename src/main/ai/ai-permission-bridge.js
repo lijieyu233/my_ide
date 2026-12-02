@@ -6,8 +6,17 @@ function createBridge({ ipcMain, WebContentsView, tools, ownerOf, windowFor, pol
   const ui = require('./ai-approval-ui').createUI({ ipcMain, WebContentsView, getWindow: windowFor,stopRequest:(owner,context)=>{stopRequest(owner,context);authority.revoke(owner);},
     getAppearance: async owner => {
       const win = windowFor(owner); if (!win || win.isDestroyed()) return {};
-      const result = await win.webContents.executeJavaScriptInIsolatedWorld(982, [{ code: `({light:document.documentElement.dataset.theme==='light'||document.body.classList.contains('theme-light')||document.body.classList.contains('theme-pink'),panelWidth:document.getElementById('ai-panel')?.getBoundingClientRect().width||380})` }]);
-      return { ...result, panelWidth: result.panelWidth * win.webContents.getZoomFactor() };
+      const result = await win.webContents.executeJavaScriptInIsolatedWorld(982, [{ code: `(() => {
+        const p = document.getElementById('ai-panel'), r = p && !p.classList.contains('hidden') ? p.getBoundingClientRect() : null;
+        return {
+          light: document.documentElement.dataset.theme === 'light' || document.body.classList.contains('theme-light') || document.body.classList.contains('theme-pink'),
+          panelWidth: r?.width || 380,
+          panelRect: r && r.width > 0 && r.height > 0 ? { x: r.left, y: r.top, width: r.width, height: r.height } : null,
+        };
+      })()` }]);
+      const z = win.webContents.getZoomFactor();
+      const pr = result.panelRect ? { x: result.panelRect.x * z, y: result.panelRect.y * z, width: result.panelRect.width * z, height: result.panelRect.height * z } : null;
+      return { ...result, panelWidth: (result.panelWidth || 380) * z, panelRect: pr };
     },
   });
   const authority = require('./ai-tool-authority').createAuthority({ tools, readPolicy: (owner, context) => store.read(owner, context), confirm: ui.confirm,

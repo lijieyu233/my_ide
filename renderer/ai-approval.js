@@ -10,10 +10,19 @@
       let total = 4;
       for (const child of rootEl.children) {
         if (child.hidden) continue;
-        if (child.id === 'preview') total += Math.min(380, child.scrollHeight);
-        else total += child.offsetHeight;
+        if (child.id === 'preview') {
+          if (child.children.length) {
+            const cs = getComputedStyle(child);
+            const pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+            let innerH = 0;
+            for (const row of child.children) innerH += row.offsetHeight;
+            total += Math.min(360, Math.ceil(innerH + pad));
+          }
+        } else {
+          total += child.offsetHeight;
+        }
       }
-      void window.aiApproval.resize(request.id, Math.max(150, total)).catch(() => {});
+      void window.aiApproval.resize(request.id, Math.max(120, Math.ceil(total))).catch(() => {});
     };
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(send));
     else send();
