@@ -1818,7 +1818,9 @@ const AiPanel = (() => {
   }
   async function openAntigravitySession(target,showNotice = false) {
     const id = target.id, targetRoot = target.rootDir || '';
-    if (curSessionId === id && (!targetRoot || pathKey(targetRoot) === pathKey(workspaceRoot())) && currentRun?.engine === 'antigravity' && runIsLive(currentRun)) return;
+    if (curSessionId === id && (!targetRoot || pathKey(targetRoot) === pathKey(workspaceRoot()))
+        && ((currentRun?.engine === 'antigravity' && runIsLive(currentRun))
+          || (dshSessionAccess?.sessionId === id && dshSessionAccess?.state === 'ready' && dshSessionAccess?.hasHistory))) return;
     const parked=parkedRecordOf(id);if(parked){restoreBackgroundRun({sessionId:id,hit:parked});return;}
     saveAntigravityComposer();persistSession();detachRun();
     if (targetRoot && pathKey(targetRoot) !== pathKey(workspaceRoot())) {
@@ -1845,7 +1847,6 @@ const AiPanel = (() => {
     const all=loadSessions();saveSessions([{...saved,...target,id,nativeSessionId:dshSessionAccess.hostId,msgs,ts:toEpochMs(target.ts) || toEpochMs(saved?.ts) || 0,title:target.title || saved?.title || sessTitle(msgs)},...all.filter(item=>item.id!==id)]);
     await replayHistory(()=>ticket===sessionLoadTicket&&scope===sessKey()&&id===curSessionId);
     renderUsage();refreshHistInPlace();void refreshAntigravityOptions();
-    if(showNotice)MI.toast(result.readOnly?'已载入会话（只读）':'已恢复 Antigravity 原会话','ok');
   }
 
   // Antigravity 桌面端原生融合：沿用左侧「会话」侧栏、右侧聊天区/输入框与内置浏览器 Remote Control。
@@ -2150,7 +2151,6 @@ const AiPanel = (() => {
     void window.myIDE?.ai?.antigravityDesktopWatch?.(nativeId);
     dshOptionsState = 'ready';
     refreshModelSel(); setBusyUI(false); antigravityDesktopConnectionInfo(); syncAgyDesktopRunState();
-    if (showNotice) MI.toast('已打开桌面端会话（只读跟看）', 'ok');
   }
   async function sendAntigravityDesktop() {
     if (rejectDshSend()) return;
