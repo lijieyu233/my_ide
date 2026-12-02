@@ -1652,16 +1652,34 @@ const AiPanel = (() => {
   let antigravitySignedOut = false, antigravityAccountBusy = false;
   let antigravityCatalog = {items:[],projects:[]}, antigravityCatalogRequest = null, antigravityArchiveOnly = false;
   let agyDetachedRun = null;
+  let agyBgActivity = null;
+  const agyBgRenderedSteps = new Map();
   function agyDetachedRunning() {
     return !busy && getConfig().engine === 'antigravity' && !!agyDetachedRun
       && agyDetachedRun.nativeSessionId === dshSessionAccess?.hostId
       && pathKey(agyDetachedRun.rootDir) === pathKey(sessionRoot());
   }
+  function agyBgActivityActive() {
+    return !busy && !agyDetachedRunning() && getConfig().engine === 'antigravity' && !!agyBgActivity
+      && agyBgActivity.nativeSessionId === dshSessionAccess?.hostId;
+  }
+  function labelFromAgyBgUpdate(u, fallback = 'Antigravity 后台运行中…') {
+    if (!u || typeof u !== 'object') return fallback;
+    if (u.sessionUpdate === 'background_waiting') return u.text || 'Antigravity 后台任务运行中，完成后将自动续跑…';
+    if (u.sessionUpdate === 'background_wakeup') return u.text || 'Antigravity 后台任务已回调，继续处理中…';
+    if (u.sessionUpdate === 'agent_thought_chunk') return 'Antigravity 后台思考中…';
+    if (u.sessionUpdate === 'tool_call') return u.title ? ('Antigravity 后台执行：' + String(u.title).slice(0, 48)) : 'Antigravity 后台执行工具中…';
+    if (u.sessionUpdate === 'tool_call_update') return 'Antigravity 后台执行工具中…';
+    if (u.sessionUpdate === 'agent_message_chunk') return 'Antigravity 后台输出中…';
+    return fallback;
+  }
   function renderAgyDetachedRunState(updates = null, stopNow = false) {
     const el = document.getElementById('ai-runstate');
     const textEl = el?.querySelector('.ai-run-text');
     if (!el || !textEl) return;
-    if (stopNow || !agyDetachedRunning()) {
+    const detachedActive = !stopNow && agyDetachedRunning();
+    const bgActive = !stopNow && !detachedActive && agyBgActivityActive();
+    if (!detachedActive && !bgActive) {
       if (el.dataset.agyDetached === '1') {
         el.classList.remove('running');
         el.classList.add('hidden');
@@ -1670,14 +1688,15 @@ const AiPanel = (() => {
       }
       return;
     }
-    let label = agyDetachedRun.stopping ? '正在停止 Antigravity · 等待原生回执' : agyDetachedRun.label || 'Antigravity 后台运行中…';
-    if (!agyDetachedRun.stopping && Array.isArray(updates) && updates.length) {
-      for (const u of updates) {
-        if (u?.sessionUpdate === 'agent_thought_chunk') label = 'Antigravity 后台思考中…';
-        else if (u?.sessionUpdate === 'tool_call' || u?.sessionUpdate === 'tool_call_update') label = 'Antigravity 后台执行工具中…';
-        else if (u?.sessionUpdate === 'agent_message_chunk') label = 'Antigravity 后台输出中…';
-      }
+    let label = detachedActive
+      ? (agyDetachedRun.stopping ? '正在停止 Antigravity · 等待原生回执' : agyDetachedRun.label || 'Antigravity 后台运行中…')
+      : (agyBgActivity.label || 'Antigravity 后台任务运行中…');
+    if (detachedActive && !agyDetachedRun.stopping && Array.isArray(updates) && updates.length) {
+      for (const u of updates) label = labelFromAgyBgUpdate(u, label);
       agyDetachedRun.label = label;
+    } else if (bgActive && Array.isArray(updates) && updates.length) {
+      for (const u of updates) label = labelFromAgyBgUpdate(u, label);
+      agyBgActivity.label = label;
     }
     el.dataset.agyDetached = '1';
     el.dataset.outcome = 'running';
@@ -4704,6 +4723,7 @@ const AiPanel = (() => {
     const agyDetached = !b && agyDetachedRunning();
     const external = !b && (dshObservedRunning() || !!codexSharedTurn() || agyDetached);
     const stopping = !!currentRun?.antigravityStopping || (agyDetached && !!agyDetachedRun?.stopping) || !!dshWatch?.stopping || !b && !!codexSharedTurn() && nativeInputPending;
+    if (b && agyBgActivity) { agyBgActivity = null; renderAgyDetachedRunState(null, true); }
     if (!b && getConfig().engine === 'antigravity') renderAgyDetachedRunState();
     if (b && isCodex()) codexLiveView = null;
     if (isCodex()) {
@@ -8586,6 +8606,53 @@ const AiPanel = (() => {
     if(record){if(record.run===previous)withBackgroundView(record,start);}else start();
   }
   async function handleAntigravityEvent(event) {
+    if (event.type === 'backgroundUpdate') {
+      if (!backgroundView && !busy && getConfig().engine === 'antigravity' && event.nativeSessionId &&
+          event.nativeSessionId === dshSessionAccess?.hostId) {
+        const label = labelFromAgyBgUpdate(event.update, agyBgActivity?.label || 'Antigravity 后台任务运行中…');
+        agyBgActivity = { nativeSessionId: event.nativeSessionId, label };
+        renderAgyDetachedRunState([event.update]);
+      }
+      return;
+    }
+    if (event.type === 'backgroundReply') {
+      const sid = event.nativeSessionId;
+      const text = typeof event.text === 'string' ? event.text : '';
+      const trimmed = text.trim();
+      const matchesCurrent = !backgroundView && getConfig().engine === 'antigravity' && sid && sid === dshSessionAccess?.hostId;
+      if (event.hasPendingTask) {
+        if (matchesCurrent) agyBgActivity = { nativeSessionId: sid, label: 'Antigravity 后台任务运行中，完成后将自动续跑…' };
+      } else if (agyBgActivity?.nativeSessionId === sid) {
+        agyBgActivity = null;
+      }
+      if (matchesCurrent && trimmed) {
+        let seen = agyBgRenderedSteps.get(sid);
+        if (!seen) { seen = new Set(); agyBgRenderedSteps.set(sid, seen); }
+        const dupStep = Number.isInteger(event.stepIndex) && seen.has(event.stepIndex);
+        const lastMsg = msgs[msgs.length - 1];
+        const dupText = lastMsg?.role === 'assistant' && String(lastMsg.content || '').trim() === trimmed;
+        if (!dupStep && !dupText) {
+          if (Number.isInteger(event.stepIndex)) seen.add(event.stepIndex);
+          msgs.push({ role: 'assistant', content: text });
+          addMsg('assistant', text);
+          persistSession();
+          refreshHistInPlace();
+        }
+        renderAgyDetachedRunState(null, !event.hasPendingTask);
+      } else {
+        if (matchesCurrent) renderAgyDetachedRunState(null, !event.hasPendingTask);
+        refreshHistInPlace();
+        void refreshAntigravityCatalog({ background: true });
+      }
+      return;
+    }
+    if (event.type === 'backgroundCompleted') {
+      if (agyBgActivity?.nativeSessionId === event.nativeSessionId) {
+        agyBgActivity = null;
+        renderAgyDetachedRunState(null, true);
+      }
+      return;
+    }
     if (event.type === 'detachedUpdate') {
       if (!backgroundView && getConfig().engine === 'antigravity' && event.nativeSessionId &&
           (event.nativeSessionId === dshSessionAccess?.hostId || agyDetachedRun?.nativeSessionId === event.nativeSessionId)) {

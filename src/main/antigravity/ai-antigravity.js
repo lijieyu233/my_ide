@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const { createStore } = require('./antigravity-store');
 const { reportedWorkspacePath, normalizeProxyUrl, isVersionAtLeast } = require('./agy-runtime');
 const antigravityPermissions = require('./antigravity-permissions');
+const { createCliTranscriptWatcher } = require('./antigravity-cli-watcher');
 const clone = value => JSON.parse(JSON.stringify(value));
 const browserAuthMethods = ['oauth-personal', 'oauth-business'];
 const error = (message, code, extra = {}) => Object.assign(Error(message), { code, ...extra });
@@ -111,10 +112,140 @@ function createService(options = {}) {
   };
   const store = options.store || createStore(storeFile, options.storeOptions);
   const getSharedHost = () => (typeof options.sharedHost === 'function' ? options.sharedHost() : options.sharedHost) || null;
-  const connections = new Map(), starting = new Map(), attached = new Map(), runs = new Map(), nativeRuns = new Map(), locks = new Map(), replay = new Map(), blocked = new Map(), queueNotified = new Set(), closing = new Set(), draftConfig = new Map();
+  const connections = new Map(), starting = new Map(), attached = new Map(), runs = new Map(), nativeRuns = new Map(), locks = new Map(), replay = new Map(), blocked = new Map(), queueNotified = new Set(), closing = new Set(), draftConfig = new Map(), lastBgReply = new Map();
   let disposed = false, generation = 0;
   let cliStopped = false, cliStopping = false, queuedDispatches = 0;
   let accountOperation = null;
+  function findStoreEntriesByNativeId(root, nativeId) {
+    if (!opaqueId(nativeId)) return [];
+    return Object.entries(store.snapshot().sessions || {}).filter(([, rec]) => rec?.id === nativeId && (!root || !rec.cwd || norm(rec.cwd) === root));
+  }
+  async function persistBackgroundReply(root, nativeId, text) {
+    if (disposed || !opaqueId(nativeId) || typeof text !== 'string' || !text.trim()) return;
+    const trimmed = text.trim();
+    const matches = findStoreEntriesByNativeId(root, nativeId);
+    if (!matches.length) return;
+    await store.transaction(data => {
+      for (const [storeKey] of matches) {
+        const rec = data.sessions?.[storeKey];
+        if (!rec || rec.external || rec.unknown || rec.historyCacheFull) continue;
+        const hist = Array.isArray(rec.history) ? rec.history : (rec.history = []);
+        const lastAgent = hist.findLast(item => item?.sessionUpdate === 'agent_message_chunk' && item?.content?.type === 'text');
+        if (lastAgent && String(lastAgent.content.text || '').trim() === trimmed) continue;
+        const chunk = { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } };
+        const nextHistory = [...hist, chunk];
+        if (Buffer.byteLength(JSON.stringify(nextHistory)) <= (options.maxCachedHistoryBytes || 32 * 1024 * 1024)) {
+          rec.history = nextHistory;
+        } else {
+          rec.historyCacheFull = true;
+          rec.latestTurn = [chunk];
+        }
+      }
+    });
+  }
+  function emitBackgroundEvent(event) {
+    if (disposed || !event) return;
+    if (event.type === 'backgroundReply') {
+      const sid = event.nativeSessionId;
+      const trimmed = String(event.text || '').trim();
+      if (!trimmed) return;
+      const prev = lastBgReply.get(sid);
+      if (prev && prev.text === trimmed && Date.now() - prev.at < 15000) return;
+      lastBgReply.set(sid, { text: trimmed, at: Date.now() });
+      if (lastBgReply.size > 64) lastBgReply.delete(lastBgReply.keys().next().value);
+      void persistBackgroundReply(event.root, sid, event.text).catch(() => {});
+    }
+    try { options.onBackgroundEvent?.(event); } catch {}
+  }
+  function clearBgFollowup(conn, sessionId) {
+    if (!conn?.bgFollowups) return;
+    if (sessionId !== undefined) {
+      const entry = conn.bgFollowups.get(sessionId);
+      if (entry?.timer) clearTimeout(entry.timer);
+      conn.bgFollowups.delete(sessionId);
+      conn.bgTools?.delete(sessionId);
+      return;
+    }
+    for (const entry of conn.bgFollowups.values()) {
+      if (entry?.timer) clearTimeout(entry.timer);
+    }
+    conn.bgFollowups.clear();
+    conn.bgTools?.clear();
+  }
+  function handleUnsolicitedUpdate(conn, id, update) {
+    if (!['agent_thought_chunk', 'tool_call', 'tool_call_update', 'agent_message_chunk'].includes(update.sessionUpdate)) return;
+    const key = nativeKey(conn, id);
+    if (!attached.has(key) && !findStoreEntriesByNativeId(conn.root, id).length) return;
+    if (!conn.bgFollowups) conn.bgFollowups = new Map();
+    if (!conn.bgTools) conn.bgTools = new Map();
+    let bg = conn.bgFollowups.get(id);
+    if (!bg) {
+      bg = { text: '', bytes: 0, pendingTools: new Set(), timer: null };
+      conn.bgFollowups.set(id, bg);
+    }
+    const size = Buffer.byteLength(JSON.stringify(update));
+    if (bg.bytes + size <= (options.maxTurnBytes || 4 * 1024 * 1024)) {
+      bg.bytes += size;
+      if (update.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text') {
+        bg.text += String(update.content.text || '');
+      }
+    }
+    if (opaqueId(update.toolCallId)) {
+      let tools = conn.bgTools.get(id);
+      if (!tools) { tools = new Map(); conn.bgTools.set(id, tools); }
+      if (tools.has(update.toolCallId) || tools.size < (options.maxToolEntries || 512)) {
+        tools.set(update.toolCallId, { ...(tools.get(update.toolCallId) || {}), ...clone(update) });
+      }
+      if (update.sessionUpdate === 'tool_call') bg.pendingTools.add(update.toolCallId);
+      else if (update.sessionUpdate === 'tool_call_update' && ['completed', 'failed', 'cancelled', 'error'].includes(update.status)) {
+        bg.pendingTools.delete(update.toolCallId);
+      }
+    }
+    emitBackgroundEvent({
+      type: 'backgroundUpdate',
+      cwd: conn.cwd,
+      root: conn.root,
+      nativeSessionId: id,
+      update: clone(update),
+    });
+    clearTimeout(bg.timer);
+    const delay = bg.pendingTools.size > 0
+      ? (options.bgFollowupToolTimeoutMs ?? 15000)
+      : (options.bgFollowupSettleMs ?? 1800);
+    bg.timer = setTimeout(() => {
+      if (conn.bgFollowups?.get(id) !== bg) return;
+      conn.bgFollowups.delete(id);
+      conn.bgTools?.delete(id);
+      if (bg.text.trim()) {
+        emitBackgroundEvent({
+          type: 'backgroundReply',
+          cwd: conn.cwd,
+          root: conn.root,
+          nativeSessionId: id,
+          text: bg.text,
+          hasPendingTask: false,
+          source: 'acp',
+        });
+      }
+      emitBackgroundEvent({
+        type: 'backgroundCompleted',
+        cwd: conn.cwd,
+        root: conn.root,
+        nativeSessionId: id,
+        source: 'acp',
+      });
+    }, Math.max(10, delay));
+    bg.timer.unref?.();
+  }
+  const watchCliDir = options.cliDataDir || (!options.connectFactory ? path.join(os.homedir(), '.gemini', 'antigravity-cli') : '');
+  const cliWatcher = watchCliDir && options.enableCliWatcher !== false
+    ? createCliTranscriptWatcher({
+      cliDataDir: watchCliDir,
+      pollMs: options.watchPollMs ?? 700,
+      isForegroundActive: sid => [...nativeRuns.values()].some(r => !r.finished && r.record?.id === sid),
+      onEvent: event => emitBackgroundEvent(event),
+    })
+    : null;
   function permissionMode() {
     const mode = typeof options.getPermissionMode === 'function' ? options.getPermissionMode() : antigravityPermissions.defaultMode;
     return antigravityPermissions.valid(mode) ? mode : antigravityPermissions.defaultMode;
@@ -223,7 +354,7 @@ function createService(options = {}) {
     });
   }
   async function closeConnection(conn, cause = error('Antigravity 连接已关闭', 'AGY_DISCONNECTED'), { closeWorker = false } = {}) {
-    clearTimeout(conn.idleTimer); closing.add(conn.root);
+    clearTimeout(conn.idleTimer); clearBgFollowup(conn); closing.add(conn.root);
     try {
       conn.rpc.close(cause);
       if (conn.detachedHost) {
@@ -308,6 +439,8 @@ function createService(options = {}) {
             update: clone(update),
           });
         } catch {}
+      } else {
+        handleUnsolicitedUpdate(conn, id, update);
       }
       return;
     }
@@ -346,7 +479,35 @@ function createService(options = {}) {
     if (!['session/request_permission', 'elicitation/create'].includes(method)) throw error('Unsupported client request', -32601);
     const run = nativeRuns.get(nativeKey(conn, params?.sessionId));
     const cancelled = () => method === 'session/request_permission' ? { outcome: { outcome: 'cancelled' } } : { action: 'cancel' };
-    if (!run || run.conn !== conn || run.finished || run.stopping || request.generation != null && request.generation !== conn.generation || signal?.aborted) return cancelled();
+    if (request.generation != null && request.generation !== conn.generation || signal?.aborted) return cancelled();
+    if (!run || run.conn !== conn || run.finished || run.stopping) {
+      const sid = params?.sessionId;
+      if (method === 'session/request_permission' && opaqueId(sid) && !replay.has(nativeKey(conn, sid))
+          && (conn.daemonActiveTurns?.has(sid) || conn.bgFollowups?.has(sid) || attached.has(nativeKey(conn, sid)))) {
+        if (Buffer.byteLength(JSON.stringify(params || {})) > 256 * 1024) throw error('Client request exceeds limit', -32602);
+        const bgTool = conn.bgTools?.get(sid)?.get(params.toolCall?.toolCallId) || {};
+        const toolCall = clone({ ...bgTool, ...(params.toolCall || {}) });
+        if (Buffer.byteLength(JSON.stringify(toolCall)) > 256 * 1024) throw error('Permission details exceed limit', -32602);
+        const choices = (Array.isArray(params.options) ? params.options : []).filter(option => opaqueId(option.optionId) && ['allow_once', 'reject_once'].includes(option.kind));
+        const input = toolCall.rawInput;
+        const target = input && ['path', 'file_path', 'filePath', 'url'].some(key => typeof input[key] === 'string' && input[key].trim());
+        const commandFields = ['command', 'cmd', 'script'];
+        if (toolCall.kind === 'execute') commandFields.push('CommandLine');
+        const hasOperation = input && typeof input === 'object' && (commandFields.some(key => typeof input[key] === 'string' && input[key].trim()) || target && (['patch', 'diff', 'content'].some(key => typeof input[key] === 'string') || ['read', 'search', 'fetch'].includes(toolCall.kind))) ||
+          Array.isArray(toolCall.content) && toolCall.content.some(block => block.type === 'diff' && typeof block.path === 'string' && (typeof block.newText === 'string' || typeof block.oldText === 'string'));
+        const accept = choices.find(choice => choice.kind === 'allow_once');
+        if (hasOperation && accept && antigravityPermissions.shouldAutoAllow({
+          mode: permissionMode(),
+          cwd: conn.cwd,
+          toolCall,
+          projectTree: false,
+          protectedFiles: protectedFiles(),
+        })) {
+          return { outcome: { outcome: 'selected', optionId: accept.optionId } };
+        }
+      }
+      return cancelled();
+    }
     if (Buffer.byteLength(JSON.stringify(params || {})) > 256 * 1024) throw error('Client request exceeds limit', -32602);
     const id = crypto.randomUUID();
     clearTimeout(run.idleTimer);
@@ -473,6 +634,7 @@ function createService(options = {}) {
       const close = () => {
         options.projectMcp?.retire(conn.generation);
         clearTimeout(conn.idleTimer);
+        clearBgFollowup(conn);
         if (connections.get(info.root) === conn) connections.delete(info.root);
         for (const run of runs.values()) if (run.conn === conn) { settlePending(run); run.disconnected = true; }
         for (const [key, value] of attached) if (value === conn.generation) attached.delete(key);
@@ -521,6 +683,7 @@ function createService(options = {}) {
       const host = getSharedHost();
       if (host) await host.shutdown();
       cliStopped = true;
+      cliWatcher?.clear();
       await Promise.all(active.map(conn => closeConnection(conn)));
     } finally { cliStopping = false; }
     return cliStatus();
@@ -761,6 +924,7 @@ function createService(options = {}) {
       try {
         const next = await restore(conn, info, record, true);
         const configOptions = clone(next.configOptions?.length ? next.configOptions : cachedConfigOptions(info.root, storeKey));
+        void cliWatcher?.watch(next.id, { root: info.root, cwd: info.cwd });
         return { ok: true, sessionId: next.id, nativeSessionId: next.id, history: clone(next.history || []), messages: historyMessages(next.history), configOptions, readOnly: next.external === true, unknown: next.unknown === true };
       }
       catch (cause) { return { ok: false, error: cause.message, errorCode: cause.code, history: clone(old), messages: historyMessages(old), historyIncomplete: record.historyCacheFull === true || record.outputTruncated === true, latestTurn: clone(record.latestTurn || []), readOnly: record.external === true }; }
@@ -776,6 +940,7 @@ function createService(options = {}) {
     assertRecord(record, info, context);
     record = await reconcileCompletedTurn(conn, info, record);
     const active = activeTurnFor(conn, record.id);
+    if (!active) void cliWatcher?.watch(record.id, { root: info.root, cwd: info.cwd });
     const configOptions = clone(record.configOptions?.length ? record.configOptions : cachedConfigOptions(info.root, storeKey));
     return {
       ok: true,
@@ -880,6 +1045,8 @@ function createService(options = {}) {
       if (run.stopping) throw error('Antigravity 请求已停止', 'AGY_CANCELLED');
       const key = nativeKey(conn, record.id);
       if (nativeRuns.has(key) || replay.has(key)) throw error('Antigravity 同一会话已有活动轮次', 'AGY_BUSY');
+      clearBgFollowup(conn, record.id);
+      cliWatcher?.markForegroundStart(record.id, { root: info.root, cwd: info.cwd });
       nativeRuns.set(key, run); run.nativeKey = key; run.conn = conn; run.record = record; run.storeKey = storeKey; return { conn, record };
     });
   }
@@ -948,6 +1115,9 @@ function createService(options = {}) {
       if (run.projectMcpActive) options.projectMcp.deactivate(run.context, run.conn.generation);
       clearTimeout(run.cancelTimer); settlePending(run); run.finished = true; runs.delete(context.requestId);
       if (run.nativeKey && nativeRuns.get(run.nativeKey) === run) nativeRuns.delete(run.nativeKey);
+      if (run.normalEnd && !run.detached && run.record?.id && run.info) {
+        void cliWatcher?.syncAfterForeground(run.record.id, { root: run.info.root, cwd: run.info.cwd, foregroundText: run.text });
+      }
       if (run.normalEnd && run.info) queueReady(run.info, context).catch(cause => options.onDiagnostic?.({ code: cause.code, message: cause.message }));
     }
   }
@@ -1111,6 +1281,7 @@ function createService(options = {}) {
   }
   async function dispose() {
     disposed = true;
+    cliWatcher?.dispose();
     accountOperation?.abort();
     for (const run of runs.values()) {
       run.stopping = true;

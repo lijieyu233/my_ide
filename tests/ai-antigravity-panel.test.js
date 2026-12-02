@@ -298,5 +298,35 @@ async function test(name,fn){const f=fixture();fixtures.push(f);await fn(f);pass
   await until(()=>anchor.dataset.tone==='idle'&&popTitle.textContent==='未登录');
   assert.match(popHint.textContent,/账号/);
  });
+ await test('Antigravity 后台任务唤醒实时显示进度、追加回复并自动去重且不阻塞发送',async f=>{
+  const doc=f.w.document;
+  await f.enable();
+  f.type('触发后台任务');f.enter();await until(()=>f.calls.length===1);
+  const ctx=f.calls[0].context;
+  await f.event({type:'status',phase:'running',text:'Antigravity 正在处理',nativeSessionId:'native-bg-1',context:ctx});
+  f.finish(0,{text:'正在后台跑测试，完成后回报。'});
+  await until(()=>f.w.AiPanel.__testRun().status==='completed');
+
+  const runState=doc.getElementById('ai-runstate');
+  const sendBtn=doc.getElementById('ai-send');
+  await f.event({type:'backgroundUpdate',nativeSessionId:'native-bg-1',update:{sessionUpdate:'background_waiting',text:'Antigravity 后台任务运行中，完成后将自动续跑…'}});
+  assert(!runState.classList.contains('hidden'),'显示后台等待进度条');
+  assert.match(runState.textContent,/后台任务运行中/);
+  assert.equal(sendBtn.getAttribute('aria-label'),'发送消息','不劫持发送按钮为停止按钮');
+
+  await f.event({type:'backgroundUpdate',nativeSessionId:'native-bg-1',update:{sessionUpdate:'tool_call',title:'run_command'}});
+  assert.match(runState.textContent,/run_command/);
+
+  const finalText='后台任务已完成并推送 commit 1234567。';
+  await f.event({type:'backgroundReply',nativeSessionId:'native-bg-1',stepIndex:184,text:finalText,hasPendingTask:false});
+  const countMatches=()=>[...doc.querySelectorAll('#ai-msgs .ai-assistant')].filter(n=>n.textContent.includes(finalText)).length;
+  assert.equal(countMatches(),1,'后台唤醒回复直接渲染到聊天区');
+  assert(runState.classList.contains('hidden'),'完成后自动收起后台进度条');
+
+  // 重复事件（相同 stepIndex 或相同文本）不得重复追加
+  await f.event({type:'backgroundReply',nativeSessionId:'native-bg-1',stepIndex:184,text:finalText,hasPendingTask:false});
+  await f.event({type:'backgroundReply',nativeSessionId:'native-bg-1',text:finalText,hasPendingTask:false});
+  assert.equal(countMatches(),1,'重复回调不重复追加回复');
+ });
  console.log('Antigravity renderer: '+passed+' passed');
 })().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>fixtures.forEach(f=>f.close()));

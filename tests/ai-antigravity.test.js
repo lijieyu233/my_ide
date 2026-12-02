@@ -493,6 +493,114 @@ async function test(name, fn) { await fn(); passed++; console.log('PASS ' + name
         await fs.rm(cliDataDir, { recursive: true, force: true });
       }
     });
+    await test('forwards unsolicited ACP session/update after end_turn into background events and store history', async () => {
+      const bgEvents = [];
+      const f = fixture({
+        options: {
+          bgFollowupSettleMs: 30,
+          getPermissionMode: () => 'workspace-auto',
+          onBackgroundEvent: event => bgEvents.push(event),
+        },
+      });
+      try {
+        const ctx = f.context();
+        const first = await f.send(ctx);
+        assert.equal(first.complete, true);
+        const sid = first.nativeSessionId;
+        const rpc = f.connections[0];
+
+        // Unsolicited wakeup after session/prompt returned end_turn
+        rpc.update(sid, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: '后台任务已完成' } });
+        rpc.update(sid, { sessionUpdate: 'tool_call', toolCallId: 'bg-t1', title: 'git push', kind: 'execute', rawInput: { command: 'git status' } });
+        const perm = await rpc.incoming('session/request_permission', {
+          sessionId: sid,
+          toolCall: { toolCallId: 'bg-t1', title: '读取文件', kind: 'read', rawInput: { path: 'a.txt' } },
+          options: [{ optionId: 'allow-1', kind: 'allow_once', name: '允许' }, { optionId: 'reject-1', kind: 'reject_once', name: '拒绝' }],
+        });
+        assert.deepEqual(perm, { outcome: { outcome: 'selected', optionId: 'allow-1' } });
+        rpc.update(sid, { sessionUpdate: 'tool_call_update', toolCallId: 'bg-t1', status: 'completed' });
+        rpc.update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '后台唤醒已完成提交与推送。' } });
+
+        await until(() => bgEvents.some(e => e.type === 'backgroundCompleted'));
+        assert(bgEvents.some(e => e.type === 'backgroundUpdate' && e.update?.sessionUpdate === 'tool_call'));
+        const reply = bgEvents.find(e => e.type === 'backgroundReply');
+        assert(reply, 'emits backgroundReply when unsolicited ACP turn settles');
+        assert.equal(reply.nativeSessionId, sid);
+        assert.equal(reply.text, '后台唤醒已完成提交与推送。');
+      } finally {
+        await f.service.dispose();
+      }
+    });
+    await test('CLI transcript watcher detects pending background task, wakeup progress, and untruncated reply without duplicating foreground text', async () => {
+      const cliDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'myide-agy-cli-watch-'));
+      const bgEvents = [];
+      const uuidSid = '11111111-2222-4333-8444-555555555555';
+      const f = fixture({
+        options: {
+          cliDataDir,
+          watchPollMs: 30,
+          onBackgroundEvent: event => bgEvents.push(event),
+        },
+        foreign: [],
+      });
+      // Override session/new ID to a realistic UUID (Windows paths disallow ':')
+      const origFactory = f.options.connectFactory;
+      const service = createService({
+        ...f.options,
+        connectFactory: async args => {
+          const out = await origFactory(args);
+          const origReq = out.rpc.request;
+          out.rpc.request = async (method, params, hooks) => {
+            if (method === 'session/new') {
+              return { sessionId: uuidSid, configOptions: [{ id: 'model', category: 'model', type: 'select', currentValue: 'model-a', options: [{ value: 'model-a' }] }] };
+            }
+            return origReq(method, params, hooks);
+          };
+          return out;
+        },
+      });
+      try {
+        await f.service.dispose();
+        const ctx = f.context();
+        const logsDir = path.join(cliDataDir, 'brain', uuidSid, '.system_generated', 'logs');
+        await fs.mkdir(logsDir, { recursive: true });
+        const tFile = path.join(logsDir, 'transcript.jsonl');
+        const fullFile = path.join(logsDir, 'transcript_full.jsonl');
+
+        // Seed foreground steps including a running background task and trailing foreground text
+        await fs.writeFile(tFile, [
+          JSON.stringify({ step_index: 10, type: 'GENERIC', status: 'RUNNING', content: `Tool is running as a background task with task id: ${uuidSid}/task-99` }),
+          JSON.stringify({ step_index: 11, type: 'PLANNER_RESPONSE', status: 'DONE', content: 'live answer' }),
+        ].join('\n') + '\n');
+
+        const first = await service.chat({}, [{ role: 'user', content: 'question' }], [], ctx, () => {});
+        assert.equal(first.complete, true);
+        assert.equal(first.nativeSessionId, uuidSid);
+        await until(() => bgEvents.some(e => e.type === 'backgroundUpdate' && e.update?.sessionUpdate === 'background_waiting'));
+        assert(!bgEvents.some(e => e.type === 'backgroundReply' && e.text === 'live answer'), 'must not duplicate foreground reply');
+
+        // Append background task completion, tool call, and truncated final reply (full text in transcript_full.jsonl)
+        const fullReply = '最终完整回复：已完成全部校验并推送到 origin/dev。';
+        await fs.writeFile(fullFile, JSON.stringify({ step_index: 15, type: 'PLANNER_RESPONSE', status: 'DONE', content: fullReply }) + '\n');
+        await fs.appendFile(tFile, [
+          JSON.stringify({ step_index: 12, type: 'SYSTEM_MESSAGE', status: 'DONE', content: `Task id "${uuidSid}/task-99" finished with result: ok` }),
+          JSON.stringify({ step_index: 13, type: 'PLANNER_RESPONSE', status: 'DONE', tool_calls: [{ name: 'run_command' }] }),
+          JSON.stringify({ step_index: 14, type: 'GENERIC', status: 'DONE', content: 'Command exited with code 0.' }),
+          JSON.stringify({ step_index: 15, type: 'PLANNER_RESPONSE', status: 'DONE', content: '最终完整回复（截断）...', truncated_fields: ['content'] }),
+        ].join('\n') + '\n');
+
+        await until(() => bgEvents.some(e => e.type === 'backgroundCompleted' && e.source === 'transcript'));
+        assert(bgEvents.some(e => e.type === 'backgroundUpdate' && e.update?.sessionUpdate === 'background_wakeup'));
+        assert(bgEvents.some(e => e.type === 'backgroundUpdate' && e.update?.sessionUpdate === 'tool_call' && e.update?.title === 'run_command'));
+        const reply = bgEvents.find(e => e.type === 'backgroundReply' && e.source === 'transcript');
+        assert(reply, 'emits backgroundReply from transcript watcher');
+        assert.equal(reply.text, fullReply, 'reads untruncated content from transcript_full.jsonl');
+        assert.equal(reply.stepIndex, 15);
+      } finally {
+        await service.dispose();
+        await fs.rm(cliDataDir, { recursive: true, force: true });
+      }
+    });
     console.log(`Antigravity session service: ${passed} passed`);
   } finally { await fs.rm(temp, { recursive: true, force: true }); }
 })().catch(cause => { console.error(cause); process.exitCode = 1; });

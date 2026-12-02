@@ -50,6 +50,8 @@ async function test(name, fn) {
       'src/main/antigravity/antigravity-permissions.js',
       'src/main/antigravity/antigravity-store.js', 'src/main/antigravity/agy-runtime.js', 'src/main/antigravity/acp-transport.js',
       'src/main/antigravity/antigravity-project-mcp.js',
+      'src/main/antigravity/antigravity-shared-host.js',
+      'src/main/antigravity/antigravity-cli-watcher.js',
       'src/main/antigravity/antigravity-desktop-reader.js', 'src/main/antigravity/antigravity-desktop-bridge.js');
     for (const file of production) put(file, fs.readFileSync(path.join(root, file)));
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
