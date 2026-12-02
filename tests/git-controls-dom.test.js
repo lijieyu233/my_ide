@@ -20,18 +20,18 @@ async function test(name, run) {
   const f = fixture(); try { await f.w.GitPanel.refresh(); await run(f); passed++; console.log('ok ' + name); } finally { f.w.close(); }
 }
 (async () => {
-  await test('菜单展开收起、历史、显示选项及刷新实际执行', async ({ w, q, calls }) => {
+  await test('菜单展开收起、直出历史显示选项放弃改动及刷新实际执行', async ({ w, q, calls }) => {
     const choose = async label => { q('#cd-tools-more').click(); const item = [...w.document.querySelectorAll('#git-float-menu .ctx-item')].find(x => x.textContent === label); assert(item, label); item.click(); await tick(); };
     await choose('收起全部'); assert([...w.document.querySelectorAll('.git-sec-body')].every(x => x.style.display === 'none'));
     await choose('展开全部'); assert([...w.document.querySelectorAll('.git-sec-body')].some(x => x.style.display !== 'none'));
-    await choose('提交历史'); assert(calls.includes('log')); await choose('显示选项'); assert(q('#git-float-menu').textContent.includes('分组'));
+    q('#cd-log').click(); assert(calls.includes('log')); q('#cd-view-opts').click(); assert(q('#git-float-menu').textContent.includes('分组'));
     let confirmed = false, discarded = false;
     w.Modal.confirm = async () => { confirmed = true; return false; }; w.myIDE.git.discardFiles = async () => { discarded = true; return { ok: 1, failed: [] }; };
-    await choose('放弃改动'); assert(confirmed); assert(!discarded);
+    q('#cd-discard').click(); assert(confirmed); assert(!discarded);
     await choose('搁置改动'); assert(q('#sv-box'));
     q('#cd-tools-more').click(); const menu = q('#git-float-menu'); menu.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); assert(!q('#git-float-menu'));
-    q('#cd-tools-more').click(); const oldItem = [...w.document.querySelectorAll('#git-float-menu .ctx-item')].find(x => x.textContent === '提交历史');
-    const count = calls.length; w.GitPanel.rootDir = 'C:/other'; oldItem.click(); assert.equal(calls.length, count); assert(!q('#git-float-menu')); w.GitPanel.rootDir = 'C:/repo'; await w.GitPanel.refresh();
+    q('#cd-tools-more').click(); const oldItem = [...w.document.querySelectorAll('#git-float-menu .ctx-item')].find(x => x.textContent === '搁置改动');
+    q('#sv-box')?.remove(); w.GitPanel.rootDir = 'C:/other'; oldItem.click(); assert(!q('#sv-box')); assert(!q('#git-float-menu')); w.GitPanel.rootDir = 'C:/repo'; await w.GitPanel.refresh();
     let refreshed = false; w.myIDE.git.status = async () => { refreshed = true; return { isRepo: true, changed: [], completeness: 'complete' }; }; await q('#cd-refresh').onclick(); assert(refreshed);
   });
   await test('差异读取勾选文件并展示正文，异常有反馈且恢复按钮', async ({ w, q, notices }) => {

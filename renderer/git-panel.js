@@ -704,7 +704,7 @@ const GitPanel = (() => {
     if (r.ahead) ab.push('待推送 ' + r.ahead);
     if (r.behind) ab.push('待拉取 ' + r.behind);
     const changedN = state && state.changed ? state.changed.length : 0;
-    el.textContent = [ab.join(' '), changedN ? changedN + ' 处修改' : ''].filter(Boolean).join(' · ');
+    el.textContent = [ab.join(' '), changedN ? changedN + ' 处' : ''].filter(Boolean).join(' · ');
     el.dataset.ahead = r.ahead == null ? '' : String(r.ahead);
     el.dataset.behind = r.behind == null ? '' : String(r.behind);
     // 远程信息提示（准确显示当前操作的远程仓库与数据来源）
@@ -796,9 +796,15 @@ const GitPanel = (() => {
     filesEl.appendChild(list);
     if (!state.changed.length && statusComplete()) {
       const d = document.createElement('div');
-      d.className = 'git-empty';
-      // 文案朴素、靠上：原来的「没有更改 ✨」占着 30px 上下留白还居中，看起来像页面坏了
-      d.textContent = state.branch === '(无提交)' ? '还没有任何提交 —— 勾选文件、写下提交信息，提交第一个吧' : '没有未提交的更改';
+      d.className = 'git-empty git-empty-clean';
+      const sub = state.branch === '(无提交)'
+        ? ''
+        : '<div class="git-empty-sub">工作区干净，与当前分支保持同步</div>';
+      const title = state.branch === '(无提交)'
+        ? '还没有任何提交 —— 勾选文件、写下提交信息，提交第一个吧'
+        : '没有未提交的更改';
+      d.innerHTML = IC.clean + '<div class="git-empty-title"></div>' + sub;
+      d.querySelector('.git-empty-title').textContent = title;
       list.appendChild(d);
     } else {
       for (const sec of fileSections()) list.appendChild(renderSection(sec));
@@ -806,6 +812,7 @@ const GitPanel = (() => {
     // 显示选项关掉「忽略的文件」时**不挂这个节点**（真隐藏，不是折叠）——用户 2026-09-27 明确要求
     if (showIgnored) list.appendChild(renderIgnoredSection());
     updateCheckUI();
+    syncCleanClass();
     list.scrollTop=scroll;
     if(selected)for(const row of list.querySelectorAll('.git-file'))if(row.dataset.file===selected)row.classList.add('sel');
     gitSelIdx = -1; // 结构改变后重新建立键盘位置
@@ -817,12 +824,12 @@ const GitPanel = (() => {
   // ---------- 「忽略的文件」节点（PyCharm）：默认收起，展开时才遍历工作区 ----------
   function renderIgnoredSection() {
     const wrap = document.createElement('div');
-    wrap.className = 'git-sec-wrap is-ignored';
+    const collapsed = secCollapsed.ignored !== false; // 默认收起
+    wrap.className = 'git-sec-wrap is-ignored' + (collapsed ? ' is-collapsed' : '');
     const head = document.createElement('div');
     head.className = 'git-sec-title';
     const caret = document.createElement('span');
     caret.className = 'caret';
-    const collapsed = secCollapsed.ignored !== false; // 默认收起
     caret.innerHTML = caretHtml(collapsed);
     const cb = document.createElement('input');
     cb.type = 'checkbox';
@@ -889,6 +896,7 @@ const GitPanel = (() => {
     const toggle = () => {
       const now = body.style.display === 'none';
       body.style.display = now ? '' : 'none';
+      wrap.classList.toggle('is-collapsed', !now);
       caret.innerHTML = caretHtml(!now);
       secCollapsed.ignored = !now;
       saveSecCollapse(secCollapsed);
@@ -1542,13 +1550,14 @@ const GitPanel = (() => {
     // 一次性的设置不该和刷新/回滚这些高频操作抢位置。
     // 显示选项（PyCharm 提交窗口工具栏的 ⋯ Show Options Menu）：分组方式 / 忽略的文件。
     // ⚠ 追加在**最后**：自检按索引取前面的按钮（展开 [3] / 收起 [4] / 分组 [5]）。
-    mk(IC.viewOpts, '显示选项：分组方式 / 忽略的文件', (e) => openViewOptionsMenu(document.getElementById('cd-tools-more') || e.currentTarget), 'cd-view-opts');
-    // 只常驻刷新与差异；低频和破坏性操作放入带名称的菜单，避免一排无说明图标。
+    mk(IC.viewOpts, '显示选项：分组方式 / 忽略的文件', (e) => openViewOptionsMenu(e.currentTarget), 'cd-view-opts');
+    // 方案 B1：高频 5 项（刷新 / 放弃 / 差异 / 历史 / 显示选项）直接放出，低频（展开/收起/搁置/远程）收进 ⋯。
     const tools = [...bar.querySelectorAll(':scope > .vt-btn')];
-    tools.forEach((button, index) => { if (index !== 0 && index !== 2) button.hidden = true; });
+    tools.forEach((button, index) => { if (![0, 1, 2, 7, 8].includes(index)) button.hidden = true; });
+    roll.classList.add('git-btn-danger');
     const more = document.createElement('button'); more.className = 'git-tools-more'; more.id = 'cd-tools-more';
-    more.innerHTML = '<svg class="ic" viewBox="0 0 16 16"><circle cx="3" cy="8" r=".7"/><circle cx="8" cy="8" r=".7"/><circle cx="13" cy="8" r=".7"/></svg>';
-    more.title = '更多 Git 操作'; more.setAttribute('aria-label', more.title); more.setAttribute('aria-haspopup', 'menu');
+    more.innerHTML = '<svg class="ic" viewBox="0 0 16 16"><circle class="fill" cx="3.5" cy="8" r=".95"/><circle class="fill" cx="8" cy="8" r=".95"/><circle class="fill" cx="12.5" cy="8" r=".95"/></svg>';
+    more.title = '更多 Git 操作：展开 / 收起全部 · 搁置 · 远程设置'; more.setAttribute('aria-label', more.title); more.setAttribute('aria-haspopup', 'menu');
     more.onclick = () => {
       const operationRoot = root, epoch = rootGeneration;
       const toItem = (button) => ({
@@ -1561,8 +1570,7 @@ const GitPanel = (() => {
       });
       const groups = [
         [tools[3], tools[4]],
-        [tools[5], tools[6], tools[7], tools[8]],
-        [roll],
+        [tools[5], tools[6]],
       ].map((g) => g.filter((b) => b && b.hidden)).filter((g) => g.length);
       const menuItems = [];
       groups.forEach((g, idx) => {
@@ -1855,6 +1863,7 @@ const GitPanel = (() => {
     chevDown: '<svg class="ic" style="width:11px;height:11px;display:inline-block;vertical-align:-1px" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.4 6.2 8 9.8l3.6-3.6"/></svg>',
     chevRight: '<svg class="ic" style="width:11px;height:11px;display:inline-block;vertical-align:-1px" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 4.4 9.8 8l-3.6 3.6"/></svg>',
     revertSm: '<svg class="ic" style="width:12px;height:12px;display:inline-block;vertical-align:-2px" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.6 3.4v9.2"/><path d="M12.6 8H6.4M9.4 4.8 6.2 8l3.2 3.2"/></svg>',
+    clean: '<svg class="ic git-empty-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.3l2.3 2.3 4.8-5"/></svg>',
   };
   const closeBtn = (id) => `<button type="button" class="x" id="${id}" aria-label="关闭">${IC.close}</button>`;
   const caretHtml = (collapsed) => (collapsed ? IC.chevRight : IC.chevDown) + '<span class="sr-only">' + (collapsed ? '▸' : '▾') + '</span>';
@@ -2214,6 +2223,15 @@ const GitPanel = (() => {
     try { el.selectionStart = el.selectionEnd = el.value.length; } catch {}
   }
 
+  function syncCleanClass() {
+    const panelEl = document.getElementById('panel-git');
+    if (!panelEl) return;
+    const amend = !!document.getElementById('commit-amend')?.checked;
+    const hasMsg = !!(document.getElementById('commit-msg')?.value || '').trim();
+    const isClean = !!(state && state.isRepo && statusComplete() && !state.changed.length && !amend && !hasMsg);
+    panelEl.classList.toggle('git-clean', isClean);
+  }
+
   // 节点三态 / 提交按钮 / 计数联动（旧的「全选」单选框已被节点三态复选框取代）
   function updateCheckUI() {
     if(filesEl)for(const input of filesEl.querySelectorAll('.cf-check'))input.checked=checked.has(input.dataset.file);
@@ -2243,6 +2261,7 @@ const GitPanel = (() => {
       count.textContent = has ? `${checked.size}/${total} 个文件` + (staged ? ` · ${staged} 个已暂存` : '') : '';
       count.title = '勾选的文件数 / 全部变更文件数' + (staged ? '（其中已在暂存区的数量）' : '');
     }
+    syncCleanClass();
   }
 
   // ---------- 回滚选中 ----------
@@ -3163,6 +3182,7 @@ const GitPanel = (() => {
       amendBackup = null;
       if (hist) hist.classList.remove('active');
     }
+    syncCleanClass();
   }
 
   // ---------- 初始化（静态面板事件绑定） ----------
@@ -3181,6 +3201,7 @@ const GitPanel = (() => {
         commitMsg = msg.value;
         lastDraft = msg.value;
         scheduleDraftSave(msg.value);
+        syncCleanClass();
       });
       msg.addEventListener('keydown', (e) => {
         if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); doCommit(false); }
