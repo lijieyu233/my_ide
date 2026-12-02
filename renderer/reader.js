@@ -32,8 +32,8 @@ window.Reader=(()=>{
     // 元数据在后台读取期间，刷新书架可能已替换缓存；此时必须重新取得当前工作区记录。
     install(tab,result);
   }
-  function install(tab,result){const store=context(tab);tab.readerInfo=result;const old=record(tab),index=old?.version===result.version&&Number.isSafeInteger(old.index)?Math.max(0,Math.min(result.chapters.length-1,old.index)):0;
-    store.books[key(tab)]={...old,id:old?.id||crypto.randomUUID(),title:result.title,path:old?.path||tab.path,version:result.version,kind:result.kind,total:result.chapters.length,chapterTitle:result.chapters[index].title,inShelf:old?.inShelf!==false&&(old?.id||library().length<(myIDE.reader.workspace?2000:200))?true:false,addedAt:old?.addedAt||Date.now(),index,anchor:old?.version===result.version?old.anchor:null,bookmarks:old?.version===result.version&&Array.isArray(old.bookmarks)?old.bookmarks.slice(0,200):[],updated:Date.now()};tab.readerIndex=index;tab.error=null;store.books[key(tab)].present=true;persist(store);
+  function install(tab,result,{preserveUpdated=false}={}){const store=context(tab);tab.readerInfo=result;const old=record(tab),index=old?.version===result.version&&Number.isSafeInteger(old.index)?Math.max(0,Math.min(result.chapters.length-1,old.index)):0;
+    store.books[key(tab)]={...old,id:old?.id||crypto.randomUUID(),title:result.title,path:old?.path||tab.path,version:result.version,kind:result.kind,total:result.chapters.length,chapterTitle:result.chapters[index].title,inShelf:old?.inShelf!==false&&(old?.id||library().length<(myIDE.reader.workspace?2000:200))?true:false,addedAt:old?.addedAt||Date.now(),index,anchor:old?.version===result.version?old.anchor:null,bookmarks:old?.version===result.version&&Array.isArray(old.bookmarks)?old.bookmarks.slice(0,200):[],updated:preserveUpdated&&old?.updated?old.updated:Date.now()};tab.readerIndex=index;tab.error=null;store.books[key(tab)].present=true;persist(store);
   }
   function release(tab){if(live?.tab===tab)save(tab);tab.readerGeneration=(tab.readerGeneration||0)+1;if(tab.readerInfo)myIDE.reader.close(tab.readerInfo.session).catch(()=>{});tab.readerInfo=null;tab.readerPage=null;}
   async function open(file){if(!file)file=await myIDE.fs.pickFile('打开书籍',[{name:'小说与漫画',extensions:['txt','epub','cbz']}]);if(!file)return {cancelled:true};if(!/\.(txt|epub|cbz)$/i.test(file))throw Error('首版支持TXT、EPUB、CBZ');const opened=await Viewer.openFile(file,{reader:true,reveal:false});if(opened?.ok&&Viewer.activeTab?.reader&&Viewer.activeTab.path.replace(/\\/g,'/').toLowerCase()===file.replace(/\\/g,'/').toLowerCase()){const r=record(Viewer.activeTab);if(r&&r.inShelf===false&&library().length<(myIDE.reader.workspace?2000:200)){r.inShelf=true;persist(context(Viewer.activeTab));}App.showTool('outline',{auto:true});}if(opened?.ok&&Viewer.activeTab?.path===file&&!Viewer.activeTab.reader)return {ok:false,error:'TXT仍有未保存内容或保存任务，请先保存后再阅读'};return opened;}
@@ -111,7 +111,7 @@ window.Reader=(()=>{
       const notes=JSON.stringify(window.ReaderNotes?.snapshot());opened=await myIDE.reader.open(tab.path);if(!opened.ok)throw Error(opened.error||'书籍读取失败');
       await sync();if(!current()||notes!==JSON.stringify(window.ReaderNotes?.snapshot()))throw Error('阅读标签或笔记已变化，请重新读取');
       // 新会话就绪才替换旧画面；失败或切换期间不丢旧目录、笔记与阅读位置。
-      dispose(view);install(tab,opened);opened=null;tab.readerGeneration=(generation||0)+1;
+      dispose(view);install(tab,opened,{preserveUpdated:true});opened=null;tab.readerGeneration=(generation||0)+1;
       if(before)myIDE.reader.close(before.session).catch(()=>{});Viewer.renderActive();renderCurrentOutline();
       MI.toast('重新读取完成，共'+tab.readerInfo.chapters.length+'章/页');return {ok:true,total:tab.readerInfo.chapters.length};
     }finally{view.reloading=false;if(opened?.session)await myIDE.reader.close(opened.session).catch(()=>{});}

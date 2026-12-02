@@ -3,6 +3,16 @@ const App = (() => {
   let root = null;
 
   // ---------- Modal（面板栈：支持设置页内再弹 confirm/prompt） ----------
+  function resetCtxMenu(extraClass = '') {
+    const menu = document.getElementById('ctx-menu');
+    if (!menu) return null;
+    menu.className = extraClass;
+    menu.replaceChildren();
+    delete menu.dataset.toolOwner;
+    menu.removeAttribute('role');
+    menu.removeAttribute('aria-label');
+    return menu;
+  }
   const mask = document.getElementById('modal-mask');
   const Modal = {
     stack: [],
@@ -23,8 +33,11 @@ const App = (() => {
     confirm(title, text) {
       return new Promise((resolve) => {
         const box = document.createElement('div');
+        box.classList.add('modal-compact');
+        box.setAttribute('role', 'dialog');
+        box.setAttribute('aria-modal', 'true');
         box.innerHTML = `
-          <div class="m-head">${title} <span class="x" id="cf-x">✕</span></div>
+          <div class="m-head">${title} <button type="button" class="x" id="cf-x" aria-label="关闭"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
           <div class="m-body"><div style="white-space:pre-wrap;line-height:1.6">${text}</div></div>
           <div class="m-foot">
             <button class="tb-btn m-cancel" id="cf-no">取消</button>
@@ -58,6 +71,7 @@ const App = (() => {
           if (i >= 0) Modal.stack.splice(i, 1);
           box.remove();
           if (!Modal.stack.length) mask.classList.add('hidden');
+          if (box.modalOrigin?.isConnected && !box.modalOrigin.closest('.hidden,[hidden]')) box.modalOrigin.focus({ preventScroll: true });
           resolve(v);
         };
         document.addEventListener('keydown', onKey);
@@ -70,11 +84,14 @@ const App = (() => {
     prompt(title, label, value, { splitExtension = false } = {}) {
       return new Promise((resolve) => {
         const box = document.createElement('div');
+        box.classList.add('modal-compact');
+        box.setAttribute('role', 'dialog');
+        box.setAttribute('aria-modal', 'true');
         const name = String(value ?? '');
         const dot = name.lastIndexOf('.');
         const hasSuffix = splitExtension && dot > 0 && dot < name.length - 1;
         box.innerHTML = `
-          <div class="m-head">${title} <span class="x" id="pf-x">✕</span></div>
+          <div class="m-head">${title} <button type="button" class="x" id="pf-x" aria-label="关闭"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
           <div class="m-body${splitExtension ? ' m-file-name' : ''}">
             <div>
               <label for="pf-input" class="m-label">${splitExtension ? '文件名' : label}</label>
@@ -1325,7 +1342,6 @@ const App = (() => {
     await GitPanel.refresh({force:true});
     if (activeTool === 'outline') Outline.refresh(Viewer.activeTab);
     if (window.Tasks) Tasks.reload(); // 任务存在 localStorage：外部改动后靠刷新重新载入
-    MI.toast('已刷新', 'ok');
   }
   // 保存后刷新 Git 状态：500ms 防抖，连续保存只刷一次
   let gitRefreshTimer = null;
@@ -1575,7 +1591,7 @@ const App = (() => {
 
   return {
     init, openFolder, createProject, setRoot, openProject, removeProject, refreshAll, refreshGit, refreshOutline,
-    switchTool, showTool, hideSideTool, closeBrowser, getTool, getPageContext, setTool, backToEditor, setEditorCollapsed, updateStatusbar, getProjects, knownProjects, toggleSidebar, toggleRightSidebar, showAi, toggleAi, setAiOpen, renderToolStrip, showProjMenu, openProject, LAYOUT, resizeColumn, saveColumnWidths,
+    switchTool, showTool, hideSideTool, closeBrowser, getTool, getPageContext, setTool, backToEditor, setEditorCollapsed, updateStatusbar, getProjects, knownProjects, toggleSidebar, toggleRightSidebar, showAi, toggleAi, setAiOpen, renderToolStrip, showProjMenu, resetCtxMenu, openProject, LAYOUT, resizeColumn, saveColumnWidths,
     get root() { return root; },
     fitName, ftIcon, dirIcon,
     get gitRefreshDelay() { return gitRefreshDelay; },

@@ -33,7 +33,7 @@
     const save = () => {
       if (blocked) return fail('原标签记录无法读取，已保留原记录，本次标签尚未保存');
       try { storage.setItem(SESSION + scope, JSON.stringify(state)); error = ''; return { ok: true }; }
-      catch { return fail('浏览器标签保存失败，请重试后再切换项目'); }
+      catch { return fail('浏览器标签保存失败，请点击重试保存'); }
     };
     // groupId 允许 null / undefined（未分组）；指向不存在的组由「读取时清洗」处理，
     // 而不是判定整份记录损坏 —— 否则删组后一个残留 id 就能让所有标签打不开。

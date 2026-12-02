@@ -785,6 +785,7 @@ const AiPanel = (() => {
     return nativeInputTarget();
   }
   function closePermPop() {
+    permPop?._cleanup?.();
     if (permPop && permPop.parentNode) permPop.parentNode.removeChild(permPop);
     permPop = null;
     document.getElementById('ai-perm')?.setAttribute('aria-expanded','false');
@@ -841,11 +842,11 @@ const AiPanel = (() => {
         '<button data-set="' + key + ':' + mode + '" class="' + (mode === cur ? 'on' : '') + '" aria-pressed="' + (mode === cur) + '">' + label + '</button>').join('') + '</div>';
     };
     if(isAgyDesktop()){
-      const st=agyDesktopBridgeStatus||{},pop=document.createElement('div');pop.className='ai-perm-pop';pop.dataset.scope=inputViewKey();
+      closeCtxPop();
+      const st=agyDesktopBridgeStatus||{},pop=document.createElement('div');pop.className='ai-perm-pop ai-perm-pop--compact';pop.dataset.scope=inputViewKey();
       const notes=[
-        st.sidecarAlive?'Hooks & Sidecar 联动运行中（支持实时状态提醒与新建桌面会话）':st.installed?'联动插件已安装，重启一次 Antigravity 桌面端即可激活 Sidecar':'当前为本地只读浏览模式（直接读取桌面端会话记录与产物，无需授权令牌）',
+        st.sidecarAlive?'Hooks & Sidecar 联动运行中（支持实时状态与新建会话）':st.installed?'联动插件已安装，重启一次 Antigravity 桌面端即可激活':'当前为只读跟看模式；续聊可点顶部 Remote Control',
         formatAgyDesktopHook(agyDesktopLatestHook||st.latestEvent),
-        '已有桌面会话仅支持只读跟看；点顶部「+」可新建桌面会话，点「Remote Control」可在内置浏览器双向续聊。',
       ].filter(Boolean);
       for(const text of notes){const row=document.createElement('div');row.className='ai-perm-note';row.textContent=text;pop.append(row);}
       const actions=document.createElement('div');actions.className='ai-perm-item';actions.style.cssText='margin-top:8px;gap:6px;flex-wrap:wrap;justify-content:flex-start';
@@ -856,12 +857,21 @@ const AiPanel = (() => {
         addAction('检查状态','check-bridge',()=>{void refreshAntigravityDesktopBridge();});
         addAction('卸载联动','uninstall-bridge',async()=>{try{const r=await window.myIDE.ai.antigravityDesktopBridgeUninstall();if(r?.ok){agyDesktopBridgeStatus=r.status||{installed:false};MI.toast('已卸载 MyIDE 桌面联动插件','ok');antigravityDesktopConnectionInfo();setBusyUI(false);}}catch(e){MI.toast(e?.message||'卸载失败','err');}});
       }
-      addAction('Remote Control','remote-control',()=>{openAntigravityRemoteControl();});
-      if(typeof window.myIDE?.ai?.antigravityOpenApp==='function'){
-        addAction('打开 Antigravity','open-app',async()=>{try{const r=await window.myIDE.ai.antigravityOpenApp();if(r?.ok===false)MI.toast(r.error||'无法打开 Antigravity 桌面应用','err');}catch(e){MI.toast(e?.message||'无法打开 Antigravity 桌面应用','err');}});
+      if(actions.childElementCount)pop.append(actions);
+      panel.append(pop);
+      const anchor=document.getElementById('ai-perm')?.getBoundingClientRect(),bounds=panel.getBoundingClientRect();
+      if(anchor&&bounds.width){
+        pop.style.top='auto';pop.style.bottom=Math.max(8,bounds.bottom-anchor.top+8)+'px';
+        pop.style.left=Math.max(8,Math.min(anchor.left-bounds.left,bounds.width-pop.offsetWidth-8))+'px';pop.style.right='auto';
       }
-      pop.append(actions);
-      panel.append(pop);permPop=pop;document.getElementById('ai-perm')?.setAttribute('aria-expanded','true');return;
+      permPop=pop;document.getElementById('ai-perm')?.setAttribute('aria-expanded','true');
+      const onOut=ev=>{if(!permPop||permPop!==pop){cleanup();return;}if(!pop.contains(ev.target)&&!ev.target?.closest?.('#ai-perm'))closePermPop();};
+      const onKey=ev=>{if(ev.key==='Escape'&&permPop===pop){ev.preventDefault();ev.stopPropagation();closePermPop();document.getElementById('ai-perm')?.focus?.({preventScroll:true});}};
+      const cleanup=()=>{document.removeEventListener('mousedown',onOut);document.removeEventListener('keydown',onKey,true);};
+      pop._cleanup=cleanup;
+      document.addEventListener('mousedown',onOut);
+      document.addEventListener('keydown',onKey,true);
+      return;
     }
     if(getConfig().engine==='antigravity'){
       closeCtxPop();
@@ -2175,7 +2185,30 @@ const AiPanel = (() => {
         const pre = document.createElement('pre');
         pre.style.cssText = 'max-height:65vh;overflow:auto;white-space:pre-wrap;word-break:break-word;font-family:var(--font-mono,monospace);font-size:12px;margin:0';
         pre.textContent = res.content || '';
-        window.Modal?.show?.({ title: art.name, body: pre, buttons: [{ text: '关闭', primary: true }] });
+        const box = document.createElement('div');
+        box.style.width = 'min(760px, 92vw)';
+        box.setAttribute('role', 'dialog');
+        box.setAttribute('aria-modal', 'true');
+        const head = document.createElement('div');
+        head.className = 'm-head';
+        const titleEl = document.createElement('span');
+        titleEl.textContent = art.name;
+        const closeX = document.createElement('button');
+        closeX.type = 'button'; closeX.className = 'x'; closeX.setAttribute('aria-label', '关闭');
+        closeX.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+        closeX.onclick = () => window.Modal?.hide?.();
+        head.append(titleEl, closeX);
+        const body = document.createElement('div');
+        body.className = 'm-body';
+        body.append(pre);
+        const foot = document.createElement('div');
+        foot.className = 'm-foot';
+        const okBtn = document.createElement('button');
+        okBtn.type = 'button'; okBtn.className = 'tb-btn primary'; okBtn.textContent = '关闭';
+        okBtn.onclick = () => window.Modal?.hide?.();
+        foot.append(okBtn);
+        box.append(head, body, foot);
+        window.Modal?.show?.(box);
       };
       bar.append(btn);
     }
@@ -6412,7 +6445,7 @@ const AiPanel = (() => {
       const options = sender.closest('[data-hist-options]');
       if (options) { event.stopPropagation(); showHistoryOptions(options); return; }
       if (sender.closest('[data-hist-refresh]')) {
-        const refresh = getConfig().engine==='antigravity' ? refreshAntigravityCatalog : isCodex() ? refreshCodexCatalog : refreshDshCatalog;
+        const refresh = isAgyDesktop() ? refreshAntigravityDesktopCatalog : getConfig().engine==='antigravity' ? refreshAntigravityCatalog : isCodex() ? refreshCodexCatalog : refreshDshCatalog;
         await refresh({ manual: true });
         return;
       }
@@ -7334,13 +7367,13 @@ const AiPanel = (() => {
     if(!await replayHistory(stillWanted))return false;
     dshSessionAccess={...dshSessionAccess,state:canContinue?'ready':'blocked',error:accessError};
     setBusyUI(false);localStorage.removeItem(sessKey()+':draft');
-    const old = loadSessions(), title = catalogOf(id)?.title || old.find(item => item.id === id)?.title || sessTitle(msgs);
-    saveSessions([{id,hostId,title,ts:Date.now(),msgs:msgs.slice(),usage:{...usageSum}}, ...old.filter(item => item.id !== id)]);
+    const old = loadSessions(), prev = old.find(item => item.id === id), title = catalogOf(id)?.title || prev?.title || sessTitle(msgs);
+    const ts = Number(catalogOf(id)?.updatedAt) || prev?.ts || Date.now();
+    saveSessions([{id,hostId,title,ts,msgs:msgs.slice(),usage:{...usageSum}}, ...old.filter(item => item.id !== id)]);
     // 失败关闭：不能在只读分支调用 inspect，让它为这份正文暗中新建/恢复另一条宿主会话。
     if(canContinue){
       await refreshDshOptions();
       if(stillWanted())await ensureDshWatch();
-      if(stillWanted())MI.toast(msgs.length?'已载入 DSH 会话，可直接继续对话':'该会话没有可显示的消息','ok');
     }else{
       blockDshSession(dshSessionAccess.error);
       MI.toast('已载入正文（只读）：'+dshSessionAccess.error,'err');

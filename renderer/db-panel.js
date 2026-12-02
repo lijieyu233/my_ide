@@ -182,7 +182,9 @@ window.DbPanel = (() => {
     if (connId) await call('close', connId);
     connId = null; connCfg = null; curTable = null;
     schema = { tables: [], cols: {} };
-    document.getElementById('db-tables').innerHTML = '<div class="db-hint">断开连接后此处显示表列表</div>';
+    if (erOnMove) { window.removeEventListener('mousemove', erOnMove); erOnMove = null; }
+    if (erOnUp) { window.removeEventListener('mouseup', erOnUp); erOnUp = null; }
+    document.getElementById('db-tables').innerHTML = '<div class="db-hint">连接数据库后此处显示表列表</div>';
     document.getElementById('db-data').innerHTML = '<div class="db-hint">选择左侧表查看数据</div>';
     document.getElementById('db-ddl').innerHTML = '<div class="db-hint">选择左侧表查看结构</div>';
     renderConnBar();
@@ -213,7 +215,9 @@ window.DbPanel = (() => {
     page = 1;
     selRows.clear();
     switchTab('data');
-    renderTables(); // 高亮
+    document.querySelectorAll('#db-tables .db-table-item').forEach((row) => {
+      row.classList.toggle('active', row.textContent === name);
+    });
     await loadData();
   }
 
@@ -236,8 +240,8 @@ window.DbPanel = (() => {
     const head = document.createElement('div');
     head.className = 'db-grid-bar';
     head.innerHTML = `
-      <span class="db-grid-title">${curTable}</span>
-      <span class="db-grid-sub">${total} 行 · 主键：${curPk.filter((k) => k !== '__rid').join(', ') || '（无，按 rowid 定位）'}</span>
+      <span class="db-grid-title">${escapeHtml(curTable)}</span>
+      <span class="db-grid-sub">${total} 行 · 主键：${escapeHtml(curPk.filter((k) => k !== '__rid').join(', ')) || '（无，按 rowid 定位）'}</span>
       <span class="spacer"></span>
       <button class="vt-btn" id="db-add-row" title="插入一行（表单填写）">＋ 行</button>
       <button class="vt-btn" id="db-del-row" title="删除勾选的行">－ 行</button>
@@ -393,12 +397,12 @@ window.DbPanel = (() => {
     const cols = curCols.map((c) => c.name);
     const box = document.createElement('div');
     box.innerHTML = `
-      <div class="m-head">插入行 → ${curTable} <span class="x" id="dbi-x">✕</span></div>
+      <div class="m-head">插入行 → ${escapeHtml(curTable)} <button type="button" class="x" id="dbi-x" aria-label="关闭"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
       <div class="m-body">
         <div class="db-insert-hint">留空的字段插入 NULL（自增主键可留空）</div>
         ${cols.map((c) => `
-          <label class="m-label">${c}${curPk.includes(c) ? ' 🔑' : ''}</label>
-          <input type="text" data-col="${c}" placeholder="">`).join('')}
+          <label class="m-label">${escapeHtml(c)}${curPk.includes(c) ? ' 🔑' : ''}</label>
+          <input type="text" data-col="${escapeHtml(c)}" placeholder="">`).join('')}
       </div>
       <div class="m-foot">
         <button class="tb-btn m-cancel" id="dbi-cancel">取消</button>
@@ -562,12 +566,14 @@ window.DbPanel = (() => {
     box.id = 'br-box';
     Modal.show(box);
     box.innerHTML = `
-      <div class="m-head">查询历史 <span class="x" id="qh-x">✕</span></div>
+      <div class="m-head">查询历史 <button type="button" class="x" id="qh-x" aria-label="关闭"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
       <div class="m-body">
         ${!h.length ? '<div class="db-hint">暂无执行记录（运行 SQL 后自动保存，上限 50 条）</div>' : ''}
         <div id="qh-list" style="max-height:400px;overflow:auto"></div>
-        ${h.length ? '<div style="margin-top:8px;text-align:right"><button class="tb-btn" id="qh-clear" style="color:var(--danger,#e06c75)">清空历史</button></div>' : ''}
+        ${h.length ? '<div style="margin-top:8px;text-align:right"><button class="tb-btn" id="qh-clear" style="color:var(--red)">清空历史</button></div>' : ''}
       </div>`;
+    const closeBtn = box.querySelector('#qh-x');
+    if (closeBtn) closeBtn.onclick = () => Modal.hide();
     const list = box.querySelector('#qh-list');
     h.forEach((it, idx) => {
       const d = document.createElement('div');
@@ -667,7 +673,7 @@ window.DbPanel = (() => {
     el.innerHTML = '';
     const head = document.createElement('div');
     head.className = 'db-grid-bar';
-    head.innerHTML = `<span class="db-grid-title">${curTable}</span>
+    head.innerHTML = `<span class="db-grid-title">${escapeHtml(curTable)}</span>
       <span class="db-grid-sub">${cols.length} 列 · ${cols.filter((c) => c.pk).length} 个主键列</span>
       <span class="spacer"></span>
       <button class="vt-btn" id="db-ddl-copy" title="复制 CREATE 语句">⧉ 复制 DDL</button>`;
@@ -706,11 +712,12 @@ window.DbPanel = (() => {
     W_COL: 170, H_TITLE: 26, H_COL: 20, MAX_COLS: 12, PAD: 60,
     data: null,        // erSchema 结果 {tables, relations}
     pos: {},           // 表名 -> {x,y}（拖拽后更新；布局键持久化）
-    scale: 1, pan: { x: 0, y: 0 },
+    scale: 1, pan: { x: 0, y: 0 }, panConnId: null,
     dragging: null,    // {table, dx, dy} 节点拖拽
     panning: null,     // {x,y} 画布平移
     highlight: null,   // hover/选中的表名（高亮其连线）
   };
+  let erOnMove = null, erOnUp = null;
 
   function erKey() {
     if (!connCfg) return null;
@@ -892,7 +899,9 @@ window.DbPanel = (() => {
       }
       e.preventDefault();
     };
-    window.addEventListener('mousemove', (e) => {
+    if (erOnMove) window.removeEventListener('mousemove', erOnMove);
+    if (erOnUp) window.removeEventListener('mouseup', erOnUp);
+    erOnMove = (e) => {
       if (ER.dragging) {
         const p = ER.pos[ER.dragging.table];
         p.x = ER.dragging.ox + (e.clientX - ER.dragging.dx) / ER.scale;
@@ -904,11 +913,13 @@ window.DbPanel = (() => {
         const s = getSvg();
         if (s) s.firstChild.setAttribute('transform', 'translate(' + ER.pan.x + ',' + ER.pan.y + ') scale(' + ER.scale + ')');
       }
-    });
-    window.addEventListener('mouseup', () => {
+    };
+    erOnUp = () => {
       if (ER.dragging) { erSavePos(); ER.dragging = null; }
       ER.panning = null;
-    });
+    };
+    window.addEventListener('mousemove', erOnMove);
+    window.addEventListener('mouseup', erOnUp);
     // 滚轮缩放（以鼠标为中心）
     canvas.onwheel = (e) => {
       e.preventDefault();
@@ -956,7 +967,10 @@ window.DbPanel = (() => {
       ER.pan = { x: 20 - minX * s, y: 20 - minY * s };
       draw();
     };
-    ER.pan = { x: ER.PAD, y: ER.PAD };
+    if (ER.panConnId !== connId) {
+      ER.panConnId = connId;
+      ER.pan = { x: ER.PAD, y: ER.PAD };
+    }
     draw();
   }
 

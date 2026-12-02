@@ -509,10 +509,16 @@ const Tree = (() => {
   const searchCurrent = state => !isOpenView() && searchState === state && rootPath === state.root && !searchComposing
     && document.getElementById('tree-search').value.trim() === state.q;
   const searchUsable = state => searchCurrent(state) && !state.loading && !!state.files && !state.error;
-  function searchNotice(message, retryState = null) {
+  function searchNotice(message, retryState = null, srOnlyText = '', titleText = '') {
     el.innerHTML = ''; el.onscroll = null; visibleRows = [];
     const note = document.createElement('div'); note.className = 'tree-search-summary'; note.setAttribute('role', 'status');
-    note.textContent = message; el.append(note);
+    note.textContent = message;
+    if (titleText) note.title = titleText;
+    if (srOnlyText) {
+      const sr = document.createElement('span'); sr.className = 'sr-only'; sr.textContent = srOnlyText;
+      note.append(sr);
+    }
+    el.append(note);
     if (retryState) {
       const button = document.createElement('button'); button.className = 'tree-search-action'; button.textContent = '重试读取文件';
       button.onclick = () => { if (!searchCurrent(retryState)) return; fileIndex = null; retryState.files = null; retryState.error = ''; renderSearch(); };
@@ -526,7 +532,7 @@ const Tree = (() => {
     if (state.indexKey !== indexKey) { state.files = null; state.loading = false; state.error = ''; state.indexKey = indexKey; }
     if (!state.files && !state.loading && !state.error) {
       const request = {}; state.request = request; state.loading = true;
-      searchNotice('正在检索当前项目的文件名/相对路径，请等待：' + state.root);
+      searchNotice('检索中…', null, ' 当前项目：' + state.root, state.root);
       // 查询改变可共享同一份项目索引，写回仍必须核对查询、根路径和请求；不让旧响应复活关闭的搜索。
       if (!fileIndex || fileIndex.key !== indexKey) fileIndex = { key: indexKey,
         promise: Promise.resolve().then(() => window.myIDE.fs.listAll(state.root, includeDots)) };
@@ -561,9 +567,12 @@ const Tree = (() => {
     if (remembered >= 0) searchIdx = remembered;
     if (searchIdx >= hits.length) searchIdx = 0;
     state.selectedPath = hits[searchIdx] && hits[searchIdx].path;
-    searchNotice('当前项目：' + state.root + '\n文件名/相对路径 · ' + (hideMode === 'all' ? '包含隐藏项' : hideMode === 'hidden' ? '仅应用内隐藏项' : '排除应用内隐藏项') + (!includeDots ? ' · 排除点号项' : '')
-      + ' · 排除.git/node_modules' + (gitActive() ? ' · 仅Git跟踪文件' : fileView === 'git' ? ' · Git过滤未生效（清单不可用或非仓库）' : '')
-      + '\n匹配 ' + matches.length + ' 项，显示 ' + hits.length + ' 项' + (state.truncated ? '；索引达到50000项上限，结果不完整，请缩小项目范围。' : ''));
+    const summary = '匹配 ' + matches.length + ' 项'
+      + (hits.length < matches.length ? '（显示 ' + hits.length + '）' : '')
+      + (gitActive() ? ' · 仅Git跟踪' : fileView === 'git' ? ' · Git未生效' : '')
+      + (hideMode === 'all' ? ' · 含隐藏' : hideMode === 'hidden' ? ' · 仅隐藏' : '')
+      + (state.truncated ? ' · 结果不完整' : '');
+    searchNotice(summary, null, ' · ' + state.root, state.root);
     visibleRows = hits.map(f => ({ item: { name: f.name, path: f.path, type: 'file' }, depth: 0 }));
     if (!hits.length) {
       const empty = document.createElement('div'); empty.className = 'tree-search-empty'; empty.textContent = '没有匹配「' + state.q + '」的文件' + (state.truncated ? '（仅已索引范围，不能认定项目中不存在）' : ''); el.append(empty);

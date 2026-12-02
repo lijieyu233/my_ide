@@ -258,9 +258,10 @@ const BrowserPanel = (() => {
     if (tabStore.error && (announce || lastStorageError !== tabStore.error)) MI.toast(tabStore.error, 'err');
     lastStorageError = tabStore.error;
     if (tabStore.error) {
+      const msg = document.createElement('span'); msg.className = 'bw-save-err'; msg.textContent = tabStore.error;
       const retry = document.createElement('button'); retry.className = 'tb-btn'; retry.textContent = '重试保存';
       retry.onclick = () => saveTabs(true);
-      el.append(retry);
+      el.append(msg, retry);
     }
   }
   function saveTabs(announce = false) {
@@ -474,7 +475,10 @@ const BrowserPanel = (() => {
   // { label, submenu: [{ label, run, color }] } —— 后者按 Edge 的做法在右侧展开一层，
   // 主菜单保持可见（「将标签页添加到组 ▸」就是这个形状，不是把整个菜单替换掉）。
   function tabMenu(items, x, y) {
-    const menu = document.getElementById('ctx-menu'); menu.replaceChildren(); const scope = tabStore.scope;
+    const menu = document.getElementById('ctx-menu');
+    window.App?.resetCtxMenu?.();
+    menu.replaceChildren();
+    const scope = tabStore.scope;
     closeSubmenu(menu);
     for (const entry of items) {
       // 分隔线：entry 传 { separator: true } 即可。用来把「收藏/复制」「新建/复制」
@@ -600,7 +604,7 @@ const BrowserPanel = (() => {
     tabMenu([
       // ① 收藏 / 复制整页地址
       faved
-        ? { icon: I.starOff, label: '取消收藏', run: () => { removeFav(tab.url); renderSidebar(); renderFavBtn(); renderEmpty(); MI.toast('已取消收藏', 'ok'); } }
+        ? { icon: I.starOff, label: '取消收藏', run: () => { removeFav(tab.url); renderSidebar(); renderFavBtn(); renderEmpty(); } }
         : { icon: I.star, label: '收藏此页', disabled: !tab.url, run: () => openFavPosMenu(tab.url, x, y, false) },
       { icon: I.copy, label: '复制网址', disabled: !tab.url, run: () => { try { navigator.clipboard.writeText(tab.url); MI.toast('已复制网址', 'ok'); } catch { MI.toast('复制失败', 'err'); } } },
       { separator: true },
@@ -611,7 +615,7 @@ const BrowserPanel = (() => {
       { separator: true },
       // ③ 标签组（活标签组：一个标签只属于一个组，所以是互斥的两条路）
       groupOfThisTab
-        ? { icon: I.groupRemove, label: '从组中删除', run: () => { const r = tabStore.removeFromGroup([tab.id]); if (!r.ok) { MI.toast(r.error, 'err'); return; } renderTabs(); renderGroups(); MI.toast('已从组中移除', 'ok'); } }
+        ? { icon: I.groupRemove, label: '从组中删除', run: () => { const r = tabStore.removeFromGroup([tab.id]); if (!r.ok) { MI.toast(r.error, 'err'); return; } renderTabs(); renderGroups(); } }
         : {
             icon: I.groupAdd,
             label: '将标签页添加到组',
@@ -621,14 +625,14 @@ const BrowserPanel = (() => {
                 run: () => {
                   const r = tabStore.addToGroup(g.id, [tab.id]);
                   if (!r.ok) { MI.toast(r.error, 'err'); return; }
-                  renderTabs(); renderGroups(); MI.toast('已加入「' + g.name + '」', 'ok');
+                  renderTabs(); renderGroups();
                 },
               })),
               // anchor 是子菜单项自己的屏幕位置（见 openSubmenu），浮层贴着它出现。
               { label: '＋ 新建组', run: (anchor) => { openNewGroupPopover([tab], anchor?.x ?? x, anchor?.y ?? y); } },
             ],
           },
-      { icon: I.group, label: '将所有标签保存为一组…', disabled: !state.tabs.some(t => t.url), run: () => saveTabGroup() },
+      { icon: I.group, label: '将所有标签保存为一组…', disabled: !state.tabs.some(t => t.url), run: () => saveTabGroup(state.tabs.filter(t => t.url)) },
       { separator: true },
       // ④ 恢复与关闭
       { icon: I.undo, label: '重新打开关闭的标签', disabled: !state.closed.length, run: reopenTab },
@@ -757,7 +761,7 @@ const BrowserPanel = (() => {
       { label: '重命名组…', run: async () => { const name = await Modal.prompt('重命名标签组', '组名', group.name); if (!name) return; const r = tabStore.renameGroup(groupId, name); if (!r.ok) { MI.toast(r.error, 'err'); return; } renderTabs(); renderGroups(); } },
       { label: '更改颜色…', run: () => openColorPicker(groupId, x, y) },
       { label: group.folded ? '展开组' : '折叠组（不关闭标签）', run: () => { tabStore.setGroupFolded(groupId, !group.folded); renderTabs(); renderGroups(); } },
-      { label: '取消组合', run: async () => { if (!await Modal.confirm('取消组合', '取消「' + group.name + '」的分组？标签会保留在标签栏里。')) return; const r = tabStore.ungroup(groupId); if (!r.ok) { MI.toast(r.error, 'err'); return; } renderTabs(); renderGroups(); MI.toast('已取消组合', 'ok'); } },
+      { label: '取消组合', run: async () => { if (!await Modal.confirm('取消组合', '取消「' + group.name + '」的分组？标签会保留在标签栏里。')) return; const r = tabStore.ungroup(groupId); if (!r.ok) { MI.toast(r.error, 'err'); return; } renderTabs(); renderGroups(); } },
       { label: '关闭组内标签', danger: true, run: async () => { if (!await Modal.confirm('关闭组内标签', '关闭「' + group.name + '」里的 ' + mates.length + ' 个标签？此操作不可撤销。')) return; closeTabs(mates.map(t => t.id)); } },
     ], x, y);
   }
@@ -1241,7 +1245,7 @@ const BrowserPanel = (() => {
   }
   function renderFavBtn() {
     const faved = currentUrl && isFav(currentUrl);
-    favBtn.textContent = faved ? '★' : '☆';
+    favBtn.innerHTML = '<span class="sr-only">' + (faved ? '★' : '☆') + '</span><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l1.85 3.75 4.14.6-3 2.92.71 4.13L8 11.45 4.3 13.4l.71-4.13-3-2.92 4.14-.6z"/></svg>';
     favBtn.classList.toggle('faved', !!faved);
     favBtn.title = faved ? '取消收藏：' + (currentTitle || currentUrl) : '收藏当前页';
   }
@@ -1735,6 +1739,7 @@ const BrowserPanel = (() => {
         e.preventDefault();
         e.stopPropagation();
         const m = document.getElementById('ctx-menu');
+        window.App?.resetCtxMenu?.();
         m.innerHTML = '';
         const mk = (label, fn, danger) => {
           const d = document.createElement('div');
@@ -1762,7 +1767,6 @@ const BrowserPanel = (() => {
           renderSidebar();
           renderFavBtn();
           renderEmpty();
-          MI.toast('已取消收藏', 'ok');
         }, true);
         m.classList.remove('hidden');
         m.style.left = Math.min(e.clientX, window.innerWidth - 240) + 'px';
@@ -1873,6 +1877,7 @@ const BrowserPanel = (() => {
         e.preventDefault();
         e.stopPropagation();
         const m = document.getElementById('ctx-menu');
+        window.App?.resetCtxMenu?.();
         m.innerHTML = '';
         const d = document.createElement('div');
         d.className = 'ctx-item danger';
@@ -1920,7 +1925,6 @@ const BrowserPanel = (() => {
           if (!moveFavTo(src, name, null)) return;
           renderSidebar();
           renderEmpty();
-          MI.toast('已移到「' + name + '」', 'ok');
         });
       };
       asFolderTarget(gTitle);
@@ -1936,9 +1940,10 @@ const BrowserPanel = (() => {
   // 否则是收藏当前页：选完位置落收藏
   function openFavPosMenu(url, x, y, move) {
     const menu = document.getElementById('ctx-menu');
+    window.App?.resetCtxMenu?.();
     menu.innerHTML = '';
     const head = document.createElement('div');
-    head.className = 'ctx-item ctx-head';
+    head.className = 'ctx-item ctx-title';
     head.textContent = move ? '移动到…' : '收藏到…';
     menu.appendChild(head);
     const pick = (folder) => {
@@ -1947,13 +1952,11 @@ const BrowserPanel = (() => {
         moveFav(url, folder);
         renderSidebar();
         renderEmpty();
-        MI.toast('已移动到' + (folder ? '「' + folder + '」' : '根目录'), 'ok');
       } else {
         addFav(url, currentTitle, folder);
         renderFavBtn();
         renderSidebar();
         renderEmpty();
-        MI.toast('已收藏到' + (folder ? '「' + folder + '」' : '根目录') + '：' + (currentTitle || url), 'ok');
       }
     };
     const root = document.createElement('div');

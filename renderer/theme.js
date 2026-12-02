@@ -222,7 +222,6 @@ const Theme = (() => {
         item.onclick = () => {
           if (choice.id !== current()) {
             set(choice.id);
-            window.MI?.toast('已切换为「' + name(current()) + '」主题','ok');
           }
           close(true);
         };

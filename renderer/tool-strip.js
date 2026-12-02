@@ -17,9 +17,14 @@ window.ToolStrip = (() => {
   let rightHidden=new Set();
   try{const saved=JSON.parse(localStorage.getItem(rightHiddenKey)||'[]');rightHidden=new Set(Array.isArray(saved)?saved.filter(n=>n in rightActions):[]);}catch{}
   function applyRightHidden(){
+    const rightStrip=document.getElementById('tool-strip-right');
     for(const name of Object.keys(rightActions)){
       const button=document.getElementById('tool-'+name);
       if(button)button.classList.toggle('tool-hidden',rightHidden.has(name));
+    }
+    if(rightStrip){
+      rightStrip.classList.toggle('has-hidden',rightHidden.size>0);
+      rightStrip.title=rightHidden.size?'右键恢复隐藏的按钮':'右侧工具窗口';
     }
   }
   // actions / labels 必须包含工具条上的每一个带 id 的按钮：
@@ -162,12 +167,18 @@ window.ToolStrip = (() => {
       item.onclick=event=>{event.stopPropagation();showTool_(name);close();};
       menu.append(item);items.push(item);
     }
+    for (const name of rightHidden) {
+      const item=document.createElement('button');item.className='ctx-item';item.type='button';item.setAttribute('role','menuitem');
+      item.textContent='👁 显示「'+(rightLabels[name]||name)+'」';
+      item.onclick=event=>{event.stopPropagation();rightHidden.delete(name);try{localStorage.setItem(rightHiddenKey,JSON.stringify([...rightHidden]));}catch{}applyRightHidden();close();};
+      menu.append(item);items.push(item);
+    }
     if (hidden.size) {
       const all=document.createElement('button');all.className='ctx-item';all.type='button';all.setAttribute('role','menuitem');
       all.textContent='👁 显示全部工具';
       all.onclick=event=>{event.stopPropagation();showAll();close();};
       menu.append(all);items.push(all);
-    } else {
+    } else if (!rightHidden.size) {
       const hint=document.createElement('div');hint.className='tool-menu-heading';hint.textContent='右键任意工具图标可隐藏它';
       menu.append(hint);
     }
@@ -397,9 +408,11 @@ window.ToolStrip = (() => {
     const mw=menu.offsetWidth||180, mh=menu.offsetHeight||120;
     menu.style.left=Math.max(8,Math.min(r.left-mw-6,innerWidth-mw-8))+'px';
     menu.style.top=Math.max(8,Math.min(r.top,innerHeight-mh-8))+'px';
-    const close=()=>{menu.classList.add('hidden');document.removeEventListener('pointerdown',onDown,true);};
+    const close=()=>{menu.classList.add('hidden');document.removeEventListener('pointerdown',onDown,true);document.removeEventListener('keydown',onKey,true);};
     const onDown=event=>{if(!menu.contains(event.target))close();};
+    const onKey=event=>{if(event.key==='Escape'||event.key==='Tab'){event.preventDefault();event.stopImmediatePropagation();close();if(button.isConnected&&!button.classList.contains('tool-hidden'))button.focus({preventScroll:true});}};
     document.addEventListener('pointerdown',onDown,true);
+    document.addEventListener('keydown',onKey,true);
     if(focusMenu)menu.querySelector('.ctx-item')?.focus({preventScroll:true});
   }
   // 右侧空白处：列出被隐藏的按钮，可逐个恢复。
@@ -423,9 +436,11 @@ window.ToolStrip = (() => {
     menu.classList.remove('hidden');
     menu.style.left=Math.max(8,Math.min(x,innerWidth-menu.offsetWidth-8))+'px';
     menu.style.top=Math.max(8,Math.min(y,innerHeight-menu.offsetHeight-8))+'px';
-    const close=()=>{menu.classList.add('hidden');document.removeEventListener('pointerdown',onDown,true);};
+    const close=()=>{menu.classList.add('hidden');document.removeEventListener('pointerdown',onDown,true);document.removeEventListener('keydown',onKey,true);};
     const onDown=event=>{if(!menu.contains(event.target))close();};
+    const onKey=event=>{if(event.key==='Escape'||event.key==='Tab'){event.preventDefault();event.stopImmediatePropagation();close();}};
     document.addEventListener('pointerdown',onDown,true);
+    document.addEventListener('keydown',onKey,true);
   }
   return {init,showAll,hide:hideTool,show:showTool_,hiddenTools:()=>[...hidden],syncPanelTitles};
 })();

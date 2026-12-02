@@ -411,8 +411,7 @@ const LaunchPanel = (() => {
     const body = q('launch-body');
     if (!body) return;
     if (!cfg.entries.length) {
-      body.innerHTML = '<div class="launch-empty">还没有终端条目。<br>点右下「⇩」导入 mh_launch_panel 的 '
-        + 'panel-config.json，或点「＋」手动添加。</div>';
+      body.innerHTML = '<div class="launch-empty">还没有终端条目。<br>点「＋」手动添加。</div>';
       return;
     }
     const m = new Map();
@@ -541,7 +540,7 @@ const LaunchPanel = (() => {
     return execute(e, kind, ticket);
   }
 
-  async function execute(e, kind, ticket) {
+  async function execute(e, kind, ticket, { quietOk = false } = {}) {
     logReader.begin(e.id);
     let outcome;
     try {
@@ -549,7 +548,7 @@ const LaunchPanel = (() => {
       if (!confirmed(result, kind)) throw Error(result && result.error || '服务未明确确认' + labels[kind] + '成功' + (result && result.remainingOwned && result.remainingOwned.length ? '，仍有归属进程存活' : ''));
       outcome = { ok: true, kind, message: result.kind === 'usb-tunnel' ? '桥接' + labels[kind] + '脚本已成功返回：' + e.name + '（daemon状态未验证）'
         : kind === 'stop' ? '已确认停止：' + e.name : labels[kind] + '请求已接受：' + e.name + '（运行与就绪以状态为准）' };
-      toast(outcome.message, 'ok');
+      if (!quietOk) toast(outcome.message, 'ok');
     } catch (error) { outcome = { ok: false, kind, error: reason(error) }; toast(labels[kind] + '失败：' + outcome.error, 'err'); }
     finally {
       logReader.end(e.id);
@@ -573,7 +572,7 @@ const LaunchPanel = (() => {
         else if (!(kind === 'start' ? caps.start : caps.stop)) item.error = statusError ? '状态读取失败' : '当前状态无需此操作或归属未确认';
         else {
           ticket.queued = false; refreshDots(); item.executed = true;
-          const result = await execute(e, kind, ticket); item.ok = result.ok; item.error = result.error || '';
+          const result = await execute(e, kind, ticket, { quietOk: true }); item.ok = result.ok; item.error = result.error || '';
         }
         if (operations.get(item.id) === ticket) operations.delete(item.id);
         group.done++; refreshDots();
@@ -688,20 +687,16 @@ const LaunchPanel = (() => {
           drop.appendChild(it);
         }
       };
-      of.querySelector('.origin-toggle').addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        const willOpen = drop.hidden;
-        if (willOpen) render();
-        drop.hidden = !willOpen;
-      });
-      inp.addEventListener('focus', () => { drop.hidden = true; });
-      // 点下拉/对话框以外区域收起（浮层不占流，点了别处还挂着很难看）；只挂一次
-      if (!dlg.__originOutside) {
-        dlg.__originOutside = true;
-        dlg.addEventListener('click', (ev) => {
-          const d = dlg.querySelector('.origin-dropdown');
-          if (d && !d.hidden && !ev.target.closest('.origin-field')) d.hidden = true;
+      of.__renderOrigin = render;
+      if (!of.__originBound) {
+        of.__originBound = true;
+        of.querySelector('.origin-toggle').addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const willOpen = drop.hidden;
+          if (willOpen) of.__renderOrigin?.();
+          drop.hidden = !willOpen;
         });
+        inp.addEventListener('focus', () => { drop.hidden = true; });
       }
       // 点下拉/对话框以外区域收起（浮层不占流，点了别处还挂着很难看）；只挂一次
       if (!dlg.__originOutside) {
@@ -779,7 +774,9 @@ const LaunchPanel = (() => {
   async function removeEntry(id) {
     const e = byId(id);
     if (!e || blockedConfig() || operations.has(id)) return;
-    if (!window.confirm('删除终端「' + e.name + '」？（如果它正在运行，会先停止）')) return;
+    const msg = '删除终端「' + e.name + '」？（如果它正在运行，会先停止）';
+    const ok = window.Modal?.confirm ? await Modal.confirm('删除终端', msg) : window.confirm(msg);
+    if (!ok) return;
     const ticket = { kind: 'delete' }; operations.set(id, ticket); configBusy = true; configSerial++; statusSerial++; refreshDots(); logReader.begin(id);
     try {
       const stopped = await L().stop(e);

@@ -328,7 +328,6 @@ window.RemotePanel = (() => {
         notify('已创建目录 ' + trimmed, false);
       }
     } catch (error) {
-      MI.toast('新建失败：' + ((error && error.message) || error), 'err');
       notify('新建失败：' + ((error && error.message) || error), true);
     }
   }
@@ -431,12 +430,15 @@ window.RemotePanel = (() => {
       }
     };
 
-    box.addEventListener('click', event => {
+    box.addEventListener('click', async event => {
       const action = event.target.closest('[data-re]')?.dataset.re;
       if (!action) return;
       event.preventDefault(); event.stopPropagation();
       if (action === 'close') {
-        if (dirty && !confirm('还有未保存的修改，确定关闭？')) return;
+        if (dirty) {
+          const ok = window.Modal?.confirm ? await Modal.confirm('关闭编辑器', '还有未保存的修改，确定关闭？') : window.confirm('还有未保存的修改，确定关闭？');
+          if (!ok) return;
+        }
         closeRemoteEditor();
       } else if (action === 'save') void saveOnce();
     });
@@ -1606,7 +1608,7 @@ window.RemotePanel = (() => {
         + '<div class="remote-ops-dlg-body">'
         + (info.impact ? '<p class="impact">影响：' + esc(info.impact) + '</p>' : '')
         + (probeText ? '<p class="cur">预计可释放：' + esc(probeText) + '</p>' : '')
-        + (recentError ? '<p class="cur" style="margin-top:.5em">最近错误：</p><pre class="remote-ops-pre" style="font-size:.85em;color:#f0b8b6;max-height:5.5em;overflow:auto">'
+        + (recentError ? '<p class="cur" style="margin-top:.5em">最近错误：</p><pre class="remote-ops-pre" style="font-size:.85em;color:var(--red);max-height:5.5em;overflow:auto">'
           + esc(recentError) + '</pre>' : '')
         + '<p class="cur">当前状态：' + esc(cur) + '</p>'
         + '</div>'
@@ -2297,7 +2299,6 @@ window.RemotePanel = (() => {
         if (action === 'measure') { await measurePane(side, pane); return; }
         await browse(side, pane.path);
       });
-      root.ondblclick = attempt(async event => { const row = event.target.closest('[data-path]'), entry = row && pane.byPath.get(row.dataset.path); if (entry?.directory) await browse(side, entry.path); });
       root.ondragstart = event => { const row = event.target.closest('[data-path]'); if (!row) return; const paths = pane.selected.has(row.dataset.path) ? [...pane.selected] : [row.dataset.path]; event.dataTransfer.setData('application/x-myide-' + side, JSON.stringify({ paths, sid })); event.dataTransfer.effectAllowed = 'copy'; };
       root.ondragover = event => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; };
       root.ondrop = attempt(async event => {

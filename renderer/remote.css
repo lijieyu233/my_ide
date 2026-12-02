@@ -1,6 +1,6 @@
 /* 工具窗口按现有主题和侧栏字号缩放，基准 13px 下顶部三层为 56 / 40 / 36px。 */
 #panel-remote { display:flex; flex-direction:column; height:100%; min-height:0; background:var(--bg-panel); }
-#panel-remote>.panel-title { display:flex; align-items:center; flex:0 0 auto; height:3.69em; padding:0 .92em; border-bottom:1px solid color-mix(in srgb,var(--border) 65%,transparent); }
+#panel-remote>.panel-title { display:flex; align-items:center; flex:0 0 auto; min-height:var(--head-h); padding:0 .92em; border-bottom:1px solid color-mix(in srgb,var(--border) 65%,transparent); }
 #panel-remote .panel-title-actions { margin-left:auto; }
 .remote-side-heading { display:flex; align-items:center; justify-content:space-between; padding:1em 1.1em .65em; color:var(--text-dim); font-size:.85em; font-weight:400; }
 #remote-profiles { flex:1; min-height:0; overflow:auto; padding:0 .45em; }
@@ -75,7 +75,7 @@
   padding: 6px 10px; border: 0; border-radius: 5px; background: transparent;
   color: var(--text-bright); font: inherit; font-size: .92em; text-align: left; cursor: pointer;
 }
-.remote-file-menu .ctx-item:hover:not(:disabled) { background: var(--accent); color: #fff; }
+.remote-file-menu .ctx-item:hover:not(:disabled) { background: var(--accent); color: var(--on-accent); }
 .remote-file-menu .ctx-item:disabled { opacity: .45; cursor: default; }
 .remote-file-menu .ctx-item.danger:hover:not(:disabled) { background: var(--red); }
 .remote-file-menu .ctx-sep { height: 1px; margin: 4px 2px; background: var(--border-pane); }
@@ -135,7 +135,7 @@
 .remote-ov-mini-head strong { font-weight: 600; color: var(--text-bright); }
 .remote-ov-mini-bar { height: 5px; border-radius: 3px; margin: .35em 0 .28em; background: color-mix(in srgb, var(--text) 10%, transparent); overflow: hidden; }
 .remote-ov-mini-bar i { display: block; height: 100%; border-radius: 3px; background: var(--accent); transition: width .3s; }
-.remote-ov-mini[data-level="warn"] .remote-ov-mini-bar i { background: #e0a83f; }
+.remote-ov-mini[data-level="warn"] .remote-ov-mini-bar i { background: var(--yellow); }
 .remote-ov-mini[data-level="critical"] .remote-ov-mini-bar i { background: var(--red); }
 .remote-ov-mini-foot { font-size: .76em; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
@@ -166,8 +166,8 @@
 .remote-ov-big-head strong { color: var(--text-bright); font-size: 1.15em; font-variant-numeric: tabular-nums; }
 .remote-ov-bar { height: 7px; margin-top: .45em; border-radius: 4px; background: color-mix(in srgb, var(--text) 9%, transparent); overflow: hidden; }
 .remote-ov-bar > i { display: block; height: 100%; border-radius: 4px; background: var(--accent); transition: width .4s ease; }
-.remote-ov-big[data-level="warn"] .remote-ov-bar > i { background: #d0a24a; }
-.remote-ov-big[data-level="critical"] .remote-ov-bar > i { background: #d05a5a; }
+.remote-ov-big[data-level="warn"] .remote-ov-bar > i { background: var(--yellow); }
+.remote-ov-big[data-level="critical"] .remote-ov-bar > i { background: var(--red); }
 .remote-ov-big-foot { margin-top: .35em; font-size: .78em; color: var(--text-dim); font-variant-numeric: tabular-nums; }
 
 /* 网速 / 运行时长的横排小指标 */
@@ -200,8 +200,8 @@
 .remote-ov-row-main small { color: var(--text-dim); }
 .remote-ov-row-sub { flex: 0 0 auto; color: var(--text-dim); font-size: .92em; font-variant-numeric: tabular-nums; max-width: 12em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .remote-ov-row-sub b[data-level], .remote-ov-row-pct b[data-level] { flex: 0 0 3em; text-align: right; font-variant-numeric: tabular-nums; }
-[data-level="warn"] > b, b[data-level="warn"] { color: #d0a24a; }
-[data-level="critical"] > b, b[data-level="critical"] { color: #d05a5a; }
+[data-level="warn"] > b, b[data-level="warn"] { color: var(--yellow); }
+[data-level="critical"] > b, b[data-level="critical"] { color: var(--red); }
 .remote-ov-row-pct { flex: 0 0 auto; }
 .remote-ov-tag { flex: 0 0 auto; padding: .1em .5em; border-radius: 1em; font-size: .86em; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--text-dim); }
 
@@ -222,7 +222,7 @@
 .re-sub {
   flex: 0 0 auto; padding: .35em 1em .55em;
   font-size: .82em; color: var(--text-dim);
-  font-family: var(--mono-font, ui-monospace, monospace);
+  font-family: var(--font-mono, ui-monospace, monospace);
   border-bottom: 1px solid color-mix(in srgb, var(--text) 7%, transparent);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
@@ -232,7 +232,7 @@
   width: 100%; height: 100%; box-sizing: border-box;
   padding: .8em; border: 0; outline: none; resize: none;
   background: var(--bg); color: var(--text);
-  font-family: var(--mono-font, ui-monospace, monospace); font-size: .92em; line-height: 1.6;
+  font-family: var(--font-mono, ui-monospace, monospace); font-size: .92em; line-height: 1.6;
 }
 .re-loading { padding: 1.2em; color: var(--text-dim); font-size: .9em; }
 .re-box .m-foot {
@@ -254,7 +254,7 @@
   cursor: pointer; white-space: nowrap;
 }
 .remote-ops-seg:hover { background: var(--bg-hover); color: var(--text); }
-.remote-ops-seg.active { background: var(--accent); color: #fff; font-weight: 600; }
+.remote-ops-seg.active { background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .remote-ops-seg em { font-style: normal; opacity: .72; font-size: .88em; margin-left: .28em; }
 
 .remote-ops-list { flex: 1; min-height: 0; overflow: auto; }
@@ -277,9 +277,9 @@
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .remote-ops-dot { width: .5em; height: .5em; border-radius: 50%; flex: 0 0 auto; }
-.remote-ops-dot.on { background: var(--ok-text, #4caf7d); }
+.remote-ops-dot.on { background: var(--green); }
 .remote-ops-dot.off { background: color-mix(in srgb, var(--text-dim) 60%, transparent); }
-.remote-ops-dot.warn { background: #e0a83f; }
+.remote-ops-dot.warn { background: var(--yellow); }
 
 .remote-ops-acts { display: flex; gap: .28em; flex: 0 0 auto; }
 /* 「更多」下拉（2026-10-28）：把每行 5 个按钮压到 3 个以内，降低视觉噪音 */
@@ -313,7 +313,7 @@
 }
 .remote-ops-act.danger:hover {
   background: color-mix(in srgb, var(--red) 20%, transparent);
-  color: #ffb3b1; border-color: var(--red);
+  color: var(--red); border-color: var(--red);
 }
 
 .remote-ops-foot {
@@ -321,7 +321,7 @@
   border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
   min-height: 2.1em;
 }
-.remote-ops-foot.ok { color: var(--ok-text, #4caf7d); }
+.remote-ops-foot.ok { color: var(--green); }
 .remote-ops-foot.err { color: var(--red); }
 
 .remote-ops-dlg-mask {
@@ -341,7 +341,7 @@
 }
 .remote-ops-dlg-body { padding: .85em 1.1em; font-size: .85em; line-height: 1.7; max-height: 60vh; overflow: auto; }
 .remote-ops-dlg-body p { margin: 0 0 .35em; }
-.remote-ops-dlg-body .impact { color: #f0b8b6; }
+.remote-ops-dlg-body .impact { color: var(--red); }
 .remote-ops-dlg-body .cur { color: var(--text-dim); }
 .remote-ops-pre {
   margin: 0; font-family: "Cascadia Code", Consolas, monospace;
@@ -351,9 +351,9 @@
 .remote-ops-dlg-foot {
   display: flex; gap: .5em; justify-content: flex-end;
   padding: .7em 1.1em; border-top: 1px solid var(--border);
-  background: color-mix(in srgb, var(--bg-card) 55%, transparent);
+  background: color-mix(in srgb, var(--bg-panel) 55%, transparent);
 }
-.remote-ops-danger { background: var(--red); border-color: var(--red); color: #fff; font-weight: 600; }
+.remote-ops-danger { background: var(--red); border-color: var(--red); color: var(--on-accent, #fff); font-weight: 600; }
 
 /* ---------- 三层行结构 + 工具行（2026-10-28）---------- */
 .remote-ops-line1 { display: flex; align-items: center; gap: .5em; min-width: 0; width: 100%; }
@@ -365,14 +365,14 @@
 
 /* 状态徽标 */
 .remote-ops-badge { flex: 0 0 auto; font-size: .72em; padding: .1em .45em; border-radius: .25em; letter-spacing: .02em; }
-.remote-ops-badge[data-level=ok] { color: #6fcf97; background: color-mix(in srgb, #6fcf97 16%, transparent); }
-.remote-ops-badge[data-level=warn] { color: #e0a83f; background: color-mix(in srgb, #e0a83f 16%, transparent); }
-.remote-ops-badge[data-level=bad] { color: #ff8a85; background: color-mix(in srgb, var(--red) 20%, transparent); font-weight: 600; }
+.remote-ops-badge[data-level=ok] { color: var(--green); background: color-mix(in srgb, var(--green) 16%, transparent); }
+.remote-ops-badge[data-level=warn] { color: var(--yellow); background: color-mix(in srgb, var(--yellow) 16%, transparent); }
+.remote-ops-badge[data-level=bad] { color: var(--red); background: color-mix(in srgb, var(--red) 20%, transparent); font-weight: 600; }
 .remote-ops-badge[data-level=off] { color: var(--text-dim); background: color-mix(in srgb, var(--text-dim) 14%, transparent); }
 
 /* 异常行：左侧红边 + 淡红底，一眼能扫到 */
 .remote-ops-row.is-bad { box-shadow: inset 3px 0 0 var(--red); background: color-mix(in srgb, var(--red) 10%, transparent); }
-.remote-ops-row.is-bad .remote-ops-name { color: #ffb3b1; }
+.remote-ops-row.is-bad .remote-ops-name { color: var(--red); }
 
 /* 工具行 */
 .remote-ops-tools { display: flex; align-items: center; gap: .5em; padding: .45em .7em; border-bottom: 1px solid color-mix(in srgb, var(--border) 40%, transparent); flex-wrap: wrap; }
@@ -381,7 +381,7 @@
 .remote-ops-onlybad { display: inline-flex; align-items: center; gap: .35em; font-size: .8em; color: var(--text-dim); cursor: pointer; white-space: nowrap; }
 .remote-ops-onlybad input { appearance: none; -webkit-appearance: none; width: .95em; height: .95em; margin: 0; border: 1px solid var(--border-mid); border-radius: .18em; background: var(--bg-input); cursor: pointer; position: relative; }
 .remote-ops-onlybad input:checked { background: var(--accent); border-color: var(--accent); }
-.remote-ops-onlybad input:checked::after { content: ""; position: absolute; left: .22em; top: .05em; width: .28em; height: .5em; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.remote-ops-onlybad input:checked::after { content: ""; position: absolute; left: .22em; top: .05em; width: .28em; height: .5em; border: solid var(--on-accent); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .remote-ops-sort { background: var(--bg-input); color: var(--text); border: 1px solid var(--border); border-radius: .35em; padding: .24em .4em; font: inherit; font-size: .8em; }
 .remote-ops-count { font-size: .78em; color: var(--text-dim); white-space: nowrap; margin-left: auto; }
 
@@ -401,8 +401,8 @@
 .remote-drawer-line:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
 .remote-drawer-no { flex: 0 0 3em; text-align: right; color: color-mix(in srgb, var(--text-dim) 60%, transparent); user-select: none; }
 .remote-drawer-txt { flex: 1; min-width: 0; white-space: pre-wrap; word-break: break-word; }
-.remote-drawer-line[data-level=error] .remote-drawer-txt { color: #ff8a85; }
-.remote-drawer-line[data-level=warn] .remote-drawer-txt { color: #e0a83f; }
+.remote-drawer-line[data-level=error] .remote-drawer-txt { color: var(--red); }
+.remote-drawer-line[data-level=warn] .remote-drawer-txt { color: var(--yellow); }
 .remote-drawer-line[data-level=debug] .remote-drawer-txt,
 .remote-drawer-line[data-level=trace] .remote-drawer-txt { color: var(--text-dim); }
 
@@ -411,7 +411,7 @@
   /* 与行同宽：靠 min-width: max-content 按列宽撑开，父级横向滚动 */
   min-width: max-content;
   font-size: .78rem; color: var(--text-dim); border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--bg-card) 45%, transparent);
+  background: color-mix(in srgb, var(--bg-panel) 45%, transparent);
   position: sticky; top: 0; z-index: 2; }
 .remote-ops-th { min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; }
 .remote-ops-th.is-sortable { cursor: pointer; }
@@ -428,9 +428,9 @@
 .remote-ops-td.is-num { font-variant-numeric: tabular-nums; color: var(--text-dim); }
 .remote-ops-td.is-mono { font-family: "Cascadia Code", Consolas, monospace; font-size: .78em; color: var(--text-dim); }
 .remote-ops-td-acts { flex: 0 0 9.66rem; box-sizing: border-box; }
-.remote-ops-td[data-level=ok] { color: #6fcf97; }
-.remote-ops-td[data-level=warn] { color: #e0a83f; }
-.remote-ops-td[data-level=bad] { color: #ff8a85; font-weight: 600; }
+.remote-ops-td[data-level=ok] { color: var(--green); }
+.remote-ops-td[data-level=warn] { color: var(--yellow); }
+.remote-ops-td[data-level=bad] { color: var(--red); font-weight: 600; }
 .remote-ops-td[data-level=off] { color: var(--text-dim); }
 
 .remote-ops-td.is-fade { color: var(--text-dim); opacity: .82; }

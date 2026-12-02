@@ -203,7 +203,7 @@ function onRowClick(event) {
     lastAnchorId = id;
     selectedId = selection.has(id) ? id : null;
     renderList();
-    if (selectedId) renderDetail();
+    renderDetail();
     return;
   }
 
@@ -437,7 +437,7 @@ async function pinSelection(picked) {
       + '<span class="clip-state" id="clip-state"></span>'
       + '<button class="vt-btn" data-clip-act="copy">复制</button>'
       + '<button class="vt-btn" data-clip-act="pin">' + (entry.pinned ? '取消固定' : '固定') + '</button>'
-      + '<button class="vt-btn" data-clip-act="save">保存修改</button>'
+      + (entry.kind === 'text' ? '<button class="vt-btn" data-clip-act="save">保存修改</button>' : '')
       + '<button class="vt-btn clip-danger" data-clip-act="delete">删除</button>'
       + '</div>';
     const body = entry.kind === 'text'
@@ -468,10 +468,14 @@ async function pinSelection(picked) {
    */
   function setState(text) {
     const detail = q('clip-state');
-    if (detail) { detail.textContent = text || ''; }
     const list = q('clip-list-state');
-    if (list) { list.textContent = text || ''; list.classList.toggle('hidden', !text); }
-    if (detail && !text) { /* 清空即可 */ }
+    if (detail) {
+      detail.textContent = text || '';
+      if (list) { list.textContent = ''; list.classList.add('hidden'); }
+    } else if (list) {
+      list.textContent = text || '';
+      list.classList.toggle('hidden', !text);
+    }
   }
 
   function renderStats() {
@@ -495,6 +499,8 @@ async function pinSelection(picked) {
   async function refresh({ keepSelection = true } = {}) {
     if (loading) return;
     loading = true;
+    const listEl = q('clip-list');
+    const prevScroll = listEl ? listEl.scrollTop : 0;
     try {
       const data = await call('list', query);
       entries = data.entries || [];
@@ -509,12 +515,16 @@ async function pinSelection(picked) {
       // 选中项失效时回落到第一条；注意这是「显示用」的 selectedId，
       // 同时把 selection 也同步过去 —— 否则会出现「右侧显示某条、列表却一条都没高亮」
       // 的半选中状态，Ctrl+W 就找不到目标（删除链断掉的直接原因）。
+      const keepDraft = keepSelection && draftDirty && selectedId && entries.some(e => e.id === selectedId);
       if (!keepSelection || !entries.some(e => e.id === selectedId)) {
         selectedId = entries[0]?.id || null;
         if (selectedId) { selection = new Set([selectedId]); lastAnchorId = selectedId; }
         else selection = new Set();
       }
-      renderAll();
+      renderList();
+      if (!keepDraft) renderDetail();
+      renderStats();
+      if (listEl) listEl.scrollTop = prevScroll;
     } catch (error) {
       MI.toast('读取剪贴板历史失败：' + error.message, 'err');
     } finally { loading = false; }

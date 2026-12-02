@@ -82,7 +82,7 @@ window.MdEditor = (() => {
     // activeLine / searchMatch 背景必须画在 ::before(z:-3)：drawSelection 的
     // selectionLayer z=-2 在内容之下，元素自身背景会盖住选区高亮
     '.cm-activeLine': { position: 'relative' },
-    '.cm-activeLine::before': { content: '""', position: 'absolute', inset: '0', zIndex: '-3', backgroundColor: 'rgba(127,127,127,0.07)' },
+    '.cm-activeLine::before': { content: '""', position: 'absolute', inset: '0', zIndex: '-3', backgroundColor: 'color-mix(in srgb, var(--text) 6%, transparent)' },
     // 选区颜色：不能用 --bg-selected（#2d4f6b 实心蓝）。跨行选中时 CM6 会给**每一行**
     // 画一整条（含行尾空白与空行），实心重色叠起来就是用户截图里那条 818px 的"大蓝块"，
     // 看起来像渲染坏了。改成主题强调色的半透明 tint —— 与全应用「选中态减重」同一套语言，
@@ -104,7 +104,7 @@ window.MdEditor = (() => {
     '.cm-panel.cm-search button:hover': { background: 'var(--btn-hover)' },
     '.cm-searchMatch': { position: 'relative' },
     '.cm-searchMatch::before': { content: '""', position: 'absolute', inset: '0', zIndex: '-3', backgroundColor: 'var(--bg-selected)' },
-    '.cm-searchMatch-selected': { position: 'relative', color: '#fff' },
+    '.cm-searchMatch-selected': { position: 'relative', color: 'var(--on-accent)' },
     '.cm-searchMatch-selected::before': { content: '""', position: 'absolute', inset: '0', zIndex: '-3', backgroundColor: 'var(--accent)' },
   });
 
@@ -202,7 +202,7 @@ window.MdEditor = (() => {
       // 旋转后宽度包含长边与描边；固定2px线宽在小字号下会伸出方框右边缘。
       content: '""', position: 'absolute', left: '50%', top: '50%',
       width: '0.23em', height: '0.46em', boxSizing: 'content-box',
-      border: 'solid #fff', borderWidth: '0 0.1em 0.1em 0',
+      border: 'solid var(--on-accent)', borderWidth: '0 0.1em 0.1em 0',
       transform: 'translate(-50%, -50%) rotate(45deg)',
     },
     // 引用块（对齐 .md-view blockquote：左竖线 + 弱化色 + 上下间距）

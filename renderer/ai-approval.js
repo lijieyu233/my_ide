@@ -36,6 +36,13 @@
   window.aiApproval.show(data => {
     if (request) return; request = data;
     document.body.classList.toggle('light', data.appearance?.light === true);
+    if (data.appearance?.tokens && typeof data.appearance.tokens === 'object') {
+      const rootStyle = document.documentElement.style;
+      for (const [k, cssVar] of [['text','--text'],['bg','--bg'],['muted','--muted'],['border','--border'],['hover','--button-hover'],['accent','--accent'],['onAccent','--on-accent'],['add','--add'],['del','--del']]) {
+        const val = data.appearance.tokens[k];
+        if (typeof val === 'string' && val.trim()) rootStyle.setProperty(cssVar, val.trim());
+      }
+    }
     $('stop').hidden=data.type!=='operation';
     $('target').textContent = data.type === 'policy' ? 'AI 访问权限' : data.type === 'antigravity-cli-rules' ? (data.before?.path || '~/.gemini/antigravity-cli/settings.json') : data.type === 'session' ? data.root : data.type === 'antigravity' ? data.context.rootId : data.effect.target;
     $('note').classList.toggle('danger', data.danger === true);

@@ -1488,6 +1488,7 @@ const Viewer = (() => {
     tabMenuCleanup?.();
     if(!tabs.includes(tab))return;
     const menu = document.getElementById('ctx-menu');
+    window.App?.resetCtxMenu?.();
     menu.innerHTML = '';
     const mk = (label, fn) => {
       const d = document.createElement('div');
@@ -1523,8 +1524,9 @@ const Viewer = (() => {
     if(hasPinned)mk('🗑 关闭全部（含固定）', () => requestClose([...tabs]));
     if(ClosedTabs.state().count)mk('↶ 重新打开关闭的文件', () => Shortcuts.execute('reopen-closed-file'));
     menu.classList.remove('hidden');
-    menu.style.left = Math.min(x, window.innerWidth - 180) + 'px';
-    menu.style.top = Math.min(y, window.innerHeight - 80) + 'px';
+    const mw = menu.offsetWidth || 180, mh = menu.offsetHeight || 220;
+    menu.style.left = Math.max(8, Math.min(x, window.innerWidth - mw - 8)) + 'px';
+    menu.style.top = Math.max(8, Math.min(y, window.innerHeight - mh - 8)) + 'px';
     if(keyboard){menu.setAttribute('role','menu');menu.setAttribute('aria-label','标签操作');const rows=[...menu.children];rows[0]?.focus();
       const onKey=e=>{if(menu.classList.contains('hidden')||!tabs.includes(tab)){tabMenuCleanup?.();return;}if(e.isComposing||e.keyCode===229||window.Modal?.stack.length)return;
         if(['ArrowDown','ArrowUp','Home','End','Enter',' ','Escape','Tab'].includes(e.key)){e.preventDefault();e.stopImmediatePropagation();const at=rows.indexOf(document.activeElement);
@@ -1835,6 +1837,7 @@ const Viewer = (() => {
   // 编辑器右键菜单（代码编辑区）：Blame 注解 / 文件历史
   function showEditorMenu(x, y) {
     const menu = document.getElementById('ctx-menu');
+    window.App?.resetCtxMenu?.();
     menu.innerHTML = '';
     const mk = (label, fn) => {
       const d = document.createElement('div');
@@ -1853,8 +1856,9 @@ const Viewer = (() => {
       mk('📄 用 AI 整理这个文件', () => AiPanel.fromEditor('doc'));
     }
     menu.classList.remove('hidden');
-    menu.style.left = Math.min(x, window.innerWidth - 200) + 'px';
-    menu.style.top = Math.min(y, window.innerHeight - 100) + 'px';
+    const mw = menu.offsetWidth || 200, mh = menu.offsetHeight || 180;
+    menu.style.left = Math.max(8, Math.min(x, window.innerWidth - mw - 8)) + 'px';
+    menu.style.top = Math.max(8, Math.min(y, window.innerHeight - mh - 8)) + 'px';
   }
 
   function renderMarkdownCm(tab, live) {
@@ -2040,8 +2044,7 @@ const Viewer = (() => {
   function zoomFont(delta) {
     let size = 13;
     try { size = parseInt(localStorage.getItem(FONT_KEY) || '13', 10); } catch {}
-    size = applyFontSize(size + delta);
-    MI.toast('字号 ' + size + 'px', 'ok');
+    applyFontSize(size + delta);
   }
   try {
     const saved = parseInt(localStorage.getItem(FONT_KEY) || '13', 10);

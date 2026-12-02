@@ -36,6 +36,13 @@ const Tasks = (() => {
     hideDone: { icon: '☑', label: '不显示已完成' },
     doneChain: { icon: '⊘', label: '隐藏完结链路' }, // 连通块内全 done 才整块隐藏；有一个未完成就整块显示
   };
+  const VIS_SVG = {
+    all: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.7 8s2.4-4.2 6.3-4.2S14.3 8 14.3 8s-2.4 4.2-6.3 4.2S1.7 8 1.7 8z"/><circle cx="8" cy="8" r="1.9"/></svg>',
+    ready: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 3.2l8 4.8-8 4.8z"/></svg>',
+    doing: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path class="fill" d="M8 2.5A5.5 5.5 0 0 1 8 13.5z"/></svg>',
+    hideDone: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8s2.3-4 6-4 6 4 6 4-2.3 4-6 4-6-4-6-4z"/><path d="M3 13L13 3"/></svg>',
+    doneChain: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.4"/><path d="M4.2 11.8L11.8 4.2"/></svg>',
+  };
   const READY_KEY = 'myide-tasks-ready-only';// 旧「只看可执行」键：仅做一次性迁移
   const HIDE_KEY = 'myide-tasks-hide-done';  // 旧「不显示已完成」键：仅做一次性迁移
   const STATUSES = ['todo', 'doing', 'done'];
@@ -71,6 +78,11 @@ const Tasks = (() => {
     topo: { icon: '⛓', label: '拓扑布局' },
     lane: { icon: '☰', label: '泳道布局' },
     gantt: { icon: '▤', label: '甘特图' },
+  };
+  const LAYOUT_SVG = {
+    topo: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="4.5" height="3.5" rx=".8"/><rect x="9.5" y="2.5" width="4.5" height="3.5" rx=".8"/><rect x="5.8" y="10" width="4.5" height="3.5" rx=".8"/><path d="M4.2 6v2h7.6V6M8 8v2"/></svg>',
+    lane: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="2.8" rx=".7"/><rect x="2" y="6.6" width="12" height="2.8" rx=".7"/><rect x="2" y="10.7" width="12" height="2.8" rx=".7"/></svg>',
+    gantt: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h5M5.5 8h7M3.5 12h6" stroke-width="2"/></svg>',
   };
   let layoutMode = 'topo';
   try {
@@ -1431,7 +1443,7 @@ const Tasks = (() => {
       viewBtn.textContent = '⇄ 图';
     }
     if (visBtn) {
-      visBtn.textContent = VIS_META[visMode].icon;
+      visBtn.innerHTML = VIS_SVG[visMode] || VIS_SVG.all;
       visBtn.dataset.mode = visMode;
       visBtn.title = '可见度：' + VIS_META[visMode].label + '（点击选择模式）';
       visBtn.classList.toggle('active', visMode !== 'all');
@@ -1442,7 +1454,7 @@ const Tasks = (() => {
       critBtn.title = critOn ? '关键路径：开（最长链 ' + Math.max(critIds.length, 0) + ' 步，点击关闭）' : '关键路径：高亮最长依赖链（点击开启）';
     }
     if (layoutBtn) { // 048-P2 布局切换（拓扑/泳道/甘特）
-      layoutBtn.textContent = LAYOUT_META[layoutMode].icon;
+      layoutBtn.innerHTML = LAYOUT_SVG[layoutMode] || LAYOUT_SVG.topo;
       layoutBtn.dataset.mode = layoutMode;
       layoutBtn.title = '布局：' + LAYOUT_META[layoutMode].label + '（点击选择模式）';
       layoutBtn.classList.toggle('active', layoutMode !== 'topo');
@@ -1996,10 +2008,11 @@ const Tasks = (() => {
       card.querySelector('.tk-hc-title').textContent = t.title;
       card.querySelector('.tk-hc-body').textContent = lines.join('\n');
       // 定位：节点右下角（逻辑坐标 × zoom + 容器滚动补偿）
-      const left = (n.x + (n.w || NW)) * zoom - dagBodyEl.scrollLeft + 8;
-      const top = (n.y + (n.h || NH)) * zoom - dagBodyEl.scrollTop + 6;
+      const vb = curSvg ? vbSize(curSvg) : { x: 0, y: 0 };
+      const left = (n.x - vb.x + (n.w || NW)) * zoom - dagBodyEl.scrollLeft + 8;
+      const top = (n.y - vb.y + (n.h || NH)) * zoom - dagBodyEl.scrollTop + 6;
       card.style.left = Math.max(4, Math.min(left, dagBodyEl.clientWidth - 200)) + 'px';
-      card.style.top = Math.max(4, top) + 'px';
+      card.style.top = Math.max(4, Math.min(top, Math.max(4, dagBodyEl.clientHeight - 120))) + 'px';
       dagBodyEl.appendChild(card);
       hoverCard = card;
     }, 150); // 防快速划过误弹
@@ -3076,6 +3089,7 @@ const Tasks = (() => {
       const menu = document.getElementById('ctx-menu');
       if (!menu) return;
       menu.innerHTML = '';
+      window.App?.resetCtxMenu?.(); menu.innerHTML = '';
       VIS_MODES.forEach((m) => {
         const d = document.createElement('div');
         d.className = 'ctx-item' + (m === visMode ? ' sel' : '');
@@ -3153,6 +3167,7 @@ const Tasks = (() => {
       const menu = document.getElementById('ctx-menu');
       if (!menu) return;
       menu.innerHTML = '';
+      window.App?.resetCtxMenu?.(); menu.innerHTML = '';
       LAYOUTS.forEach((m) => {
         const d = document.createElement('div');
         d.className = 'ctx-item' + (m === layoutMode ? ' sel' : '');
@@ -3165,8 +3180,10 @@ const Tasks = (() => {
       });
       const r = layoutBtn.getBoundingClientRect();
       menu.classList.remove('hidden');
-      menu.style.left = Math.max(4, r.left) + 'px';
-      menu.style.top = (r.bottom + 4) + 'px';
+      const mw = menu.offsetWidth || 160, mh = menu.offsetHeight || 120;
+      menu.style.left = Math.max(4, Math.min(r.left, window.innerWidth - mw - 8)) + 'px';
+      menu.style.top = Math.max(4, Math.min(r.bottom + 4, window.innerHeight - mh - 8)) + 'px';
+
     };
   }
   // 框选：空白按下拖出虚线框，框内节点整组进入多选（Ctrl+C 复制 / Delete 批删）。
@@ -3413,6 +3430,9 @@ const Tasks = (() => {
     const kept = recovery.get(root);
     tasks = kept ? parseStore(kept.raw).data : [];
     inputEl && (inputEl.value = '');
+    listFilter = ''; listPrio = 'all';
+    if (filterInputEl) { filterInputEl.value = ''; filterInputEl.classList.remove('active'); }
+    if (filterPrioEl) filterPrioEl.value = 'all';
     return startLoad();
   }
   function startLoad() {

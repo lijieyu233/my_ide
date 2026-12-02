@@ -12,6 +12,17 @@ const GitLog = (() => {
   const LW = 14;   // 车道间距
   const DOT = 4;   // 提交点半径
   const PALETTE = ['#e06c75', '#61afef', '#98c379', '#e5c07b', '#c678dd', '#56b6c2', '#d19a66', '#ff6b81', '#4fd6be', '#8ba3d8'];
+  const PALETTE_VARS = ['--accent', '--green', '--syn-kw', '--yellow', '--red', '--syn-op', '--syn-fn', '--syn-str', '--syn-num', '--syn-var'];
+  function themePalette() {
+    try {
+      const cs = document.body ? getComputedStyle(document.body) : null;
+      if (cs) {
+        const vals = PALETTE_VARS.map((v, idx) => cs.getPropertyValue(v).trim() || PALETTE[idx % PALETTE.length]);
+        if (vals.some(Boolean)) return vals;
+      }
+    } catch {}
+    return PALETTE;
+  }
 
   let root = null;
   let refreshEpoch=0,refreshPending=null,renderedHistory=null;
@@ -40,14 +51,15 @@ const GitLog = (() => {
 
   const esc = (s) => GitPanel.esc(s);
   const fmtDate = (ts) => GitPanel.fmtDate(ts);
-  const laneColor = (lane) => PALETTE[lane % PALETTE.length];
+  const laneColor = (lane) => { const p = themePalette(); return p[lane % p.length]; };
   // 分支 → 颜色：当前分支走 CSS 的 .cur（强调色），其余按名字散列到调色板。
   // 用户反馈"分支树这里好像没能很好区分不同分支"——同一行挂两个分支时，光看名字不够快。
   const branchColor = (name) => {
     if (!name || name === currentBranch) return null;
     let h = 0;
     for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
-    return PALETTE[h % PALETTE.length];
+    const p = themePalette();
+    return p[h % p.length];
   };
   // 当前分支（HEAD）可达的提交集合：不在集合里的行整体压暗 —— 一眼分得清"我这条线"和"别的分支的历史"
   function reachableFromHead() {
@@ -195,12 +207,36 @@ const GitLog = (() => {
   function renderList() {
     authorEl.disabled=searchEl.disabled=refSel.disabled=false;
     const scroll = listEl.scrollTop;
-    graph = buildGraph(filteredCommits());
+    const filtered = filteredCommits();
+    const countEl = document.getElementById('gl-count');
+    if (countEl) {
+      countEl.textContent = commits.length
+        ? (filtered.length === commits.length ? commits.length + ' 条' : filtered.length + ' / ' + commits.length + ' 条')
+        : '';
+    }
+    graph = buildGraph(filtered);
     listEl.innerHTML = '';
     if (!commits.length) {
       const d = document.createElement('div');
       d.className = 'git-empty';
       d.textContent = '还没有提交';
+      listEl.appendChild(d);
+      return;
+    }
+    if (!filtered.length) {
+      const d = document.createElement('div');
+      d.className = 'git-empty';
+      d.textContent = '没有匹配的提交 ';
+      const clearBtn = document.createElement('button');
+      clearBtn.type = 'button';
+      clearBtn.className = 'vt-btn';
+      clearBtn.textContent = '清除筛选';
+      clearBtn.onclick = () => {
+        authorQ = ''; searchQ = '';
+        authorEl.value = ''; searchEl.value = '';
+        applyFilter();
+      };
+      d.appendChild(clearBtn);
       listEl.appendChild(d);
       return;
     }
@@ -234,6 +270,7 @@ const GitLog = (() => {
         e.preventDefault();
         e.stopPropagation();
         const menu = document.getElementById('ctx-menu');
+        window.App?.resetCtxMenu?.();
         menu.innerHTML = '';
         const mk = (label, fn, danger) => {
           const d = document.createElement('div');
@@ -713,6 +750,12 @@ const GitLog = (() => {
     graph = null;
     selOid = null; selectedFile = null; detailOid = null; detailComplete = false;
     pathFilter = null; refFilter = null;
+    authorQ = ''; searchQ = '';
+    if (authorEl) authorEl.value = '';
+    if (searchEl) searchEl.value = '';
+    document.getElementById('gl-path-chip')?.classList.add('hidden');
+    const countEl = document.getElementById('gl-count');
+    if (countEl) countEl.textContent = '';
     cmp = null; // 切项目退出对比模式
     if (opened) refresh();
   }

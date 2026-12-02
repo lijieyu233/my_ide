@@ -714,7 +714,7 @@ const Settings = (() => {
       };
       document.getElementById('tr-cfg-profile').onchange=e=>{read();current=profiles.find(p=>p.id===e.target.value);paint();persist();};
       document.getElementById('tr-cfg-add').onclick=()=>{read();const p=presets.find(p=>p.id===document.getElementById('tr-cfg-preset').value)||{id:'custom',name:'自定义',baseUrl:'',models:[]};current={id:'profile-'+Date.now()+'-'+Math.random().toString(16).slice(2,8),name:p.name,provider:p.id,baseUrl:p.baseUrl,model:p.models[0]||'',apiKey:''};profiles.push(current);paint();persist();};
-      document.getElementById('tr-cfg-remove').onclick=()=>{read();if(!window.confirm('删除当前翻译配置？'))return;profiles.splice(profiles.indexOf(current),1);if(!profiles.length)profiles.push({id:'profile-'+Date.now(),name:'自定义翻译服务',provider:'custom',baseUrl:'',model:'',apiKey:''});current=profiles[0];paint();persist();};
+      document.getElementById('tr-cfg-remove').onclick=async()=>{read();const ok=window.Modal?.confirm?await Modal.confirm('删除翻译配置','删除当前翻译配置？'):window.confirm('删除当前翻译配置？');if(!ok)return;profiles.splice(profiles.indexOf(current),1);if(!profiles.length)profiles.push({id:'profile-'+Date.now(),name:'自定义翻译服务',provider:'custom',baseUrl:'',model:'',apiKey:''});current=profiles[0];paint();persist();};
       document.getElementById('tr-cfg-save').onclick=()=>{try{read();Translate.saveProfiles(profiles,current.id,{target});paint();document.getElementById('tr-cfg-result').textContent='已保存 '+profiles.length+' 个配置，当前使用：'+(current.name||'未命名服务');MI.toast('翻译配置已保存','ok');}catch(error){MI.toast('保存失败：'+error.message,'err');}};
       document.getElementById('tr-cfg-test').onclick=async()=>{
         read();if(!persist())return;const {providerConfigs,...testing}=current;const result=document.getElementById('tr-cfg-result'),button=document.getElementById('tr-cfg-test');
@@ -741,7 +741,8 @@ const Settings = (() => {
       <div class="set-form">
         <h3 class="set-section-title">运行方式</h3>
         <label class="m-label">执行模式</label>
-        <select id="ai-cfg-engine"><option value="standard">普通助手</option><option value="dsh">DeepSeek Harness（侧栏连接）</option><option value="codex">Codex（原生连接）</option><option value="codex-cli">Codex（CLI）</option><option value="antigravity">Antigravity（原生连接）</option></select>
+        <select id="ai-cfg-engine"><option value="standard">普通助手</option><option value="dsh">DeepSeek Harness</option><option value="codex">Codex（原生连接）</option><option value="codex-cli">Codex（CLI）</option><option value="antigravity">Antigravity（CLI）</option><option value="antigravity-desktop">Antigravity（桌面端）</option></select>
+        <div id="ai-cfg-antigravity-desktop-note" class="set-note hidden">桌面端模式直接跟看本地 Antigravity 会话记录与产物；点击 AI 面板左下角状态开关可安装或检查联动插件，无需单独配置启动器。</div>
         <div id="ai-cfg-antigravity-wrap" class="hidden">
           <label class="m-label" for="ai-cfg-antigravity">Antigravity 启动器（留空自动查找）</label>
           <input id="ai-cfg-antigravity" type="text" value="${esc(cfg.antigravityPath||'')}" placeholder="agy.exe 的绝对路径" spellcheck="false">
@@ -819,7 +820,7 @@ const Settings = (() => {
         <textarea id="ai-cfg-deny" rows="2" placeholder="npm publish&#10;docker" spellcheck="false"
           style="width:100%;background:var(--bg-input);border:1px solid var(--btn-border);border-radius:4px;color:var(--text-bright);padding:6px 8px;outline:none;resize:vertical;font-family:inherit">${esc((cfg.denyCmds || []).join('\n'))}</textarea>
         <div class="set-note set-callout">
-          这些档位在 AI 面板顶部的「访问权限」按钮里也能直接切换，不必每次进设置页。<br>
+          这些档位在 AI 面板输入框下方的「访问权限」按钮里也能直接切换，不必每次进设置页。<br>
           启动面板的程序配置跟随文件写入权限，启动、停止和重启跟随执行命令权限；项目授权不放行程序操作。<br>
           「自动」仍会确认清空文件和危险命令。「完全权限」会跳过所选类别的 MyIDE 工具确认。
         </div>
@@ -830,8 +831,8 @@ const Settings = (() => {
           <button class="tb-btn" id="ai-cfg-test">测试连接</button>
         </div>`;
     const provSel = document.getElementById('ai-cfg-prov');
-    const engineSel=document.getElementById('ai-cfg-engine');engineSel.value=['dsh','codex','codex-cli','antigravity'].includes(cfg.engine)?cfg.engine:'standard';
-    const syncEngine=()=>{const v=engineSel.value;for(const engine of ['dsh','codex','antigravity'])document.getElementById('ai-cfg-'+engine+'-wrap').classList.toggle('hidden',engine==='codex'?!(v==='codex'||v==='codex-cli'):v!==engine);};engineSel.onchange=syncEngine;syncEngine();
+    const engineSel=document.getElementById('ai-cfg-engine');engineSel.value=['dsh','codex','codex-cli','antigravity','antigravity-desktop'].includes(cfg.engine)?cfg.engine:'standard';
+    const syncEngine=()=>{const v=engineSel.value;for(const engine of ['dsh','codex','antigravity'])document.getElementById('ai-cfg-'+engine+'-wrap').classList.toggle('hidden',engine==='codex'?!(v==='codex'||v==='codex-cli'):v!==engine);document.getElementById('ai-cfg-antigravity-desktop-note')?.classList.toggle('hidden',v!=='antigravity-desktop');};engineSel.onchange=syncEngine;syncEngine();
     const antigravityConfig=()=>({...AiPanel.getConfig(),engine:'antigravity',antigravityProjectMcpEnabled:document.getElementById('ai-cfg-antigravity-project-mcp').checked,antigravityPath:document.getElementById('ai-cfg-antigravity').value.trim(),antigravityProxy:document.getElementById('ai-cfg-antigravity-proxy').value.trim()});
     document.getElementById('ai-antigravity-pick').onclick=async()=>{const file=await window.myIDE.fs.pickFile('选择 Antigravity 启动器',[{name:'Antigravity 启动器',extensions:['exe']}]);if(file)document.getElementById('ai-cfg-antigravity').value=file;};
     let antigravityConnectedKey=null;

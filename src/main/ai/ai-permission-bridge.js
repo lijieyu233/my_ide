@@ -8,8 +8,15 @@ function createBridge({ ipcMain, WebContentsView, tools, ownerOf, windowFor, pol
       const win = windowFor(owner); if (!win || win.isDestroyed()) return {};
       const result = await win.webContents.executeJavaScriptInIsolatedWorld(982, [{ code: `(() => {
         const p = document.getElementById('ai-panel'), r = p && !p.classList.contains('hidden') ? p.getBoundingClientRect() : null;
+        const cs = getComputedStyle(document.body), pick = k => cs.getPropertyValue(k).trim();
+        const tokens = {};
+        for (const [key, cssVar] of [['bg','--bg-panel'],['text','--text'],['muted','--text-dim'],['border','--ui-line'],['hover','--bg-hover'],['accent','--accent'],['onAccent','--on-accent'],['add','--green'],['del','--red']]) {
+          const val = pick(cssVar);
+          if (val) tokens[key] = val;
+        }
         return {
-          light: document.documentElement.dataset.theme === 'light' || document.body.classList.contains('theme-light') || document.body.classList.contains('theme-pink'),
+          light: document.body.classList.contains('theme-light-family') || document.documentElement.dataset.theme === 'light' || document.body.classList.contains('theme-light') || document.body.classList.contains('theme-pink'),
+          tokens,
           panelWidth: r?.width || 380,
           panelRect: r && r.width > 0 && r.height > 0 ? { x: r.left, y: r.top, width: r.width, height: r.height } : null,
         };

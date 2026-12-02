@@ -116,6 +116,7 @@ const Pet = (() => {
   function showPetMenu(x, y) {
     const menu = document.getElementById('ctx-menu');
     if (!menu) return;
+    window.App?.resetCtxMenu?.();
     menu.innerHTML = '';
     const mk = (label, fn, danger) => {
       const d = document.createElement('div');

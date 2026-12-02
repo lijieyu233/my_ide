@@ -153,7 +153,7 @@
         <textarea id="commit-msg" placeholder="提交消息" spellcheck="false"></textarea>
         <div class="commit-foot">
           <span id="commit-count"></span>
-          <button class="tb-btn m-ok" id="cm-ok" title="提交 (Ctrl+Enter / Alt+I)">提交 (I)</button>
+          <button class="tb-btn m-ok" id="cm-ok" title="提交 (Ctrl+Enter)">提交</button>
           <span class="m-split">
             <button class="tb-btn m-ok" id="cm-ok-push" title="提交并推送 (Ctrl+Shift+K / Alt+P)">提交并推送 (P)</button>
             <button class="tb-btn m-ok m-caret" id="cm-ok-push-menu" title="更多「提交并推送」选项（其他远程 / 强制推送）">▾</button>
@@ -243,7 +243,7 @@
             <div class="field"><label>分类</label><input type="text" name="category" placeholder="如: 业务终端 / 系统工具"></div>
           </div>
           <div class="grid2">
-            <div class="field"><label>工作目录（脚本可留空）</label><input type="text" name="cwd" placeholder="D:\document\code\mh\..."></div>
+            <div class="field"><label>工作目录（脚本可留空）</label><input type="text" name="cwd" placeholder="C:\path\to\project"></div>
             <div class="field"><label>端口（留空 = 脚本型，按进程状态显示）</label><input type="number" name="port" placeholder="5173"></div>
           </div>
           <div class="field"><label>启动命令 *</label><input type="text" name="command" placeholder="npm run dev / docker desktop stop && ..." required></div>
@@ -255,7 +255,7 @@
             <div class="field"><label>类型</label><select name="kind"><option value="">普通（spawn 命令）</option><option value="usb-tunnel">USB 隧道（python 桥）</option></select></div>
             <div class="field"><label>python（USB 隧道用）</label><input type="text" name="python" placeholder="python"></div>
           </div>
-          <div class="field"><label>桥接脚本（USB 隧道用）</label><input type="text" name="script" placeholder="D:\document\code\tools\mh_launch_panel\phone_usb_bridge.py"></div>
+          <div class="field"><label>桥接脚本（USB 隧道用）</label><input type="text" name="script" placeholder="scripts/usb_bridge.py"></div>
           <div class="dlg-actions">
             <button type="button" id="launch-dialog-cancel" class="lp-foot-btn">取消</button>
             <button type="button" id="launch-dialog-ok" class="lp-foot-btn primary">保存</button>
@@ -292,11 +292,6 @@
       </div>
       <div class="launch-meta" id="lm-meta"></div>
       <div class="launch-logview"><pre id="lm-log"></pre></div>
-      <div class="launch-main-foot">
-        <!-- 这里原来是 id="launch-keep" 的重复 id：JS 用 getElementById 只拿到侧栏那一个，
-             于是这个勾选框点了不落盘也不跟着状态走（死控件）。改成一个类，两个都绑、互相同步。 -->
-        <label class="launch-hint lp-keep-label" title="勾选：关闭 my_ide 后这些终端继续在后台跑（detached）；不勾：退出时全部停止（整树杀）"><input type="checkbox" class="lp-keep"> 关闭 my_ide 后保留后台进程</label>
-      </div>
     </div>
 <div id="empty-state">
       <div class="empty-card">
@@ -309,8 +304,7 @@
         </div>
         <div class="empty-keys">
           <span class="kbd-chip"><kbd>Ctrl+O</kbd>打开项目</span>
-          <span class="kbd-chip"><kbd>Ctrl+P</kbd>快速打开</span>
-          <span class="kbd-chip"><kbd>Ctrl+Shift+C</kbd>复制路径</span>
+          <span class="kbd-chip"><kbd>Ctrl+Shift+P</kbd>查找命令</span>
         </div>
         <button id="btn-open2" class="empty-cta"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 12.5V4h4l1.2 1.6H13V8M2 12.5l2.3-5h10l-2.1 5z"/></svg>打开项目</button>
         <div id="empty-recent"></div>
@@ -326,7 +320,7 @@
         <button id="bw-home" class="vt-btn" title="主页（必应搜索）" aria-label="主页"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 7.5L8 2.8l5.5 4.7M4.2 6.5v6.8h2.6V9.6h2.4v3.7h2.6V6.5"/></svg></button>
         <div class="browser-url">
           <input id="bw-url" type="text" placeholder="输入网址或搜索关键词，回车打开…" spellcheck="false" autocomplete="off">
-          <button id="bw-fav" class="bw-fav-btn" title="收藏 / 取消收藏当前页">☆</button>
+          <button id="bw-fav" class="bw-fav-btn" title="收藏 / 取消收藏当前页"><span class="sr-only">☆</span><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l1.85 3.75 4.14.6-3 2.92.71 4.13L8 11.45 4.3 13.4l.71-4.13-3-2.92 4.14-.6z"/></svg></button>
         </div>
         <button id="bw-proxy" type="button" class="vt-btn" title="浏览器代理" aria-label="浏览器代理" aria-haspopup="dialog" aria-expanded="false" aria-controls="bw-proxy-settings"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 5h10M3 11h10"/><circle cx="6" cy="5" r="1.8" fill="var(--bg-panel)"/><circle cx="10" cy="11" r="1.8" fill="var(--bg-panel)"/></svg></button>
         <button id="bw-dark" class="vt-btn" title="网页深色模式"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 9.8A5.5 5.5 0 0 1 6.2 2.8a5.5 5.5 0 1 0 7 7z"/></svg></button>
@@ -354,8 +348,8 @@
             <small class="bw-proxy-note">多个域名用换行或逗号分隔，支持 *.example.com</small>
           </fieldset>
           <div class="bw-proxy-actions">
-            <button id="bw-proxy-cancel" class="tb-btn m-cancel" type="button">取消</button>
-            <button id="bw-proxy-save" class="tb-btn m-ok" type="submit">保存</button>
+            <button id="bw-proxy-cancel" class="tb-btn" type="button">取消</button>
+            <button id="bw-proxy-save" class="tb-btn primary" type="submit">保存</button>
           </div>
         </form>
       </div>
@@ -364,15 +358,15 @@
         <div class="browser-main">
           <div id="browser-view" class="hidden"></div>
           <div id="browser-error" class="hidden">
-            <div class="be-icon">⚠️</div>
+            <div class="be-icon"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2 1.8 13.4h12.4z"/><path d="M8 6.4v3.4"/><circle class="fill" cx="8" cy="11.6" r=".7"/></svg></div>
             <div class="be-title" id="bw-err-msg">页面加载失败</div>
             <div class="be-sub">检查网址或网络连接后重试</div>
-            <button id="bw-err-retry" class="tb-btn big">⟳ 重试</button>
+            <button id="bw-err-retry" class="tb-btn big"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 3.2v3.2H9.8"/></svg>重试</button>
           </div>
           <div id="browser-empty">
-            <div class="be-icon">🌐</div>
+            <div class="be-icon"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.8"/><path d="M2.2 8h11.6M8 2.2c1.9 2.1 1.9 9.5 0 11.6M8 2.2c-1.9 2.1-1.9 9.5 0 11.6"/></svg></div>
             <div class="be-title">内置浏览器</div>
-            <div class="be-sub">在 IDE 内直接浏览网页 · 登录状态自动保留 · 打开的标签自动保留 · 新窗口链接在新标签打开</div>
+            <div class="be-sub">在 IDE 内直接浏览网页，标签与登录状态自动保留</div>
             <div class="be-section">收藏</div>
             <div class="be-chips" id="be-favs"></div>
             <div class="be-section">最近访问</div>
@@ -393,7 +387,7 @@
           </div>
         </div>
         <div class="clip-toolbar-actions">
-          <input id="clip-search" class="clip-search" type="search" placeholder="搜索内容或备注…" autocomplete="off" spellcheck="false" />
+          <input id="clip-search" class="clip-search" type="search" placeholder="搜索剪贴板文字…" autocomplete="off" spellcheck="false" />
           <button id="clip-add" class="vt-btn" title="把当前剪贴板里的文字存一条">手动保存当前剪贴板</button>
         </div>
       </div>
@@ -438,7 +432,7 @@
         <button id="db-tab-er" class="db-tab">ER 图</button>
         <button id="db-tab-sql" class="db-tab">SQL</button>
         <span class="spacer"></span>
-        <button id="db-close" class="vt-btn" title="收起数据库窗口 (Ctrl+5)" aria-label="收起数据库窗口"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6"/></svg></button>
+        <button id="db-close" class="vt-btn" title="收起数据库窗口 (Ctrl+7)" aria-label="收起数据库窗口"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6"/></svg></button>
       </div>
       <div id="db-data-wrap">
         <div id="db-data"><div class="db-hint">选择左侧表查看数据</div></div>
@@ -566,7 +560,7 @@
     </div>
   </div>
 </div>
-<footer id="statusbar"><span id="sb-info"></span><span id="sb-branch"></span><span id="sb-tool-font" class="sb-font" title="侧栏 / 工具窗口字号（目录树 · 大纲 · 提交 · 数据库 · 任务 · 依赖图 · Git 日志）；AI 对话字号在 AI 面板 Aa 中独立调整"><span class="sb-font-tag">侧栏</span><button id="sb-tf-dec" title="减小侧栏字号">−</button><span id="sb-tf-val">13</span><button id="sb-tf-inc" title="增大侧栏字号">＋</button></span><span id="sb-font" class="sb-font" title="编辑区字号（Ctrl+= / Ctrl+-）"><span class="sb-font-tag">编辑</span><button id="sb-font-dec" title="减小字号">−</button><span id="sb-font-val">13</span><button id="sb-font-inc" title="增大字号">＋</button></span><span id="sb-ver" title="当前运行版本"></span><span id="sb-bgop" title="背景图透明度（设置背景图后显示）"><input id="sb-bgop-range" type="range" min="5" max="50" step="1" value="15"></span><button id="sb-font-toggle" type="button" class="sb-font-toggle" title="调整侧栏与编辑区字号" aria-label="调整字号" aria-expanded="false">Aa</button></footer>
+<footer id="statusbar"><span id="sb-info"></span><span id="sb-branch"></span><span id="sb-tool-font" class="sb-font" title="侧栏 / 工具窗口字号（目录树 · 大纲 · 提交 · 数据库 · 任务 · 依赖图 · Git 日志）；AI 对话字号在 AI 面板 Aa 中独立调整"><span class="sb-font-tag">侧栏</span><button id="sb-tf-dec" title="减小侧栏字号" aria-label="减小侧栏字号"><svg class="ic" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6h7"/></svg></button><span id="sb-tf-val">13</span><button id="sb-tf-inc" title="增大侧栏字号" aria-label="增大侧栏字号"><svg class="ic" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6h7M6 2.5v7"/></svg></button></span><span id="sb-font" class="sb-font" title="编辑区字号（Ctrl+Shift+= / Ctrl+Shift+-）"><span class="sb-font-tag">编辑</span><button id="sb-font-dec" title="减小字号" aria-label="减小字号"><svg class="ic" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6h7"/></svg></button><span id="sb-font-val">13</span><button id="sb-font-inc" title="增大字号" aria-label="增大字号"><svg class="ic" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6h7M6 2.5v7"/></svg></button></span><span id="sb-ver" title="当前运行版本"></span><span id="sb-bgop" title="背景图透明度（设置背景图后显示）"><input id="sb-bgop-range" type="range" min="5" max="50" step="1" value="15"></span><button id="sb-font-toggle" type="button" class="sb-font-toggle" title="调整侧栏与编辑区字号" aria-label="调整字号" aria-expanded="false">Aa</button></footer>
 <div id="ctx-menu" class="hidden"></div>
 <div id="modal-mask" class="hidden"></div>
 <div id="message-overlay">
