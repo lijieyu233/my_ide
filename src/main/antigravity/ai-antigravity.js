@@ -283,8 +283,11 @@ function createService(options = {}) {
     const key = nativeKey(conn, id), loading = replay.get(key);
     if (loading) {
       if (loading.error) return;
+      // historyMessages() only renders user/assistant text; skip bulky tool_call/thought replay frames
+      // so long sessions don't hit AGY_HISTORY_LIMIT and deadlock unknown-submission reconciliation.
+      if (!['user_message_chunk', 'agent_message_chunk'].includes(update.sessionUpdate)) return;
       const bytes = Buffer.byteLength(JSON.stringify(update));
-      if (loading.bytes + bytes > (options.maxReplayBytes || 8 * 1024 * 1024)) loading.error = error('Antigravity 历史回放内容超出本地预算，已保留上次缓存', 'AGY_HISTORY_LIMIT');
+      if (loading.bytes + bytes > (options.maxReplayBytes || 64 * 1024 * 1024)) loading.error = error('Antigravity 历史回放内容超出本地预算，已保留上次缓存', 'AGY_HISTORY_LIMIT');
       else { loading.bytes += bytes; loading.updates.push(clone(update)); }
       return;
     }
@@ -905,9 +908,10 @@ function createService(options = {}) {
       if (!status) throw error('Antigravity 轮次终态未知，需要核对原会话', 'AGY_TERMINAL_UNKNOWN', { submissionUnknown: true });
       await store.transaction(data => {
         const own = data.sessions[storeKey]; own.unknown = false; own.clean = true; delete own.pendingInput; delete own.unconfirmedUpdates;
-        const latestTurn = [...input.map(content => ({ sessionUpdate: 'user_message_chunk', content })), ...run.updates];
+        const messageUpdates = run.updates.filter(u => ['user_message_chunk', 'agent_message_chunk'].includes(u?.sessionUpdate));
+        const latestTurn = [...input.map(content => ({ sessionUpdate: 'user_message_chunk', content })), ...messageUpdates];
         const nextHistory = [...(own.history || []), ...latestTurn];
-        if (!own.historyCacheFull && Buffer.byteLength(JSON.stringify(nextHistory)) <= (options.maxCachedHistoryBytes || 16 * 1024 * 1024)) own.history = nextHistory;
+        if (!own.historyCacheFull && Buffer.byteLength(JSON.stringify(nextHistory)) <= (options.maxCachedHistoryBytes || 32 * 1024 * 1024)) own.history = nextHistory;
         else { own.historyCacheFull = true; own.latestTurn = latestTurn; }
         own.outputTruncated = run.outputTruncated;
         own.lastStopReason = reason; if (run.configOptions) own.configOptions = run.configOptions;

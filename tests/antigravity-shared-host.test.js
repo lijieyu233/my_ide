@@ -422,4 +422,53 @@ async function withEnv(fn) {
       await daemon.close().catch(() => {});
     }
   }));
+
+  await test('skips non-message replay updates (tool_call / agent_thought_chunk) when computing replay budget', async () => withEnv(async env => {
+    const hugeUpdates = [];
+    for (let i = 0; i < 20; i++) {
+      hugeUpdates.push({ sessionUpdate: 'tool_call', toolCallId: 'tc-' + i, rawInput: { output: 'x'.repeat(2048) } });
+      hugeUpdates.push({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 't'.repeat(2048) } });
+    }
+    hugeUpdates.push({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'hi' } });
+    hugeUpdates.push({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } });
+
+    const connectFactory = async ({ cwd }) => {
+      const { EventEmitter } = require('node:events');
+      const rpc = new EventEmitter();
+      rpc.closed = false;
+      rpc.pending = new Map();
+      rpc.inbound = new Map();
+      rpc.close = () => { rpc.closed = true; };
+      rpc.request = async (method, params) => {
+        if (method === 'initialize') return { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { list: {} } }, agentInfo: { name: 'stub', version: '1.5.21' }, authMethods: [] };
+        if (method === 'session/new') return { sessionId: 's-big-1', configOptions: [] };
+        if (method === 'session/list') return { sessions: [{ sessionId: 's-big-1', cwd: process.platform === 'win32' ? '/' + cwd.replace(/\\/g, '/') : cwd }] };
+        if (method === 'session/load') {
+          for (const u of hugeUpdates) rpc.emit('notification', { method: 'session/update', params: { sessionId: params.sessionId, update: u } });
+          return { sessionId: params.sessionId, configOptions: [] };
+        }
+        if (method === 'session/prompt') return { stopReason: 'end_turn' };
+        return {};
+      };
+      rpc.notify = async () => {};
+      return { rpc };
+    };
+
+    const svc = createService({ storePath: env.storePath, maxReplayBytes: 512, connectFactory, connectionIdleMs: 0 });
+    try {
+      const ctx = {
+        sessionId: 'local-big',
+        rootId: env.workspace,
+        workspaceRoot: env.workspace,
+        projectId: env.workspace,
+        page: { id: 'project', projectContext: true, projectId: env.workspace },
+      };
+      await svc.chat({}, [{ role: 'user', content: 'seed' }], [], { ...ctx, requestId: 'req-seed-1' });
+      const opened = await svc.openHistory({}, ctx);
+      assert.equal(opened.ok, true);
+      assert.deepEqual(opened.messages, [{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'ok' }]);
+    } finally {
+      await svc.dispose();
+    }
+  }));
 })();
