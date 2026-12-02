@@ -255,5 +255,48 @@ async function test(name,fn){const f=fixture();fixtures.push(f);await fn(f);pass
   assert.equal(f.w.AiPanel.dshView().rootId,'C:/fixture/B','当前会话归属切换到项目 B');
   await until(()=>f.w.document.getElementById('ai-msgs').textContent.includes('b a'));
  });
+ await test('连接状态与重连合并为单按钮并同步状态色与悬浮详情卡',async f=>{
+  const doc=f.w.document;
+  const info=doc.getElementById('ai-dsh-info');
+  const anchor=doc.getElementById('ai-dsh-anchor');
+  const reconnect=doc.getElementById('ai-dsh-reconnect');
+  const popTitle=doc.getElementById('ai-dsh-pop-title');
+  const popDetail=doc.getElementById('ai-dsh-pop-detail');
+  const popHint=doc.getElementById('ai-dsh-pop-hint');
+  assert(info.classList.contains('sr-only'),'状态文字保留供读屏与测试但视觉隐藏');
+  await f.enable();
+  assert.equal(anchor.dataset.tone,'warn');
+  assert.equal(popTitle.textContent,'已连接 · 无沙箱');
+  assert.match(popDetail.textContent,/24H2/);
+  assert.equal(popDetail.hidden,false);
+  assert.equal(popHint.textContent,'点击重连');
+  assert.equal(reconnect.hasAttribute('title'),false,'不保留原生 title 以免与悬浮卡重叠');
+  assert.equal(reconnect.getAttribute('aria-label'),'重新连接 Antigravity');
+  assert.equal(reconnect.getAttribute('aria-describedby'),'ai-dsh-popover');
+
+  f.optionGate=()=>{
+   f.optionGate=null;
+   return {ok:true,executionAllowed:true,capabilities:f.capabilities,permission:{mode:'ask',label:'逐次确认'},sandbox:{state:'available',available:true,label:'沙箱可用'},configOptions:[{id:'model-selector',category:'model',currentValue:'gemini-test',options:[{value:'gemini-test',name:'Gemini 测试'}]}]};
+  };
+  reconnect.click();
+  assert(reconnect.classList.contains('is-spinning'));
+  await until(()=>anchor.dataset.tone==='ok');
+  assert.equal(popTitle.textContent,'已连接 · 沙箱可用');
+
+  const cliBtn=doc.getElementById('ai-antigravity-cli');
+  await until(()=>cliBtn.textContent==='关闭 CLI'&&!cliBtn.disabled);
+  cliBtn.click();
+  await until(()=>anchor.dataset.tone==='idle'&&popTitle.textContent==='CLI 已关闭');
+  assert.match(popHint.textContent,/启动 CLI/);
+
+  cliBtn.click();
+  await until(()=>cliBtn.textContent==='关闭 CLI'&&f.w.AiPanel.aiState().dshState==='ready');
+  const account=doc.getElementById('ai-antigravity-account');
+  await account.onclick();
+  const logout=[...doc.querySelectorAll('[role="menuitem"]')].find(item=>item.textContent.trim()==='退出登录');
+  logout.click();
+  await until(()=>anchor.dataset.tone==='idle'&&popTitle.textContent==='未登录');
+  assert.match(popHint.textContent,/账号/);
+ });
  console.log('Antigravity renderer: '+passed+' passed');
 })().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>fixtures.forEach(f=>f.close()));

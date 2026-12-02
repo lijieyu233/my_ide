@@ -1671,13 +1671,65 @@ const AiPanel = (() => {
       !dshScopeMismatch() && (!dshSessionAccess || dshSessionAccess.state === 'ready') &&
       !loadSessions().find(item=>item.id===curSessionId)?.archived;
   }
+  function syncConnectionStatusUI(toneOverride, hintOverride) {
+    if (backgroundView) return;
+    const info = document.getElementById('ai-dsh-info');
+    const anchor = document.getElementById('ai-dsh-anchor');
+    const reconnect = document.getElementById('ai-dsh-reconnect');
+    const popTitle = document.getElementById('ai-dsh-pop-title');
+    const popDetail = document.getElementById('ai-dsh-pop-detail');
+    const popHint = document.getElementById('ai-dsh-pop-hint');
+    if (!anchor && !reconnect) return;
+    const engine = getConfig().engine;
+    const label = (info?.textContent || '').trim() || '未连接';
+    const tone = toneOverride || (
+      isAgyDesktop(engine)
+        ? (agyDesktopActiveId && agyDesktopRunning(agyDesktopActiveId) ? 'busy' : (agyDesktopActiveId || agyDesktopBridgeStatus?.sidecarAlive) ? 'ok' : 'warn')
+        : dshOptionsState === 'loading' || /连接中|正在连接|正在读取|运行中/.test(label) ? 'busy'
+          : /已关闭|未启动|未登录/.test(label) ? 'idle'
+            : /失败|未连接|不可达|无效|无法恢复/.test(label) ? 'err'
+              : /无沙箱|只读|不可用|独立对话/.test(label) ? 'warn'
+                : 'ok'
+    );
+    const rawLines = (info?.title || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    const seen = new Set();
+    const lines = [];
+    for (const line of rawLines) {
+      if (seen.has(line)) continue;
+      seen.add(line);
+      lines.push(line);
+    }
+    const filtered = lines.filter((line, _, all) => {
+      if (line === label) return false;
+      if (all.length > 1 && (line === 'Antigravity' || line === 'Antigravity 桌面端')) return false;
+      if (line === '无终端沙箱' && all.some(other => other !== line && other.includes('沙箱'))) return false;
+      return true;
+    });
+    const detail = (filtered.length ? filtered : lines.filter(line => line !== label)).slice(0, 3).join('\n');
+    const hint = hintOverride || (
+      engine === 'antigravity' && antigravityCliStopped ? '请点击右侧「启动 CLI」恢复'
+        : engine === 'antigravity' && antigravitySignedOut ? '请点击右侧「账号」登录'
+          : isAgyDesktop(engine) ? '点击刷新状态'
+            : tone === 'busy' ? '连接中…'
+              : reconnect?.disabled ? '当前不可重连'
+                : '点击重连'
+    );
+    if (anchor) anchor.dataset.tone = tone;
+    if (popTitle) popTitle.textContent = label;
+    if (popDetail) { popDetail.textContent = detail; popDetail.hidden = !detail; }
+    if (popHint) popHint.textContent = hint;
+    if (reconnect) {
+      reconnect.setAttribute('aria-label', '重新连接 ' + nativeLabel(engine));
+      reconnect.removeAttribute('title');
+    }
+  }
   function antigravityConnectionInfo() {
     if (backgroundView || getConfig().engine !== 'antigravity') return;
     const state = antigravityState(), info = document.getElementById('ai-dsh-info');
     const sandbox = antigravitySandboxLabel(state);
+    const readOnly = state.executionAllowed === false || state.readOnly === true;
+    const sandboxUnavailable = state.sandbox?.available === false || ['unavailable', 'unsupported'].includes(state.sandbox?.status || state.sandbox?.state);
     if (info) {
-      const readOnly = state.executionAllowed === false || state.readOnly === true;
-      const sandboxUnavailable = state.sandbox?.available === false || ['unavailable', 'unsupported'].includes(state.sandbox?.status || state.sandbox?.state);
       const access = readOnly ? '只读' : sandboxUnavailable ? '无沙箱' : sandbox;
       const failure = state.errorCode === 'AGY_PROXY_UNREACHABLE' ? '本机代理不可达' : state.errorCode === 'AGY_INVALID_PROXY' ? '代理地址无效' : '未连接';
       info.textContent = antigravityCliStopped ? 'CLI 已关闭' : antigravitySignedOut ? '未登录' : dshOptionsState === 'loading' ? '连接中…' : state.ok ? '已连接 · ' + access : failure;
@@ -1686,6 +1738,7 @@ const AiPanel = (() => {
         : readOnly ? '当前会话只读' : '';
       info.title = ['Antigravity', state.error, state.permission?.label || '原生权限待确认', sandbox, antigravitySandboxReason(state), accessNote, dshSessionAccess?.error].filter(Boolean).join('\n');
     }
+    syncConnectionStatusUI(antigravityCliStopped || antigravitySignedOut ? 'idle' : dshOptionsState === 'loading' ? 'busy' : !state.ok ? 'err' : (readOnly || sandboxUnavailable) ? 'warn' : 'ok');
     syncPermBtn();
   }
   function antigravityOptions(options) {
@@ -1974,8 +2027,8 @@ const AiPanel = (() => {
     const info = document.getElementById('ai-dsh-info');
     const st = agyDesktopBridgeStatus || {};
     const hookText = formatAgyDesktopHook(agyDesktopLatestHook || st.latestEvent);
+    const liveRunning = agyDesktopRunning(agyDesktopActiveId);
     if (info) {
-      const liveRunning = agyDesktopRunning(agyDesktopActiveId);
       info.textContent = agyDesktopActiveId
         ? (liveRunning ? '桌面端 · 运行中' : '桌面端 · 只读跟看')
         : (st.sidecarAlive ? '桌面端 · 新建就绪' : '桌面端 · 只读浏览');
@@ -1986,6 +2039,7 @@ const AiPanel = (() => {
         hookText,
       ].filter(Boolean).join('\n');
     }
+    syncConnectionStatusUI(agyDesktopActiveId && liveRunning ? 'busy' : (agyDesktopActiveId || st.sidecarAlive) ? 'ok' : 'warn');
     if (inputEl) {
       inputEl.placeholder = agyDesktopActiveId
         ? '桌面端已有会话仅支持只读跟看 · 点右上角「+」新建桌面会话，或点「Remote Control」双向续聊'
@@ -2215,9 +2269,10 @@ const AiPanel = (() => {
   function showDshConnectedInfo(sessionId) {
     if(getConfig().engine==='antigravity')return antigravityConnectionInfo();
     if(backgroundView || dshScopeMismatch())return;
-    if(isCodex()){const info=document.getElementById('ai-dsh-info'),name=nativeLabel();if(info){info.textContent=dshModelUnavailable()?name+' 原模型不可用':name+' 已连接';info.title=sessionId?'当前 '+name+' 会话：'+sessionId:(getConfig().engine==='codex-cli'?'独立 Codex CLI 模式（不依赖共享后台，不触碰 Codex 桌面端）；首次发送时创建会话':'首次发送时创建原生 Codex 会话；不读取或复制认证信息');}return;}
+    if(isCodex()){const info=document.getElementById('ai-dsh-info'),name=nativeLabel();if(info){info.textContent=dshModelUnavailable()?name+' 原模型不可用':name+' 已连接';info.title=sessionId?'当前 '+name+' 会话：'+sessionId:(getConfig().engine==='codex-cli'?'独立 Codex CLI 模式（不依赖共享后台，不触碰 Codex 桌面端）；首次发送时创建会话':'首次发送时创建原生 Codex 会话；不读取或复制认证信息');}syncConnectionStatusUI(dshModelUnavailable()?'warn':'ok');return;}
     const info=document.getElementById('ai-dsh-info'),model=dshConfigOptions.find(option=>option.id==='model');
     if(info){info.textContent=dshModelUnavailable()?'DSH 已连接 · 原模型不可用':'DSH 已连接';info.title=dshModelUnavailable()?model.unavailableReason||'原模型不可用，请选择可用模型':sessionId?'当前 DSH 会话：'+sessionId:'首次发送消息时创建 DSH 会话';}
+    syncConnectionStatusUI(dshModelUnavailable()?'warn':'ok');
   }
 
   function codexDesktopOwnsCurrentSession() {
@@ -2526,12 +2581,14 @@ const AiPanel = (() => {
     const ticket=++dshOptionsTicket,sessionId=curSessionId,root=sessionRoot(),page=currentPage(),epoch=pageEpoch;
     dshOptionsState='loading';refreshModelSel();setBusyUI(busy);
     const info=document.getElementById('ai-dsh-info'),name=nativeLabel();if(info){info.textContent='正在连接 '+name+'…';info.title='读取本机 '+name+' 的实际模型与登录状态，不发送任务';}
+    syncConnectionStatusUI('busy');
     let result;try{result=await nativeCall('codex','Options',getConfig(),sessionId,TOOLS.filter(tool=>page.projectContext||!isProjectTool(tool.function.name)),apply);}catch(error){result={ok:false,error:error.message};}
     if(ticket!==dshOptionsTicket||!isCodex()||root!==sessionRoot()||sessionId!==curSessionId||epoch!==pageEpoch)return;
     const needsLogin=result?.ok&&result.requiresOpenaiAuth===true&&result.loggedIn!==true;
     dshOptionsState=result?.ok&&!needsLogin?'ready':'error';dshConfigOptions=result?.ok?result.configOptions||[]:[];
     if(needsLogin)result={...result,ok:false,error:'请点击「切换账号」登录 Codex'};
     if(info){info.textContent=needsLogin?name+' 已连接 · 未登录':result?.ok?name+' 已连接':result?.errorCode==='CODEX_BACKEND_OFF'?(getConfig().engine==='codex-cli'?'CLI 未启动':'后台未启动'):name+' 连接失败';info.title=result?.desktopOwned?'此会话由 Codex 桌面端运行':result?.ok?'Codex 权限可在输入框的盾牌菜单设置。'+(result.modelConfirmation==='pending-native-resume'?' 原会话模型将在发送前由原生恢复确认。':''):result?.error||'请检查 Codex 启动器与本机登录状态';}
+    syncConnectionStatusUI(needsLogin||result?.errorCode==='CODEX_BACKEND_OFF'?'idle':result?.ok?'ok':'err');
     if(result?.ok)dshSessionAccess={...dshSessionAccess,sessionId,hostId:result.sessionId||'',desktopOwned:result.desktopOwned===true,state:'ready',scope:dshScope(),epoch,error:''};
     refreshModelSel();setBusyUI(busy);
   }
@@ -2550,6 +2607,7 @@ const AiPanel = (() => {
     if(dshScopeMismatch()){
       dshOptionsTicket++;dshOptionsState='error';refreshModelSel();setBusyUI(busy);
       const info=document.getElementById('ai-dsh-info');if(info){info.textContent=dshScopeError();info.title='当前历史保持只读，回到原页面可继续；这里不会自动创建替代会话';}
+      syncConnectionStatusUI('warn');
       return;
     }
     // 断开的 follow 可能已永久失效；只在用户明确重连时换订阅，普通界面刷新不循环重启。
@@ -2564,12 +2622,13 @@ const AiPanel = (() => {
     const own=++dshOptionsTicket,page=currentPage(),root=sessionRoot(),foreignHostId=dshView().foreignHostId;
     dshOptionsState='loading';refreshModelSel();setBusyUI(busy);
     const info=document.getElementById('ai-dsh-info');if(info){info.textContent='正在连接 DSH…';info.title='读取桌面 DSH 的实际模型与推理选项';}
+    syncConnectionStatusUI('busy');
     if(!curSessionId){curSessionId='s-'+(window.crypto?.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2));rememberSession();}
     const sessionId=curSessionId;let result;
     try{result=await window.myIDE.ai.dshOptions(getConfig(),sessionId,foreignHostId ? [] : TOOLS.filter(tool=>page.projectContext||!isProjectTool(tool.function.name)),apply,foreignHostId);}catch(error){result={ok:false,error:error.message};}
     if(own!==dshOptionsTicket||getConfig().engine!=='dsh'||curSessionId!==sessionId||sessionRoot()!==root||currentPage().id!==page.id)return;
     if(result?.ok){dshOptionsState='ready';dshConfigOptions=result.configOptions||[];MI.log?.('INFO','ai.dsh','连接成功，模型 '+(dshConfigOptions.find(option=>option.id==='model')?.currentValue||'未提供')+'，会话 '+(result.sessionId||'首次发送时创建'));showDshConnectedInfo(result.sessionId || dshSessionAccess?.hostId);}
-    else{dshOptionsState='error';MI.log?.('WARN','ai.dsh',result?.error||'Harness 未连接');if(info){info.textContent='DSH 连接失败';info.title=result?.error||'Harness 未连接';}}
+    else{dshOptionsState='error';MI.log?.('WARN','ai.dsh',result?.error||'Harness 未连接');if(info){info.textContent='DSH 连接失败';info.title=result?.error||'Harness 未连接';}syncConnectionStatusUI('err');}
     refreshModelSel();setBusyUI(busy);
     if (result?.ok) {
       if (result.sessionId && dshSessionAccess?.state === 'ready') dshSessionAccess.hostId = result.sessionId;
@@ -2613,6 +2672,7 @@ const AiPanel = (() => {
       const reasoning=dshModelUnavailable()?null:dshConfigOptions.find(option=>option.id==='reasoning_effort'),select=document.getElementById('ai-dsh-reasoning');
       if(select){const available=!!reasoning?.options?.length;select.classList.toggle('hidden',!available);document.querySelector('label[for="ai-dsh-reasoning"]')?.classList.toggle('hidden',!available);select.disabled=isCodex(cfg.engine)?!available||!codexEffortEditable():!ready;select.innerHTML=(reasoning?.options||[]).map(option=>'<option value="'+esc(option.value)+'">'+esc(option.name)+'</option>').join('');select.value=['codex','codex-cli','antigravity'].includes(cfg.engine)?reasoning?.currentValue||'':reasoning?.options?.some(choice=>choice.value===cfg[nativeReasoningKey()])?cfg[nativeReasoningKey()]:reasoning?.currentValue||'';}
       const reconnect=document.getElementById('ai-dsh-reconnect');if(reconnect)reconnect.disabled=dshOptionsState==='loading'||busy||cfg.engine==='antigravity'&&(antigravityCliStopped||antigravityAccountBusy);
+      syncConnectionStatusUI();
       return;
     }
     sel.disabled=false;const prov = providerOf(cfg);
@@ -4593,7 +4653,8 @@ const AiPanel = (() => {
       const model = document.getElementById('ai-model');
       if (model) model.disabled = b || !!codexSharedTurn() || codexDesktopOwnsCurrentSession() || dshOptionsState !== 'ready';
     }
-    const reconnect=document.getElementById('ai-dsh-reconnect');if(reconnect){reconnect.disabled=b||dshOptionsState==='loading';reconnect.setAttribute('aria-label','重新连接 '+nativeLabel());reconnect.title='重新连接 '+nativeLabel()+'，保留会话，不重发任务';}
+    const reconnect=document.getElementById('ai-dsh-reconnect');if(reconnect){reconnect.disabled=isAgyDesktop()?false:(b||dshOptionsState==='loading'||getConfig().engine==='antigravity'&&(antigravityCliStopped||antigravityAccountBusy));}
+    syncConnectionStatusUI();
     renderCodexObservedActivity();
     renderCodexGoal();
     void refreshCodexGoal();
@@ -6679,6 +6740,7 @@ const AiPanel = (() => {
       dshOptionsState = 'error';
       const info = document.getElementById('ai-dsh-info');
       if (info) info.textContent = access.error;
+      syncConnectionStatusUI('err');
       refreshModelSel();
       setBusyUI(false);
     });
@@ -7127,11 +7189,13 @@ const AiPanel = (() => {
     clearMessageView();addMsg('assistant','正在读取并确认 DSH 会话…');
     refreshModelSel();setBusyUI(false);renderUsage();refreshHistInPlace();
     const info=document.getElementById('ai-dsh-info');if(info){info.textContent='正在读取 DSH 会话…';info.title='正文与续聊身份确认后才能发送';}
+    syncConnectionStatusUI('busy');
   }
   function blockDshSession(error) {
     dshSessionAccess={...dshSessionAccess,state:'blocked',error};
     dshOptionsState='error';refreshModelSel();setBusyUI(false);
     const info=document.getElementById('ai-dsh-info');if(info){info.textContent='DSH 会话未连接';info.title=error;}
+    syncConnectionStatusUI('err');
   }
   async function restoreDshSession(id,ticket,retry = false) {
     const root=workspaceRoot(),scope=dshScope();
@@ -8710,7 +8774,16 @@ const AiPanel = (() => {
     document.getElementById('ai-dsh-reasoning')?.addEventListener('change', event => { void changeNativeEffort(event.target.value); });
     document.getElementById('ai-agy-remote')?.addEventListener('click',()=>{openAntigravityRemoteControl();});
     window.myIDE.ai.onAntigravityDesktopEvent?.(handleAntigravityDesktopEvent);
+    let reconnectSpinTimer = 0;
     document.getElementById('ai-dsh-reconnect')?.addEventListener('click',()=>{
+      const btn=document.getElementById('ai-dsh-reconnect');
+      if(btn){
+        if(reconnectSpinTimer)clearTimeout(reconnectSpinTimer);
+        btn.classList.remove('is-spinning');
+        void btn.offsetWidth;
+        btn.classList.add('is-spinning');
+        reconnectSpinTimer=setTimeout(()=>{if(btn.isConnected)btn.classList.remove('is-spinning');reconnectSpinTimer=0;},650);
+      }
       if(isAgyDesktop()){void refreshDshOptions(false,true);return;}
       if(getConfig().engine==='antigravity'){void reconnectAntigravity();return;}
       syncAiLifecycle(true);
