@@ -6,7 +6,7 @@ const Tasks = (() => {
   const countEl = document.getElementById('tasks-count');
   const inputEl = document.getElementById('tasks-new-input');
   const newBarEl = document.getElementById('tasks-new-bar');
-  const viewBtn = document.getElementById('tasks-view'); // 已退役（图视图常开），引用保留 null 容错
+
   const visBtn = document.getElementById('tasks-vis');   // 单按钮三态可见度
   const undoBtn = document.getElementById('tasks-undo');
   const clearBtn = document.getElementById('tasks-clear');
@@ -42,6 +42,15 @@ const Tasks = (() => {
     doing: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path class="fill" d="M8 2.5A5.5 5.5 0 0 1 8 13.5z"/></svg>',
     hideDone: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8s2.3-4 6-4 6 4 6 4-2.3 4-6 4-6-4-6-4z"/><path d="M3 13L13 3"/></svg>',
     doneChain: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.4"/><path d="M4.2 11.8L11.8 4.2"/></svg>',
+  };
+  const TK_IC = {
+    close: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
+    closeSm: '<svg class="ic" style="width:11px;height:11px" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
+    checkBox: '<svg class="ic" style="width:12px;height:12px;display:inline-block;vertical-align:-2px;margin-right:3px" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M5.2 8.2l2 2 3.8-4.2"/></svg>',
+    target: '<svg class="ic" style="width:12px;height:12px" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2.3"/></svg>',
+    chain: '<svg class="ic" style="width:11px;height:11px;display:inline-block;vertical-align:-1.5px;margin-right:2px" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.4 9.6a2.6 2.6 0 0 0 3.9.3l1.9-1.9a2.6 2.6 0 0 0-3.7-3.7l-1.1 1.1"/><path d="M9.6 6.4a2.6 2.6 0 0 0-3.9-.3L3.8 8a2.6 2.6 0 0 0 3.7 3.7l1.1-1.1"/></svg>',
+    chevRight: '<svg class="ic" style="width:10px;height:10px;display:inline-block;vertical-align:-1px" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 4.4 9.8 8l-3.6 3.6"/></svg>',
+    chevDown: '<svg class="ic" style="width:10px;height:10px;display:inline-block;vertical-align:-1px" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.4 6.2 8 9.8l3.6-3.6"/></svg>',
   };
   const READY_KEY = 'myide-tasks-ready-only';// 旧「只看可执行」键：仅做一次性迁移
   const HIDE_KEY = 'myide-tasks-hide-done';  // 旧「不显示已完成」键：仅做一次性迁移
@@ -360,7 +369,7 @@ const Tasks = (() => {
     try { listed = await myIDE.tasks.list(owner.root); } catch { listed = { errorCode: 'RECOVERY_READ_FAILED' }; }
     if (!isCurrent(owner)) return;
     const box = document.createElement('div'); box.className = 'tk-recovery'; box.dataset.selfEsc = '1';
-    const heading = document.createElement('div'); heading.className = 'm-head'; heading.textContent = '任务恢复';
+    const heading = document.createElement('div'); heading.className = 'm-head'; heading.innerHTML = '<span>任务恢复</span><button type="button" class="x" aria-label="关闭">' + TK_IC.close + '</button>';
     const body = document.createElement('div'); body.className = 'm-body';
     const project = document.createElement('div'); project.className = 'tk-recovery-project'; project.textContent = owner.root;
     const notice = document.createElement('p'); notice.textContent = owner.choice?.reason || '查看保留的任务原文。恢复到项目会先备份当前文件，再检查版本；备份失败时不会替换。';
@@ -402,7 +411,7 @@ const Tasks = (() => {
       document.removeEventListener('keydown', onKey);
     };
     const onKey = e => { if (Modal.stack?.at(-1) === box && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
-    box.onModalHide = () => document.removeEventListener('keydown', onKey);
+    box.onModalHide = () => document.removeEventListener('keydown', onKey); const headClose = heading.querySelector('.x'); if (headClose) headClose.onclick = close;
     const button = (label, fn, host = foot) => {
       const b = document.createElement('button'); b.className = 'tb-btn'; b.textContent = label;
       b.onclick = async () => {
@@ -1431,7 +1440,7 @@ const Tasks = (() => {
   function renderCount() {
     if (!countEl) return;
     const done = tasks.filter((t) => t.status === 'done').length;
-    countEl.textContent = '☑ ' + done + '/' + tasks.length;
+    countEl.innerHTML = TK_IC.checkBox + '<span class="sr-only">☑ </span>' + done + '/' + tasks.length;
     countEl.title = '已完成 ' + done + ' / 共 ' + tasks.length + ' 个任务';
   }
   function renderChrome() {
@@ -1439,9 +1448,6 @@ const Tasks = (() => {
     for (const el of [inputEl, dagNewBtn, tidyBtn, undoBtn, clearBtn]) if (el) el.disabled = locked;
     if (bodyEl) bodyEl.setAttribute('aria-busy', String(loadState === 'loading'));
     if (dagBodyEl) dagBodyEl.setAttribute('aria-busy', String(loadState === 'loading'));
-    if (viewBtn) { // 已退役：元素不存在则跳过（兼容旧 DOM）
-      viewBtn.textContent = '⇄ 图';
-    }
     if (visBtn) {
       visBtn.innerHTML = VIS_SVG[visMode] || VIS_SVG.all;
       visBtn.dataset.mode = visMode;
@@ -1464,7 +1470,7 @@ const Tasks = (() => {
       const ft = focusId ? byId(focusId) : null;
       focusBtn.classList.toggle('hidden', !ft);
       if (ft) {
-        focusBtn.textContent = '🎯 ' + clip(ft.title, 10) + ' ✕';
+        focusBtn.innerHTML = TK_IC.target + '<span>' + esc(clip(ft.title, 10)) + '</span>' + TK_IC.closeSm;
         focusBtn.title = '正在聚焦「' + ft.title + '」及其关联任务，点击退出聚焦';
       }
     }
@@ -1494,7 +1500,7 @@ const Tasks = (() => {
     if (foldKey) {
       const ar = document.createElement('span');
       ar.className = 'tk-arrow';
-      ar.textContent = folded ? '▸' : '▾';
+      ar.innerHTML = folded ? TK_IC.chevRight : TK_IC.chevDown;
       head.appendChild(ar);
     }
     const nm = document.createElement('span');
@@ -1602,7 +1608,7 @@ const Tasks = (() => {
     if (childrenOf(t.id).length) {
       const ar = document.createElement('span');
       ar.className = 'tk-arrow sub-arr';
-      ar.textContent = subFolded.has(t.id) ? '▸' : '▾';
+      ar.innerHTML = (subFolded.has(t.id) ? TK_IC.chevRight : TK_IC.chevDown) + '<span class="sr-only">' + (subFolded.has(t.id) ? '▸' : '▾') + '</span>';
       ar.title = subFolded.has(t.id) ? '展开 ' + childrenOf(t.id).length + ' 个子任务' : '收起 ' + childrenOf(t.id).length + ' 个子任务';
       ar.onclick = (e) => { e.stopPropagation(); toggleSubFold(t.id); };
       row.appendChild(ar);
@@ -1632,7 +1638,7 @@ const Tasks = (() => {
     if (t.status !== 'done' && n > 0) {
       const b = document.createElement('span');
       b.className = 'tk-badge';
-      b.textContent = '⛓' + n;
+      b.innerHTML = TK_IC.chain + '<span class="sr-only">⛓</span>' + n;
       // 说不清「被谁阻塞」的徽章等于没说：tooltip 直接列出任务名
       b.title = '被未完成任务阻塞：' + blockers.map((p) => p.title).join('、');
       line.appendChild(b);
@@ -2083,7 +2089,7 @@ const Tasks = (() => {
       }
       dagCountEl.textContent = s;
     }
-    if (!tasks.length) { empty('暂无任务，双击空白处或点右上「＋ 新建」添加', dagBodyEl); return; }
+    if (!tasks.length) { empty('暂无任务，双击空白处或点击右上「新建」添加', dagBodyEl); return; }
     if (!vis.length) {
       empty('没有符合当前过滤条件的任务（点上方按钮切换可见度）', dagBodyEl);
       return;
@@ -2254,7 +2260,7 @@ const Tasks = (() => {
           mkTitle(clip(t2.title, 20) + ' ← ' + clip(f2.title, 20));
           mk('✂ 删除这条依赖', () => {
             removeDep(t2.id, f2.id);
-            if (window.MI) MI.toast('已删除依赖', 'ok');
+
           }, true);
         });
       };
@@ -2528,8 +2534,8 @@ const Tasks = (() => {
           if (groupMove && groupMove.length) {
             const entries = [{ id: src.id, x: src.x, y: src.y }]
               .concat(groupMove.map((o) => ({ id: o.m.id, x: o.m.x, y: o.m.y })));
-            const n2 = moveManyNodes(entries);
-            if (n2 > 1 && window.MI) MI.toast('已整体移动 ' + n2 + ' 个节点', 'ok');
+            moveManyNodes(entries);
+
             return;
           }
           moveNode(src.id, src.x, src.y); return; // 落盘自由位置
@@ -2537,7 +2543,7 @@ const Tasks = (() => {
         if (!tgt) return; // 拖到空白：取消
         const r = addDep(tgt.id, src.id); // B 依赖 A（箭头 A→B）
         if (r.ok) {
-          if (window.MI) MI.toast('已建立依赖：「' + clip(byId(tgt.id).title, 20) + '」依赖「' + clip(byId(src.id).title, 20) + '」', 'ok');
+          // 边已直接绘制，无需弹提示
         } else if (window.MI) {
           MI.toast(r.why + '，未添加', 'err');
         }
@@ -2800,7 +2806,7 @@ const Tasks = (() => {
         add(v, (depOnId || lx == null || ly == null) ? { noPos: true } : { x: lx, y: ly }); // add 内部已选中并渲染
         if (depOnId) { // 内联＋：新任务自动依赖源任务（后继）
           addDep(selId, depOnId);
-          if (window.MI) MI.toast('已创建后继任务（依赖已挂上）', 'ok');
+
         }
       }
     };
@@ -2819,7 +2825,7 @@ const Tasks = (() => {
     return new Promise((resolve) => {
       const box = document.createElement('div');
       box.innerHTML =
-        `<div class="m-head">${esc(title)} <span class="x" id="tk-px">✕</span></div>` +
+        `<div class="m-head">${esc(title)} <button type="button" class="x" id="tk-px" aria-label="关闭">${TK_IC.close}</button></div>` +
         `<div class="m-body"><label class="m-label">${esc(label)}</label>` +
         `<textarea id="tk-pa" spellcheck="false" ` +
         `style="width:100%;height:130px;background:var(--bg-input);border:1px solid var(--btn-border);` +
@@ -2863,9 +2869,9 @@ const Tasks = (() => {
         `<span class="tk-dep-title">${esc(o.title)}</span></label>`;
     }).join('');
     box.innerHTML =
-      `<div class="m-head">依赖… <span class="x" id="tk-dx">✕</span></div>` +
+      `<div class="m-head">依赖… <button type="button" class="x" id="tk-dx" aria-label="关闭">${TK_IC.close}</button></div>` +
       `<div class="m-body"><div class="m-label">「${esc(clip(t.title, 30))}」依赖以下任务（全部完成后才不阻塞）</div>` +
-      `<input id="tk-dq" type="text" placeholder="🔍 搜索任务…" spellcheck="false" autocomplete="off" ` +
+      `<input id="tk-dq" type="text" placeholder="搜索任务…" spellcheck="false" autocomplete="off" ` +
       `style="width:100%;margin-top:8px;background:var(--bg-input);color:var(--text);border:1px solid var(--btn-border);border-radius:4px;padding:5px 8px;outline:none">` +
       `<div class="tk-dep-list" id="tk-dl">${rows || '<div class="tk-none">没有其他任务可依赖</div>'}</div></div>` +
       `<div class="m-foot"><button class="tb-btn m-cancel" id="tk-dn">取消</button>` +
@@ -2931,8 +2937,8 @@ const Tasks = (() => {
     const bulkStatus = (st, name) => {
       const r = setStatusMany(curSel, st);
       if (!window.MI) return;
-      if (!r.n && !r.blocked) MI.toast('选中的任务已全部是「' + name + '」', 'ok');
-      else MI.toast('已将 ' + r.n + ' 个任务设为「' + name + '」' + (r.blocked ? '，' + r.blocked + ' 个前置未完成已跳过' : ''), r.n ? 'ok' : 'err');
+      if (r.blocked) MI.toast(r.blocked + ' 个任务前置未完成，已跳过', 'err');
+
     };
     openCtxMenu(e, (mk, mkTitle) => {
       // ===== 批量段（多选才出现）：状态 / 优先级 / 建组 / 整理 对整个选中集生效 =====
@@ -2953,12 +2959,12 @@ const Tasks = (() => {
         }
         mk('📦 创建子任务组（主选中为父）', () => {
           const r = groupFromSelection();
-          if (window.MI) MI.toast(r.ok ? '已创建任务组（' + r.n + ' 个子任务）' : r.why, r.ok ? 'ok' : 'err');
+          if (!r.ok && window.MI) MI.toast(r.why, 'err');
         });
         // 整理选中的：只有选中的清手动位置回自动布局（未选中的位置不动）
         mk('🧩 整理选中的 ' + selN + ' 个任务（回自动布局）', () => {
-          const n = tidyLayout(curSel);
-          if (window.MI) MI.toast(n ? '已整理 ' + n + ' 个选中任务' : '选中的任务都在自动布局上', n ? 'ok' : 'err');
+          tidyLayout(curSel);
+
         });
         mkTitle('对右键的任务「' + clip(t.title, 14) + '」单独操作');
       }
@@ -3019,7 +3025,7 @@ const Tasks = (() => {
             selIds = new Set(rel); // 模块级选中集（curSel 不再遮蔽它）
             selId = t.id;
             applySel();
-            if (window.MI) MI.toast('已选中链上 ' + rel.length + ' 个任务（Delete 删除 / 右键批量操作 / 拖动任一成员整体移动）', 'ok');
+
           });
         }
       }
@@ -3035,7 +3041,7 @@ const Tasks = (() => {
       // 拖动过的节点可交还自动布局（x/y 清空后跟随 dagLayout 排布）
       if (Number.isFinite(t.x) && Number.isFinite(t.y)) {
         mk('⟲ 回到自动布局（清除手动位置）', () => {
-          if (resetNodePos(t.id) && window.MI) MI.toast('已回到自动布局', 'ok');
+          resetNodePos(t.id);
         });
       }
       // 已完成链条（整链语义）：整链全部完成才可整链删；有一个未完成 → 不出此项（活跃链上下文保留）
@@ -3047,7 +3053,7 @@ const Tasks = (() => {
               '「' + clip(t.title, 16) + '」所在链整链完成，共 ' + chain.length + ' 个任务，整链删除？\n（可点标题栏 ⟲ 撤销）');
             if (yes && ownsEdit(owner, t)) {
               deleteMany(chain);
-              if (window.MI) MI.toast('已删除链条 ' + chain.length + ' 个，点 ⟲ 可撤销', 'ok');
+
             }
           }, true);
         }
@@ -3058,7 +3064,7 @@ const Tasks = (() => {
           const yes = await Modal.confirm('批量删除', '删除选中的 ' + selN + ' 个任务？\n（可点标题栏 ⟲ 撤销）');
           if (yes && ownsEdit(owner, t)) {
             deleteMany(curSel);
-            if (window.MI) MI.toast('已删除 ' + curSel.length + ' 个，点 ⟲ 可撤销', 'ok');
+
           }
         }, true);
       } else {
@@ -3121,8 +3127,8 @@ const Tasks = (() => {
   // 一键整理：清掉全部手动位置，整图回到自动布局（依赖关系不动）
   if (tidyBtn) {
     tidyBtn.onclick = () => {
-      const n = tidyLayout();
-      if (window.MI) MI.toast(n ? '已整理 ' + n + ' 个节点' : '本来就是自动布局', 'ok');
+      tidyLayout();
+
     };
   }
   // 聚焦模式退出 chip（进入入口在节点右键菜单「🎯 只看此任务及关联」）
@@ -3251,7 +3257,7 @@ const Tasks = (() => {
         selIds = new Set(hits);
         selId = hits.length ? hits[0] : null; // 主选中 = 框内第一个
         applySel();
-        if (hits.length && window.MI) MI.toast('已选中 ' + hits.length + ' 个任务（Ctrl+C 复制 / Delete 删除）', 'ok');
+
       };
       const cleanup = () => {
         window.removeEventListener('mousemove', onMove);
@@ -3320,7 +3326,7 @@ const Tasks = (() => {
   });
   // 工具栏：⛶ 适应画布
   const fitBtn = document.getElementById('tasks-dag-fit');
-  if (fitBtn) fitBtn.onclick = () => { fitView(); if (window.MI) MI.toast('已适应画布（' + Math.round(zoom * 100) + '%）', 'ok'); };
+  if (fitBtn) fitBtn.onclick = () => fitView();
 
   // 双击图空白处新建（绑在常驻容器上，不随 renderDag 重建叠加监听）
   if (dagBodyEl) {
@@ -3368,7 +3374,7 @@ const Tasks = (() => {
     const visList = pt && !pt.classList.contains('hidden');
     if (visList && inputEl) {
       inputEl.focus();
-      if (window.MI) MI.toast('输入标题后 Enter 创建', 'ok');
+
       return;
     }
     if (dagPanelEl && !dagPanelEl.classList.contains('hidden') && dagBodyEl) {
@@ -3392,15 +3398,15 @@ const Tasks = (() => {
       : list.map((t) => t.title).join('\n');
     try {
       await MI.copyText(text);
-      if (window.MI) MI.toast('📋 已复制' + (list.length > 1 ? ' ' + list.length + ' 个任务标题' : '任务描述'), 'ok');
+
     } catch (err) {
       if (window.MI) MI.toast('复制失败: ' + String(err), 'err');
     }
   }
   if (undoBtn) {
     undoBtn.onclick = () => {
-      const u = undoHist();
-      if (u && window.MI) MI.toast('已撤销：' + u, 'ok');
+      undoHist();
+
     };
   }
   if (clearBtn) {
@@ -3416,7 +3422,7 @@ const Tasks = (() => {
       const yes = await Modal.confirm('清理已完成链条',
         '一键删除 ' + ids.length + ' 个已完成任务（整链完成的链条）？\n（链上有未完成任务时，链上已完成任务会保留）\n（可点标题栏 ⟲ 撤销）');
       if (yes && ownsEdit(owner) && revision === owner.store.revision) {
-        deleteMany(ids); if (window.MI) MI.toast('已清理 ' + ids.length + ' 个，点 ⟲ 可撤销', 'ok');
+        deleteMany(ids);
       }
     };
   }

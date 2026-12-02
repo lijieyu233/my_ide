@@ -4,6 +4,7 @@ const Settings = (() => {
   let keysFilter = '', markdownFilter = '';  // 快捷键过滤词
   let activeBox = null;
   const icon = path => `<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="${path}"/></svg>`;
+  const inlineIcon = (path, size = 12) => `<svg class="ic" style="display:inline-block;width:${size}px;height:${size}px;vertical-align:-2px;margin-right:3px" viewBox="0 0 16 16" aria-hidden="true"><path d="${path}"/></svg>`;
   function cancelListening(box = activeBox) {
     if (!box) return;
     Shortcuts.cancelCapture(box); listening = null;
@@ -50,7 +51,7 @@ const Settings = (() => {
         </nav>
         <div class="set-main" id="set-main">
           <div class="set-toolbar">
-            <span class="set-title" id="set-title">快捷键（点击按键可修改）</span>
+            <span class="set-title" id="set-title">快捷键</span>
             <span class="spacer"></span>
             <nav class="set-appearance-links" id="set-appearance-links" aria-label="外观页面分区" hidden>
               <button type="button" class="tb-btn" data-target="theme">主题</button>
@@ -202,7 +203,7 @@ const Settings = (() => {
           <label>自定义域名（可选）<input id="cos-public-base" class="m-input" type="text" autocomplete="off" spellcheck="false" value="${esc(cos.publicBase || '')}" placeholder="https://img.example.com"></label>
         </div>
         <p class="set-note">Bucket 形如 <code>名称-APPID</code>，Region 形如 <code>ap-guangzhou</code>。填了自定义域名就用它拼链接，否则用 <code>bucket.cos.region.myqcloud.com</code>。</p>
-        <p class="set-note" style="color:var(--text-dim)">⚠ 密钥只保存在本机 localStorage，用于主进程签名上传；请给这对密钥最小权限（只允许该 Bucket 的 PUT）。</p>
+        <p class="set-note" style="color:var(--text-dim)">${inlineIcon('M8 2.2 14 13H2zM8 6.2v3.3M8 11.4h.01', 13)}密钥只保存在本机 localStorage，用于主进程签名上传；请给这对密钥最小权限（只允许该 Bucket 的 PUT）。</p>
         <div class="set-button-row"><button class="tb-btn" id="cos-test">测试上传</button><span class="set-note" id="cos-test-result"></span></div>
       </div>
       <p class="set-note" id="paste-img-hint"></p>`;
@@ -364,7 +365,6 @@ const Settings = (() => {
       range.value = 13;
       document.getElementById('font-size-val').textContent = 13;
       if (window.Viewer) Viewer.applyFontSize(13);
-      MI.toast('已恢复默认字号', 'ok');
     };
     // 背景图
     const opRange = document.getElementById('bg-op-range');
@@ -387,7 +387,6 @@ const Settings = (() => {
         Bg.set(p);
         $all('.grad-opt').forEach((x) => x.classList.remove('sel'));
         refreshPath();
-        MI.toast('已设置背景图', 'ok');
       }
     };
     document.getElementById('bg-clear').onclick = () => {
@@ -396,7 +395,6 @@ const Settings = (() => {
       document.getElementById('bg-op-val').textContent = 15;
       refreshPath();
       $all('.grad-opt').forEach((x) => x.classList.remove('sel'));
-      MI.toast('已清除背景图', 'ok');
     };
     // 内置渐变背景
     $all('.grad-opt').forEach((b) => {
@@ -405,7 +403,6 @@ const Settings = (() => {
         $all('.grad-opt').forEach((x) => x.classList.remove('sel'));
         b.classList.add('sel');
         refreshPath();
-        MI.toast('已应用渐变背景：' + GRAD_NAMES[b.dataset.grad], 'ok');
       };
     });
     opRange.addEventListener('input', () => {
@@ -475,7 +472,7 @@ const Settings = (() => {
           <span class="custom-theme-label">${fields[k].label}</span>
           <span class="custom-theme-ctrl">
             <input class="ct-color" type="color" value="${currentColor(k)}" aria-label="调整${fields[k].label}" title="调整${fields[k].label}">
-            <button class="tb-btn ct-reset" title="此项恢复主题默认">×</button>
+            <button type="button" class="tb-btn ct-reset" title="此项恢复主题默认" aria-label="恢复${fields[k].label}主题默认"><svg class="ic" style="width:12px;height:12px" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
           </span>
         </div>`).join('')}
       </div>`).join('');
@@ -509,17 +506,17 @@ const Settings = (() => {
         Theme.set(choice.id);
         renderTheme(list);
         if (focus) list.querySelector('.theme-opt.sel')?.focus({preventScroll:true});
-        MI.toast('已切换为「' + choice.name + '」主题','ok');
       };
       if (choice.userId) {
         const del = document.createElement('button');
-        del.type = 'button'; del.className = 'ut-del'; del.textContent = '×';
+        del.type = 'button'; del.className = 'ut-del';
+        del.style.display = 'inline-flex'; del.style.alignItems = 'center'; del.style.justifyContent = 'center';
+        del.innerHTML = '<svg class="ic" style="width:12px;height:12px" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
         del.title = '删除主题'; del.setAttribute('aria-label','删除主题「' + choice.name + '」');
         del.onclick = async () => {
           if (!await Modal.confirm('删除主题','确定删除自定义主题「' + choice.name + '」吗？')) return;
           Theme.removeUserTheme(choice.userId);
           renderTheme(list);
-          MI.toast('已删除「' + choice.name + '」','ok');
         };
         card.appendChild(del);
       }
@@ -534,7 +531,6 @@ const Settings = (() => {
         const id = Theme.addUserTheme(nm.trim());
         Theme.set('user:' + id);
         renderTheme(list);
-        MI.toast('已保存自定义主题「' + nm.trim() + '」', 'ok');
       };
     }
     // 逐项调色：input 即时生效；× 恢复该项预设
@@ -546,7 +542,6 @@ const Settings = (() => {
       reset.onclick = () => {
         Theme.pick(key, '');
         input.value = currentColor(key);
-        MI.toast(fields[key].label + ' 已恢复主题默认', 'ok');
       };
     });
     const resetAll = list.querySelector('#custom-theme-reset-all');
@@ -558,7 +553,6 @@ const Settings = (() => {
           const k = row.dataset.field;
           row.querySelector('.ct-color').value = currentColor(k);
         });
-        MI.toast('已恢复主题默认配色', 'ok');
       };
     }
   }
@@ -571,8 +565,8 @@ const Settings = (() => {
     partialStaging: 'Hunk staging（部分提交）', credential: 'Credential Helper', worktree: 'Worktree',
   };
   function capChips(caps) {
-    return Object.keys(CAP_LABEL).map((k) => '<span class="cap ' + (caps && caps[k] ? 'on' : 'off') + '">'
-      + (caps && caps[k] ? '✓' : '✕') + ' ' + CAP_LABEL[k] + '</span>').join('');
+    return Object.keys(CAP_LABEL).map((k) => '<span class="cap ' + (caps && caps[k] ? 'on' : 'off') + '" style="display:inline-flex;align-items:center;gap:3px">'
+      + '<svg class="ic" style="width:11px;height:11px" viewBox="0 0 16 16" aria-hidden="true"><path d="' + (caps && caps[k] ? 'M3.2 8.2 6.5 11.5 12.8 4.8' : 'M4 4l8 8M12 4l-8 8') + '"/></svg>' + CAP_LABEL[k] + '</span>').join('');
   }
   function backendSectionHtml() {
     return `
@@ -621,7 +615,7 @@ const Settings = (() => {
   async function renderGit() {
     const f = document.getElementById('set-keys-filter');
     if (f) f.remove(); // 快捷键过滤框不属于本视图
-    document.getElementById('set-title').textContent = 'Git 配置（作者信息 + 原生后端）';
+    document.getElementById('set-title').textContent = 'Git';
     document.getElementById('set-hint').textContent = '作者信息写入当前仓库 .git/config；原生 Git 路径写入 ~/.myide/git-native.json';
     document.getElementById('set-reset-all').classList.add('hidden');
     const list = document.getElementById('set-list');
@@ -646,28 +640,27 @@ const Settings = (() => {
       const email = document.getElementById('git-cfg-email').value.trim();
       if (!name || !email) { MI.toast('用户名和邮箱不能为空', 'err'); return; }
       const r = await window.myIDE.git.setUserConfig(App.root, { name, email });
-      if (r.ok) MI.toast('✅ Git 配置已保存，下次提交生效', 'ok');
-      else MI.toast('保存失败: ' + r.error, 'err');
+      if (!r.ok) MI.toast('保存失败: ' + r.error, 'err');
     };
 
     // 原生后端：自动检测 = 拿空路径试跑（不改配置）；测试 = 试跑输入框里的路径；保存 = 落盘
     document.getElementById('git-exe-detect').onclick = async () => {
       const r = await window.myIDE.git.testGitExe('');
-      if (r && r.ok) { MI.toast('找到 Git ' + r.version + '：' + r.exe, 'ok'); await refreshBackend(true); }
+      if (r && r.ok) { await refreshBackend(true); }
       else MI.toast('没找到可用的 git（PATH / 常见安装位置都试过了）', 'err');
     };
     document.getElementById('git-exe-test').onclick = async () => {
       const cand = document.getElementById('git-exe').value.trim();
       const r = await window.myIDE.git.testGitExe(cand);
       const box = document.getElementById('git-backend-status');
-      if (r && r.ok) { if (box) box.innerHTML = '<div class="git-native-line"><b>✓ 可用：Git ' + esc(r.version) + '</b> <span class="dim">' + esc(r.exe) + '</span></div>'; }
-      else if (box) box.innerHTML = '<div class="git-native-line warn">✕ 不可用：' + esc((r && r.error) || '未知错误') + '</div>';
+      if (r && r.ok) { if (box) box.innerHTML = '<div class="git-native-line"><b>' + inlineIcon('M3.2 8.2 6.5 11.5 12.8 4.8', 12) + '可用：Git ' + esc(r.version) + '</b> <span class="dim">' + esc(r.exe) + '</span></div>'; }
+      else if (box) box.innerHTML = '<div class="git-native-line warn">' + inlineIcon('M4 4l8 8M12 4l-8 8', 12) + '不可用：' + esc((r && r.error) || '未知错误') + '</div>';
     };
     document.getElementById('git-exe-save').onclick = async () => {
       const cand = document.getElementById('git-exe').value.trim();
       const info = await window.myIDE.git.setGitExe(cand);
       paintBackend(info);
-      MI.toast(info && info.git && info.git.available ? '已保存并生效：Git ' + info.git.version : '已保存，但该路径没跑起来', info && info.git && info.git.available ? 'ok' : 'err');
+      if (!(info && info.git && info.git.available)) MI.toast('已保存，但该路径没跑起来', 'err');
     };
     await refreshBackend(false);
   }
@@ -715,7 +708,7 @@ const Settings = (() => {
       document.getElementById('tr-cfg-profile').onchange=e=>{read();current=profiles.find(p=>p.id===e.target.value);paint();persist();};
       document.getElementById('tr-cfg-add').onclick=()=>{read();const p=presets.find(p=>p.id===document.getElementById('tr-cfg-preset').value)||{id:'custom',name:'自定义',baseUrl:'',models:[]};current={id:'profile-'+Date.now()+'-'+Math.random().toString(16).slice(2,8),name:p.name,provider:p.id,baseUrl:p.baseUrl,model:p.models[0]||'',apiKey:''};profiles.push(current);paint();persist();};
       document.getElementById('tr-cfg-remove').onclick=async()=>{read();const ok=window.Modal?.confirm?await Modal.confirm('删除翻译配置','删除当前翻译配置？'):window.confirm('删除当前翻译配置？');if(!ok)return;profiles.splice(profiles.indexOf(current),1);if(!profiles.length)profiles.push({id:'profile-'+Date.now(),name:'自定义翻译服务',provider:'custom',baseUrl:'',model:'',apiKey:''});current=profiles[0];paint();persist();};
-      document.getElementById('tr-cfg-save').onclick=()=>{try{read();Translate.saveProfiles(profiles,current.id,{target});paint();document.getElementById('tr-cfg-result').textContent='已保存 '+profiles.length+' 个配置，当前使用：'+(current.name||'未命名服务');MI.toast('翻译配置已保存','ok');}catch(error){MI.toast('保存失败：'+error.message,'err');}};
+      document.getElementById('tr-cfg-save').onclick=()=>{try{read();Translate.saveProfiles(profiles,current.id,{target});paint();document.getElementById('tr-cfg-result').textContent='已保存 '+profiles.length+' 个配置，当前使用：'+(current.name||'未命名服务');}catch(error){MI.toast('保存失败：'+error.message,'err');}};
       document.getElementById('tr-cfg-test').onclick=async()=>{
         read();if(!persist())return;const {providerConfigs,...testing}=current;const result=document.getElementById('tr-cfg-result'),button=document.getElementById('tr-cfg-test');
         if(!testing.baseUrl||!testing.model){result.textContent='请先填写服务地址和模型名称';return;}button.disabled=true;result.textContent='正在测试当前配置…';
@@ -730,8 +723,8 @@ const Settings = (() => {
   function renderAi() {
     const f = document.getElementById('set-keys-filter');
     if (f) f.remove();
-    document.getElementById('set-title').textContent = 'AI 助手（模型配置）';
-    document.getElementById('set-hint').textContent = '普通助手使用服务商配置；DSH / Codex 使用本机原生连接。Ctrl+8 打开右侧对话面板';
+    document.getElementById('set-title').textContent = 'AI 助手';
+    document.getElementById('set-hint').textContent = '普通助手使用服务商配置；DSH / Codex / Antigravity 使用本机原生连接。';
     document.getElementById('set-reset-all').classList.add('hidden');
     const list = document.getElementById('set-list');
     const cfg = window.AiPanel ? AiPanel.getConfig() : {};
@@ -802,14 +795,14 @@ const Settings = (() => {
         <label class="m-label">文件写入</label>
         <select id="ai-cfg-permw">
           <option value="confirm" ${(!cfg.permWrite || cfg.permWrite === 'confirm') ? 'selected' : ''}>每次确认（弹 diff 预览，默认）</option>
-          <option value="auto" ${cfg.permWrite === 'auto' ? 'selected' : ''}>自动应用（不弹窗，⚠ 慎选）</option>
+          <option value="auto" ${cfg.permWrite === 'auto' ? 'selected' : ''}>自动应用（不弹窗，慎选）</option>
           <option value="full" ${cfg.permWrite === 'full' ? 'selected' : ''}>完全权限（含清空文件）</option>
           <option value="deny" ${cfg.permWrite === 'deny' ? 'selected' : ''}>禁止写入（只读模式）</option>
         </select>
         <label class="m-label" style="margin-top:8px">执行命令</label>
         <select id="ai-cfg-permr">
           <option value="confirm" ${(!cfg.permRun || cfg.permRun === 'confirm') ? 'selected' : ''}>每次弹窗确认（默认）</option>
-          <option value="auto" ${cfg.permRun === 'auto' ? 'selected' : ''}>自动执行（普通命令不问，⚠ 慎选）</option>
+          <option value="auto" ${cfg.permRun === 'auto' ? 'selected' : ''}>自动执行（普通命令不问，慎选）</option>
           <option value="full" ${cfg.permRun === 'full' ? 'selected' : ''}>完全权限（含危险命令）</option>
           <option value="deny" ${cfg.permRun === 'deny' ? 'selected' : ''}>禁止执行命令</option>
         </select>
@@ -902,7 +895,6 @@ const Settings = (() => {
         allowPaths: document.getElementById('ai-cfg-allow').value.split('\n').map((x) => x.trim()).filter(Boolean),
         denyCmds: document.getElementById('ai-cfg-deny').value.split('\n').map((x) => x.trim()).filter(Boolean),
       });
-      MI.toast('✅ AI 助手配置已保存', 'ok');
       } catch (error) { MI.toast(error.message || 'AI配置未保存', 'err'); } finally { button.disabled = false; }
     };
     // 已记住的授权：看得见、清得掉（否则"怎么不问了"会变成新的困惑）
@@ -933,7 +925,6 @@ const Settings = (() => {
           else if (k === 'run') delete np.run;
           else if (k.indexOf('cmd:') === 0) np.cmds = (np.cmds || []).filter((x) => x !== k.slice(4));
           await AiPanel.savePerms(np);
-          MI.toast('已清除该授权（下次会重新询问）', 'ok');
           renderPerms();
           } catch (error) { MI.toast(error.message || '清除授权失败', 'err'); } finally { b.disabled = false; }
         };
@@ -946,10 +937,9 @@ const Settings = (() => {
       if(engineSel.value==='dsh'){document.getElementById('ai-dsh-detect').click();return;}
       const c = { baseUrl: urlInput.value.trim(), apiKey: document.getElementById('ai-cfg-key').value.trim(), model: modelInput.value.trim() };
       if (!c.baseUrl || !c.model) { MI.toast('请先填写服务地址和模型名称', 'err'); return; }
-      MI.toast('测试中…', 'ok');
       const r = await window.myIDE.ai.chat(c, [{ role: 'user', content: '回复"OK"两个字母即可' }]);
-      if (r && r.ok) MI.toast('✅ 连接成功：' + (r.text || '').slice(0, 40), 'ok');
-      else MI.toast('❌ ' + ((r && r.error) || '未知错误'), 'err');
+      if (r && r.ok) MI.toast('连接成功：' + (r.text || '').slice(0, 40), 'ok');
+      else MI.toast('连接失败：' + ((r && r.error) || '未知错误'), 'err');
     };
   }
 
@@ -998,7 +988,7 @@ const Settings = (() => {
   function renderStorage() {
     const f = document.getElementById('set-keys-filter');
     if (f) f.remove();
-    document.getElementById('set-title').textContent = '本地设置（存储健康 · 镜像 · 导出导入）';
+    document.getElementById('set-title').textContent = '本地设置';
     document.getElementById('set-hint').textContent = '设置存在浏览器本地存储里；存储不可用时自动用镜像兜底，并可从镜像恢复';
     document.getElementById('set-reset-all').classList.add('hidden');
     const list = document.getElementById('set-list');
@@ -1013,7 +1003,7 @@ const Settings = (() => {
     const h = S.health;
 
     const healLine = heal.reason === 'restored'
-      ? '<span class="ok">✓ 本次启动从镜像恢复了 ' + heal.healed + ' 项设置</span>'
+      ? '<span class="ok">' + inlineIcon('M3.2 8.2 6.5 11.5 12.8 4.8', 12) + '本次启动从镜像恢复了 ' + heal.healed + ' 项设置</span>'
       : heal.reason === 'intact' ? '<span class="dim">本地设置完整（镜像 ' + (heal.total || 0) + ' 项，无需恢复）</span>'
         : heal.reason === 'no-mirror' ? '<span class="dim">还没有镜像（改动设置后会自动生成）</span>'
           : '<span class="dim">' + esc(heal.reason || '未知') + '</span>';
@@ -1021,8 +1011,8 @@ const Settings = (() => {
     let healthLine = '<span class="dim">检测中…</span>';
     if (h) {
       healthLine = h.writable
-        ? '<span class="ok">✓ 本地存储可写</span><span class="dim"> · ' + esc(h.userData || '') + '</span>'
-        : '<span class="warn">✗ 本地存储不可写：' + esc(h.error || '目录不可写') + '</span>'
+        ? '<span class="ok">' + inlineIcon('M3.2 8.2 6.5 11.5 12.8 4.8', 12) + '本地存储可写</span><span class="dim"> · ' + esc(h.userData || '') + '</span>'
+        : '<span class="warn">' + inlineIcon('M4 4l8 8M12 4l-8 8', 12) + '本地存储不可写：' + esc(h.error || '目录不可写') + '</span>'
           + '<div class="dim" style="margin-top:4px">' + (h.mirrorOk === true
             ? '兜底镜像目录可写。请用「立刻写入镜像」确认保存成功，或先导出设置。'
             : '兜底镜像也不可写；改动可能在重启后丢失，请立即导出设置。') + '</div>'
@@ -1047,9 +1037,6 @@ const Settings = (() => {
         </div>
         <div class="st-dim" style="margin-top:8px">导出为一份 JSON（含全部 ${n} 项设置），可用于备份或换机迁移。
           导入只认设置项，不会动你的文件。</div>
-        <div class="st-dim" style="margin-top:10px">
-          本次启动自愈结果：<b>${esc(heal.reason || '')}</b>
-          ${heal.healed ? '（恢复 ' + heal.healed + ' 项）' : ''}</div>
       </div>`;
 
     const exp = document.getElementById('st-export');
@@ -1067,7 +1054,6 @@ const Settings = (() => {
       if (!target.absent && !await Modal.confirm('覆盖导出目标', '所选文件已经存在，确定用本次设置导出替换吗？')) return;
       const r = await window.myIDE.fs.writeFile(p, json, 'utf8', { expectedVersion: target.version });
       if (!r || !r.ok) MI.toast('导出失败：' + (r?.error || ''), 'err');
-      else MI.toast('已导出 ' + Object.keys(payload.keys).length + ' 项设置', 'ok');
     };
     const imp = document.getElementById('st-import');
     if (imp) imp.onclick = async () => {
@@ -1080,21 +1066,19 @@ const Settings = (() => {
       const cnt = S.applyImport(obj);
       if (!cnt) { MI.toast('文件里没有可导入的设置项', 'err'); return; }
       await S.flushMirror();
-      MI.toast('已导入 ' + cnt + ' 项设置，正在重载…', 'ok');
       setTimeout(() => location.reload(), 600);
     };
     const mnow = document.getElementById('st-mirror-now');
     if (mnow) mnow.onclick = async () => {
       const r = await S.flushMirror();
-      if (r && r.ok) MI.toast('镜像已更新：' + r.file, 'ok');
+      if (r && r.ok) renderStorage();
       else MI.toast('镜像写入失败：' + ((r && r.error) || '未知原因'), 'err');
     };
     const healBtn = document.getElementById('st-heal');
     if (healBtn) healBtn.onclick = () => {
       const r = S.healFromMirror();
-      if (r.healed) { MI.toast('已从镜像恢复 ' + r.healed + ' 项，正在重载…', 'ok'); setTimeout(() => location.reload(), 600); }
+      if (r.healed) setTimeout(() => location.reload(), 600);
       else if (r.reason === 'no-mirror') MI.toast('还没有镜像可恢复', 'err');
-      else MI.toast('本地设置已完整，无需恢复', 'ok');
     };
   }
 

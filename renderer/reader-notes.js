@@ -43,7 +43,7 @@ window.ReaderNotes=(()=>{
  function drawList(c){
   if(active?.c!==c||!active.panel.isConnected)return;const panel=active.panel,list=panel.querySelector('.reader-notes-list');list.replaceChildren();const entries=matching(c);
   for(const mode of ['excerpts','notes']){const tab=panel.querySelector('[data-record-mode="'+mode+'"]');tab.textContent=(mode==='excerpts'?'摘录':'笔记')+' '+c.notes.filter(n=>inMode(n,mode)).length;tab.setAttribute('aria-pressed',String(c.mode===mode));}
-  if(!entries.length){const empty=document.createElement('p');empty.className='reader-notes-empty';empty.textContent=c.query?'没有匹配的记录':c.mode==='excerpts'?'选中正文后点击“保存摘录”，收藏的原文会显示在这里。':'选中原文后点击“添加笔记”，或点击“新建笔记”独立记录。';list.append(empty);}
+  if(!entries.length){const empty=document.createElement('p');empty.className='reader-notes-empty';empty.textContent=c.query?'没有匹配的记录':c.mode==='excerpts'?'选中正文后点击“保存摘录”，摘录的原文会显示在这里。':'选中原文后点击“添加笔记”，或点击“新建笔记”独立记录。';list.append(empty);}
   for(const note of entries){const card=document.createElement('div');card.className='reader-record-card';card.dataset.record=note.id;const b=action('',()=>edit(c,note),'reader-note-item');b.dataset.note=note.id;const tag=document.createElement('small');tag.textContent=isExcerpt(note)?(c.mode==='notes'?'原文笔记':'摘录'):note.kind==='summary'?'章节总结':'笔记';const title=document.createElement('strong');title.textContent=note.title|| (isExcerpt(note)?note.quote.slice(0,60):note.body.slice(0,60)) ||'未命名笔记';const preview=document.createElement('span');preview.className='reader-record-preview';preview.textContent=isExcerpt(note)&&c.mode==='excerpts'?note.quote:note.body;const meta=document.createElement('small');meta.textContent=note.source.chapterTitle+(note.body&&isExcerpt(note)&&c.mode==='excerpts'?' · 已有笔记':'');b.append(tag);if(note.title)b.append(title);b.append(preview,meta);const jump=action('回到原文',()=>jumpTo(c,note));jump.dataset.recordJump=note.id;jump.disabled=note.source.version!==Reader.notesContext()?.version;jump.title=jump.disabled?'原书已更新，旧记录仍保留':'跳到记录的章节和段落';card.append(b,jump);list.append(card);}
   panel.querySelector('[data-note-search]').value=c.query||'';panel.querySelector('[data-note-new]').hidden=c.mode==='excerpts'||c.screen==='edit';painted(active);
  }
@@ -63,7 +63,7 @@ window.ReaderNotes=(()=>{
   const visible=!view.disposed&&view.body.isConnected&&current(c);if(visible){if(active&&active!==view)detach(active);view.c=c;active=view;view.bubble.hidden=true;}
   const note=begin(c,selection.text,selection.anchor,ctx,selection.range,comment);if(comment)c.mode='notes';await drain(c);if(!visible)return;
   if(comment){c.open=true;view.panel.hidden=false;draw(c);view.panel.querySelector('[data-note-body]').focus();}
-  else{c.screen='list';c.draft=null;if(!view.panel.hidden)draw(c);painted(view);MI.toast('已保存摘录');}
+  else{c.screen='list';c.draft=null;if(!view.panel.hidden)draw(c);painted(view);}
   window.getSelection()?.removeAllRanges();return note;
  }
  function hide(view,focus=false){if(view.c){commit(view.c);view.c.open=false;}view.panel.hidden=true;view.toggle.setAttribute('aria-expanded','false');view.excerpt.setAttribute('aria-expanded','false');if(active===view)active=null;if(focus)(view.c?.mode==='excerpts'?view.excerpt:view.toggle).focus();}
@@ -139,7 +139,7 @@ window.ReaderNotes=(()=>{
   const bubble=document.createElement('div');bubble.className='reader-selection-actions';bubble.hidden=true;bubble.setAttribute('role','toolbar');bubble.setAttribute('aria-label','选文操作');body.append(panel,bubble);const view={tab,body,panel,bubble,events:new AbortController(),disposed:false,c:null,ranges:[]},signal=view.events.signal;
   view.excerpt=action('摘录',()=>!panel.hidden&&view.c?.mode==='excerpts'?hide(view):show(view,'excerpts'));view.toggle=action('笔记',()=>!panel.hidden&&view.c?.mode==='notes'?hide(view):show(view,'notes'));for(const b of [view.excerpt,view.toggle])b.setAttribute('aria-expanded','false');toolbar.append(view.excerpt,view.toggle);view.excerpt.title='查看与管理原文摘录';view.toggle.title='查看原文笔记、独立笔记与章节总结';
   if(!Reader.notesContext(tab)){view.toggle.disabled=view.excerpt.disabled=true;view.toggle.title=view.excerpt.title='记录保存到工作区，请先将书籍放入工作区';}
-  const close=action('',()=>hide(view,true));close.setAttribute('aria-label','关闭阅读记录');close.innerHTML='<svg class="ic" viewBox="0 0 16 16"><path d="m4 4 8 8m0-8-8 8"/></svg>';panel.querySelector('header').append(close);
+  const close=action('',()=>hide(view,true));close.setAttribute('aria-label','关闭阅读记录');close.innerHTML='<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';panel.querySelector('header').append(close);
   for(const [mode,name]of [['excerpts','摘录'],['notes','笔记']]){const b=action(name,()=>show(view,mode));b.dataset.recordMode=mode;panel.querySelector('.reader-record-tabs').append(b);}
   const back=action('返回列表',()=>{commit(view.c);view.c.draft=null;view.c.screen='list';draw(view.c);});back.dataset.noteBack='';back.hidden=true;const add=action('新建笔记',()=>{begin(view.c);panel.querySelector('[data-note-body]').focus();});add.dataset.noteNew='';panel.querySelector('.reader-notes-actions').append(back,add);
   const copy=action('复制',()=>{const d=view.c?.draft;if(d)return myIDE.clip.copy([d.title,d.quote,d.body].filter(Boolean).join('\n\n'));});

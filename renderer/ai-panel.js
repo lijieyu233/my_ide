@@ -29,7 +29,7 @@ const AiPanel = (() => {
     event?.stopPropagation();
     if(readingPop){closeReadingSettings();return;}
     const box=document.createElement('div');box.className='ai-reading-pop';box.setAttribute('role','dialog');box.setAttribute('aria-label','AI 助手字号');
-    box.innerHTML='<strong>AI 助手字号</strong><div class="ai-font-controls"><button id="ai-font-dec" type="button" aria-label="减小 AI 助手字号">−</button><output id="ai-font-value" aria-live="polite"></output><button id="ai-font-inc" type="button" aria-label="增大 AI 助手字号">＋</button><button id="ai-font-reset" type="button">重置</button></div><p>只调整对话和输入文字，不影响侧栏或编辑器。</p>';
+    box.innerHTML='<strong>AI 助手字号</strong><div class="ai-font-controls"><button id="ai-font-dec" type="button" aria-label="减小 AI 助手字号"><svg class="ic" style="margin:auto;width:12px;height:12px" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9"/></svg></button><output id="ai-font-value" aria-live="polite"></output><button id="ai-font-inc" type="button" aria-label="增大 AI 助手字号"><svg class="ic" style="margin:auto;width:12px;height:12px" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg></button><button id="ai-font-reset" type="button">重置</button></div><p>只调整对话和输入文字，不影响侧栏或编辑器。</p>';
     panel.appendChild(box);readingPop=box;applyAiFont(aiFontSize);
     box.querySelector('#ai-font-dec').onclick=()=>applyAiFont(aiFontSize-1,true);
     box.querySelector('#ai-font-inc').onclick=()=>applyAiFont(aiFontSize+1,true);
@@ -474,7 +474,7 @@ const AiPanel = (() => {
       '<span class="ai-ctx-pop-title">上下文</span>' +
       '<span class="ai-ctx-pop-pct">' + esc(info.label) + '</span>' +
       '<span class="ai-ctx-pop-quota">' + esc(quota) + '</span>' +
-      '<button type="button" class="ai-ctx-pop-x" id="cb-x" title="关闭" aria-label="关闭">×</button>' +
+      '<button type="button" class="ai-ctx-pop-x" id="cb-x" title="关闭" aria-label="关闭"><svg class="ic" style="width:12px;height:12px" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>' +
       '</div>';
     html += hasCum
       ? '<div class="ai-context-usage"><span class="sr-only">' + esc(cumSrPrefix) + '</span>' + esc(cumVisible) + '</div>'
@@ -487,7 +487,7 @@ const AiPanel = (() => {
         (r.pin ? '<span class="ai-bd-pin" title="已固定" aria-label="已固定"></span>' : '') +
         (r.auto ? '<span class="ai-bd-auto">当前</span>' : '') +
         '<span class="ai-bd-right"><span class="ai-bd-tok">~' + esc(fmtK(r.tok)) + '</span>' +
-        (r.removable ? '<button type="button" class="ai-bd-rm" data-bd-rm="' + idx + '" title="从上下文移除" aria-label="移除">×</button>' : '') +
+        (r.removable ? '<button type="button" class="ai-bd-rm" data-bd-rm="' + idx + '" title="从上下文移除" aria-label="移除"><svg class="ic" style="width:12px;height:12px" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>' : '') +
         '</span></div>';
     });
     html += '</div>';
@@ -509,7 +509,6 @@ const AiPanel = (() => {
       e.stopPropagation();
       ctxFiles = ctxFiles.filter((f) => f.auto || f.pin);
       renderChips(); renderFollow(); renderUsage();
-      MI.toast('已摘掉未固定的上下文', 'ok');
     };
   }
   function openCtxPop(pinned = false) {
@@ -852,10 +851,10 @@ const AiPanel = (() => {
       const actions=document.createElement('div');actions.className='ai-perm-item';actions.style.cssText='margin-top:8px;gap:6px;flex-wrap:wrap;justify-content:flex-start';
       const addAction=(text,action,handler)=>{const btn=document.createElement('button');btn.type='button';btn.className='tb-btn';btn.dataset.antigravityDesktopAction=action;btn.textContent=text;btn.onclick=()=>{closePermPop();handler();};actions.append(btn);};
       if(!st.installed&&typeof window.myIDE?.ai?.antigravityDesktopBridgeInstall==='function'){
-        addAction('安装联动插件','install-bridge',async()=>{try{const r=await window.myIDE.ai.antigravityDesktopBridgeInstall();if(r?.ok){agyDesktopBridgeStatus=r.status||await window.myIDE.ai.antigravityDesktopBridgeStatus?.();MI.toast(r.note||'已安装桌面联动插件','ok');antigravityDesktopConnectionInfo();setBusyUI(false);}else MI.toast(r?.error||'安装失败','err');}catch(e){MI.toast(e?.message||'安装失败','err');}});
+        addAction('安装联动插件','install-bridge',async()=>{try{const r=await window.myIDE.ai.antigravityDesktopBridgeInstall();if(r?.ok){agyDesktopBridgeStatus=r.status||await window.myIDE.ai.antigravityDesktopBridgeStatus?.();antigravityDesktopConnectionInfo();setBusyUI(false);}else MI.toast(r?.error||'安装失败','err');}catch(e){MI.toast(e?.message||'安装失败','err');}});
       }else if(st.installed&&typeof window.myIDE?.ai?.antigravityDesktopBridgeUninstall==='function'){
         addAction('检查状态','check-bridge',()=>{void refreshAntigravityDesktopBridge();});
-        addAction('卸载联动','uninstall-bridge',async()=>{try{const r=await window.myIDE.ai.antigravityDesktopBridgeUninstall();if(r?.ok){agyDesktopBridgeStatus=r.status||{installed:false};MI.toast('已卸载 MyIDE 桌面联动插件','ok');antigravityDesktopConnectionInfo();setBusyUI(false);}}catch(e){MI.toast(e?.message||'卸载失败','err');}});
+        addAction('卸载联动','uninstall-bridge',async()=>{try{const r=await window.myIDE.ai.antigravityDesktopBridgeUninstall();if(r?.ok){agyDesktopBridgeStatus=r.status||{installed:false};antigravityDesktopConnectionInfo();setBusyUI(false);}}catch(e){MI.toast(e?.message||'卸载失败','err');}});
       }
       if(actions.childElementCount)pop.append(actions);
       panel.append(pop);
@@ -918,7 +917,7 @@ const AiPanel = (() => {
             const row=document.createElement('div');row.className='ai-perm-rule-row';
             const tag=document.createElement('span');tag.className='ai-perm-bkt bkt-'+bucket;tag.textContent=bucket;
             const span=document.createElement('span');span.className='ai-perm-rule-txt';span.textContent=rule;span.title=title+' — '+rule;
-            const del=document.createElement('button');del.type='button';del.className='ai-perm-rule-del';del.dataset.agyRuleRemove=bucket+':'+rule;del.title='删除规则';del.setAttribute('aria-label','删除规则');del.textContent='×';
+            const del=document.createElement('button');del.type='button';del.className='ai-perm-rule-del';del.dataset.agyRuleRemove=bucket+':'+rule;del.title='删除规则';del.setAttribute('aria-label','删除规则');del.innerHTML='<svg class="ic" style="width:11px;height:11px" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
             del.onclick=async()=>{
               del.disabled=true;
               try{
@@ -927,7 +926,6 @@ const AiPanel = (() => {
                 const saved=await window.myIDE.ai.antigravityCliPermissionsSave({permissions:nextPerms});
                 if(saved?.ok===false){if(saved.errorCode!=='AI_PERMISSION_DENIED')MI.toast(saved.error||'保存失败','err');return;}
                 if(permPop===pop)renderCliRules(saved);
-                MI.toast('已删除规则','ok');
               }catch(e){MI.toast(e?.message||'保存失败','err');}finally{del.disabled=false;}
             };
             row.append(tag,span,del);cliBox.append(row);
@@ -950,7 +948,6 @@ const AiPanel = (() => {
               const saved=await window.myIDE.ai.antigravityCliPermissionsSave({permissions:nextPerms});
               if(saved?.ok===false){if(saved.errorCode!=='AI_PERMISSION_DENIED')MI.toast(saved.error||'保存失败','err');return;}
               if(permPop===pop)renderCliRules(saved);
-              MI.toast('已添加 CLI 规则','ok');
             }catch(e){MI.toast(e?.message||'保存失败','err');}finally{addBtn.disabled=false;}
           };
           form.append(sel,inp,addBtn);cliBox.append(form);
@@ -976,7 +973,6 @@ const AiPanel = (() => {
           await setConfig({antigravityPermission:nextMode});
           if(permPop===pop)renderPermPop(pop.querySelector('.ai-perm-local')?.open);
           syncPermBtn();
-          MI.toast('Antigravity 权限：'+(antigravityPermissionLabels[nextMode]||nextMode),'ok');
           if((prevMode==='full-access'||nextMode==='full-access')&&prevMode!==nextMode&&!busy)void reconnectAntigravity();
         }catch(error){
           if(error.code!=='AI_PERMISSION_DENIED')MI.toast(error.message,'err');
@@ -1036,8 +1032,6 @@ const AiPanel = (() => {
         await setConfig({ [t.dataset.set.slice(0, i)]: t.dataset.set.slice(i + 1) });
         if (permPop === pop) renderPermPop(pop.querySelector('.ai-perm-local')?.open);
         syncPermBtn();
-        const k = t.dataset.set.slice(0, i);
-        if (k !== 'codexPermission') MI.toast((k === 'permWrite' ? '改文件权限：' : '执行命令权限：') + t.textContent, 'ok');
         return;
       }
       if (t.dataset && t.dataset.clear) {
@@ -1050,7 +1044,6 @@ const AiPanel = (() => {
         await savePerms(np);
         if (permPop === pop) renderPermPop(pop.querySelector('.ai-perm-local')?.open);
         syncPermBtn();
-        MI.toast('已清除该授权（下次会重新询问）', 'ok');
       }
       } catch (error) {
         if (!t.dataset?.set?.startsWith('codexPermission:') || error.code !== 'AI_PERMISSION_DENIED') MI.toast(error.message, 'err');
@@ -1522,7 +1515,9 @@ const AiPanel = (() => {
     if (!row) return;
     const st = row.querySelector('.ai-tool-st'), member = toolRows.get(row);
     if (st) {
-      st.textContent = ok == null ? '… ' + (note || '') : ok ? '✓ ' + (note || '') : '✗ ' + (note || '失败');
+      if (ok == null) st.textContent = '… ' + (note || '');
+      else if (ok) st.innerHTML = '<svg class="ic" style="display:inline-block;width:12px;height:12px;vertical-align:-2px;margin-right:2px" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8.2 6.5 11.5 12.8 4.8"/></svg><span class="sr-only">✓ </span>' + esc(note || '');
+      else st.innerHTML = '<svg class="ic" style="display:inline-block;width:12px;height:12px;vertical-align:-2px;margin-right:2px" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span class="sr-only">✗ </span>' + esc(note || '失败');
       st.classList.toggle('ok', state === 'completed'); st.classList.toggle('err', state === 'failed');
     }
     row.dataset.state = state;
@@ -2090,7 +2085,6 @@ const AiPanel = (() => {
   function openAntigravityRemoteControl() {
     if (window.BrowserPanel?.open) {
       window.BrowserPanel.open(AGY_REMOTE_CONTROL_URL);
-      MI.toast('已在内置浏览器打开 Antigravity Remote Control（需在桌面端开启并登录同一账号）', 'ok');
       return true;
     }
     MI.toast('内置浏览器暂不可用，请访问 ' + AGY_REMOTE_CONTROL_URL, 'err');
@@ -2325,7 +2319,6 @@ const AiPanel = (() => {
       inputEl.value = '';
       autoGrowInput();
       localStorage.removeItem(sessKey() + ':draft');
-      MI.toast('已在 Antigravity 桌面端新建会话', 'ok');
       await refreshAntigravityDesktopCatalog({ manual: true });
       if (res.conversationId) {
         await openAntigravityDesktopSession({ id: 'agyd:' + res.conversationId, nativeSessionId: res.conversationId }, false);
@@ -2447,12 +2440,12 @@ const AiPanel = (() => {
       account.disabled = !loggingIn;
       try {
         const result = await api.codexSwitchAccount(cfg, key);
-        if (result.added) { MI.toast('账号已添加'); return; }
+        if (result.added) return;
         if (result.offline) { MI.toast('账号已保存，启动后台后生效'); return; }
         if (current(cfg.engine) && !result.cancelled) {
           await refreshCodexOptions();
           await refreshCodexCatalog({ background: true });
-          MI.toast(result.peerFailed ? '当前账号已切换，另一后台同步失败，可重新选择账号重试' : '账号已切换', result.peerFailed ? 'err' : 'ok');
+          if (result.peerFailed) MI.toast('当前账号已切换，另一后台同步失败，可重新选择账号重试', 'err');
         }
       } finally {
         switching = loggingIn = account.disabled = false;
@@ -2475,8 +2468,7 @@ const AiPanel = (() => {
         { key: 'account-paste', label: '从剪贴板导入', run: () => importFrom('clipboard') },
         { key: 'account-file', label: '从文件导入', run: () => importFrom('file') },
         { key: 'account-export', label: '导出账号', disabled: !rows.length, run: async () => {
-          const result = await api.codexExportAccounts(cfg);
-          if (!result.cancelled) MI.toast('已导出 ' + result.count + ' 个账号');
+          await api.codexExportAccounts(cfg);
         } });
       const rect = account.getBoundingClientRect();
       showAiContextMenu(account, rect.right, rect.bottom, { kind: 'account', label: '切换账号',
@@ -2503,7 +2495,6 @@ const AiPanel = (() => {
         if (result?.signedOut) antigravitySignedOut = true;
         else if (result?.ok && !result.cancelled) antigravitySignedOut = false;
         if (!result?.ok) throw Error(result?.error || '账号操作失败');
-        if (!result.cancelled) MI.toast(action.kind === 'logout' ? '已退出登录' : action.kind === 'switch' ? '已切换账号' : '已登录', 'ok');
       } catch (error) { MI.toast(error.message, 'err'); }
       finally {
         agyOperation = null;
@@ -3006,7 +2997,6 @@ const AiPanel = (() => {
     }
     actions.push({ label: target.path ? '复制路径' : '复制链接地址', run: async () => {
       if (!await MI.copyText(target.path ?? target.url)) throw Error('复制失败');
-      MI.toast(target.path ? '已复制路径' : '已复制链接地址', 'ok');
     } });
     if (target.path) actions.push({ label: '在资源管理器中显示', run: () => window.myIDE.shell.showInFolder(target.path) });
     showAiContextMenu(anchor, x, y, {
@@ -3481,7 +3471,6 @@ const AiPanel = (() => {
         const value = String(text ?? '');
         const copied = opts?.imgs?.length ? await window.myIDE.clip.copyChatMessage(value, opts.imgs) : await MI.copyText(value);
         if (copied === false) throw Error('剪贴板未写入');
-        MI.toast('📋 已复制' + (role === 'user' ? '该消息' : '回复全文'), 'ok');
       } catch (e) { MI.toast('复制失败: ' + String(e), 'err'); }
     };
     if (role === 'user') {
@@ -3527,7 +3516,7 @@ const AiPanel = (() => {
         bar.appendChild(bt);
       };
       mk('复制', '复制这段内容', async () => {
-        try { await MI.copyText(txtOf()); MI.toast('已复制代码块', 'ok'); } catch (e) { MI.toast('复制失败', 'err'); }
+        try { await MI.copyText(txtOf()); } catch (e) { MI.toast('复制失败', 'err'); }
       });
       mk('插入到编辑器', '插入到当前编辑器的光标处（有选区则替换选区）', () => insertIntoEditor(txtOf()));
       pre.appendChild(bar);
@@ -3548,7 +3537,6 @@ const AiPanel = (() => {
           selection: { anchor: sel.from + t.length },
         });
         v.focus();
-        MI.toast('已插入到编辑器', 'ok');
         return true;
       }
     } catch {}
@@ -3557,7 +3545,6 @@ const AiPanel = (() => {
       const p = ae.selectionStart, q = ae.selectionEnd == null ? p : ae.selectionEnd;
       ae.value = ae.value.slice(0, p) + t + ae.value.slice(q);
       ae.selectionStart = ae.selectionEnd = p + t.length;
-      MI.toast('已插入到编辑器', 'ok');
       return true;
     }
     MI.toast('先在编辑器里打开一个文件，再点插入', 'err');
@@ -3578,7 +3565,7 @@ const AiPanel = (() => {
     if (!last) return;
     const b = document.createElement('button');
     b.className = 'ai-regen';
-    b.textContent = '\u27F3 重新生成';
+    b.innerHTML = '<svg class="ic" style="display:inline-block;width:12px;height:12px;vertical-align:-2px;margin-right:3px" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.3-3.4M13 2.5v2.6h-2.6"/></svg>重新生成';
     b.title = '丢弃这个回复，让模型重新答一次';
     b.onclick = regenerate;
     last.appendChild(b);
@@ -3586,7 +3573,7 @@ const AiPanel = (() => {
   async function regenerate() {
     if (busy) { MI.toast('正在生成中…', 'err'); return; }
     if (lastUserAt == null || lastUserAt >= msgs.length) { MI.toast('没有可重新生成的回复', 'err'); return; }
-    if(nativeEngine()){const message=msgs[lastUserAt];inputEl.value=message._text??(typeof message.content==='string'?message.content:'');pendingImages=(message._imgs||[]).slice();renderImages();autoGrowInput();inputEl.focus();MI.toast('已复制到输入框；发送后会继续原生会话','ok');return;}
+    if(nativeEngine()){const message=msgs[lastUserAt];inputEl.value=message._text??(typeof message.content==='string'?message.content:'');pendingImages=(message._imgs||[]).slice();renderImages();autoGrowInput();inputEl.focus();return;}
     msgs.length = lastUserAt + 1;             // 保留那条用户消息，丢掉之后的
     const keep = msgs[lastUserAt] && msgs[lastUserAt]._ui;
     const rows = [...msgsEl.children].filter(row => row.matches('.ai-msg, .ai-tool, .ai-tool-group'));
@@ -3606,7 +3593,7 @@ const AiPanel = (() => {
     const text = msgs[idx]._text || (typeof msgs[idx].content === 'string' ? msgs[idx].content : '');
     const rows = [...msgsEl.children].filter(row => row.matches('.ai-msg, .ai-tool, .ai-tool-group'));
     // ACP 不提供历史回退；本地删气泡不能伪装成原生会话已经回滚。
-    if(nativeEngine()){inputEl.value=text;pendingImages=(msgs[idx]._imgs||[]).slice();renderImages();autoGrowInput();inputEl.focus();MI.toast('已复制到输入框；发送后会继续原生会话','ok');return;}
+    if(nativeEngine()){inputEl.value=text;pendingImages=(msgs[idx]._imgs||[]).slice();renderImages();autoGrowInput();inputEl.focus();return;}
     const at = rows.findIndex((r) => r.dataset.mid === mid);
     msgs.length = idx;                        // 这条及其之后全部丢弃（重发会重新生成）
     for (let i = rows.length - 1; i >= at && at >= 0; i--) rows[i].remove();
@@ -3618,7 +3605,6 @@ const AiPanel = (() => {
     autoGrowInput();
     inputEl.focus();
     try { inputEl.setSelectionRange(text.length, text.length); } catch {}
-    MI.toast('已放回输入框，改完直接回车重发', 'ok');
   }
 
   // ---------- 贴图（内容整理经常要「照这张图改」）----------
@@ -3634,8 +3620,12 @@ const AiPanel = (() => {
       const x = document.createElement('button');
       x.type = 'button';
       x.className = 'ai-img-x';
-      x.textContent = '\u2715';
+      x.style.display = 'inline-flex';
+      x.style.alignItems = 'center';
+      x.style.justifyContent = 'center';
+      x.innerHTML = '<svg class="ic" style="width:10px;height:10px" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
       x.title = '移除这张图';
+      x.setAttribute('aria-label', '移除这张图');
       x.onclick = (e) => { e.stopPropagation(); pendingImages.splice(i, 1); renderImages(); };
       d.appendChild(preview);
       d.appendChild(x);
@@ -3848,7 +3838,6 @@ const AiPanel = (() => {
     autoGrowInput();
     inputEl.focus();
     try { inputEl.setSelectionRange(it.prompt.length, it.prompt.length); } catch {}
-    MI.toast('指令已填好，按 Enter 发送', 'ok');
   }
   async function runSlashAction(kind) {
     if (kind === 'goal') { openCodexGoal(); return; }
@@ -4349,7 +4338,7 @@ const AiPanel = (() => {
     } catch (error) { if (!silent && key === inputViewKey()) MI.toast(error.message,'err'); }
   }
   function editQueueText(text){
-    return new Promise(resolve=>{const box=document.createElement('div');box.innerHTML='<div class="m-head">编辑待发消息</div><div class="m-body"><textarea class="ai-queue-editor" aria-label="待发消息内容"></textarea></div><div class="m-foot"><button class="tb-btn" data-cancel>取消</button><button class="tb-btn m-ok" data-save>保存</button></div>';const area=box.querySelector('textarea');area.value=text;let done=false;const finish=value=>{if(done)return;done=true;Modal.hide();resolve(value);};box.onModalHide=()=>{if(!done){done=true;resolve(null);}};box.querySelector('[data-cancel]').onclick=()=>finish(null);box.querySelector('[data-save]').onclick=()=>finish(area.value);box.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();finish(null);}});Modal.show(box);area.focus();});
+    return new Promise(resolve=>{const box=document.createElement('div');box.innerHTML='<div class="m-head">编辑待发消息<button type="button" class="x" aria-label="关闭"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div><div class="m-body"><textarea class="ai-queue-editor" aria-label="待发消息内容"></textarea></div><div class="m-foot"><button class="tb-btn" data-cancel>取消</button><button class="tb-btn m-ok" data-save>保存</button></div>';const area=box.querySelector('textarea');area.value=text;let done=false;const finish=value=>{if(done)return;done=true;Modal.hide();resolve(value);};box.onModalHide=()=>{if(!done){done=true;resolve(null);}};box.querySelector('.x').onclick=()=>finish(null);box.querySelector('[data-cancel]').onclick=()=>finish(null);box.querySelector('[data-save]').onclick=()=>finish(area.value);box.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();finish(null);}});Modal.show(box);area.focus();});
   }
   async function updateNativeQueue(item,kind){
     if(getConfig().engine==='antigravity')return updateAntigravityQueue(item,kind);
@@ -4393,7 +4382,6 @@ const AiPanel = (() => {
         if (!result?.ok) throw Error(result?.error || '无法打开 Codex 会话');
         if (draft.key === inputViewKey()) {
           if (!await MI.copyText(draft.raw)) throw Error('复制草稿失败');
-          MI.toast('草稿文字已复制', 'ok');
         }
       } catch (error) {
         if (draft.key === inputViewKey()) MI.toast(error.message, 'err');
@@ -6536,7 +6524,7 @@ const AiPanel = (() => {
             if (isCodex(config.engine)) await refreshCodexCatalog({ background: true });
             if (config.engine === 'dsh') await refreshDshCatalog();
             refreshHistInPlace();
-            MI.toast(failed ? `已完成 ${done} 项，失败 ${failed} 项。${firstError}` : `已完成 ${done} 项`, failed ? 'err' : 'ok');
+            if (failed) MI.toast(`已完成 ${done} 项，失败 ${failed} 项。${firstError}`, 'err');
           }
         } finally { historyBatchBusy = false; }
       } });
@@ -6675,7 +6663,6 @@ const AiPanel = (() => {
     saveSessions(loadSessions().filter(item => !ids.has(item.id)));
     if (ids.has(curSessionId)) { resetDshWatch();stopRun(true);clearSessionPermissions();curSessionId = null;localStorage.removeItem(sessKey()+':active'); }
     refreshHistInPlace();
-    MI.toast('已删除本地记录', 'ok');
   }
 
   async function actOnHistorySession(target, act, anchor, batchTitle) {
@@ -6718,7 +6705,6 @@ const AiPanel = (() => {
       if (scope !== sessKey() || engine !== getConfig().engine) return;
       if (se) { const latest=loadSessions();const item=latest.find(x=>x.id===id);if(item){item.title=title;item.renamed=true;saveSessions(latest);} }
       refreshHistInPlace();renderCurrentSessionTitle();
-      if (!batchTitle) MI.toast('已重命名为 ' + title + (getConfig().engine === 'dsh' ? '（已同步到 DSH）' : ''), 'ok');
       return;
     }
   }
@@ -6789,7 +6775,6 @@ const AiPanel = (() => {
     refreshHistInPlace();
     renderCurrentSessionTitle();
     if (refresh) {
-      MI.toast('已重命名', 'ok');
       await refreshCodexCatalog({ background: true });
     }
   }
@@ -6922,7 +6907,6 @@ const AiPanel = (() => {
         if (!foreign) localStorage.removeItem(sessKey()+':draft');
         refreshDshOptions();
         renderUsage();
-        if (parked.record.run.status === 'active') MI.toast('已接回运行中的会话', 'ok');
         return;
       }
     }
@@ -6974,7 +6958,6 @@ const AiPanel = (() => {
     renderUsage();
     replayMsgs();
     if (!foreign) restoreBackgroundRun();
-    if (showNotice) MI.toast('已载入会话：' + se.title, 'ok');
   }
   /**
    * 把宿主会话的正文读进来并渲染（历史列表里「只在 DSH 中存在」的那些）。
@@ -7346,7 +7329,6 @@ const AiPanel = (() => {
     beginDshSessionLoad(id,hostId);
     const scope = dshScope();
     const stillWanted = () => ticket === sessionLoadTicket && getConfig().engine === 'dsh' && workspaceRoot() === root && dshScope() === scope;
-    MI.toast('正在读取 DSH 会话…', 'ok');
     const result = await window.myIDE.ai.dshHistory(getConfig(), hostId).catch(error => ({ ok: false, error: error.message }));
     if (!stillWanted()) return;
     if (!result?.ok) {
@@ -7712,7 +7694,7 @@ const AiPanel = (() => {
     ctxFiles = ctxFiles.filter((x) => !x.auto);
     if (path && !followMuted.has(path)) {
       // 标签读取失败时，自动跟随同样可能失败；不能留下未处理的拒绝或沿用旧文件上下文。
-      const r = await window.myIDE.fs.readFile(path).catch(() => null);
+      const r = await window.myIDE.fs.readFile(path, tab.textFormat?.detection === 'selected' ? tab.encoding : undefined).catch(() => null);
       if(getConfig().autoIdeContext!==true || epoch!==pageEpoch || !usesProjectContext() || scope!==generation || root!==((window.App && App.root)||'') || followPath!==path || Viewer.activeTab!==tab || tab.path!==path)return;
       if (r && !r.error) {
         let content = r.content || '';
@@ -7732,7 +7714,6 @@ const AiPanel = (() => {
     ctxFiles = ctxFiles.filter((x) => !x.auto);
     renderChips();
     renderFollow();
-    MI.toast('已取消跟随当前文件（切到别的文件会重新跟随）', 'ok');
   }
 
   // ---------- 拖拽引用 ----------
@@ -7772,7 +7753,7 @@ const AiPanel = (() => {
       added++;
     }
     renderChips();
-    MI.toast(added ? '已加入上下文 ' + added + ' 项' : '没有可加入的内容（可能已在上下文里）', added ? 'ok' : 'err');
+    if (!added) MI.toast('没有可加入的内容（可能已在上下文里）', 'err');
   }
   function initDrop() {
     if (!panel) return;
@@ -7874,7 +7855,7 @@ const AiPanel = (() => {
   // 按处撤销：把这处改回写入前的样子（其余改动不受影响）
   async function undoEditCp(cp) {
     if (!cp) { MI.toast('找不到这处改动记录', 'err'); return; }
-    if (cp.done) { MI.toast('这处已经撤销过了', 'ok'); return; }
+    if (cp.done) return;
     if (cp.existed) {
       const w = await window.myIDE.fs.writeFile(cp.path, cp.oldText, cp.format, { expectedVersion: cp.version });
       if (!w || w.error) { MI.toast('撤销失败：' + ((w && w.error) || ''), 'err'); return; }
@@ -7888,7 +7869,6 @@ const AiPanel = (() => {
       const u = cp.card.querySelector('.e-undo');
       if (u) { u.textContent = '已撤销'; u.disabled = true; }
     }
-    MI.toast('已把 ' + cp.rel + ' 改回原样', 'ok');
     try { if (window.App && App.refreshAll) App.refreshAll(); } catch {}
   }
 
@@ -7935,7 +7915,7 @@ const AiPanel = (() => {
       chip.className = 'ai-ctx-chip' + (f.isDir ? ' dir' : '') + (f.pin ? ' pinned' : '')
         + (f.auto ? ' follow' : '') + (f.special ? ' special' : '');
       chip.title = (f.auto ? '正在看：' : '') + f.path
-        + (f.auto ? '（点 ✕ 不再跟随；切到别的文件会重新跟随）' : '');
+        + (f.auto ? '（点击移除不再跟随；切到别的文件会重新跟随）' : '');
       chip.insertAdjacentHTML('beforeend', chipIcon(f));
       const nm = document.createElement('span');
       nm.className = 'ai-ctx-nm';
@@ -7951,8 +7931,9 @@ const AiPanel = (() => {
       }
       const x = document.createElement('span');
       x.className = 'ai-ctx-x';
-      x.textContent = '✕';
+      x.innerHTML = '<svg class="ai-ctx-x-ic" style="width:10px;height:10px;display:block;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
       x.title = f.auto ? '不再跟随这个文件' : '从上下文移除';
+      x.setAttribute('aria-label', x.title);
       // ⚠ 只有 ✕ 才移除：以前整块可点，想看一眼就误删，还得重新 @ 一次
       x.onclick = (e) => {
         e.stopPropagation();
@@ -7973,7 +7954,7 @@ const AiPanel = (() => {
   function addCtx(entry) {
     if (!usesProjectContext() && entry.special !== 'clip') { contextUnavailable(); return; }
     followMuted.delete(entry.path); // 用户手动加回来的，撤销之前「不跟随」的决定
-    if (ctxFiles.some((f) => f.path === entry.path)) { MI.toast('已在上下文中：' + entry.path, 'ok'); return; }
+    if (ctxFiles.some((f) => f.path === entry.path)) return;
     ctxFiles.push(entry);
     renderChips();
   }
@@ -7983,12 +7964,11 @@ const AiPanel = (() => {
     const tab = Viewer.activeTab;
     if (!tab || tab.dir) { MI.toast('当前没有打开的文件', 'err'); return; }
     if (ctxFiles.some((f) => f.path === tab.path)) { removeCtx(tab.path); return; }
-    const r = await window.myIDE.fs.readFile(tab.path);
+    const r = await window.myIDE.fs.readFile(tab.path, tab.textFormat?.detection === 'selected' ? tab.encoding : undefined);
     if (!r || r.error) { MI.toast('读取文件失败: ' + (r && r.error || ''), 'err'); return; }
     let content = r.content || '';
     if (content.length > MAX_CTX) content = content.slice(0, MAX_CTX) + '\n…（已截断）';
     addCtx({ path: tab.path, content, isDir: false });
-    MI.toast('已附上 ' + tab.path.replace(/^.*[\\/]/, ''), 'ok');
   }
 
   // ---------- @ 引用（文件 / 文件夹）----------
@@ -8027,7 +8007,6 @@ const AiPanel = (() => {
       sel = String(sel || '').trim();
       if (!sel) { MI.toast('先在编辑器里选中一段文字，再引用选区', 'err'); return; }
       addCtx({ path: '（编辑器当前选区）', content: sel.slice(0, CAP), isDir: false, special: 'sel' });
-      MI.toast('已带上当前选区（' + sel.length + ' 字）', 'ok');
       return;
     }
     if (kind === 'tabs') {
@@ -8043,7 +8022,6 @@ const AiPanel = (() => {
         if (total >= 60000) break;
       }
       addCtx({ path: '（打开的 ' + tabs2.length + ' 个标签页）', content: parts.join('\n\n'), isDir: true, special: 'tabs' });
-      MI.toast('已带上 ' + tabs2.length + ' 个打开的文件', 'ok');
       return;
     }
     if (kind === 'git') {
@@ -8066,7 +8044,6 @@ const AiPanel = (() => {
         if (rows.length) parts.push('--- ' + c.file + ' ---\n' + rows.join('\n'));
       }
       addCtx({ path: '（Git 未提交改动）', content: parts.join('\n\n').slice(0, 60000), isDir: true, special: 'git' });
-      MI.toast('已带上 ' + st.changed.length + ' 个改动文件', 'ok');
       return;
     }
     if (kind === 'clip') {
@@ -8074,7 +8051,6 @@ const AiPanel = (() => {
       const txt = String((r && r.text) || '').trim();
       if (!txt) { MI.toast('剪贴板里没有文本', 'err'); return; }
       addCtx({ path: '（剪贴板内容）', content: txt.slice(0, CAP), isDir: false, special: 'clip' });
-      MI.toast('已带上剪贴板内容（' + txt.length + ' 字）', 'ok');
       return;
     }
   }
@@ -8162,7 +8138,8 @@ const AiPanel = (() => {
     items.forEach((it, i) => {
       const row = document.createElement('div');
       row.className = 'ai-at-item' + (i === mentionState.sel ? ' sel' : '');
-      row.innerHTML = '<span class="ai-at-ic">' + (it.special ? '✨' : (it.isDir ? '🗂' : '📄')) + '</span>' +
+      const atIcon = it.special ? (CTX_ICON[it.special] || CTX_ICON.file) : (it.isDir ? CTX_ICON.dir : CTX_ICON.file);
+      row.innerHTML = '<span class="ai-at-ic" style="display:inline-flex;align-items:center">' + atIcon.replace('class="ic"', 'class="ic" style="width:14px;height:14px"') + '</span>' +
         '<span class="ai-at-name">' + esc(it.name) + (it.isDir ? '/' : '') + '</span>' +
         '<span class="ai-at-rel">' + esc(it.rel) + '</span>';
       row.onclick = () => pickMention(i);
@@ -8214,17 +8191,14 @@ const AiPanel = (() => {
     try { inputEl.setSelectionRange(start + it.rel.length + 2, start + it.rel.length + 2); } catch {}
     // 附上下文：文件读内容（截断），文件夹列目录树
     if (it.isDir) {
-      MI.toast('正在读取目录结构…', 'ok');
       const tree = await dirTreeText(it.rel);
       addCtx({ path: it.rel, content: tree, isDir: true });
-      MI.toast('🗂 已附上目录 ' + it.rel + ' 的结构', 'ok');
     } else {
       const r = await window.myIDE.fs.readFile(it.path);
       if (!r || r.error) { MI.toast('读取文件失败: ' + ((r && r.error) || ''), 'err'); return; }
       let content = r.content || '';
       if (content.length > MAX_CTX) content = content.slice(0, MAX_CTX) + '\n…（已截断）';
       addCtx({ path: it.rel, content, isDir: false });
-      MI.toast('📄 已附上 ' + it.name, 'ok');
     }
   }
   function onInputMention() {
@@ -8961,7 +8935,7 @@ const AiPanel = (() => {
     if (project) {
       App.showAi();
       inputEl.focus({ preventScroll: true });
-    } else MI.toast('已开始新对话', 'ok');
+    }
     refreshDshOptions();
     refreshHistInPlace();
   }
@@ -9060,7 +9034,6 @@ const AiPanel = (() => {
         // 旧强度属于失效模型/全局缓存；恢复时由 Native 为用户所选目标模型验证实际允许值。
         await setConfig(dsh?{[nativeModelKey()]:m,...(dshModelUnavailable()?{[nativeReasoningKey()]:undefined}:{})}:{model:m});
         if(dsh)await refreshDshOptions(true);
-        MI.toast('已切换模型：' + m, 'ok');
       }
       catch (error) { refreshModelSel(); MI.toast(error.message, 'err'); }
     };
@@ -9198,7 +9171,6 @@ const AiPanel = (() => {
     autoGrowInput();
     inputEl.focus();
     try { inputEl.setSelectionRange(act.text.length, act.text.length); } catch {}
-    MI.toast('指令已填好，按 Enter 发送', 'ok');
   }
 
   // 编程式提问（048-P2 AI 联动入口）：填入并发送；面板没开先打开（App.showAi）

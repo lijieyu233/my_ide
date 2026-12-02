@@ -321,7 +321,7 @@ const Viewer = (() => {
     const path = tab.path, revision = tab.editRevision, box = document.createElement('div');
     box.className = 'encoding-dialog'; box.dataset.selfEsc = '1';
     box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', '文件编码');
-    box.innerHTML = '<div class="m-head">文件编码<button class="encoding-close" aria-label="关闭">×</button></div>'
+    box.innerHTML = '<div class="m-head">文件编码<button type="button" class="x encoding-close" aria-label="关闭"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>'
       + '<div class="m-body"><div class="encoding-file"></div><p class="encoding-current"></p>'
       + '<label>编码 <select class="encoding-choice"><option value="utf8">UTF-8</option><option value="utf16le">UTF-16LE</option><option value="utf16be">UTF-16BE</option><option value="gbk">GBK</option></select></label>'
       + '<label class="encoding-bom"><input type="checkbox">保留 BOM</label>'
@@ -401,7 +401,7 @@ const Viewer = (() => {
     if (!validFormatTarget(tab, path, revision) || sequence !== tab.recoveryRead) { MI.toast('文档已变化，请重新比较', 'err'); return; }
     const box = document.createElement('div'); box.className = 'save-recovery'; box.dataset.selfEsc = '1';
     box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', '保存恢复');
-    box.innerHTML = '<div class="m-head">保存恢复</div><div class="m-body"><div class="save-recovery-path"></div><p class="save-recovery-note"></p>'
+    box.innerHTML = '<div class="m-head">保存恢复<button type="button" class="x" aria-label="关闭"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div><div class="m-body"><div class="save-recovery-path"></div><p class="save-recovery-note"></p>'
       + '<div class="save-compare"><section><h3>当前输入（未保存）</h3><pre class="save-memory"></pre></section><section><h3>磁盘版本（只读）</h3><pre class="save-disk"></pre></section></div></div>'
       + '<div class="m-foot"><button class="tb-btn m-cancel">保留并关闭</button><button class="tb-btn save-copy">另存副本…</button><button class="tb-btn save-overwrite">用当前输入覆盖此磁盘版本</button></div>';
     box.querySelector('.save-recovery-path').textContent = path;
@@ -412,6 +412,7 @@ const Viewer = (() => {
     const origin = document.activeElement;
     const finish = () => { if (Modal.stack.at(-1) === box) Modal.hide(); if (origin?.isConnected) origin.focus(); };
     Modal.show(box);
+    box.querySelector('.x').onclick = finish;
     box.querySelector('.m-cancel').onclick = finish;
     box.querySelector('.save-copy').onclick = () => {
       if (!validFormatTarget(tab, path, revision)) { finish(); MI.toast('输入或路径已变化，请重新比较', 'err'); return; }
@@ -954,7 +955,7 @@ const Viewer = (() => {
     return new Promise(resolve => {
       const box=document.createElement('div');box.dataset.selfEsc='1';box.className='close-tabs-dialog';
       box.setAttribute('role','dialog');box.setAttribute('aria-modal','true');box.setAttribute('aria-label','关闭标签');
-      box.innerHTML='<div class="m-head">关闭标签</div><div class="m-body"><p>以下文件有未保存的修改。取消会保留全部标签。</p><ul class="close-tabs-list"></ul></div>'
+      box.innerHTML='<div class="m-head">关闭标签<button type="button" class="x" aria-label="关闭"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div><div class="m-body"><p>以下文件有未保存的修改。取消会保留全部标签。</p><ul class="close-tabs-list"></ul></div>'
         +'<div class="m-foot"><button class="tb-btn m-cancel">取消</button><button class="tb-btn close-tabs-discard">放弃并关闭</button><button class="tb-btn m-ok close-tabs-save">保存并关闭</button></div>';
       for(const t of dirty){const li=document.createElement('li');li.textContent=t.path;box.querySelector('ul').appendChild(li);}
       const origin=document.activeElement;let settled=false;
@@ -966,7 +967,7 @@ const Viewer = (() => {
         if(!Modal.stack.length)document.getElementById('modal-mask').classList.add('hidden');
         if(!force&&origin?.isConnected)origin.focus();resolve(choice);
       };
-      box.querySelector('.m-cancel').onclick=()=>finish('cancel');box.querySelector('.close-tabs-discard').onclick=()=>finish('discard');box.querySelector('.close-tabs-save').onclick=()=>finish('save');
+      box.querySelector('.x').onclick=()=>finish('cancel');box.querySelector('.m-cancel').onclick=()=>finish('cancel');box.querySelector('.close-tabs-discard').onclick=()=>finish('discard');box.querySelector('.close-tabs-save').onclick=()=>finish('save');
       box.addEventListener('keydown',e=>{
         if(e.isComposing||e.keyCode===229||Modal.stack.at(-1)!==box)return;
         if(e.key==='Escape'){e.preventDefault();e.stopPropagation();finish('cancel');}
@@ -1381,7 +1382,7 @@ const Viewer = (() => {
       if(description.pathHint){const hint=document.createElement('span');hint.className='tpath';hint.textContent=description.pathHint;label.appendChild(hint);}select.appendChild(label);el.appendChild(select);
       const x = document.createElement('button');x.type='button';x.tabIndex=-1;x.setAttribute('aria-label','关闭 '+description.name+'，'+description.path);
       x.className = 'tclose';
-      x.textContent = '✕';
+      x.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true" style="width:11px;height:11px"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>';
       x.onclick = (e) => { e.stopPropagation(); closePaneTab(owner,t); };
       el.appendChild(x);
       el.onclick = e => { if(!tabs.includes(t))return;if(e.detail>=2)keepTab(t);if(owner&&owner!==activePane)focusPane(owner);if(t!==currentTab())activate(tabs.indexOf(t)); };
@@ -1401,7 +1402,7 @@ const Viewer = (() => {
     if (tabs.length > 1) {
       const all = document.createElement('button');all.type='button';all.setAttribute('aria-label','全部打开的标签，'+tabs.length+' 个');all.setAttribute('aria-haspopup','dialog');
       all.className = 'tab-all';
-      all.textContent = '▾ ' + tabs.length;
+      all.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true" style="width:11px;height:11px;margin-right:3px"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg><span>' + tabs.length + '</span>';
       all.title = '全部打开的标签';
       all.onclick = (e) => {
         e.stopPropagation();
@@ -1498,7 +1499,7 @@ const Viewer = (() => {
       d.onclick = async() => { menu.classList.add('hidden');tabMenuCleanup?.(); if(tabs.includes(tab)){const result=await fn();if(keyboard&&!window.Modal?.stack.length&&(document.activeElement===document.body||menu.contains(document.activeElement)))focusTab(tab.id);return result;} };
       menu.appendChild(d);
     };
-    mk('📋 复制完整路径', () => { MI.copyText(tab.path); MI.toast('已复制路径', 'ok'); });
+    mk('📋 复制完整路径', () => { MI.copyText(tab.path); });
     mk('📄 查看完整路径', () => window.TabPicker.open(tabButton(tab.id),tab.id));
     mk(tab.pinned?'📌 取消固定标签':'📌 固定标签',()=>Shortcuts.execute(tab.pinned?'unpin-tab':'pin-tab',Shortcuts.context(tab)));
     if(tab.retention==='preview')mk('📄 保留标签',()=>Shortcuts.execute('keep-tab',Shortcuts.context(tab)));
@@ -1604,18 +1605,21 @@ const Viewer = (() => {
       msg.className = 'viewer-msg';
       if (tab.officeOld) {
         // 老版 Office 二进制格式：前端无法解析
-        msg.innerHTML = `<div class="big-ic">📄</div>` +
+        msg.innerHTML = `<div class="big-ic"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true" style="width:32px;height:32px;opacity:.65"><path d="M4 2.5h5.5L13 6v7.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z"/><path d="M9.5 2.5V6H13"/></svg></div>` +
           `老版 Office 格式（.${extOf(tab.name)}）暂不支持预览<br>` +
           `建议转换为 .${extOf(tab.name)}x 新格式后查看`;
         const btnOld = document.createElement('button');
         btnOld.className = 'vt-btn';
         btnOld.style.marginTop = '12px';
-        btnOld.textContent = '↗ 用系统默认程序打开';
+        btnOld.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.5 3.5h6v6M12.5 3.5L5 11"/><path d="M10.5 9.5v3h-7v-7h3"/></svg>用系统默认程序打开';
         btnOld.title = '调用系统关联程序打开该文件';
         btnOld.onclick = () => { try { window.myIDE.shell.openExternal('file:///' + tab.path.split('\\').join('/')); } catch {} };
         msg.appendChild(btnOld);
       } else {
-        msg.innerHTML = `<div class="big-ic">${tab.binary ? '🧱' : '📦'}</div>` +
+        const bigSvg = tab.binary
+          ? '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true" style="width:32px;height:32px;opacity:.65"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><path d="M5.5 6h1.5v4H5.5zM9.5 6v4M9 6h1"/></svg>'
+          : '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true" style="width:32px;height:32px;opacity:.65"><path d="M8 2.2l5.2 2.8v6L8 13.8 2.8 11V5L8 2.2z"/><path d="M2.8 5L8 7.8 13.2 5M8 7.8v6"/></svg>';
+        msg.innerHTML = `<div class="big-ic">${bigSvg}</div>` +
           (tab.binary ? `二进制文件（${fmtSize(tab.size)}），不支持预览` : tab.tooLarge ? `文件过大（${fmtSize(tab.size)}），超出 8MB 文本编辑限制` : '');
         if(!tab.binary&&!tab.tooLarge){
           msg.appendChild(document.createTextNode('读取失败: '+tab.error));
@@ -2131,9 +2135,9 @@ const Viewer = (() => {
     closeFind();
     const bar=document.createElement('div');bar.className='find-bar';
     bar.innerHTML='<input id="find-input" type="text" placeholder="查找…" spellcheck="false"><span class="find-count" id="find-count">0/0</span>'
-      +'<button class="vt-btn" id="find-prev" title="上一个 (Shift+Enter)">⬆</button><button class="vt-btn" id="find-next" title="下一个 (Enter)">⬇</button>'
-      +'<span id="find-replace-row"><input id="find-replace-input" type="text" placeholder="替换为…" spellcheck="false"><button class="vt-btn" id="find-rep-one" title="替换当前">替换</button><button class="vt-btn" id="find-rep-all" title="全部替换">全部</button></span>'
-      +'<button class="vt-btn" id="find-close" title="关闭 (Esc)">✕</button>';
+      +'<button type="button" class="vt-btn" id="find-prev" title="上一个 (Shift+Enter)" aria-label="上一个"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 10l4-4 4 4"/></svg></button><button type="button" class="vt-btn" id="find-next" title="下一个 (Enter)" aria-label="下一个"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg></button>'
+      +'<span id="find-replace-row"><input id="find-replace-input" type="text" placeholder="替换为…" spellcheck="false"><button type="button" class="vt-btn" id="find-rep-one" title="替换当前">替换</button><button type="button" class="vt-btn" id="find-rep-all" title="全部替换">全部</button></span>'
+      +'<button type="button" class="vt-btn" id="find-close" title="关闭 (Esc)" aria-label="关闭"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg></button>';
     viewer.insertBefore(bar,viewer.firstChild);
     bar.querySelector('#find-replace-row').style.display=showReplace?'':'none';
     const input=bar.querySelector('#find-input'),replacement=bar.querySelector('#find-replace-input'),count=bar.querySelector('#find-count');
@@ -2285,7 +2289,7 @@ const Viewer = (() => {
           // 保存后磁盘大小会变（尤其压缩/编码转换），重新 stat 一次
           if (tab === currentTab()) refreshFileSize(tab);
           renderTabs();
-          if (!quiet) MI.toast(tab.dirty ? '已保存先前版本，仍有未保存的修改' : '💾 已保存 ' + tab.name, 'ok');
+          if (!quiet && tab.dirty) MI.toast('已保存先前版本，仍有未保存的修改', 'ok');
           if (window.App) App.refreshGit();
         } else {
           // 自动保存失败也必须可见；同一错误不每三秒重复提示，正文始终留在内存中。
@@ -2574,7 +2578,7 @@ const Viewer = (() => {
       }
       if (failed) {
         MI.toast((edits.length ? '已替换 ' + edits.length + ' 处。' : '') + failed + ' 张图片上传失败。' + firstError.slice(0, 150), 'err');
-      } else MI.toast('已替换 ' + edits.length + ' 处图片链接', 'ok');
+      }
     } catch (error) {
       MI.toast(error.message || '上传本地图片失败', 'err');
     } finally {

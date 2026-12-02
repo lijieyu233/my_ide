@@ -110,9 +110,6 @@ const Outline = (() => {
     const text = sectionText(i, mode);
     if (!text) { MI.toast('本节没有内容可复制', 'err'); return; }
     MI.copyText(text);
-    const label = h.text.length > 16 ? h.text.slice(0, 16) + '…' : h.text;
-    const lines = text.split('\n').length;
-    MI.toast(mode === 'title' ? '已复制标题：' + label : '已复制「' + label + '」' + (mode === 'body' ? '正文' : '整节') + '（' + lines + ' 行）', 'ok');
   }
 
   // ---------- 右键菜单 ----------
@@ -237,7 +234,6 @@ const Outline = (() => {
     const tab = Viewer.activeTab;
     if (tab && Viewer.cm && Viewer.cm.foldToLevel) {
       Viewer.cm.foldToLevel(lv === 0 ? 0 : lv + 1);
-      if (window.MI) MI.toast(lv === 0 ? '已展开全部标题节' : '已收至 H' + lv, 'ok');
     } else if (window.MI) {
       MI.toast('请先在实时预览 / 源码 / 分屏模式下打开 Markdown', 'err');
     }

@@ -68,7 +68,6 @@ const LaunchPanel = (() => {
     const more = document.createElement('details'); more.className = 'launch-entry-more';
     more.innerHTML = '<summary class="lp-foot-btn">更多操作</summary>';
     q('lm-edit').before(more); more.append(q('lm-edit'), q('lm-del'));
-    for (const [id, label] of [['lm-start', '启动'], ['lm-stop', '停止'], ['lm-restart', '重启'], ['lm-open', '打开']]) q(id).textContent = label;
     q('lm-operation-retry').onclick = () => { const e = byId(selectedId), value = e && outcomes.get(e.id); if (e && value && !value.ok) value.kind === 'delete' ? removeEntry(e.id) : act(e, value.kind); };
     q('launch-status-retry').onclick = async () => {
       if (configError) { await load(); return; }
@@ -353,7 +352,7 @@ const LaunchPanel = (() => {
       const toolbar = document.createElement('div'); toolbar.className = 'lm-log-tools';
       const icon = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.5" cy="6.5" r="3.5"/><path d="m9 9 4 4"/></svg>';
       toolbar.innerHTML = '<div class="lm-log-bar"><button id="lm-find" type="button">' + icon + '查找</button><button id="lm-latest" type="button" aria-pressed="true">暂停跟随</button><button id="lm-copy" type="button" title="复制当前显示的缓冲输出，截断时不是完整历史">复制全部</button><details class="lm-log-more"><summary>更多</summary><button id="lm-clear" type="button" title="只清空本终端的输出，不停止程序">清空输出</button></details></div>'
-        + '<div id="lm-log-find" class="lm-log-find" hidden><input id="lm-log-query" type="search" aria-label="查找当前运行缓冲区" placeholder="查找当前运行缓冲区" autocomplete="off"><label><input id="lm-log-case" type="checkbox">区分大小写</label><button id="lm-log-prev" type="button" title="上一处（Shift+Enter）">上一处</button><button id="lm-log-next" type="button" title="下一处（Enter）">下一处</button><output id="lm-log-count" aria-live="off"></output><button id="lm-log-close" type="button" aria-label="关闭日志查找">关闭</button></div>'
+        + '<div id="lm-log-find" class="lm-log-find" hidden><input id="lm-log-query" type="search" aria-label="查找当前运行缓冲区" placeholder="查找当前运行缓冲区" autocomplete="off"><label><input id="lm-log-case" type="checkbox">区分大小写</label><button id="lm-log-prev" type="button" title="上一处（Shift+Enter）">上一处</button><button id="lm-log-next" type="button" title="下一处（Enter）">下一处</button><output id="lm-log-count" aria-live="off"></output><button id="lm-log-close" type="button" class="x" aria-label="关闭日志查找" title="关闭日志查找"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>'
         + '<div id="lm-log-notice" class="lm-log-notice" hidden><span id="lm-log-status" role="status" aria-live="polite"></span><button id="lm-log-retry" type="button" hidden>重试读取</button></div>';
       q('launch-main').insertBefore(toolbar, q('launch-main').querySelector('.launch-logview'));
       const el = q('lm-log'); el.tabIndex = 0; el.setAttribute('aria-label', '终端输出，可选择复制；Ctrl+F查找当前缓冲区');
@@ -371,7 +370,7 @@ const LaunchPanel = (() => {
         const view = current; if (!view || blocked()) return;
         try {
           if (await window.myIDE.clip.copy(view.snapshot ? view.snapshot.lines.join('\n') : '') !== true) throw Error('剪贴板未确认成功');
-          if (current === view) { view.actionError = ''; toast(view.snapshot && view.snapshot.truncated ? '已复制当前缓冲输出（已截断）' : '已复制当前缓冲输出', 'ok'); controls(view); }
+          if (current === view) { view.actionError = ''; controls(view); }
         } catch (error) { view.actionError = '复制失败：' + String(error && error.message || error); if (current === view) controls(view); }
       };
       const query = () => {
@@ -548,7 +547,6 @@ const LaunchPanel = (() => {
       if (!confirmed(result, kind)) throw Error(result && result.error || '服务未明确确认' + labels[kind] + '成功' + (result && result.remainingOwned && result.remainingOwned.length ? '，仍有归属进程存活' : ''));
       outcome = { ok: true, kind, message: result.kind === 'usb-tunnel' ? '桥接' + labels[kind] + '脚本已成功返回：' + e.name + '（daemon状态未验证）'
         : kind === 'stop' ? '已确认停止：' + e.name : labels[kind] + '请求已接受：' + e.name + '（运行与就绪以状态为准）' };
-      if (!quietOk) toast(outcome.message, 'ok');
     } catch (error) { outcome = { ok: false, kind, error: reason(error) }; toast(labels[kind] + '失败：' + outcome.error, 'err'); }
     finally {
       logReader.end(e.id);
@@ -672,7 +670,7 @@ const LaunchPanel = (() => {
           const it = document.createElement('div');
           it.className = 'origin-item';
           const t = document.createElement('span'); t.className = 'origin-text'; t.textContent = o;
-          const x = document.createElement('button'); x.type = 'button'; x.className = 'origin-x'; x.title = '从列表移除'; x.textContent = '✕';
+          const x = document.createElement('button'); x.type = 'button'; x.className = 'origin-x'; x.title = '从列表移除'; x.setAttribute('aria-label', '从列表移除'); x.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
           it.append(t, x);
           it.addEventListener('click', async (ev) => {
             if (ev.target.closest('.origin-x')) {
@@ -787,7 +785,6 @@ const LaunchPanel = (() => {
       if (!saved || !Array.isArray(saved.entries) || !Array.isArray(saved.apiOrigins) || saved.entries.some(x => x.id === id) || saved.entries.length !== entries.length || entries.some(x => !saved.entries.some(y => y.id === x.id))) throw Error('服务未确认删除配置，保留原列表');
       cfg = saved; revision++; outcomes.delete(id);
       if (selectedId === id) selectedId = null;
-      toast('已删除终端：' + e.name, 'ok');
     } catch (error) { outcomes.set(id, { ok: false, kind: 'delete', error: reason(error) }); toast('删除失败：' + reason(error), 'err'); }
     finally {
       logReader.end(id); logReader.prune(cfg.entries.map(x => x.id)); if (operations.get(id) === ticket) operations.delete(id);
@@ -843,11 +840,14 @@ const LaunchPanel = (() => {
 
     const ok = q('launch-dialog-ok');
     if (ok) ok.addEventListener('click', (ev) => { ev.preventDefault(); submitDialog(); });
-    const cancel = q('launch-dialog-cancel');
-    if (cancel) cancel.addEventListener('click', () => {
+    const closeDlg = () => {
       const dlg = q('launch-dialog');
-      if (dlg && typeof dlg.close === 'function') dlg.close(); else dlg.removeAttribute('open');
-    });
+      if (dlg && typeof dlg.close === 'function') dlg.close(); else dlg?.removeAttribute('open');
+    };
+    const cancel = q('launch-dialog-cancel');
+    if (cancel) cancel.addEventListener('click', closeDlg);
+    const dlgClose = q('launch-dialog-close');
+    if (dlgClose) dlgClose.addEventListener('click', closeDlg);
 
     // 保存开关必须同时更新cfg，否则下一次编辑/删除会把缓存中的旧退出策略写回磁盘。
     const keeps = [...document.querySelectorAll('.lp-keep')];
@@ -860,7 +860,6 @@ const LaunchPanel = (() => {
           const saved = await L().setKeep(value);
           if (typeof saved !== 'boolean' || saved !== value) throw Error('服务未确认后台保留设置');
           cfg.keepOnExit = saved; syncKeep(saved);
-          toast(saved ? '退出时保留后台进程' : '退出时停止全部终端', 'ok');
         } catch (error) { syncKeep(cfg.keepOnExit === true); toast('后台保留保存失败：' + reason(error), 'err'); }
         finally { configBusy = false; configSerial++; refreshDots(); }
       }));

@@ -20,8 +20,13 @@ window.DrawioEditor = (() => {
     const status = document.createElement('p');
     status.setAttribute('role', 'status');
     const retry = document.createElement('button');
+    retry.type = 'button';
     retry.className = 'vt-btn';
-    retry.textContent = '打开在线 draw.io';
+    const setRetryLabel = (label, iconPath) => {
+      retry.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true">' + iconPath + '</svg><span></span>';
+      retry.lastChild.textContent = label;
+    };
+    setRetryLabel('打开在线 draw.io', '<circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5a8.5 8.5 0 0 1 0 11M8 2.5a8.5 8.5 0 0 0 0 11"/>');
     notice.append(status, retry);
     panel.append(notice);
     parent.append(panel);
@@ -55,7 +60,7 @@ window.DrawioEditor = (() => {
       }
       notice.hidden = false;
       status.textContent = '正在连接 draw.io…';
-      retry.textContent = '重试加载';
+      setRetryLabel('重试加载', '<path d="M13 6a5 5 0 1 0 .1 4M13 2v4H9"/>');
       retry.hidden = true;
       frame = document.createElement('iframe');
       frame.title = 'draw.io 画布';

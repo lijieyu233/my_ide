@@ -95,7 +95,7 @@ const CommandPalette = (() => {
     if (panel && current(panel)) { if (top(panel)) panel.input.focus(); return; }
     const box = document.createElement('div'); box.id = 'command-box'; box.dataset.selfEsc = '1';
     box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-labelledby', 'command-title');
-    box.innerHTML = `<div class="cp-head"><span id="command-title">查找命令</span><button id="command-close" class="tb-btn">关闭</button></div>
+    box.innerHTML = `<div class="m-head cp-head"><span id="command-title">查找命令</span><button type="button" id="command-close" class="x" aria-label="关闭查找命令"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
       <div id="command-context"></div>
       <input id="command-input" placeholder="输入命令名称或别名…" aria-label="查找命令" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="command-list" aria-describedby="command-context command-status" autocomplete="off" spellcheck="false">
       <div id="command-list" role="listbox" aria-label="命令结果"></div><div id="command-status" role="status"></div><div class="cp-foot">↑↓ 选择 · Enter 执行 · Esc 关闭</div>`;

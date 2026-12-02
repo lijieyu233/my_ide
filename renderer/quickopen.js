@@ -142,11 +142,11 @@ const QuickOpen = (() => {
     if (current(state) && state.generation === token) { state.loading = false; render(state); }
   }
   async function open() {
-    if (!App.root) { MI.toast('请先打开一个文件夹', 'err'); return; }
+    if (!App.root) { MI.toast('请先打开一个项目', 'err'); return; }
     if (panel && current(panel)) { if (top(panel.box)) panel.input.focus(); return; }
     const box = document.createElement('div'); box.id = 'qo-box'; box.dataset.selfEsc = '1';
     box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-labelledby', 'qo-title');
-    box.innerHTML = `<div class="qo-head"><span id="qo-title">快速打开</span><button id="qo-close" class="tb-btn" aria-label="关闭快速打开">关闭</button></div>
+    box.innerHTML = `<div class="m-head qo-head"><span id="qo-title">快速打开</span><button type="button" id="qo-close" class="x" aria-label="关闭快速打开"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
       <input id="qo-input" type="text" placeholder="输入文件名，支持模糊匹配…" autocomplete="off" spellcheck="false" aria-label="查找文件" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="qo-list">
       <div id="qo-list" role="listbox" aria-label="文件结果"></div>
       <div id="qo-status" role="status"></div><button id="qo-retry" class="tb-btn" hidden>重试读取文件列表</button>

@@ -119,6 +119,7 @@ img.zoomable:hover { opacity: .88; }
   position: absolute; top: .6rem; right: .9rem;
   width: 2.2rem; height: 2.2rem; border: 0; border-radius: 50%;
   background: rgba(255,255,255,.12); color: #fff;
+  display: inline-flex; align-items: center; justify-content: center;
   font-size: 1.3rem; line-height: 1; cursor: pointer;
 }
 .lightbox .lb-close:hover { background: rgba(255,255,255,.24); }
@@ -131,7 +132,7 @@ img.zoomable:hover { opacity: .88; }
   if (!imgs.length) return;
   var box = document.createElement('div');
   box.className = 'lightbox';
-  box.innerHTML = '<button class="lb-close" title="关闭 (Esc)">×</button><img alt=""><div class="lb-cap"></div>';
+  box.innerHTML = '<button type="button" class="lb-close" title="关闭 (Esc)" aria-label="关闭"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button><img alt=""><div class="lb-cap"></div>';
   document.body.appendChild(box);
   var big = box.querySelector('img'), cap = box.querySelector('.lb-cap');
   function close(){ box.classList.remove('open'); big.removeAttribute('src'); document.body.style.overflow = ''; }
@@ -305,8 +306,8 @@ img.zoomable:hover { opacity: .88; }
         const existing = await window.myIDE.fs.fileVersion?.(target);
         if (existing && !existing.absent && !existing.error) {
           const ok = window.Modal?.confirm
-            ? await window.Modal.confirm('覆盖已有文件', esc(target) + '\n\n同目录下已有同名 HTML，覆盖它吗？')
-            : confirm('同目录下已有同名 HTML，覆盖它吗？');
+            ? await window.Modal.confirm('覆盖同名文件', esc(target) + '\n\n同目录下已有同名 HTML，是否覆盖？')
+            : confirm('同目录下已有同名 HTML，是否覆盖？');
           if (!ok) return;
         }
       } else {
@@ -316,11 +317,13 @@ img.zoomable:hover { opacity: .88; }
       }
       const written = await window.myIDE.fs.writeFile(target, html, null, null);
       if (written?.error) throw Error(written.error);
-      const parts = ['已导出 ' + target.split(/[\\/]/).pop()];
-      if (imgStats.inlined) parts.push('内嵌 ' + imgStats.inlined + ' 张图');
       // 失败的要明说到底哪几张没进文件，别让用户以为导出物完整
-      if (imgStats.failed) parts.push(imgStats.failed + ' 张图下载/读取失败，仍是外链');
-      MI.toast(parts.join('，'), imgStats.failed ? 'err' : 'ok');
+      if (imgStats.failed) {
+        const parts = ['已导出 ' + target.split(/[\\/]/).pop()];
+        if (imgStats.inlined) parts.push('内嵌 ' + imgStats.inlined + ' 张图');
+        parts.push(imgStats.failed + ' 张图下载/读取失败，仍是外链');
+        MI.toast(parts.join('，'), 'err');
+      }
     } catch (error) {
       MI.toast('导出失败：' + ((error && error.message) || error), 'err');
     }

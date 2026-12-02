@@ -417,7 +417,6 @@ const BrowserPanel = (() => {
         if (!movingTab || movingTab.groupId === group.id) return;
         tabStore.addToGroup(group.id, [moving]);
         renderTabs(); renderGroups(); storageStatus();
-        MI.toast('已加入「' + group.name + '」', 'ok');
       };
       list.append(box);
     }
@@ -503,7 +502,7 @@ const BrowserPanel = (() => {
       }
       const label = document.createElement('span'); label.textContent = entry.label; button.append(label);
       if (entry.submenu) {
-        const caret = document.createElement('span'); caret.className = 'ctx-sub-caret'; caret.textContent = '›';
+        const caret = document.createElement('span'); caret.className = 'ctx-sub-caret'; caret.innerHTML = IC('<path d="M6 4l4 4-4 4"/>');
         button.append(caret);
         // 悬停即展开（Edge/Chromium 一致），不要求先点一下
         button.onmouseenter = () => openSubmenu(menu, button, entry.submenu, entry.disabled);
@@ -606,7 +605,7 @@ const BrowserPanel = (() => {
       faved
         ? { icon: I.starOff, label: '取消收藏', run: () => { removeFav(tab.url); renderSidebar(); renderFavBtn(); renderEmpty(); } }
         : { icon: I.star, label: '收藏此页', disabled: !tab.url, run: () => openFavPosMenu(tab.url, x, y, false) },
-      { icon: I.copy, label: '复制网址', disabled: !tab.url, run: () => { try { navigator.clipboard.writeText(tab.url); MI.toast('已复制网址', 'ok'); } catch { MI.toast('复制失败', 'err'); } } },
+      { icon: I.copy, label: '复制网址', disabled: !tab.url, run: () => { try { navigator.clipboard.writeText(tab.url); } catch { MI.toast('复制失败', 'err'); } } },
       { separator: true },
       // ② 刷新 / 新建 / 克隆
       { icon: I.refresh, label: '刷新此标签', disabled: !tab.url, run: () => { activateTab(tab.id); reload(); } },
@@ -615,7 +614,7 @@ const BrowserPanel = (() => {
       { separator: true },
       // ③ 标签组（活标签组：一个标签只属于一个组，所以是互斥的两条路）
       groupOfThisTab
-        ? { icon: I.groupRemove, label: '从组中删除', run: () => { const r = tabStore.removeFromGroup([tab.id]); if (!r.ok) { MI.toast(r.error, 'err'); return; } renderTabs(); renderGroups(); } }
+        ? { icon: I.groupRemove, label: '移出组', run: () => { const r = tabStore.removeFromGroup([tab.id]); if (!r.ok) { MI.toast(r.error, 'err'); return; } renderTabs(); renderGroups(); } }
         : {
             icon: I.groupAdd,
             label: '将标签页添加到组',
@@ -632,7 +631,7 @@ const BrowserPanel = (() => {
               { label: '＋ 新建组', run: (anchor) => { openNewGroupPopover([tab], anchor?.x ?? x, anchor?.y ?? y); } },
             ],
           },
-      { icon: I.group, label: '将所有标签保存为一组…', disabled: !state.tabs.some(t => t.url), run: () => saveTabGroup(state.tabs.filter(t => t.url)) },
+      { icon: I.group, label: '将所有标签加入新组…', disabled: !state.tabs.some(t => t.url), run: () => saveTabGroup(state.tabs.filter(t => t.url)) },
       { separator: true },
       // ④ 恢复与关闭
       { icon: I.undo, label: '重新打开关闭的标签', disabled: !state.closed.length, run: reopenTab },
@@ -703,7 +702,6 @@ const BrowserPanel = (() => {
       } else {
         renderTabs(); renderGroups();
       }
-      MI.toast('已新建组「' + r.group.name + '」', 'ok');
     };
     createBtn.onclick = event => { event.stopPropagation(); submit(false); };
     addTabBtn.onclick = event => { event.stopPropagation(); submit(true); };
@@ -984,7 +982,6 @@ const BrowserPanel = (() => {
             const after = ev.clientY > r.top + r.height / 2;
             moveGroupTo(group.id, best.dataset.groupId, after);
             renderTabs(); renderGroups(); storageStatus();
-            MI.toast('已移动「' + group.name + '」', 'ok');
             return;
           }
           // 没有别的组：找组外标签行作为落点
@@ -999,7 +996,6 @@ const BrowserPanel = (() => {
             const b = bestRow.getBoundingClientRect();
             moveGroupToTab(group.id, bestRow.dataset.tabId, ev.clientY > b.top + b.height / 2);
             renderTabs(); renderGroups(); storageStatus();
-            MI.toast('已移动「' + group.name + '」', 'ok');
           }
         };
         document.addEventListener('pointermove', move, true);
@@ -1032,7 +1028,6 @@ const BrowserPanel = (() => {
         if (movingTab && movingTab.groupId !== group.id) {
           tabStore.addToGroup(group.id, [src]);
           renderTabs(); renderGroups(); storageStatus();
-          MI.toast('已加入「' + group.name + '」', 'ok');
         }
       };
       box.addEventListener('dragover', onOver);
@@ -1313,7 +1308,6 @@ const BrowserPanel = (() => {
         const result = await B()?.saveProxy?.(config);
         if (!result?.ok) throw Error(result?.error || '保存浏览器代理失败');
         closeProxySettings(true);
-        MI.toast('浏览器代理已保存，刷新网页后生效', 'ok');
       } catch (error) { MI.toast(error.message, 'err'); }
       finally {
         saving = mode.disabled = save.disabled = cancel.disabled = false;
@@ -1539,7 +1533,7 @@ const BrowserPanel = (() => {
       chip.onclick = () => go(f.url);
       favWrap.appendChild(chip);
     });
-    if (!list.length) favWrap.innerHTML = '<span class="be-none">暂无收藏，浏览网页后点 ☆ 收藏</span>';
+    if (!list.length) favWrap.innerHTML = '<span class="be-none">暂无收藏，浏览网页后点击地址栏收藏按钮即可收藏</span>';
     hisWrap.innerHTML = '';
     const his = history().slice(0, 8);
     his.forEach((h) => {
@@ -1580,9 +1574,15 @@ const BrowserPanel = (() => {
     items.forEach((x) => {
       const d = document.createElement('div');
       d.className = 'bw-dd-item';
+      if (x.fav) {
+        const star = document.createElement('span');
+        star.className = 'bw-dd-fav';
+        star.innerHTML = IC('<path d="M8 2.2l1.8 3.7 4.1.6-3 2.9.7 4.1L8 11.6l-3.6 1.9.7-4.1-3-2.9 4.1-.6z"/>');
+        d.appendChild(star);
+      }
       const nm = document.createElement('span');
       nm.className = 'bw-dd-nm';
-      nm.textContent = (x.fav ? '★ ' : '') + (x.title || x.url);
+      nm.textContent = x.title || x.url;
       const host = document.createElement('span');
       host.className = 'bw-dd-host';
       try { host.textContent = new URL(x.url).hostname; } catch {}
@@ -1692,7 +1692,6 @@ const BrowserPanel = (() => {
       if (!src || !moveFavTo(src, '', null)) return;
       renderSidebar();
       renderEmpty();
-      MI.toast('已移回根目录', 'ok');
     });
     sbListEl.appendChild(z);
   }
@@ -1710,7 +1709,7 @@ const BrowserPanel = (() => {
     if (!list.length) {
       const d = document.createElement('div');
       d.className = 'bw-sb-none';
-      d.textContent = '暂无收藏，浏览网页后点 ☆ 收藏';
+      d.textContent = '暂无收藏，浏览网页后点击地址栏收藏按钮即可收藏';
       sbListEl.appendChild(d);
       return;
     }
@@ -1759,7 +1758,6 @@ const BrowserPanel = (() => {
           renderSidebar();
           renderEmpty();
           renderFavBtn();
-          MI.toast('已重命名', 'ok');
         });
         mk('📦 移动到…', () => openFavPosMenu(f.url, e.clientX, e.clientY, true));
         mk('🗑 取消收藏', () => {
@@ -1816,7 +1814,6 @@ const BrowserPanel = (() => {
         if (!moveFavTo(src, dest, after ? nextInFolder(list, f) : f.url)) return;
         renderSidebar();
         renderEmpty();
-        MI.toast(dest ? '已移到「' + dest + '」' : '已移到根目录', 'ok');
       });
       return it;
     };
@@ -1889,7 +1886,6 @@ const BrowserPanel = (() => {
           foldedFolders.delete(name);
           renderSidebar();
           renderEmpty();
-          MI.toast(n ? '已删除文件夹，' + n + ' 个收藏移回根目录' : '已删除空文件夹「' + name + '」', 'ok');
         };
         m.appendChild(d);
         m.classList.remove('hidden');
@@ -2007,7 +2003,7 @@ const BrowserPanel = (() => {
     tabStore.load(window.App?.root || null); B()?.selectTab?.(tabStore.active.id);
     // 一次性把旧的「快照组」（带 tabs 数组的那种）迁移成活标签组：打开其中的网页
     // 并归入同名组。失败不阻断启动 —— 旧的浏览器不该因为一组数据迁移失败就打不开。
-    try { const m = tabStore.migrateLegacyGroups(); if (m?.migrated) MI.toast('已把 ' + m.migrated + ' 个标签组迁移为可折叠的活标签组', 'ok'); } catch {}
+    try { tabStore.migrateLegacyGroups(); } catch {}
     renderTabs(); switchSidebar('groups'); storageStatus();
     document.getElementById('bw-tab-new').onclick = () => newTab();
     document.getElementById('bw-tab-menu').onclick = event => { event.stopPropagation(); const r=event.currentTarget.getBoundingClientRect(); openTabMenu(tabStore.active.id,r.right,r.bottom+4); };
@@ -2037,7 +2033,6 @@ const BrowserPanel = (() => {
         if (!moveFavTo(src, '', null)) return;
         renderSidebar();
         renderEmpty();
-        MI.toast('已移回根目录', 'ok');
       });
     }
 
@@ -2053,7 +2048,7 @@ const BrowserPanel = (() => {
     favBtn.onclick = (e) => {
       e.stopPropagation(); // tree.js 全局 click 会关掉刚弹出的菜单（共享单例 ctx-menu）
       if (!currentUrl) { MI.toast('先打开一个网页再收藏', 'err'); return; }
-      if (isFav(currentUrl)) { removeFav(currentUrl); MI.toast('已取消收藏', 'ok'); }
+      if (isFav(currentUrl)) { removeFav(currentUrl); }
       else {
         // 收藏时选择位置（根目录 / 文件夹 / 新建）——点 ☆ 直接弹菜单
         const r = favBtn.getBoundingClientRect();
@@ -2073,7 +2068,6 @@ const BrowserPanel = (() => {
       const v = name.trim().slice(0, 30);
       if (!addFolder(v)) { MI.toast('文件夹「' + v + '」已存在', 'err'); return; }
       renderSidebar();
-      MI.toast('文件夹「' + v + '」已创建，右键收藏可移动进去', 'ok');
     };
 
     urlInput.addEventListener('keydown', (e) => {

@@ -280,24 +280,27 @@ MI.createZoomer = function (opts) {
 
   // ---------- 控制条：－ 100% ＋ | 适应 1:1 | 附加按钮 ----------
   if (bar) {
-    const mkBtn = (label, title, fn, cls) => {
+    const IC_MINUS = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9"/></svg>';
+    const IC_PLUS = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>';
+    const mkBtn = (label, title, fn, cls, html) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'zoom-btn' + (cls ? ' ' + cls : '');
-      b.textContent = label;
+      if (html) b.innerHTML = html;
+      else b.textContent = label;
       b.title = title;
       b.addEventListener('mousedown', (e) => e.preventDefault()); // 不抢焦点（编辑器/快捷键）
       b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); fn(); });
       return b;
     };
-    bar.appendChild(mkBtn('－', '缩小（Ctrl+滚轮向下 / -）', () => zoomBy(1 / STEP)));
+    bar.appendChild(mkBtn('－', '缩小（Ctrl+滚轮向下 / -）', () => zoomBy(1 / STEP), '', IC_MINUS + '<span class="sr-only">－</span>'));
     pct.title = '当前缩放比例（点击恢复 100%）';
     pct.addEventListener('click', (e) => { e.stopPropagation(); reset(); });
     bar.appendChild(pct);
-    bar.appendChild(mkBtn('＋', '放大（Ctrl+滚轮向上 / +）', () => zoomBy(STEP)));
+    bar.appendChild(mkBtn('＋', '放大（Ctrl+滚轮向上 / +）', () => zoomBy(STEP), '', IC_PLUS + '<span class="sr-only">＋</span>'));
     bar.appendChild(mkBtn('适应', '适应窗口（0）', () => fit()));
     bar.appendChild(mkBtn('1:1', '原始像素 100%（1）', () => reset()));
-    for (const [label, title, fn] of (opts.extra || [])) bar.appendChild(mkBtn(label, title, fn, 'zoom-extra'));
+    for (const [label, title, fn, html] of (opts.extra || [])) bar.appendChild(mkBtn(label, title, fn, 'zoom-extra', html));
   }
 
   // ---------- 滚轮：默认滚动（画布习惯），Ctrl/⌘ + 滚轮才缩放 ----------
@@ -389,7 +392,7 @@ MI.buildImageViewer = function (src, alt) {
   root.appendChild(bar);
   const z = MI.createZoomer({
     stage, el: img, bar, dblclick: true,
-    extra: [['⛶ 全屏', '全屏查看（Esc 关闭）', () => MI.showImgLightbox(src, alt)]],
+    extra: [['⛶ 全屏', '全屏查看（Esc 关闭）', () => MI.showImgLightbox(src, alt), '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true" style="width:12px;height:12px;vertical-align:-2px;margin-right:3px"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg><span class="sr-only">⛶ </span>全屏']],
   });
   // 图片解码完成才有真实尺寸：重新量一次并按适应态收口
   img.addEventListener('load', () => z.refresh(true));
@@ -434,7 +437,7 @@ MI.showImgLightbox = function (src, alt, onClose) {
   }
   const z = MI.createZoomer({
     stage, el: img, bar, initial: 'fit', keys: box, dblclick: true,
-    extra: [['✕ 关闭', '关闭（Esc）', close]],
+    extra: [['关闭', '关闭（Esc）', close, '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true" style="width:12px;height:12px;vertical-align:-2px;margin-right:3px"><path d="M4 4l8 8M12 4l-8 8"/></svg>关闭']],
   });
   closeImgLightbox = close;
   img.addEventListener('load', () => z.refresh(true));
@@ -485,7 +488,7 @@ MI.showSvgFullscreen = function (svgEl) {
   function onKey(e) { if (e.key === 'Escape') { e.preventDefault(); close(); } }
   const z = MI.createZoomer({
     stage, el: svg, bar, initial: 'fit', keys: true,
-    extra: [['✕ 关闭', '关闭（Esc）', () => close()]],
+    extra: [['关闭', '关闭（Esc）', () => close(), '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true" style="width:12px;height:12px;vertical-align:-2px;margin-right:3px"><path d="M4 4l8 8M12 4l-8 8"/></svg>关闭']],
   });
   stage.addEventListener('click', (e) => { if (e.target === stage) close(); });
   window.addEventListener('keydown', onKey);
@@ -499,7 +502,8 @@ MI.attachMermaidFullscreen = function (container, svg) {
   const b = document.createElement('button');
   b.type = 'button';
   b.className = 'mmd-fs-btn';
-  b.textContent = '⛶';
+  b.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>';
+  b.setAttribute('aria-label', '全屏查看此图');
   b.title = '全屏查看此图（Esc 关闭）';
   b.addEventListener('mousedown', (e) => e.preventDefault());
   b.addEventListener('click', (e) => {
@@ -676,14 +680,19 @@ MI.registerRenderer(['md', 'markdown'], ({ path, content }) => {
     const btn = document.createElement('span');
     btn.className = 'code-copy';
     btn.textContent = '复制';
-    btn.onclick = () => { MI.copyText(el.innerText); MI.toast('已复制代码块', 'ok'); };
+    btn.onclick = () => {
+      MI.copyText(el.innerText);
+      btn.textContent = '已复制';
+      setTimeout(() => { btn.textContent = '复制'; }, 1200);
+    };
     const pre = el.parentElement;
     pre.style.position = 'relative';
     pre.insertBefore(btn, pre.firstChild);
     if (RUNNABLE.includes(lang.toLowerCase())) {
       const r = document.createElement('span');
+      const runIcon = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true" style="width:11px;height:11px;vertical-align:-1px;margin-right:3px"><path d="M5 3.5l7.5 4.5-7.5 4.5z"/></svg>运行';
       r.className = 'code-copy';
-      r.textContent = '▶ 运行';
+      r.innerHTML = runIcon;
       r.title = '在新 cmd 窗口中运行此代码块';
       r.style.marginRight = '4px';
       r.onclick = async () => {
@@ -696,7 +705,7 @@ MI.registerRenderer(['md', 'markdown'], ({ path, content }) => {
           r.textContent = '失败';
           MI.toast('运行失败: ' + e, 'err');
         }
-        setTimeout(() => { r.textContent = '▶ 运行'; }, 1500);
+        setTimeout(() => { r.innerHTML = runIcon; }, 1500);
       };
       pre.insertBefore(r, pre.firstChild);
     }
@@ -740,7 +749,8 @@ MI.registerRenderer(['md', 'markdown'], ({ path, content }) => {
       img.dataset.brokenHandled = '1';
       const ph = document.createElement('span');
       ph.className = 'md-img-broken';
-      ph.textContent = '🖼 ' + (img.getAttribute('alt') || src);
+      ph.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true" style="vertical-align:-2px;margin-right:4px"><rect x="2" y="3" width="12" height="10" rx="1.5"/><circle cx="5.5" cy="6.5" r="1"/><path d="M2.5 11.5l3-3 2.5 2.5 2-2 3.5 2.5"/></svg>';
+      ph.appendChild(document.createTextNode(img.getAttribute('alt') || src));
       img.replaceWith(ph);
     });
     if (!src || /^(https?:|data:|blob:|file:)/i.test(src)) return;
@@ -884,7 +894,7 @@ function officeFail(status, msg, retry) {
   p.textContent = '预览失败: ' + msg;
   const btn = document.createElement('button');
   btn.className = 'vt-btn office-retry';
-  btn.textContent = '↻ 重试';
+  btn.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.5L13 6"/><path d="M13 3v3h-3"/></svg>重试';
   btn.onclick = retry;
   status.append(p, btn);
 }

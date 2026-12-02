@@ -283,25 +283,24 @@ const GitLog = (() => {
           const yes = await Modal.confirm('还原提交', `将生成一个反向提交，撤销「${c.message}」的更改。继续吗？`);
           if (!yes) return;
           const r = await window.myIDE.git.revert(root, c.oid);
-          if (r.ok) { MI.toast('✅ 已还原 ' + c.short + '（新提交 ' + String(r.oid).slice(0, 7) + '）', 'ok'); refresh(); if (window.GitPanel) GitPanel.refresh(); }
+          if (r.ok) { refresh(); if (window.GitPanel) GitPanel.refresh(); }
           else MI.toast('还原失败: ' + r.error, 'err');
         }, true);
         mk('🍒 摘取此提交（Cherry-pick）', async () => {
           const yes = await Modal.confirm('摘取提交', `将「${c.message}」的变更重放到当前分支并生成新提交。继续吗？`);
           if (!yes) return;
           const r = await window.myIDE.git.cherryPick(root, c.oid);
-          if (r.ok) { MI.toast('✅ 已摘取 ' + c.short + '（新提交 ' + String(r.oid).slice(0, 7) + '，' + r.files + ' 个文件）', 'ok'); refresh(); if (window.GitPanel) GitPanel.refresh(); }
+          if (r.ok) { refresh(); if (window.GitPanel) GitPanel.refresh(); }
           else MI.toast('摘取失败: ' + r.error, 'err');
         }, true);
         mk('🏷 在此提交上新建标签', async () => {
           const name = await Modal.prompt('新建标签', '标签名（指向提交 ' + c.short + '）', '');
           if (!name) return;
           const r = await window.myIDE.git.createTag(root, { name: name.trim(), oid: c.oid });
-          if (r.ok) MI.toast('✅ 已在 ' + c.short + ' 上创建标签 ' + name.trim(), 'ok');
-          else MI.toast('创建失败: ' + r.error, 'err');
+          if (!r.ok) MI.toast('创建失败: ' + r.error, 'err');
         });
-        mk('📋 复制完整哈希', () => { MI.copyText(c.oid); MI.toast('已复制', 'ok'); });
-        mk('📋 复制提交消息', () => { MI.copyText(c.message); MI.toast('已复制', 'ok'); });
+        mk('📋 复制完整哈希', () => { MI.copyText(c.oid); });
+        mk('📋 复制提交消息', () => { MI.copyText(c.message); });
         menu.classList.remove('hidden');
         const mw = menu.offsetWidth, mh = menu.offsetHeight;
         menu.style.left = Math.min(e.clientX, window.innerWidth - mw - 8) + 'px';
@@ -377,7 +376,7 @@ const GitLog = (() => {
         <span class="gl-dhash" title="点击复制完整哈希">${c.oid}</span>
         <span>${esc(c.author)}</span><span>${new Date(c.timestamp).toLocaleString()}</span>
       </div>${mergeNote}`;
-    head.querySelector('.gl-dhash').onclick = () => { MI.copyText(c.oid); MI.toast('已复制完整哈希', 'ok'); };
+    head.querySelector('.gl-dhash').onclick = () => { MI.copyText(c.oid); };
     rightEl.appendChild(head);
 
     const filesBox = document.createElement('div');
@@ -482,9 +481,10 @@ const GitLog = (() => {
       const paths = Array.isArray(pathFilter) ? pathFilter : [pathFilter];
       if (chip) {
         chip.classList.remove('hidden');
-        chip.textContent = paths.length === 1
-          ? '📁 ' + paths[0].split(/[\\/]/).pop() + ' ✕'
-          : '📁 ' + paths.length + ' 个文件 ✕';
+        const chipLabel = paths.length === 1 ? paths[0].split(/[\\/]/).pop() : paths.length + ' 个文件';
+        chip.innerHTML = '<svg class="ic" style="width:12px;height:12px" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.2A1.2 1.2 0 0 1 3.2 3h3l1.3 1.5h5.3A1.2 1.2 0 0 1 14 5.7v6.1A1.2 1.2 0 0 1 12.8 13H3.2A1.2 1.2 0 0 1 2 11.8z"/></svg>'
+          + '<span>' + esc(chipLabel) + '</span>'
+          + '<svg class="ic" style="width:11px;height:11px" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
         chip.title = paths.length === 1
           ? '文件历史：' + paths[0] + '（点击退出文件模式）'
           : '文件历史（' + paths.length + ' 个文件）：\n' + paths.slice(0, 10).join('\n')
@@ -576,7 +576,8 @@ const GitLog = (() => {
     run.className = 'vt-btn'; run.textContent = '对比'; run.title = '比较所选两个分支';
     run.onclick = () => names.length ? runCompare(sa.value, sb.value) : startCompare();
     const exit = document.createElement('button');
-    exit.className = 'vt-btn'; exit.textContent = '✕'; exit.title = '退出对比模式';
+    exit.type = 'button'; exit.className = 'vt-btn'; exit.title = '退出对比模式'; exit.setAttribute('aria-label', '退出对比模式');
+    exit.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span class="sr-only">✕</span>';
     exit.onclick = exitCompare;
     const vs = document.createElement('span');
     vs.className = 'gl-cmp-vs'; vs.textContent = 'vs';

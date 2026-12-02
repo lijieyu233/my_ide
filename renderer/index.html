@@ -55,7 +55,7 @@
   </span>
 </header>
 <div id="main">
-  <div id="tool-strip" title="工具窗口（PyCharm 式）">
+  <div id="tool-strip" title="工具窗口">
     <button id="tool-sidebar" class="tool-btn" title="收起 / 展开侧栏 (Ctrl+`)"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5L5.5 8l4.5 4.5"/></svg></button>
     <button id="tool-project" class="tool-btn active" title="项目文件 (Ctrl+1)"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.4" y="2.4" width="7.8" height="9.8" rx="1.2"/><path d="M5.4 13.4h7.2a1 1 0 0 0 1-1V4.6"/></svg></button>
     <button id="tool-sessions" class="tool-btn" title="会话" aria-label="会话" aria-controls="panel-sessions"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v8H7l-3 3v-3H2zM5 6h6M5 8.5h4"/></svg></button>
@@ -156,16 +156,16 @@
           <button class="tb-btn m-ok" id="cm-ok" title="提交 (Ctrl+Enter)">提交</button>
           <span class="m-split">
             <button class="tb-btn m-ok" id="cm-ok-push" title="提交并推送 (Ctrl+Shift+K / Alt+P)">提交并推送 (P)</button>
-            <button class="tb-btn m-ok m-caret" id="cm-ok-push-menu" title="更多「提交并推送」选项（其他远程 / 强制推送）">▾</button>
+            <button class="tb-btn m-ok m-caret" id="cm-ok-push-menu" title="更多「提交并推送」选项（其他远程 / 强制推送）" aria-label="更多提交并推送选项"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg></button>
           </span>
         </div>
       </div>
     </div>
     <div id="panel-remote" class="hidden">
-      <div class="panel-title">远程服务器<span class="panel-title-actions"><button id="remote-add" class="vt-btn" title="新建服务器" aria-label="新建服务器"><svg class="ic" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button></span></div>
+      <div class="panel-title">远程服务器<span class="panel-title-actions"><button id="remote-add" class="vt-btn" title="新建服务器" aria-label="新建服务器"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button></span></div>
       <div class="remote-side-heading"><span>已保存的连接</span><span id="remote-profile-count">0</span></div>
       <div id="remote-profiles"></div>
-      <div class="remote-side-actions"><button id="remote-edit" class="vt-btn" disabled>编辑</button><button id="remote-delete" class="vt-btn" disabled>删除配置</button><button id="remote-refresh" class="vt-btn remote-icon-button" title="刷新服务器列表" aria-label="刷新服务器列表"><svg class="ic" viewBox="0 0 16 16"><path d="M13 6a5 5 0 1 0 0 4M13 2v4H9"/></svg></button></div>
+      <div class="remote-side-actions"><button id="remote-edit" class="vt-btn" disabled>编辑</button><button id="remote-delete" class="vt-btn" disabled>删除配置</button><button id="remote-refresh" class="vt-btn remote-icon-button" title="刷新服务器列表" aria-label="刷新服务器列表"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 6a5 5 0 1 0 0 4M13 2v4H9"/></svg></button></div>
     </div>
     <div id="panel-db" class="hidden">
       <div class="panel-title">数据库</div>
@@ -188,7 +188,7 @@
       <div class="panel-title bw-sidebar-head"><div class="bw-sidebar-switch" role="tablist" aria-label="浏览器侧栏">
         <button id="bw-side-groups" role="tab" aria-selected="true">标签组</button><button id="bw-side-favorites" role="tab" aria-selected="false">收藏</button></div>
         <span class="panel-title-actions">
-          <button id="bw-sb-add-folder" class="bw-sb-act" title="新建收藏文件夹">＋</button>
+          <button id="bw-sb-add-folder" class="bw-sb-act" title="新建收藏文件夹" aria-label="新建收藏文件夹"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
         </span>
       </div>
       <div id="bw-groups-list"></div>
@@ -206,7 +206,7 @@
         </span>
       </div>
       <div id="tasks-filter-bar" title="清单过滤：只影响左侧清单展示，右侧依赖图不受影响">
-        <input id="tasks-filter" type="text" placeholder="🔍 过滤任务标题…" spellcheck="false" autocomplete="off">
+        <input id="tasks-filter" type="text" placeholder="过滤任务标题…" spellcheck="false" autocomplete="off">
         <select id="tasks-filter-prio" title="按优先级筛选">
           <option value="all">全部优先级</option>
           <option value="high">高</option>
@@ -216,7 +216,7 @@
       </div>
       <div id="tasks-body"></div>
       <div id="tasks-new-bar">
-        <input id="tasks-new-input" type="text" placeholder="+ 新任务，回车添加" spellcheck="false" autocomplete="off">
+        <input id="tasks-new-input" type="text" placeholder="新任务，回车添加" spellcheck="false" autocomplete="off">
       </div>
     </div>
     <!-- 启动面板（侧栏；终端/脚本的启停与日志。后台保留：关 my_ide 不停止） -->
@@ -224,7 +224,7 @@
       <div class="panel-title">启动面板
         <span id="launch-count" title="运行中 / 总数"></span>
         <span class="panel-title-actions">
-          <button id="launch-add" class="vt-btn" title="添加终端 / 脚本">＋</button>
+          <button id="launch-add" class="vt-btn" title="添加终端 / 脚本" aria-label="添加终端 / 脚本"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
         </span>
       </div>
       <div id="launch-body"></div>
@@ -236,7 +236,10 @@
         <label class="launch-hint lp-keep-label" title="勾选：关闭 my_ide 后这些终端继续在后台跑（detached）；不勾：退出时全部停止（整树杀）"><input type="checkbox" class="lp-keep"> 后台保留</label>
       </div>
       <dialog id="launch-dialog">
-        <h2 id="launch-dialog-title">添加终端</h2>
+        <div class="launch-dlg-head">
+          <h2 id="launch-dialog-title">添加终端</h2>
+          <button type="button" id="launch-dialog-close" class="x" aria-label="关闭"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+        </div>
         <form id="launch-form" method="dialog">
           <div class="grid2">
             <div class="field"><label>名称 *</label><input type="text" name="name" placeholder="如: 后端服务 / 重启Docker" required></div>
@@ -248,7 +251,7 @@
           </div>
           <div class="field"><label>启动命令 *</label><input type="text" name="command" placeholder="npm run dev / docker desktop stop && ..." required></div>
           <div class="grid2">
-            <div class="field origin-field"><label>后端地址（留空用全局第一个，▼ 选历史）</label><div class="origin-row"><input type="text" name="apiOrigin" placeholder="http://127.0.0.1:18000"><button type="button" class="origin-toggle" title="选择历史后端地址">▼</button></div><div class="origin-dropdown" hidden></div></div>
+            <div class="field origin-field"><label>后端地址（留空使用全局首个）</label><div class="origin-row"><input type="text" name="apiOrigin" placeholder="http://127.0.0.1:18000"><button type="button" class="origin-toggle" title="选择历史后端地址" aria-label="选择历史后端地址"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg></button></div><div class="origin-dropdown" hidden></div></div>
             <div class="field"><label>启动后打开的页面（可留空）</label><input type="text" name="openUrl" placeholder="https://localhost:5173"></div>
           </div>
           <div class="grid2">
@@ -282,10 +285,10 @@
           <span id="lm-port" class="launch-port"></span>
         </div>
         <div class="launch-main-acts">
-          <button id="lm-start" class="lp-foot-btn primary">▶ 启动</button>
-          <button id="lm-stop" class="lp-foot-btn danger">■ 停止</button>
-          <button id="lm-restart" class="lp-foot-btn">↻ 重启</button>
-          <button id="lm-open" class="lp-foot-btn">↗ 打开</button>
+          <button id="lm-start" class="lp-foot-btn primary"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.2v9.6L12.2 8z"/></svg><span>启动</span></button>
+          <button id="lm-stop" class="lp-foot-btn danger"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.2"/></svg><span>停止</span></button>
+          <button id="lm-restart" class="lp-foot-btn"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 3.2v3.2H9.8"/></svg><span>重启</span></button>
+          <button id="lm-open" class="lp-foot-btn"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M7 9l6-6M9 3h4v4M12 9v3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/></svg><span>打开</span></button>
           <button id="lm-edit" class="lp-foot-btn">编辑</button>
           <button id="lm-del" class="lp-foot-btn danger">删除</button>
         </div>
@@ -311,7 +314,7 @@
       </div>
     </div>
     <div id="browser-panel" class="hidden">
-      <div class="bw-tab-strip"><button id="bw-tab-prev" class="bw-tab-action bw-tab-scroll" title="向左滚动标签" aria-label="向左滚动标签" hidden><svg class="ic" viewBox="0 0 16 16"><path d="M10 4L6 8l4 4"/></svg></button><div id="bw-tabs" role="tablist" aria-label="网页标签"></div><button id="bw-tab-next" class="bw-tab-action bw-tab-scroll" title="向右滚动标签" aria-label="向右滚动标签" hidden><svg class="ic" viewBox="0 0 16 16"><path d="M6 4l4 4-4 4"/></svg></button><button id="bw-tab-new" class="bw-tab-action" title="新标签页 (Ctrl+T)" aria-label="新标签页"><svg class="ic" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button><button id="bw-tab-menu" class="bw-tab-action" title="标签操作" aria-label="标签操作" aria-haspopup="menu"><svg class="ic" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button></div>
+      <div class="bw-tab-strip"><button id="bw-tab-prev" class="bw-tab-action bw-tab-scroll" title="向左滚动标签" aria-label="向左滚动标签" hidden><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 4L6 8l4 4"/></svg></button><div id="bw-tabs" role="tablist" aria-label="网页标签"></div><button id="bw-tab-next" class="bw-tab-action bw-tab-scroll" title="向右滚动标签" aria-label="向右滚动标签" hidden><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg></button><button id="bw-tab-new" class="bw-tab-action" title="新标签页 (Ctrl+T)" aria-label="新标签页"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button><button id="bw-tab-menu" class="bw-tab-action" title="标签操作" aria-label="标签操作" aria-haspopup="menu"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg></button></div>
       <div id="bw-save-status" role="status" hidden></div>
       <div class="browser-toolbar">
         <button id="bw-back" class="vt-btn" title="后退 (Alt+←)" aria-label="后退"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8H3.5M7 4.2L3.2 8 7 11.8"/></svg></button>
@@ -416,10 +419,10 @@
     </div>
     <div id="remote-main" class="hidden">
       <div class="remote-toolbar">
-        <div class="remote-identity"><span class="remote-identity-icon"><svg class="ic" viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="5" rx="1"/><rect x="2" y="9" width="12" height="5" rx="1"/><path d="M4.5 4.5h.5M4.5 11.5h.5M8 4.5h3M8 11.5h3"/></svg></span><div><div class="remote-title-line"><strong id="remote-title">远程服务器</strong><span id="remote-state" class="remote-state">未连接</span></div><span id="remote-endpoint">SSH 终端与 SFTP 文件传输</span></div></div>
-        <div class="remote-toolbar-actions"><button id="remote-connect" class="tb-btn" disabled><svg class="ic" viewBox="0 0 16 16"><path d="M3 8h10M9 4l4 4-4 4"/></svg>连接</button><button id="remote-disconnect" class="tb-btn" disabled>断开</button><button id="remote-new-terminal" class="tb-btn remote-primary" disabled><svg class="ic" viewBox="0 0 16 16"><path d="M3 4l4 4-4 4M9 12h4"/></svg>新终端</button></div>
+        <div class="remote-identity"><span class="remote-identity-icon"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="12" height="5" rx="1"/><rect x="2" y="9" width="12" height="5" rx="1"/><path d="M4.5 4.5h.5M4.5 11.5h.5M8 4.5h3M8 11.5h3"/></svg></span><div><div class="remote-title-line"><strong id="remote-title">远程服务器</strong><span id="remote-state" class="remote-state">未连接</span></div><span id="remote-endpoint">SSH 终端与 SFTP 文件传输</span></div></div>
+        <div class="remote-toolbar-actions"><button id="remote-connect" class="tb-btn" disabled><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg>连接</button><button id="remote-disconnect" class="tb-btn" disabled>断开</button><button id="remote-new-terminal" class="tb-btn remote-primary" disabled><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4l4 4-4 4M9 12h4"/></svg>新终端</button></div>
       </div>
-      <div class="remote-workspace-bar"><div class="remote-tabs"><button id="remote-tab-terminal" class="tb-btn active"><svg class="ic" viewBox="0 0 16 16"><path d="M3 4l4 4-4 4M9 12h4"/></svg>终端</button><button id="remote-tab-files" class="tb-btn"><svg class="ic" viewBox="0 0 16 16"><path d="M2 4h4l1.5 2H14v7H2z"/></svg>文件</button><button id="remote-tab-overview" class="tb-btn"><svg class="ic" viewBox="0 0 16 16"><path d="M2 13V7M6 13V3M10 13V9M14 13V5"/></svg>概览</button></div><div id="remote-notice" role="status" aria-live="polite"></div><label class="remote-session-picker"><span>连接会话</span><select id="remote-sessions" aria-label="连接会话"><option value="">尚未连接</option></select></label></div>
+      <div class="remote-workspace-bar"><div class="remote-tabs"><button id="remote-tab-terminal" class="tb-btn active"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4l4 4-4 4M9 12h4"/></svg>终端</button><button id="remote-tab-files" class="tb-btn"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h4l1.5 2H14v7H2z"/></svg>文件</button><button id="remote-tab-overview" class="tb-btn"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 13V7M6 13V3M10 13V9M14 13V5"/></svg>概览</button></div><div id="remote-notice" role="status" aria-live="polite"></div><label class="remote-session-picker"><span>连接会话</span><select id="remote-sessions" aria-label="连接会话"><option value="">尚未连接</option></select></label></div>
       <div id="remote-terminal-area"><div id="remote-terminal-tabs"></div><div id="remote-terminal-panes"><div id="remote-terminal-empty" aria-hidden="true"></div></div><div class="remote-terminal-footer"><span>SSH · xterm-256color</span><span>复制 <kbd>Ctrl Shift C</kbd> &nbsp; 粘贴 <kbd>Ctrl Shift V</kbd></span></div></div>
       <div id="remote-files" class="hidden"></div>
       <div id="remote-overview" class="hidden"></div>

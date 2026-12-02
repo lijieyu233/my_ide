@@ -77,11 +77,20 @@ window.DrawioCanvasMenu = (() => {
   function form(title, fields, { preview, validate, ready } = {}) {
     return new Promise(resolve => {
       const box = document.createElement('form');
-      box.className = 'diagram-options';
+      const compact = !preview && fields.length === 1 && fields[0][2] !== 'textarea';
+      box.className = 'diagram-options' + (compact ? ' modal-compact' : '');
       box.dataset.selfEsc = '1';
       const heading = document.createElement('div');
       heading.className = 'm-head';
-      heading.textContent = title;
+      const headingText = document.createElement('span');
+      headingText.textContent = title;
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'x';
+      closeBtn.setAttribute('aria-label', '关闭');
+      closeBtn.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+      closeBtn.onclick = () => Modal.hide();
+      heading.append(headingText, closeBtn);
       const body = document.createElement('div');
       body.className = 'm-body';
       if (preview) body.append(preview);

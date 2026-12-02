@@ -139,14 +139,12 @@ const Pet = (() => {
   function setPet(key) {
     try { localStorage.setItem('myide-pet', key); } catch {}
     if (el) el.innerHTML = (PETS.find((p) => p.key === key) || PETS[0]).svg;
-    MI.toast(curPet().line + ' 上线啦', 'ok');
+    speak();
   }
   function setPetOn(on) {
     try { localStorage.setItem('myide-pet-on', on ? '1' : '0'); } catch {}
-    if (on) { const p = ensure(); p.style.display = ''; }
+    if (on) { const p = ensure(); p.style.display = ''; speak(); }
     else if (el) el.style.display = 'none';
-    if (on) MI.toast(curPet().line + ' 回来了', 'ok');
-    else MI.toast('玩偶已退出（设置 → 外观可重新开启）', 'ok');
   }
   function isOn() { return petOn(); }
 

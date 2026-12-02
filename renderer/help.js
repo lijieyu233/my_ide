@@ -14,16 +14,16 @@ const Help = (() => {
       .map((b) => `<tr><td>${esc(b.desc)}</td><td class="help-keys">${esc(b.effectiveCombos.join(' / ').replace(/\+/g, ' + ') || '未绑定')}</td></tr>`)
       .join('');
     box.innerHTML = `
-      <div class="m-head">ℹ️ 帮助与快捷键 <span class="x" id="help-x">✕</span></div>
+      <div class="m-head">帮助与快捷键<button type="button" class="x" id="help-x" aria-label="关闭"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
       <div class="help-body">
         <div class="help-ver" id="help-ver">加载中…</div>
-        <input id="help-filter" type="text" placeholder="🔍 过滤快捷键…" spellcheck="false">
+        <input id="help-filter" type="text" placeholder="过滤快捷键…" spellcheck="false">
         <table class="help-table">
           <tr><th>动作</th><th>快捷键</th></tr>
           ${rows}
         </table>
         <div class="help-hint">
-          📌 技巧：单击文件打开 · Ctrl+Shift+C 复制路径 · 中键关闭标签 · 标签可拖拽排序 · Ctrl+Alt+S 自定义快捷键 · Ctrl+P 快速打开
+          技巧：单击文件打开 · Ctrl+Shift+C 复制路径 · 中键关闭标签 · 标签可拖拽排序 · Ctrl+Alt+S 自定义快捷键 · Ctrl+P 快速打开
         </div>
       </div>`;
     document.getElementById('help-x').onclick = () => Modal.hide();

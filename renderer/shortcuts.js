@@ -304,7 +304,6 @@ function copyActivePath() {
   const t = Viewer.activeTab;
   if (!t) { MI.toast('没有打开的文件', 'err'); return; }
   MI.copyText(t.path);
-  MI.toast('📋 已复制完整路径\n' + t.path, 'ok');
 }
 
 Shortcuts.register('toggle-sidebar', { desc: '收起 / 展开侧栏', keys: ['ctrl+`'], panelToggle: true, run: () => App.toggleSidebar() });
@@ -388,11 +387,10 @@ Shortcuts.register('task-quick-new', { desc: '快捷创建任务（任务工具�
 //   task-undo 并入 undo-file 按激活工具分流（同下方 Ctrl+C 的分流模式）
 Shortcuts.register('task-redo', { desc: '任务：重做', keys: ['ctrl+shift+z', 'ctrl+y'], run: () => {
   if (!window.Tasks || !Tasks.canRedo) return;
-  const r = Tasks.redo();
-  if (r && window.MI) MI.toast('已重做：' + r, 'ok');
+  Tasks.redo();
 } });
 Shortcuts.register('refresh', { desc: '刷新项目', keys: ['ctrl+r'], run: () => App.refreshAll() });
-Shortcuts.register('theme', { desc: '切换主题（深色族 → 浅色族依次循环）', keys: ['ctrl+shift+t'], run: () => { Theme.toggle(); MI.toast('已切换为' + Theme.name(Theme.current()) + '主题', 'ok'); } });
+Shortcuts.register('theme', { desc: '切换主题（深色族 → 浅色族依次循环）', keys: ['ctrl+shift+t'], run: () => { Theme.toggle(); } });
 Shortcuts.register('settings', { desc: '打开设置', keys: ['ctrl+alt+s'], run: () => Settings.open() });
 Shortcuts.register('help', { desc: '帮助与快捷键速查', keys: ['f1'], run: () => Help.open() });
 Shortcuts.register('find', { desc: '编辑器查找', keys: ['ctrl+f'], run: () => Viewer.openFind(false) });
@@ -421,8 +419,7 @@ Shortcuts.register('paste-files', { desc: '粘贴文件到目标位置', keys: [
 Shortcuts.register('undo-file', { desc: '撤销（任务工具激活时撤销任务修改，否则撤销文件操作）', keys: ['ctrl+z'], run: () => {
   // 任务工具激活且有可撤销历史 → 撤任务修改（依赖图里的优先级/状态/位置/删除等）
   if (window.Tasks && window.App && App.getTool() === 'tasks' && Tasks.canUndo) {
-    const u = Tasks.undo();
-    if (u && window.MI) MI.toast('已撤销：' + u, 'ok');
+    Tasks.undo();
     return;
   }
   return Tree.undo();

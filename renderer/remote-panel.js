@@ -48,7 +48,7 @@ window.RemotePanel = (() => {
   function form(profile) {
     const p = profile || { name: '', host: '', port: 22, username: '', auth: 'password', privateKey: '', hasSecret: false };
     const box = document.createElement('div'); box.className = 'remote-form'; box.dataset.selfEsc = '1';
-    box.innerHTML = `<div class="m-head">${profile ? '编辑服务器' : '新建服务器'}</div><form class="m-body">
+    box.innerHTML = `<div class="m-head">${profile ? '编辑服务器' : '新建服务器'}<button type="button" class="x" id="rem-form-close" aria-label="关闭"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div><form class="m-body">
       <label>名称<input name="name" required autocomplete="off"></label><div class="remote-form-row"><label>主机<input name="host" required autocomplete="off" placeholder="服务器IP或域名"></label><label>端口<input name="port" type="number" min="1" max="65535" required></label></div>
       <label>用户名<input name="username" required autocomplete="off"></label><label>认证方式<select name="auth"><option value="password">密码</option><option value="key">私钥</option></select></label>
       <label data-auth="password">密码<input name="password" type="password" autocomplete="new-password" placeholder="${p.hasSecret ? '留空沿用已保存密码' : '不记住时将在连接时输入'}"></label>
@@ -59,7 +59,7 @@ window.RemotePanel = (() => {
     Modal.show(box); const f = box.querySelector('form'); for (const name of ['name', 'host', 'port', 'username', 'auth', 'privateKey']) f.elements[name].value = p[name]; f.elements.remember.checked = p.hasSecret;
     const sync = () => box.querySelectorAll('[data-auth]').forEach(el => { el.hidden = el.dataset.auth !== f.elements.auth.value; }); sync(); f.elements.auth.onchange = sync;
     box.querySelector('#rem-key-pick').onclick = attempt(async () => { const chosen = await window.myIDE.fs.pickFile('选择SSH私钥', []); if (chosen) f.elements.privateKey.value = typeof chosen === 'string' ? chosen : chosen.path || chosen.filePaths?.[0] || ''; });
-    let busy = false; const close = () => { if (!busy) closeModal(box); }; box.querySelector('#rem-form-cancel').onclick = close;
+    let busy = false; const close = () => { if (!busy) closeModal(box); }; box.querySelector('#rem-form-cancel').onclick = close; box.querySelector('#rem-form-close').onclick = close;
     box.addEventListener('keydown', event => { if (event.key === 'Escape') { event.stopPropagation(); close(); } });
     if (profile) box.querySelector('#rem-forget-host').onclick = attempt(async () => {
       if (await Modal.confirm('清除服务器指纹', '清除后下次连接需要重新核对主机指纹。')) { await call('forgetHost', p.id); box.querySelector('.remote-form-error').textContent = '已清除；下次连接请核对新指纹。'; }
@@ -78,11 +78,11 @@ window.RemotePanel = (() => {
     if (profile.hasSecret) return Promise.resolve({});
     return new Promise(resolve => {
       const box = document.createElement('div'); box.className = 'remote-form'; box.dataset.selfEsc = '1';
-      box.innerHTML = `<div class="m-head">连接 ${esc(profile.name)}</div><form class="m-body"><label>${profile.auth === 'password' ? '密码' : '私钥口令（可留空）'}<input type="password" name="secret" autocomplete="off"></label><div class="m-foot"><button type="button" class="tb-btn">取消</button><button type="submit" class="tb-btn m-ok">连接</button></div></form>`;
+      box.innerHTML = `<div class="m-head">连接 ${esc(profile.name)}<button type="button" class="x" aria-label="关闭"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div><form class="m-body"><label>${profile.auth === 'password' ? '密码' : '私钥口令（可留空）'}<input type="password" name="secret" autocomplete="off"></label><div class="m-foot"><button type="button" class="tb-btn">取消</button><button type="submit" class="tb-btn m-ok">连接</button></div></form>`;
       Modal.show(box); let settled = false;
       const finish = value => { if (settled) return; settled = true; closeModal(box); resolve(value); };
       box.onModalHide = () => { if (!settled) { settled = true; resolve(null); } };
-      box.querySelector('button').onclick = () => finish(null); box.querySelector('form').onsubmit = event => { event.preventDefault(); const value = box.querySelector('input').value; finish({ [profile.auth === 'password' ? 'password' : 'passphrase']: value }); };
+      box.querySelectorAll('button[type="button"]').forEach(b => { b.onclick = () => finish(null); }); box.querySelector('form').onsubmit = event => { event.preventDefault(); const value = box.querySelector('input').value; finish({ [profile.auth === 'password' ? 'password' : 'passphrase']: value }); };
       box.onkeydown = event => { if (event.key === 'Escape') { event.stopPropagation(); finish(null); } }; box.querySelector('input').focus();
     });
   }
@@ -171,7 +171,7 @@ window.RemotePanel = (() => {
     const t=terminals.get(id);if(!t||t.sid!==sessionId)throw Error('终端尚未显示，请在远程服务器页面查看');selectTerminal(id);
   }
   function renderTerminals() {
-    q('remote-terminal-tabs').innerHTML = [...terminals.values()].map((t, i) => `<span class="remote-terminal-tab${activeTerm === t.id ? ' active' : ''}"><button data-term="${esc(t.id)}">${esc(t.name)} · ${i + 1}${t.closed ? '（已关闭）' : ''}</button><button data-close-term="${esc(t.id)}" title="关闭终端" aria-label="关闭终端">×</button></span>`).join('');
+    q('remote-terminal-tabs').innerHTML = [...terminals.values()].map((t, i) => `<span class="remote-terminal-tab${activeTerm === t.id ? ' active' : ''}"><button data-term="${esc(t.id)}">${esc(t.name)} · ${i + 1}${t.closed ? '（已关闭）' : ''}</button><button type="button" data-close-term="${esc(t.id)}" title="关闭终端" aria-label="关闭终端"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></span>`).join('');
     q('remote-terminal-empty').hidden = !!activeTerm; for (const t of terminals.values()) t.container.classList.toggle('hidden', t.id !== activeTerm);
   }
   function selectTerminal(id) { activeTerm = id; const t = terminals.get(id); if (t) { const changed = sid !== t.sid; sid = t.sid; selected = sessions.get(sid)?.profileId || selected; renderSessions(); if (changed) { panes.remote.serial++; panes.remote.entries = []; panes.remote.selected.clear(); panes.remote.path = current()?.home || ''; renderPane('remote'); if (connected()) void browse('remote', panes.remote.path).catch(error => notify(error.message, true)); } } mode = 'terminal'; renderMode(); renderTerminals(); if (t) requestFit(); }
@@ -386,12 +386,12 @@ window.RemotePanel = (() => {
     box.className = 're-box';
     box.dataset.selfEsc = '1';
     box.innerHTML =
-      '<div class="m-head"><span class="re-title"></span><span class="x" data-re="close">✕</span></div>'
+      '<div class="m-head"><span class="re-title"></span><button type="button" class="x" data-re="close" aria-label="关闭"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>'
       + '<div class="re-sub"></div>'
       + '<div class="re-host"><div class="re-loading">正在读取…</div></div>'
       + '<div class="m-foot"><span class="re-state"></span><span class="spacer"></span>'
-      + '<button class="tb-btn" data-re="close">关闭</button>'
-      + '<button class="tb-btn m-ok" data-re="save">保存 (Ctrl+S)</button></div>';
+      + '<button type="button" class="tb-btn" data-re="close">关闭</button>'
+      + '<button type="button" class="tb-btn m-ok" data-re="save">保存 (Ctrl+S)</button></div>';
     box.querySelector('.re-title').textContent = entry.name || entry.path.split('/').pop();
     box.querySelector('.re-sub').textContent = entry.path;
 
@@ -423,7 +423,6 @@ window.RemotePanel = (() => {
         savedVersion = result.version || savedVersion;
         dirty = false;
         setState('已写回服务器 ' + new Date().toLocaleTimeString());
-        MI.toast('已保存到服务器', 'ok');
       } catch (error) {
         setState('保存失败');
         MI.toast('保存失败：' + ((error && error.message) || error), 'err');
@@ -752,7 +751,7 @@ window.RemotePanel = (() => {
   /** 告警带 HTML；无异常时返回空串（整条不占位）。 */
   function buildAlertInner(items) {
     if (!items.length) return '';
-    return '<span class="remote-ov-alert-ico" aria-hidden="true">⚠</span>'
+    return '<span class="remote-ov-alert-ico"><span class="sr-only">⚠</span><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2 1.8 13.4h12.4z"/><path d="M8 6.4v3.4"/><circle class="fill" cx="8" cy="11.6" r=".7"/></svg></span>'
       + items.map((a, i) => (i ? '<span class="remote-ov-alert-sep">·</span>' : '')
         + '<button class="remote-ov-alert-item" data-alert-cat="' + esc(a.cat) + '">'
         + esc(a.text) + '</button>').join('');
@@ -1359,7 +1358,7 @@ window.RemotePanel = (() => {
             + ' style="' + (c.align ? 'text-align:' + c.align + ';' : '')
             + 'flex:' + colFlex(c) + '"'
             + (sortable ? ' data-ops-sortcol="' + esc(opsCat) + ':' + esc(c.id) + '"' : '')
-            + '>' + esc(c.label) + (active ? ' ▾' : '') + '</span>';
+            + '>' + esc(c.label) + (active ? '<svg class="ic remote-ops-sort-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg>' : '') + '</span>';
         }).join('')
         + '<span class="remote-ops-th remote-ops-th-acts">操作</span>'
         + '</div>'
@@ -1384,7 +1383,7 @@ window.RemotePanel = (() => {
       const acts = primary.map(btn).join('')
         + (rest.length
           ? '<button class="remote-ops-act remote-ops-more" data-ops-more="' + esc(r.key) + '"'
-            + ' title="更多操作" aria-haspopup="true">⋯</button>'
+            + ' title="更多操作" aria-label="更多操作" aria-haspopup="true"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle class="fill" cx="3.5" cy="8" r="1.1"/><circle class="fill" cx="8" cy="8" r="1.1"/><circle class="fill" cx="12.5" cy="8" r="1.1"/></svg></button>'
             + '<div class="remote-ops-menu hidden" data-ops-menu="' + esc(r.key) + '">'
             + rest.map(btn).join('') + '</div>'
           : '');
@@ -1454,7 +1453,7 @@ window.RemotePanel = (() => {
       '<button class="remote-ops-group' + (b.collapsed ? ' is-collapsed' : '') + '"'
       + ' data-ops-group="' + esc(b.key) + '" data-ops-group-count="' + b.rows.length + '"'
       + ' aria-expanded="' + (b.collapsed ? 'false' : 'true') + '">'
-      + '<span class="remote-ops-group-caret" aria-hidden="true">' + (b.collapsed ? '▸' : '▾') + '</span>'
+      + '<span class="remote-ops-group-caret" aria-hidden="true"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg></span>'
       + '<span class="remote-ops-group-name">' + esc(b.name) + '</span>'
       + '<em>' + b.rows.length + '</em></button>';
 
@@ -1555,7 +1554,7 @@ window.RemotePanel = (() => {
         const good = data.ok;
         setOpsState((good ? '已执行 ' : '执行失败 ') + action + ' ' + name
           + '　·　退出码 ' + code + st, good ? 'ok' : 'err');
-        MI.toast(good ? '已执行：' + action + ' ' + name : '执行失败：' + (data.stderr || action), good ? 'ok' : 'err');
+        if (!good) MI.toast('执行失败：' + (data.stderr || action), 'err');
         // 写操作后刷新概览（拿到真实新状态），不靠猜。
         // ⚠ 但刷新会重建整个概览 DOM，把刚写好的回执冲掉 —— 用户根本看不到
         // 「退出码 0 / 回读 running」这两句（2026-10-28 真实点击自检发现）。
@@ -1654,8 +1653,8 @@ window.RemotePanel = (() => {
       + '<input class="remote-drawer-search" type="search" placeholder="过滤…" data-drw="q">'
       + '<span class="remote-drawer-count" data-drw="count"></span>'
       + '<button class="tb-btn" data-drw="copy">复制</button>'
-      + '<button class="tb-btn" data-drw="term">在终端打开</button>'
-      + '<button class="tb-btn" data-drw="close">关闭</button>'
+      + '<button type="button" class="tb-btn" data-drw="term">在终端打开</button>'
+      + '<button type="button" class="x" data-drw="close" aria-label="关闭" title="关闭"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>'
       + '</header>'
       + '<div class="remote-drawer-body"><div class="remote-drawer-lines" data-drw="lines"></div></div>'
       + '</div>';
@@ -1752,7 +1751,6 @@ window.RemotePanel = (() => {
       // 复制的是「当前筛选后的内容」，不是全量 —— 用户看到什么就复制什么
       const text = [...body.querySelectorAll('.remote-drawer-txt')].map(e => e.textContent).join('\n');
       void window.myIDE.clip.copy(text);
-      MI.toast('已复制 ' + (text ? text.split('\n').length + ' 行' : '空内容'), 'ok');
     });
     box.querySelector('[data-drw="term"]').addEventListener('click', () => {
       close();
@@ -1974,7 +1972,6 @@ window.RemotePanel = (() => {
       if (!t) throw Error('没有可用终端');
       // 新起一行再发，避免和用户正在输入的命令粘在一起。
       await call('input', t.sid, t.id, '\r' + command + '\r');
-      MI.toast('已在终端执行：' + (label || command), 'ok');
       t.term?.focus?.();
     } catch (error) {
       MI.toast('执行失败：' + ((error && error.message) || error), 'err');

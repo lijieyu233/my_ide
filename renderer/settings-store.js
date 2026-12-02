@@ -181,7 +181,7 @@ const SettingsStore = (() => {
       + mirrorHint + ' 镜像路径：' + (h.mirror || '未知');
     try { if (window.MI && MI.log) MI.log('ERROR', 'settings', msg.replace(/\n/g, ' ')); } catch {}
     // MI 可能还没就绪：等一小会儿再弹，避免启动早期 toast 被后续渲染吞掉
-    const fire = () => { try { if (window.MI && MI.toast) MI.toast('⚠ 本地存储不可写。' + mirrorHint, 'err'); } catch {} };
+    const fire = () => { try { if (window.MI && MI.toast) MI.toast('本地存储不可写。' + mirrorHint, 'err'); } catch {} };
     if (window.MI && MI.toast) fire(); else setTimeout(fire, 2500);
   }
   async function checkHealth() {

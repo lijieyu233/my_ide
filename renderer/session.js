@@ -184,7 +184,7 @@ const Session = (() => {
     const root = App.root, report = reports.get(root); if (!report || !window.Modal) return;
     const box = document.createElement('div'); box.className = 'session-recovery'; box.dataset.selfEsc = '1';
     const head = document.createElement('div'); head.className = 'm-head'; head.textContent = '会话恢复详情';
-    const close = document.createElement('button'); close.className = 'x'; close.type = 'button'; close.textContent = '关闭'; close.setAttribute('aria-label', '关闭会话恢复详情'); head.append(close);
+    const close = document.createElement('button'); close.className = 'x'; close.type = 'button'; close.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>'; close.setAttribute('aria-label', '关闭会话恢复详情'); head.append(close);
     const body = document.createElement('div'); body.className = 'm-body';
     const message = document.createElement('p'); message.textContent = '项目：' + root + (report.blocked ? '。失败或坏记录未覆盖，最新标签与位置另行保存，切回时优先恢复最新状态。' : report.backupKey ? '。当前会话可用，原记录备份可复制保留。' : '。当前会话已恢复。') + '后台标签仅登记，点击时才读取，不表示已经验证可读。'; body.append(message);
     for (const entry of report.entries) {
@@ -197,7 +197,7 @@ const Session = (() => {
     for (const [i, saved] of report.backups.entries()) {
       const row = document.createElement('p'); row.textContent = '保留的原记录备份 ' + (i + 1) + '：';
       const copy = document.createElement('button'); copy.type = 'button'; copy.className = 'tb-btn'; copy.textContent = '复制备份 ' + (i + 1);
-      copy.onclick = async () => { if (App.root !== root || reports.get(root) !== report) return; try { const raw = localStorage.getItem(saved); if (raw === null) throw Error('备份不存在'); await MI.copyText(raw); MI.toast('记录备份已复制', 'ok'); } catch (error) { note('复制备份失败：' + error.message); } };
+      copy.onclick = async () => { if (App.root !== root || reports.get(root) !== report) return; try { const raw = localStorage.getItem(saved); if (raw === null) throw Error('备份不存在'); await MI.copyText(raw); } catch (error) { note('复制备份失败：' + error.message); } };
       row.append(copy); body.append(row);
     }
     const foot = document.createElement('div'); foot.className = 'm-foot';
@@ -216,11 +216,11 @@ const Session = (() => {
         if (localStorage.getItem(backupKey) !== report.raw) throw Error('备份核对失败，未替换原记录');
         localStorage.setItem(KEY(root), JSON.stringify(capture(root)));
         localStorage.removeItem(CURRENT_KEY(root));report.currentRaw=null;report.supplemental=false;
-        report.backups.push(backupKey); report.backupKey = backupKey; report.blocked = false; report.status = 'ready'; updateButton(); hide(); MI.toast('原记录已备份，当前会话已保存；状态栏可查看备份', 'ok');
+        report.backups.push(backupKey); report.backupKey = backupKey; report.blocked = false; report.status = 'ready'; updateButton(); hide();
       } catch (error) { note('会话未替换：' + error.message); }
     };
     const copy = document.createElement('button'); copy.type = 'button'; copy.className = 'tb-btn'; copy.textContent = '复制原记录';
-    copy.onclick = async () => { if (App.root !== root || reports.get(root) !== report) return; try { const raw = !report.blocked && report.backupKey ? localStorage.getItem(report.backupKey) : report.raw; if (raw === null) throw Error('原记录无法读取'); await MI.copyText(raw); MI.toast('原会话记录已复制，可另存备份', 'ok'); } catch (error) { note('复制原记录失败：' + error.message); } };
+    copy.onclick = async () => { if (App.root !== root || reports.get(root) !== report) return; try { const raw = !report.blocked && report.backupKey ? localStorage.getItem(report.backupKey) : report.raw; if (raw === null) throw Error('原记录无法读取'); await MI.copyText(raw); } catch (error) { note('复制原记录失败：' + error.message); } };
     foot.append(retry, copy, backup); box.append(head, body, foot);
     const previous = document.activeElement, hide = () => { if (Modal.stack.at(-1) === box) Modal.hide(); };
     const key = e => { if (Modal.stack.at(-1) !== box) return; if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); e.stopImmediatePropagation(); hide(); } if (e.key === 'Tab') { const buttons = [...box.querySelectorAll('button:not(:disabled)')]; if (e.shiftKey && document.activeElement === buttons[0]) { e.preventDefault(); buttons.at(-1).focus(); } else if (!e.shiftKey && document.activeElement === buttons.at(-1)) { e.preventDefault(); buttons[0].focus(); } } };

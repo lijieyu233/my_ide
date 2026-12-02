@@ -79,7 +79,7 @@ const Translate = (() => {
     // 自管 Esc：焦点在文本框里时也关掉（否则全局 Esc 的语义在这里就不一致了）
     box.dataset.selfEsc = '1';
     box.innerHTML = `
-      <div class="m-head">翻译 <span class="x" id="tr-x">✕</span></div>
+      <div class="m-head">翻译 <button type="button" class="x" id="tr-x" aria-label="关闭"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
       <div class="tr-body">
         <div class="tr-controls">
           <label>原文语言<select id="tr-source">${['自动检测',...LANGUAGES,...(LANGUAGES.includes(getConfig().source)||getConfig().source==='自动检测'?[]:[getConfig().source])].map(x=>`<option value="${esc(x)}" ${x===getConfig().source?'selected':''}>${esc(x)}</option>`).join('')}</select></label>
@@ -88,7 +88,7 @@ const Translate = (() => {
         <div class="tr-service-row"><label for="tr-provider">翻译服务</label><select id="tr-provider">${getProfiles().map(p=>`<option value="${esc(p.id)}" ${p.id===store().activeId?'selected':''}>${esc(p.name||p.model||'翻译服务')}</option>`).join('')}</select><button class="tb-btn" id="tr-settings" title="管理翻译服务">设置</button></div>
         <textarea class="tr-src" id="tr-src" spellcheck="false" rows="3"
           placeholder="输入或粘贴要翻译的文本（未选中文本时直接在这里写）"></textarea>
-        <div class="tr-arrow">↓</div>
+        <div class="tr-arrow"><svg class="ic" style="margin:0 auto;width:14px;height:14px" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M4.5 9.5L8 13l3.5-3.5"/></svg></div>
         <div class="tr-dst" id="tr-dst"></div>
       </div>
       <div class="m-foot">
@@ -113,7 +113,7 @@ const Translate = (() => {
       const target = cfg.target || '中文';
       const ticket=++requestSerial;translated=false;button.disabled=true;
       dstEl.classList.add('tr-pending');
-      dstEl.textContent = '⏳ 翻译中…';
+      dstEl.textContent = '翻译中…';
       let r;
       try {
         r = await window.myIDE.llm.chat(cfg, [
@@ -159,7 +159,7 @@ const Translate = (() => {
     box.querySelector('#tr-copy').onclick = () => {
       const txt = dstEl.textContent || '';
       if (!translated || !txt.trim() || dstEl.classList.contains('tr-pending')) { MI.toast('还没有译文', 'err'); return; }
-      MI.copyText(txt).then(() => MI.toast('已复制译文', 'ok'));
+      MI.copyText(txt);
     };
     srcEl.addEventListener('keydown', (e) => {
       // 回车直接翻译（2026-11-03 用户要求），Ctrl+Enter 保留。

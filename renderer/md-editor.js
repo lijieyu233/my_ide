@@ -370,7 +370,8 @@ window.MdEditor = (() => {
         if (wrap.querySelector('.cm-md-img-broken')) return;
         const ph = document.createElement('span');
         ph.className = 'cm-md-img-broken';
-        ph.textContent = '🖼 ' + (this.alt || this.src);
+        ph.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true" style="vertical-align:-2px;margin-right:4px"><rect x="2" y="3" width="12" height="10" rx="1.5"/><circle cx="5.5" cy="6.5" r="1"/><path d="M2.5 11.5l3-3 2.5 2.5 2-2 3.5 2.5"/></svg>';
+        ph.appendChild(document.createTextNode(this.alt || this.src));
         wrap.appendChild(ph);
       });
       // 点击 → 全屏查看（lightbox 由 plugin-loader 提供；运行时一定已定义）
@@ -1249,7 +1250,8 @@ window.MdEditor = (() => {
       // ▶ 运行（仅可执行语言显示）：新开 cmd 窗口执行，窗口保留可看输出
       if (RUNNABLE_LANGS.includes(String(this.lang || '').toLowerCase())) {
         const r = document.createElement('button');
-        r.textContent = '▶ 运行';
+        const runIcon = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true" style="width:11px;height:11px;vertical-align:-1px;margin-right:3px"><path d="M5 3.5l7.5 4.5-7.5 4.5z"/></svg>运行';
+        r.innerHTML = runIcon;
         r.title = '在新 cmd 窗口中运行此代码块';
         r.addEventListener('mousedown', (e) => e.preventDefault());
         r.addEventListener('click', async (e) => {
@@ -1263,7 +1265,7 @@ window.MdEditor = (() => {
             r.textContent = '失败';
             MI.toast('运行失败: ' + err, 'err');
           }
-          setTimeout(() => { r.textContent = '▶ 运行'; }, 1500);
+          setTimeout(() => { r.innerHTML = runIcon; }, 1500);
         });
         s.appendChild(r);
       }

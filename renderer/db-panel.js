@@ -5,6 +5,31 @@
 window.DbPanel = (() => {
   const B = () => window.myIDE && window.myIDE.db;
   let visible = false;
+  const ic = (body, extra = '') => '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"' + extra + '>' + body + '</svg>';
+  const IC = {
+    close: ic('<path d="M4 4l8 8M12 4l-8 8"/>'),
+    folder: ic('<path d="M2 4.2A1.2 1.2 0 0 1 3.2 3h3l1.3 1.5h5.3A1.2 1.2 0 0 1 14 5.7v6.1A1.2 1.2 0 0 1 12.8 13H3.2A1.2 1.2 0 0 1 2 11.8z"/>'),
+    plus: ic('<path d="M8 3.5v9M3.5 8h9"/>'),
+    minus: ic('<path d="M3.5 8h9"/>'),
+    imp: ic('<path d="M8 2.5v7M5.5 7L8 9.5 10.5 7M3 11.5v1.5h10v-1.5"/>'),
+    exp: ic('<path d="M8 9.5v-7M5.5 5L8 2.5 10.5 5M3 11.5v1.5h10v-1.5"/>'),
+    refresh: ic('<path d="M13 8a5 5 0 1 1-1.6-3.7M13 3.2v3.2H9.8"/>'),
+    check: ic('<path d="M3.2 8.4l3.2 3.2 6.4-6.8"/>'),
+    checkSm: ic('<path d="M3.2 8.4l3.2 3.2 6.4-6.8"/>', ' style="width:12px;height:12px;display:inline-block;vertical-align:-2px"'),
+    okDot: ic('<path d="M3.2 8.4l3.2 3.2 6.4-6.8"/>', ' style="width:12px;height:12px;display:inline-block;vertical-align:-2px;color:var(--green)"'),
+    errDot: ic('<path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6"/>', ' style="width:12px;height:12px;display:inline-block;vertical-align:-2px;color:var(--red)"'),
+    first: ic('<path d="M4 3.5v9M11.5 3.5L6.5 8l5 4.5"/>'),
+    prev: ic('<path d="M10 3.5L5.5 8l4.5 4.5"/>'),
+    next: ic('<path d="M6 3.5L10.5 8 6 12.5"/>'),
+    last: ic('<path d="M12 3.5v9M4.5 3.5L9.5 8l-5 4.5"/>'),
+    key: ic('<circle cx="5.5" cy="8" r="2.5"/><path d="M8 8h6M11.5 8v2M13.5 8v2"/>', ' style="width:12px;height:12px;display:inline-block;vertical-align:-2px"'),
+    bolt: ic('<path d="M9 2L4.5 9h3.5L7 14l4.5-7H8z"/>'),
+    history: ic('<circle cx="8" cy="8" r="5.5"/><path d="M8 4.8V8l2.2 1.4"/>'),
+    play: ic('<path d="M5 3.5l7 4.5-7 4.5z"/>'),
+    copy: ic('<rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1"/><path d="M10.5 5.5V3.8a.8.8 0 0 0-.8-.8H3.8a.8.8 0 0 0-.8.8v5.9a.8.8 0 0 0 .8.8h1.7"/>'),
+    grid: ic('<rect x="2.5" y="2.5" width="4.5" height="4.5" rx=".8"/><rect x="9" y="2.5" width="4.5" height="4.5" rx=".8"/><rect x="2.5" y="9" width="4.5" height="4.5" rx=".8"/><rect x="9" y="9" width="4.5" height="4.5" rx=".8"/>'),
+    fit: ic('<path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/>'),
+  };
 
   // ---------- 状态 ----------
   let conns = [];        // 已保存的连接配置 [{name,type,host,port,user,password,database,file}]
@@ -56,7 +81,7 @@ window.DbPanel = (() => {
     });
     const o = document.createElement('option');
     o.value = 'new';
-    o.textContent = '＋ 新建连接…';
+    o.textContent = '新建连接…';
     sel.appendChild(o);
     const st = document.getElementById('db-status');
     if (connId) {
@@ -79,7 +104,7 @@ window.DbPanel = (() => {
     const box = document.createElement('div');
     box.className = 'db-conn-form';
     box.innerHTML = `
-      <div class="m-head">${idx >= 0 ? '编辑连接' : '新建连接'} <span class="x" id="dbf-x">✕</span></div>
+      <div class="m-head">${idx >= 0 ? '编辑连接' : '新建连接'} <button type="button" class="x" id="dbf-x" aria-label="关闭">${IC.close}</button></div>
       <div class="m-body">
         <label class="m-label">类型</label>
         <select id="dbf-type">
@@ -93,7 +118,7 @@ window.DbPanel = (() => {
           <label class="m-label">数据库文件路径</label>
           <div class="dbf-row">
             <input id="dbf-file" type="text" placeholder="D:\\data\\notes.db">
-            <button class="tb-btn" id="dbf-pick" title="浏览…">📂</button>
+            <button type="button" class="tb-btn" id="dbf-pick" title="浏览…" aria-label="浏览">${IC.folder}</button>
           </div>
         </div>
         <div id="dbf-mysql" class="hidden">
@@ -165,7 +190,6 @@ window.DbPanel = (() => {
 
   // ---------- 连接 / 断开 ----------
   async function doConnect(cfg) {
-    MI.toast('正在连接 ' + connLabel(cfg) + '…', 'ok');
     if(!cfg.id){cfg.id=crypto.randomUUID();saveConns();}
     const r = await call('connect', cfg);
     if (!r) return;
@@ -175,7 +199,6 @@ window.DbPanel = (() => {
     schema = { tables: [], cols: {} }; // SQL 补全缓存随连接重置
     renderConnBar();
     renderTables();
-    MI.toast('已连接 ' + connLabel(cfg) + (r.serverInfo ? '（' + r.serverInfo + '）' : ''), 'ok');
   }
 
   async function doDisconnect() {
@@ -243,26 +266,26 @@ window.DbPanel = (() => {
       <span class="db-grid-title">${escapeHtml(curTable)}</span>
       <span class="db-grid-sub">${total} 行 · 主键：${escapeHtml(curPk.filter((k) => k !== '__rid').join(', ')) || '（无，按 rowid 定位）'}</span>
       <span class="spacer"></span>
-      <button class="vt-btn" id="db-add-row" title="插入一行（表单填写）">＋ 行</button>
-      <button class="vt-btn" id="db-del-row" title="删除勾选的行">－ 行</button>
-      <button class="vt-btn" id="db-import-csv" title="从 CSV 文件导入数据（首行须为表头）">📥 导入</button>
-      <button class="vt-btn" id="db-export-csv" title="导出当前表全部数据为 CSV（Excel 直开）">📤 CSV</button>
-      <button class="vt-btn" id="db-export-json" title="导出为 JSON 数组文件">📤 JSON</button>
-      <button class="vt-btn" id="db-export-sql" title="导出为 SQL INSERT 语句（可重放）">📤 SQL</button>
-      <button class="vt-btn" id="db-refresh" title="刷新当前页">🔄</button>`;
+      <button type="button" class="vt-btn" id="db-add-row" title="插入一行（表单填写）">${IC.plus} 行</button>
+      <button type="button" class="vt-btn" id="db-del-row" title="删除勾选的行">${IC.minus} 行</button>
+      <button type="button" class="vt-btn" id="db-import-csv" title="从 CSV 文件导入数据（首行须为表头）">${IC.imp} 导入</button>
+      <button type="button" class="vt-btn" id="db-export-csv" title="导出当前表全部数据为 CSV（Excel 直开）">${IC.exp} CSV</button>
+      <button type="button" class="vt-btn" id="db-export-json" title="导出为 JSON 数组文件">${IC.exp} JSON</button>
+      <button type="button" class="vt-btn" id="db-export-sql" title="导出为 SQL INSERT 语句（可重放）">${IC.exp} SQL</button>
+      <button type="button" class="vt-btn" id="db-refresh" title="刷新当前页" aria-label="刷新当前页">${IC.refresh}</button>`;
     el.appendChild(head);
 
     // 网格
     const wrap = document.createElement('div');
     wrap.className = 'db-grid-wrap';
     if (!r.rows.length) {
-      wrap.innerHTML = '<div class="db-hint">表中没有数据（点「＋ 行」插入）</div>';
+      wrap.innerHTML = '<div class="db-hint">表中没有数据（点击右上「行」插入）</div>';
     } else {
       const table = document.createElement('table');
       table.className = 'db-grid';
       const thead = document.createElement('thead');
       const hr = document.createElement('tr');
-      hr.innerHTML = '<th class="db-cb">✓</th>';
+      hr.innerHTML = '<th class="db-cb">' + IC.checkSm + '</th>';
       (r.columns || []).forEach((c) => {
         const th = document.createElement('th');
         th.textContent = c;
@@ -316,11 +339,11 @@ window.DbPanel = (() => {
     const bar = document.createElement('div');
     bar.className = 'db-pager';
     bar.innerHTML = `
-      <button class="vt-btn" id="db-pg-first" title="首页">⏮</button>
-      <button class="vt-btn" id="db-pg-prev" title="上一页">‹</button>
+      <button type="button" class="vt-btn" id="db-pg-first" title="首页" aria-label="首页">${IC.first}</button>
+      <button type="button" class="vt-btn" id="db-pg-prev" title="上一页" aria-label="上一页">${IC.prev}</button>
       <span class="db-pg-info"><input id="db-pg-num" type="number" min="1" max="${pages}" value="${page}"> / ${pages}</span>
-      <button class="vt-btn" id="db-pg-next" title="下一页">›</button>
-      <button class="vt-btn" id="db-pg-last" title="末页">⏭</button>
+      <button type="button" class="vt-btn" id="db-pg-next" title="下一页" aria-label="下一页">${IC.next}</button>
+      <button type="button" class="vt-btn" id="db-pg-last" title="末页" aria-label="末页">${IC.last}</button>
       <select id="db-pg-size" title="每页行数">
         ${[20, 50, 100, 200].map((n) => `<option value="${n}" ${n === pageSize ? 'selected' : ''}>${n} 行/页</option>`).join('')}
       </select>
@@ -364,7 +387,6 @@ window.DbPanel = (() => {
       const pkVals = curPk.map((k) => (k === '__rid' ? row.__rid : row[k]));
       const r = await call('updateCell', connId, curTable, curPk, pkVals, col, val);
       if (!r) { cancel(); return; }
-      MI.toast('已更新 ' + curTable + '.' + col, 'ok');
       loadData();
     };
     input.onkeydown = (e) => {
@@ -386,7 +408,6 @@ window.DbPanel = (() => {
     const pkRows = [...selRows].map((ri) => curPk.map((k) => (k === '__rid' ? r.rows[ri].__rid : r.rows[ri][k])));
     const res = await call('deleteRows', connId, curTable, curPk, pkRows);
     if (!res) return;
-    MI.toast('已删除 ' + res.affected + ' 行', 'ok');
     selRows.clear();
     loadData();
   }
@@ -401,7 +422,7 @@ window.DbPanel = (() => {
       <div class="m-body">
         <div class="db-insert-hint">留空的字段插入 NULL（自增主键可留空）</div>
         ${cols.map((c) => `
-          <label class="m-label">${escapeHtml(c)}${curPk.includes(c) ? ' 🔑' : ''}</label>
+          <label class="m-label">${escapeHtml(c)}${curPk.includes(c) ? ' ' + IC.key : ''}</label>
           <input type="text" data-col="${escapeHtml(c)}" placeholder="">`).join('')}
       </div>
       <div class="m-foot">
@@ -421,7 +442,6 @@ window.DbPanel = (() => {
       if (!cols2.length) { MI.toast('至少填写一个字段', 'err'); return; }
       const r = await call('insertRow', connId, curTable, cols2, vals);
       if (!r) return;
-      MI.toast('已插入 1 行', 'ok');
       done();
       loadData();
     };
@@ -507,7 +527,7 @@ window.DbPanel = (() => {
   // 结果表格渲染（runSql / EXPLAIN 共用）
   function renderRows(out, r) {
     out.innerHTML = '';
-    if (!r.rows.length) { out.innerHTML = '<div class="db-hint">✅ 无结果行</div>'; return; }
+    if (!r.rows.length) { out.innerHTML = '<div class="db-hint">无结果行</div>'; return; }
     const table = document.createElement('table');
     table.className = 'db-grid';
     const thead = document.createElement('thead');
@@ -549,7 +569,7 @@ window.DbPanel = (() => {
     const bar = document.createElement('div');
     bar.className = 'db-hint';
     bar.style.padding = '4px 10px';
-    bar.textContent = '⚡ 执行计划（' + (connCfg && connCfg.type === 'mysql' ? 'MySQL EXPLAIN' : connCfg && connCfg.type === 'postgres' ? 'PostgreSQL EXPLAIN' : 'SQLite EXPLAIN QUERY PLAN') + '）';
+    bar.textContent = '执行计划（' + (connCfg && connCfg.type === 'mysql' ? 'MySQL EXPLAIN' : connCfg && connCfg.type === 'postgres' ? 'PostgreSQL EXPLAIN' : 'SQLite EXPLAIN QUERY PLAN') + '）';
     out.innerHTML = '';
     out.appendChild(bar);
     const grid = document.createElement('div');
@@ -582,19 +602,18 @@ window.DbPanel = (() => {
       const t = new Date(it.ts);
       const p = (n) => String(n).padStart(2, '0');
       const short = it.sql.length > 120 ? it.sql.slice(0, 120) + '…' : it.sql;
-      d.innerHTML = `<span class="qh-dot">${it.ok ? '✅' : '❌'}</span>
+      d.innerHTML = `<span class="qh-dot">${it.ok ? IC.okDot : IC.errDot}</span>
         <span class="qh-sql">${escapeHtml(short)}</span>
         <span class="qh-ts">${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())} ${p(t.getHours())}:${p(t.getMinutes())}</span>`;
       d.onclick = () => {
         setSql(it.sql);
         Modal.hide();
         if (tab !== 'sql') switchTab('sql');
-        MI.toast('已载入历史 SQL', 'ok');
       };
       list.appendChild(d);
     });
     const clr = box.querySelector('#qh-clear');
-    if (clr) clr.onclick = () => { localStorage.removeItem(HIST_KEY); Modal.hide(); MI.toast('历史已清空', 'ok'); };
+    if (clr) clr.onclick = () => { localStorage.removeItem(HIST_KEY); Modal.hide(); };
   }
 
   function renderSql() {
@@ -603,10 +622,10 @@ window.DbPanel = (() => {
       <div class="db-sql-bar">
         <span class="db-sql-hint">Ctrl+Enter 运行 · 选中片段仅执行选中部分 · 输入表名/列名有补全</span>
         <span class="spacer"></span>
-        <button class="vt-btn" id="db-sql-explain" title="执行计划（对当前 SELECT 跑 EXPLAIN）">⚡ EXPLAIN</button>
-        <button class="vt-btn" id="db-sql-history" title="查询历史（最近 50 条，点击载入）">🕘 历史</button>
-        <button class="vt-btn" id="db-sql-run" title="运行 SQL (Ctrl+Enter)">▶ 运行</button>
-        <button class="vt-btn" id="db-sql-clear" title="清空">✕</button>
+        <button type="button" class="vt-btn" id="db-sql-explain" title="执行计划（对当前 SELECT 跑 EXPLAIN）">${IC.bolt} EXPLAIN</button>
+        <button type="button" class="vt-btn" id="db-sql-history" title="查询历史（最近 50 条，点击载入）">${IC.history} 历史</button>
+        <button type="button" class="vt-btn" id="db-sql-run" title="运行 SQL (Ctrl+Enter)">${IC.play} 运行</button>
+        <button type="button" class="vt-btn" id="db-sql-clear" title="清空" aria-label="清空">${IC.close}</button>
       </div>
       <div id="db-sql-input-wrap" class="db-sql-input-wrap"></div>
       <div id="db-sql-result" class="db-grid-wrap"><div class="db-hint">运行 SQL 后结果在此显示</div></div>`;
@@ -650,7 +669,7 @@ window.DbPanel = (() => {
     saveHistoryEntry(sql, !!r);
     if (!r) { out.replaceChildren(); return; }
     if (r.ok === 'write') {
-      out.innerHTML = '<div class="db-hint">✅ 执行成功' + (r.affected != null ? '（影响 ' + r.affected + ' 行' + (r.insertId ? '，ID=' + r.insertId : '') + '）' : '') + '</div>';
+      out.innerHTML = '<div class="db-hint">执行成功' + (r.affected != null ? '（影响 ' + r.affected + ' 行' + (r.insertId ? '，ID=' + r.insertId : '') + '）' : '') + '</div>';
       return;
     }
     renderRows(out, r);
@@ -676,7 +695,7 @@ window.DbPanel = (() => {
     head.innerHTML = `<span class="db-grid-title">${escapeHtml(curTable)}</span>
       <span class="db-grid-sub">${cols.length} 列 · ${cols.filter((c) => c.pk).length} 个主键列</span>
       <span class="spacer"></span>
-      <button class="vt-btn" id="db-ddl-copy" title="复制 CREATE 语句">⧉ 复制 DDL</button>`;
+      <button type="button" class="vt-btn" id="db-ddl-copy" title="复制 CREATE 语句">${IC.copy} 复制 DDL</button>`;
     el.appendChild(head);
     const table = document.createElement('table');
     table.className = 'db-grid';
@@ -687,7 +706,9 @@ window.DbPanel = (() => {
       const mk = (v, cls) => { const td = document.createElement('td'); td.textContent = v; if (cls) td.className = cls; tr.appendChild(td); };
       mk(c.name, c.pk ? 'db-pk' : '');
       mk(c.type || '');
-      mk(c.pk ? '🔑 是' : '');
+      const pkTd = document.createElement('td');
+      if (c.pk) pkTd.innerHTML = IC.key + ' 是';
+      tr.appendChild(pkTd);
       mk(c.extra || '');
       tbody.appendChild(tr);
     });
@@ -702,7 +723,6 @@ window.DbPanel = (() => {
     el.appendChild(pre);
     head.querySelector('#db-ddl-copy').onclick = () => {
       MI.copyText((ddl && ddl.ddl) || '');
-      MI.toast('已复制 CREATE 语句', 'ok');
     };
   }
 
@@ -805,11 +825,11 @@ window.DbPanel = (() => {
     bar.innerHTML = `
       <span class="db-grid-sub">${d.tables.length} 张表 · ${d.relations.length} 个外键关系 · 拖动表节点调整布局 · 滚轮缩放 · 空白处拖动平移</span>
       <span class="spacer"></span>
-      <button class="vt-btn" id="er-relayout" title="重新自动布局（清除手动位置）">⊞ 自动布局</button>
-      <button class="vt-btn" id="er-fit" title="缩放到适合窗口">⤢ 适应窗口</button>
-      <button class="vt-btn" id="er-zoom-in" title="放大">＋</button>
-      <button class="vt-btn" id="er-zoom-out" title="缩小">－</button>
-      <button class="vt-btn" id="er-zoom-reset" title="重置缩放（100%）">1:1</button>`;
+      <button type="button" class="vt-btn" id="er-relayout" title="重新自动布局（清除手动位置）">${IC.grid} 自动布局</button>
+      <button type="button" class="vt-btn" id="er-fit" title="缩放到适合窗口">${IC.fit} 适应窗口</button>
+      <button type="button" class="vt-btn" id="er-zoom-in" title="放大" aria-label="放大">${IC.plus}</button>
+      <button type="button" class="vt-btn" id="er-zoom-out" title="缩小" aria-label="缩小">${IC.minus}</button>
+      <button type="button" class="vt-btn" id="er-zoom-reset" title="重置缩放（100%）">1:1</button>`;
     el.appendChild(bar);
     const canvas = document.createElement('div');
     canvas.className = 'er-canvas';
@@ -869,7 +889,7 @@ window.DbPanel = (() => {
           const tx = document.createElementNS(NS, 'text');
           tx.setAttribute('x', 8); tx.setAttribute('y', ER.H_TITLE + i * ER.H_COL + 14);
           tx.setAttribute('class', 'er-col' + (c.pk ? ' pk' : ''));
-          tx.textContent = (c.pk ? '🔑 ' : '') + c.name + '  ' + (c.type || '');
+          tx.textContent = (c.pk ? 'PK ' : '') + c.name + '  ' + (c.type || '');
           g.appendChild(tx);
         }
         if (t.columns.length > ER.MAX_COLS) {
@@ -987,10 +1007,8 @@ window.DbPanel = (() => {
     const file = await window.myIDE.fs.pickSave('导出 ' + f.label, curTable + '.' + f.ext,
       [{ name: f.name, extensions: [f.ext] }, { name: '所有文件', extensions: ['*'] }]);
     if (!file) return;
-    MI.toast('正在导出 ' + curTable + '…', 'ok');
     const r = await call('exportCsv', connId, curTable, file, fmt);
     if (!r) return;
-    MI.toast('已导出 ' + r.rows + ' 行（' + f.label + '）→ ' + file, 'ok');
   }
 
   async function importCsv() {
@@ -1002,7 +1020,6 @@ window.DbPanel = (() => {
     if (!okc) return;
     const r = await call('importCsv', connId, curTable, file);
     if (!r) return;
-    MI.toast('已导入 ' + r.inserted + ' 行', 'ok');
     loadData();
   }
 

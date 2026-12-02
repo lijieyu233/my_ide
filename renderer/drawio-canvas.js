@@ -130,10 +130,21 @@ window.DrawioCanvas = (() => {
       toolbar.append(container);
       return container;
     }
-    function button(container, text, title, action) {
+    const iconSvg = path => '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true">' + path + '</svg>';
+    function button(container, text, title, action, icon = '') {
       const element = document.createElement('button');
+      element.type = 'button';
       element.className = 'vt-btn';
-      element.textContent = text;
+      if (icon) {
+        element.innerHTML = iconSvg(icon);
+        if (text) {
+          const span = document.createElement('span');
+          span.textContent = text;
+          element.append(span);
+        }
+      } else {
+        element.textContent = text;
+      }
       element.title = title;
       element.setAttribute('aria-label', title);
       element.onclick = action;
@@ -150,24 +161,24 @@ window.DrawioCanvas = (() => {
     }
 
     const insertion = group('插入');
-    const pasteButton = button(insertion, '粘贴图片', '粘贴图片（Ctrl+V）', () => void paste());
+    const pasteButton = button(insertion, '粘贴图片', '粘贴图片（Ctrl+V）', () => void paste(), '<rect x="2.5" y="3" width="11" height="10" rx="1.4"/><circle cx="6" cy="6.5" r="1"/><path d="M3 11.5l3-3 2.5 2.5 2-2 2.5 2.5"/>');
     button(insertion, '添加文字', '添加文字', () => {
       const view = camera();
       addText(position((selected?.x ?? view.x) + 24, (selected?.y ?? view.y) + 24));
-    });
+    }, '<path d="M3.5 4h9M8 4v8.5M5.5 12.5h5"/>');
     const editing = group('编辑');
     button(editing, '保存', '保存画布（Ctrl+S）', () => {
       finishText();
       onSave();
-    });
-    const undoButton = button(editing, '撤销', '撤销（Ctrl+Z）', () => history(undo, redo));
-    const redoButton = button(editing, '重做', '重做（Ctrl+Y）', () => history(redo, undo));
-    const deleteButton = button(editing, '删除元素', '删除选中项（Delete）', removeSelected);
+    }, '<path d="M3 2.5h8l2 2v9H3z"/><path d="M5.5 2.5v3.5h5V2.5M5.5 13.5V9.5h5v4"/>');
+    const undoButton = button(editing, '撤销', '撤销（Ctrl+Z）', () => history(undo, redo), '<path d="M3.5 6.5h6a3.5 3.5 0 1 1 0 7H6"/><path d="M6 4L3.5 6.5 6 9"/>');
+    const redoButton = button(editing, '重做', '重做（Ctrl+Y）', () => history(redo, undo), '<path d="M12.5 6.5h-6a3.5 3.5 0 1 0 0 7H10"/><path d="M10 4l2.5 2.5L10 9"/>');
+    const deleteButton = button(editing, '删除元素', '删除选中项（Delete）', removeSelected, '<path d="M3 4.5h10M6 4.5V2.7h4v1.8M4.5 4.5l.6 9h5.8l.6-9M6.8 7v4M9.2 7v4"/>');
     const view = group('画布视图');
-    button(view, '−', '缩小画布', () => setZoom(zoom - 0.1));
+    button(view, '', '缩小画布', () => setZoom(zoom - 0.1), '<path d="M3.5 8h9"/>');
     const zoomButton = button(view, '', '实际大小（100%）', () => setZoom(1));
-    button(view, '+', '放大画布', () => setZoom(zoom + 0.1));
-    button(view, '适应', '适应内容', fitContent);
+    button(view, '', '放大画布', () => setZoom(zoom + 0.1), '<path d="M8 3.5v9M3.5 8h9"/>');
+    button(view, '适应', '适应内容', fitContent, '<path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/>');
     const appearance = group('画布外观');
     appearance.classList.add('diagram-canvas-appearance');
     const backgroundButton = button(appearance, '背景', '画布背景', () => {
@@ -233,7 +244,7 @@ window.DrawioCanvas = (() => {
     favorites.setAttribute('aria-label', '收藏的背景色');
     backgroundPanel.append(colorPicker.root, palette, custom, favoriteHeader, favorites);
     appearance.append(backgroundPanel);
-    button(appearance, '还原', '还原打开文件时的背景', () => change(() => { background = canvas.background; }));
+    button(appearance, '还原', '还原打开文件时的背景', () => change(() => { background = canvas.background; }), '<path d="M3 6a5 5 0 1 1 .1 4M3 2v4h4"/>');
     const gridInput = control(appearance, '网格', 'checkbox', input => change(() => { grid = input.checked; }));
     const textTools = group('文字样式');
     const fontInput = control(textTools, '字号', 'number', input => updateFont({
@@ -266,7 +277,7 @@ window.DrawioCanvas = (() => {
       const limit = Math.min(1, 100000 / Math.max(width, height));
       change(() => updateImageSize(selected, width, height, limit));
     });
-    const previewButton = button(sizeTools, '放大查看', '放大查看图片（Enter）', () => previewImage(selected));
+    const previewButton = button(sizeTools, '放大查看', '放大查看图片（Enter）', () => previewImage(selected), '<circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2l3.3 3.3M5.4 7h3.2M7 5.4v3.2"/>');
 
     function previewImage(item) {
       if (!isCurrent() || item?.type !== 'image') return;
@@ -570,7 +581,6 @@ window.DrawioCanvas = (() => {
       const { opacity, fontSize, color, fill, type } = item;
       styles[type === 'rectangle' ? 'text' : type] = { opacity: opacity ?? 100, fontSize, color, fill };
       localStorage.setItem(styleKey, JSON.stringify(styles));
-      MI.toast('默认样式已设置', 'ok');
     }
     async function editStyle(item) {
       const version = revision;
@@ -645,7 +655,6 @@ window.DrawioCanvas = (() => {
     function connect(item, start = null) {
       connector = { item, start };
       board.classList.add('connecting');
-      MI.toast('请选择连线的目标元素', 'ok');
     }
     function stopConnect() {
       connector = null;
@@ -691,11 +700,9 @@ window.DrawioCanvas = (() => {
           action('复制', () => copyObject(item), 'Ctrl+C'),
           action('复制为图像', async () => {
             if (!await window.myIDE.clip.writePng(await assets.renderPng(item))) throw Error('复制图像失败');
-            MI.toast('图像已复制', 'ok');
           }),
           action('复制为 SVG', async () => {
             if (!await window.myIDE.clip.copy(assets.makeSvg(item).xml)) throw Error('复制 SVG 失败');
-            MI.toast('SVG 已复制', 'ok');
           }),
           action('创建副本', () => insertCopy(item), 'Ctrl+D')],
         [action(item.locked ? '解锁' : '锁定', () => change(() => {
@@ -715,7 +722,7 @@ window.DrawioCanvas = (() => {
           if ((item.points || []).length >= 32) throw Error('连接点最多 32 个');
           setPoints(item, [...(item.points || []), chosenPort]);
         }, '', disabled), action('编辑连接点…', () => editPoints(item), '', disabled)],
-        [action('添加到便签本', () => { assets.addScratch(item, assets.pack(item)); MI.toast('已添加到便签本', 'ok'); })],
+        [action('添加到便签本', () => { assets.addScratch(item, assets.pack(item)); })],
       ]);
     }
 

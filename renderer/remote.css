@@ -22,7 +22,7 @@
 #panel-remote .remote-side-actions .vt-btn { min-height:2.31em; border-color:transparent; font-size:.92em; color:var(--text-dim); }#panel-remote #remote-delete:hover:not(:disabled) { color:var(--red); }#panel-remote #remote-refresh { margin-left:auto; width:2.5em; padding:0; }
 :is(#remote-main,#panel-remote) button:disabled { opacity:.38; cursor:default; }
 #remote-main :is(.tb-btn,.vt-btn):hover:not(:disabled),#panel-remote .vt-btn:hover:not(:disabled),.remote-form .tb-btn:hover:not(:disabled) { background:var(--bg-hover); border-color:color-mix(in srgb,var(--btn-border) 80%,transparent); }
-:is(#remote-main,#panel-remote,.remote-form) :is(button,input,select):focus-visible { outline:1px solid var(--accent); outline-offset:2px; }
+:is(#remote-main,#panel-remote,.remote-form) button:focus-visible { outline:1px solid var(--accent); outline-offset:2px; }
 #remote-main .remote-primary,.remote-form .m-ok { color:var(--text-bright); border-color:color-mix(in srgb,var(--accent) 32%,var(--btn-border)); background:color-mix(in srgb,var(--accent) 14%,var(--bg-panel)); }#remote-main .remote-primary:hover:not(:disabled) { background:color-mix(in srgb,var(--accent) 22%,var(--bg-panel)); }
 .remote-toolbar { display:flex; align-items:center; justify-content:space-between; gap:1em; min-height:4.31em; padding:.6em 1.23em; flex-wrap:wrap; border-bottom:1px solid color-mix(in srgb,var(--border) 60%,transparent); background:var(--bg-panel); }
 .remote-identity { display:flex; align-items:flex-start; gap:.65em; min-width:0; flex:1 1 13em; }.remote-identity>div { min-width:0; }
@@ -31,7 +31,7 @@
 .remote-state { display:inline-flex; align-items:center; gap:.45em; flex:0 0 auto; color:var(--text-dim); font-size:.85em; line-height:1.4; }
 #remote-endpoint { display:block; margin-top:.25em; color:var(--text-dim); font:.88em var(--font-mono); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .remote-toolbar-actions { display:flex; align-items:center; flex-wrap:wrap; gap:.6em; font-size:.92em; }#remote-connect { min-width:5.5em; }#remote-main .remote-muted { color:var(--text-dim); border-color:transparent; }#remote-main #remote-disconnect:hover:not(:disabled) { color:var(--red); border-color:color-mix(in srgb,var(--red) 35%,var(--btn-border)); }
-#remote-main input,#remote-main select,.remote-form input,.remote-form select { color:var(--text); background:var(--bg-input); border:1px solid color-mix(in srgb,var(--btn-border) 75%,transparent); border-radius:.38em; padding:.4em .6em; font:inherit; min-width:0; }#remote-main input:focus,.remote-form input:focus { border-color:var(--accent); }
+#remote-main input,#remote-main select,.remote-form input,.remote-form select { color:var(--text); background:var(--bg-input); border:1px solid color-mix(in srgb,var(--btn-border) 75%,transparent); border-radius:.38em; padding:.4em .6em; font:inherit; min-width:0; }#remote-main :is(input,select):focus,.remote-form :is(input,select):focus { outline:none; border-color:var(--accent); }
 /* 普通连接状态已有标题和状态点，不再占一整行；错误留在导航栏并可悬停读全文。 */
 /* 提示区：成功和失败都要能看到。
    原来只有 .error 才 display:block，非错误提示一律隐藏 —— 实测「编辑远程文件」
@@ -46,7 +46,7 @@
 #remote-terminal-area { display:flex; flex:1; min-height:0; flex-direction:column; margin:0; border:0; border-radius:0; overflow:hidden; }
 #remote-terminal-tabs { display:flex; gap:.15em; padding:0 .3em; overflow:auto; flex-shrink:0; background:var(--bg-tabbar); }#remote-terminal-tabs:empty { display:none; }
 .remote-terminal-tab { display:flex; align-items:center; height:2.77em; border-bottom:2px solid transparent; flex:0 0 auto; }.remote-terminal-tab.active { border-color:var(--accent); background:color-mix(in srgb,var(--text) 3%,transparent); }
-.remote-terminal-tab button { border:0; background:none; color:var(--text-dim); cursor:pointer; padding:.6em 1em; font:inherit; font-size:.92em; }.remote-terminal-tab.active button:first-child { color:var(--text); }.remote-terminal-tab button:last-child { padding:.3em; margin-right:.6em; border-radius:.25em; font-size:1em; opacity:.6; }.remote-terminal-tab button:last-child:hover { background:var(--bg-hover); opacity:1; }
+.remote-terminal-tab button { border:0; background:none; color:var(--text-dim); cursor:pointer; padding:.6em 1em; font:inherit; font-size:.92em; }.remote-terminal-tab.active button:first-child { color:var(--text); }.remote-terminal-tab button:last-child { display:inline-flex; align-items:center; justify-content:center; padding:.3em; margin-right:.6em; border-radius:.25em; opacity:.6; }.remote-terminal-tab button:last-child:hover { background:var(--bg-hover); opacity:1; }
 .remote-terminal-tab button:first-child { max-width:18em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #remote-terminal-panes { flex:1; min-height:0; position:relative; background:var(--bg); overflow:hidden; }
 .remote-terminal { position:absolute; inset:1em 1.23em; }.remote-terminal .xterm { height:100%; }.remote-terminal .xterm-screen { min-width:0; }.remote-terminal .xterm-viewport { background:transparent!important; }
@@ -217,8 +217,6 @@
 }
 .re-box .m-head { flex: 0 0 auto; padding: .75em 1em; border-bottom: 1px solid var(--border-pane); }
 .re-box .re-title { font-weight: 600; color: var(--text-bright); }
-.re-box .x { float: right; cursor: pointer; color: var(--text-dim); }
-.re-box .x:hover { color: var(--text-bright); }
 .re-sub {
   flex: 0 0 auto; padding: .35em 1em .55em;
   font-size: .82em; color: var(--text-dim);
@@ -284,7 +282,7 @@
 .remote-ops-acts { display: flex; gap: .28em; flex: 0 0 auto; }
 /* 「更多」下拉（2026-10-28）：把每行 5 个按钮压到 3 个以内，降低视觉噪音 */
 .remote-ops-acts { position: relative; }
-.remote-ops-more { min-width: 2em; letter-spacing: .1em; }
+.remote-ops-more { display: inline-flex; align-items: center; justify-content: center; min-width: 2em; padding: .4em .45em; }
 .remote-ops-menu {
   position: fixed; left: 0; top: 0; z-index: 60;
   display: flex; flex-direction: column; gap: .2em;
@@ -344,7 +342,7 @@
 .remote-ops-dlg-body .impact { color: var(--red); }
 .remote-ops-dlg-body .cur { color: var(--text-dim); }
 .remote-ops-pre {
-  margin: 0; font-family: "Cascadia Code", Consolas, monospace;
+  margin: 0; font-family: var(--font-mono);
   font-size: .92em; line-height: 1.55; white-space: pre-wrap; word-break: break-word;
   color: var(--text);
 }
@@ -353,7 +351,7 @@
   padding: .7em 1.1em; border-top: 1px solid var(--border);
   background: color-mix(in srgb, var(--bg-panel) 55%, transparent);
 }
-.remote-ops-danger { background: var(--red); border-color: var(--red); color: var(--on-accent, #fff); font-weight: 600; }
+.remote-ops-danger { background: var(--red); border-color: var(--red); color: var(--on-accent); font-weight: 600; }
 
 /* ---------- 三层行结构 + 工具行（2026-10-28）---------- */
 .remote-ops-line1 { display: flex; align-items: center; gap: .5em; min-width: 0; width: 100%; }
@@ -377,7 +375,7 @@
 /* 工具行 */
 .remote-ops-tools { display: flex; align-items: center; gap: .5em; padding: .45em .7em; border-bottom: 1px solid color-mix(in srgb, var(--border) 40%, transparent); flex-wrap: wrap; }
 .remote-ops-search { flex: 1 1 12em; min-width: 8em; background: var(--bg-input); color: var(--text); border: 1px solid var(--border); border-radius: .35em; padding: .28em .55em; font: inherit; font-size: .82em; }
-.remote-ops-search:focus { outline: 1px solid var(--accent); outline-offset: -1px; }
+.remote-ops-search:focus, .remote-ops-sort:focus, .remote-drawer-level:focus, .remote-drawer-search:focus { outline: none; border-color: var(--accent); }
 .remote-ops-onlybad { display: inline-flex; align-items: center; gap: .35em; font-size: .8em; color: var(--text-dim); cursor: pointer; white-space: nowrap; }
 .remote-ops-onlybad input { appearance: none; -webkit-appearance: none; width: .95em; height: .95em; margin: 0; border: 1px solid var(--border-mid); border-radius: .18em; background: var(--bg-input); cursor: pointer; position: relative; }
 .remote-ops-onlybad input:checked { background: var(--accent); border-color: var(--accent); }
@@ -389,6 +387,9 @@
 .remote-drawer-mask { position: fixed; inset: 0; z-index: 300; background: #0007; display: flex; justify-content: flex-end; }
 .remote-drawer { width: min(60em, 92vw); height: 100%; display: flex; flex-direction: column; background: var(--bg-panel); border-left: 1px solid var(--border-mid); box-shadow: -8px 0 32px #0007; }
 .remote-drawer-head { display: flex; align-items: center; gap: .5em; padding: .6em .8em; border-bottom: 1px solid var(--border); flex-wrap: wrap; flex: 0 0 auto; }
+.remote-drawer-head .x { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--text-dim); cursor: pointer; }
+.remote-drawer-head .x:hover { color: var(--red); background: var(--bg-hover); }
+.remote-drawer-head .x svg.ic { width: 13px; height: 13px; }
 .remote-drawer-title { font-weight: 600; color: var(--text-bright); margin-right: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .remote-drawer-follow { display: inline-flex; align-items: center; gap: .3em; font-size: .8em; color: var(--text-dim); cursor: pointer; }
 .remote-drawer-follow input { accent-color: var(--accent); margin: 0; }
@@ -397,7 +398,7 @@
 .remote-drawer-count { font-size: .78em; color: var(--text-dim); white-space: nowrap; }
 .remote-drawer-body { flex: 1; min-height: 0; overflow: auto; }
 .remote-drawer-lines { padding: .3em 0; }
-.remote-drawer-line { display: flex; gap: .6em; padding: .1em .8em; font-family: "Cascadia Code", Consolas, monospace; font-size: .82em; line-height: 1.55; }
+.remote-drawer-line { display: flex; gap: .6em; padding: .1em .8em; font-family: var(--font-mono); font-size: .82em; line-height: 1.55; }
 .remote-drawer-line:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
 .remote-drawer-no { flex: 0 0 3em; text-align: right; color: color-mix(in srgb, var(--text-dim) 60%, transparent); user-select: none; }
 .remote-drawer-txt { flex: 1; min-width: 0; white-space: pre-wrap; word-break: break-word; }
@@ -417,6 +418,7 @@
 .remote-ops-th.is-sortable { cursor: pointer; }
 .remote-ops-th.is-sortable:hover { color: var(--text-bright); }
 .remote-ops-th.is-active { color: var(--accent); font-weight: 600; }
+.remote-ops-sort-ic { width: .9em; height: .9em; vertical-align: -.15em; margin-left: .2em; }
 .remote-ops-th-acts { flex: 0 0 9.66rem; text-align: right; }
 .remote-ops-arrow { font-style: normal; opacity: .7; }
 
@@ -426,7 +428,7 @@
   text-overflow: ellipsis; flex-shrink: 0; font-size: .86rem; color: var(--text); }
 .remote-ops-td-name { display: flex; align-items: center; gap: .4em; min-width: 0; overflow: hidden; }
 .remote-ops-td.is-num { font-variant-numeric: tabular-nums; color: var(--text-dim); }
-.remote-ops-td.is-mono { font-family: "Cascadia Code", Consolas, monospace; font-size: .78em; color: var(--text-dim); }
+.remote-ops-td.is-mono { font-family: var(--font-mono); font-size: .78em; color: var(--text-dim); }
 .remote-ops-td-acts { flex: 0 0 9.66rem; box-sizing: border-box; }
 .remote-ops-td[data-level=ok] { color: var(--green); }
 .remote-ops-td[data-level=warn] { color: var(--yellow); }
@@ -450,7 +452,8 @@
   background: color-mix(in srgb, var(--red) 10%, transparent);
   font-size: .82em; }
 .remote-ov-alert:empty { display: none; }
-.remote-ov-alert-ico { color: var(--red); font-size: 1.1em; line-height: 1; }
+.remote-ov-alert-ico { display: inline-flex; align-items: center; color: var(--red); line-height: 1; }
+.remote-ov-alert-ico svg.ic { width: 1.05em; height: 1.05em; }
 .remote-ov-alert-item {
   border: 0; background: transparent; padding: .1em .25em; border-radius: .25em;
   color: var(--text-bright); font: inherit; cursor: pointer; text-align: left;
@@ -466,7 +469,9 @@
   color: var(--text-dim); font: inherit; font-size: .82em; cursor: pointer; text-align: left;
 }
 .remote-ops-group:hover { background: color-mix(in srgb, var(--text) 9%, transparent); color: var(--text); }
-.remote-ops-group-caret { width: 1em; text-align: center; font-size: .9em; }
+.remote-ops-group-caret { display: inline-flex; align-items: center; justify-content: center; width: 1em; }
+.remote-ops-group-caret svg.ic { width: .9em; height: .9em; transition: transform .15s ease; }
+.remote-ops-group.is-collapsed .remote-ops-group-caret svg.ic { transform: rotate(-90deg); }
 .remote-ops-group-name { font-weight: 600; }
 .remote-ops-group em { font-style: normal; opacity: .75; }
 .remote-ops-group.is-collapsed { color: var(--text-dim); opacity: .85; }

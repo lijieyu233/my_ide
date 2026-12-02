@@ -10,6 +10,9 @@ window.ClipboardPanel = (() => {
   const q = id => document.getElementById(id);
   const api = () => window.myIDE.clipboardHistory;
   const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const ICO_IMAGE = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.2"/><circle cx="5.5" cy="6.2" r="1"/><path d="M2.6 11.4l3.2-3 2.4 2.2 2.2-2.2 3 3"/></svg>';
+  const ICO_TEXT = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2h5l3 3v9H4zM9 2v3h3M6 8h4M6 10.8h4"/></svg>';
+  const ICO_WARN = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2 1.8 13.4h12.4z"/><path d="M8 6.4v3.4"/><circle class="fill" cx="8" cy="11.6" r=".7"/></svg>';
 
   let entries = [], settings = {}, stats = {}, selectedId = null, filter = 'all', query = '', watching = true;
   let loading = false, visible = false, initialized = false, unsubscribe = null;
@@ -138,7 +141,7 @@ function renderRow(entry) {
   const picked = selection.has(entry.id);
   const thumb = entry.kind === 'image' && !entry.missing
     ? '<span class="clip-thumb" data-clip-thumb="' + esc(entry.id) + '"></span>'
-    : '<span class="clip-kind">' + (entry.kind === 'image' ? '🖼' : '📄') + '</span>';
+    : '<span class="clip-kind">' + (entry.kind === 'image' ? ICO_IMAGE : ICO_TEXT) + '</span>';
   const title = entry.kind === 'image' ? (entry.note || entry.preview) : (entry.text || '').replace(/\s+/g, ' ').trim();
   return '<div class="clip-row' + (active ? ' active' : '') + (picked ? ' selected' : '')
     + '" data-clip-id="' + esc(entry.id) + '" role="option" tabindex="0" aria-selected="' + (picked ? 'true' : 'false') + '">'
@@ -147,7 +150,7 @@ function renderRow(entry) {
     + '<span class="clip-row-meta">' + fmtTime(entry.copiedAt)
     + (entry.kind === 'image' ? ' · ' + fmtBytes(entry.bytes) : '')
     + (entry.pinned ? ' · 已固定' : '') + (entry.note ? ' · 有备注' : '')
-    + (entry.missing ? ' · ⚠ 图片文件丢失' : '') + '</span></span>'
+    + (entry.missing ? ' · <span class="clip-missing">' + ICO_WARN + '图片文件丢失</span>' : '') + '</span></span>'
     // 行内删除按钮：hover 或选中时才显形，避免一列按钮糊满列表。
     + '<button class="clip-row-del" data-clip-del="' + esc(entry.id) + '" title="删除这条" aria-label="删除这条">'
     + '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.4 4.4h9.2M6.2 4.4V2.8h3.6v1.6M4.6 4.4l.6 8.8h5.6l.6-8.8"/></svg>'
@@ -414,7 +417,7 @@ async function pinSelection(picked) {
       node.style.backgroundImage = 'url(data:image/png;base64,' + data.base64 + ')';
       node.classList.add('has-image');
     } catch {
-      node.textContent = '🖼';
+      node.innerHTML = ICO_IMAGE;
     }
   }
 

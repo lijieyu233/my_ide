@@ -1121,7 +1121,8 @@ const App = (() => {
       // ✕ 关闭项目（右键菜单保留完整动作）
       const x = document.createElement('span');
       x.className = 'proj-close';
-      x.textContent = '✕';
+      x.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>';
+      x.setAttribute('aria-label', '移除项目');
       x.title = '移除项目';
       const doRemove = () => removeProject(pr.path);
       x.onclick = (e) => { e.stopPropagation(); doRemove(); };
@@ -1143,7 +1144,7 @@ const App = (() => {
         };
         if (pr.path !== root) mk('📂 打开此项目', () => openProject(pr.path));
         mk('📋 复制完整路径', () => {
-          navigator.clipboard.writeText(pr.path).then(() => MI.toast('路径已复制', 'ok'));
+          navigator.clipboard.writeText(pr.path);
         });
         mk('🗂 在资源管理器中显示', () => window.myIDE.shell.showInFolder(pr.path));
         mk('✕ 关闭项目' + (pr.path === root ? '（当前）' : ''), () => doRemove(), true);
@@ -1574,7 +1575,7 @@ const App = (() => {
     window.addEventListener('resize', updateProjBarOverflow);
     // 插件热重载：plugins/ 目录变更自动重载
     window.myIDE.plugins.onChanged(() => {
-      MI.loadPlugins().then(() => MI.toast('🔌 插件已热重载', 'ok'));
+      MI.loadPlugins();
     });
 
     loadProjects();

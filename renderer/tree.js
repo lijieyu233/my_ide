@@ -612,8 +612,7 @@ const Tree = (() => {
   async function runItem(item) {
     if (item.type === 'dir') return;
     const r = await window.myIDE.shell.runFile(item.path);
-    if (r && r.ok) MI.toast('▶ 已通过 ' + r.how + ' 运行 ' + item.name, 'ok');
-    else MI.toast('运行失败: ' + ((r && r.error) || '未知错误'), 'err');
+    if (!r || !r.ok) MI.toast('运行失败: ' + ((r && r.error) || '未知错误'), 'err');
   }
   const RUNNABLE = ['exe', 'html', 'htm', 'py', 'js', 'bat', 'cmd', 'ps1', 'sh'];
   function canRun(name) { return RUNNABLE.includes((name.split('.').pop() || '').toLowerCase()); }
@@ -896,7 +895,6 @@ const Tree = (() => {
   async function copyPath(p) {
     try {
       await MI.copyText(p);
-      MI.toast('📋 已复制完整路径\n' + p, 'ok');
     } catch (e) {
       MI.toast('复制失败: ' + String(e), 'err');
     }
@@ -910,7 +908,6 @@ const Tree = (() => {
     cutMode = false; // 复制覆盖剪切态
     await window.myIDE.clip.copyFiles(copiedPaths, false);
     render(); // 清除可能的剪切半透明标记
-    MI.toast('📋 已复制 ' + (paths.length > 1 ? paths.length + ' 个文件' : paths[0].split(/[\\/]/).pop()), 'ok');
   }
 
   // Ctrl+X 剪切：记录来源 + 标记剪切态，粘贴时改为移动
@@ -921,7 +918,6 @@ const Tree = (() => {
     cutMode = true;
     await window.myIDE.clip.copyFiles(copiedPaths, true); // move=true：外部粘贴时资源管理器执行移动（剪切语义）
     render(); // 剪切项半透明反馈（否则树上看不出剪切已生效）
-    MI.toast('✂ 已剪切 ' + (paths.length > 1 ? paths.length + ' 个文件' : paths[0].split(/[\\/]/).pop()) + '，粘贴时移动', 'ok');
   }
 
   // 粘贴目标：选中目录 → 该目录；选中文件 → 所在目录；无选中 → 根目录
@@ -960,10 +956,10 @@ const Tree = (() => {
     const runOperation=()=>window.Viewer?.withCopyChange?Viewer.withCopyChange(movable,targets,perform):perform();
     const result=await (window.PathProgress?PathProgress.track(runOperation):runOperation());
     if(result?.operationId&&result.published)pushUndo({type:'copy',operationId:result.operationId,projectRoot:operationRoot,targets:result.targets,label:actionLabel+' '+result.targets.length+' 项'});
-    if(result?.cancelled){MI.toast('已取消'+actionLabel+(result.operationId?'；恢复记录已保留':''),'ok');return 0;}
+    if(result?.cancelled)return 0;
     if(result?.changedPaths?.length&&rootPath===operationRoot){invalidateAll();render();App.refreshGit();}
     if(!result?.ok){MI.toast(actionLabel+'失败: '+(result?.error||'未返回成功')+'；可从「恢复文件操作」核对已完成部分','err');return 0;}
-    MI.toast('✅ 已'+actionLabel+' '+result.targets.length+' 项'+(rootPath!==operationRoot?'（原项目）':''),'ok');return result.targets.length;
+    return result.targets.length;
   }
 
   async function restoreCopy(operationRoot,record) {
@@ -975,7 +971,7 @@ const Tree = (() => {
     const runOperation=()=>window.Viewer?.withCopyChange?Viewer.withCopyChange([],record.targets||[],perform,'恢复'):perform();
     const r=await (window.PathProgress?PathProgress.track(runOperation):runOperation());
     if(r?.changedPaths?.length&&rootPath===operationRoot){invalidateAll();render();App.refreshGit();}
-    if(r?.ok){for(let i=undoStack.length-1;i>=0;i--)if(undoStack[i].operationId===record.operationId)undoStack.splice(i,1);MI.toast('↩ 已恢复 '+record.label,'ok');}
+    if(r?.ok){for(let i=undoStack.length-1;i>=0;i--)if(undoStack[i].operationId===record.operationId)undoStack.splice(i,1);}
     else if(!r?.cancelled)MI.toast('恢复未完成: '+(r?.error||'未返回成功')+'；记录已保留，可重试或导出','err');
     return r;
   }
@@ -984,7 +980,7 @@ const Tree = (() => {
     if(!rootPath)return;
     const operationRoot=rootPath,box=document.createElement('div');box.className='copy-recovery';
     const head=document.createElement('div');head.className='m-head';head.textContent='恢复文件操作';
-    const close=document.createElement('span');close.className='x';close.textContent='✕';close.onclick=()=>{const i=Modal.stack.indexOf(box);if(i>=0)Modal.stack.splice(i,1);box.remove();if(!Modal.stack.length)document.getElementById('modal-mask').classList.add('hidden');};head.appendChild(close);
+    const close=document.createElement('button');close.type='button';close.className='x';close.setAttribute('aria-label','关闭');close.innerHTML='<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';close.onclick=()=>{const i=Modal.stack.indexOf(box);if(i>=0)Modal.stack.splice(i,1);box.remove();if(!Modal.stack.length)document.getElementById('modal-mask').classList.add('hidden');};head.appendChild(close);
     const body=document.createElement('div');body.className='m-body';box.append(head,body);Modal.show(box);
     let busy=false;
     const phases={preparing:'准备中断',prepared:'已准备，未提交','prepare-failed':'准备失败',copying:'复制中断',deleting:'删除中断',complete:'已完成',partial:'部分完成','undo-partial':'部分恢复',undone:'已恢复',uncertain:'结果待核对',corrupt:'记录不可读取'};
@@ -1005,8 +1001,7 @@ const Tree = (() => {
           busy=true;b.disabled=true;
           try{
             const res=await window.myIDE.fs.copyClearFinished(operationRoot);
-            if(res?.ok)MI.toast('已清理 '+res.cleared+' 条'+(res.kept?'，保留 '+res.kept+' 条未完成记录':'')+(res.freedBytes?'，释放 '+Math.round(res.freedBytes/1048576)+' MB':''),'ok');
-            else MI.toast(res?.error||'批量清理失败','err');
+            if(!res?.ok)MI.toast(res?.error||'批量清理失败','err');
           }catch(e){MI.toast(String(e.message||e),'err');}finally{busy=false;await refresh();}
         };
         bulk.appendChild(b);body.appendChild(bulk);
@@ -1022,9 +1017,9 @@ const Tree = (() => {
           try{await action();}catch(e){MI.toast(String(e.message||e),'err');}finally{busy=false;await refresh();}
         };buttons.appendChild(b);};
         add('恢复',()=>restoreCopy(operationRoot,record),!record.hasChanges||['corrupt','uncertain'].includes(record.phase));
-        add('导出副本',async()=>{const r=await window.myIDE.fs.copyExport(operationRoot,record.operationId);if(r?.ok)MI.toast('恢复副本已导出：'+r.path,'ok');else if(!r?.cancelled)MI.toast(r?.error||'导出失败，记录已保留','err');},record.phase==='corrupt');
+        add('导出副本',async()=>{const r=await window.myIDE.fs.copyExport(operationRoot,record.operationId);if(!r?.ok&&!r?.cancelled)MI.toast(r?.error||'导出失败，记录已保留','err');},record.phase==='corrupt');
         add('打开恢复目录',async()=>{const r=await window.myIDE.fs.copyOpen(record.operationId);if(r?.error)MI.toast(r.error,'err');});
-        add('清理记录',async()=>{if(!await Modal.confirm('清理恢复记录','将永久删除此记录的原字节恢复副本，之后不能用它撤销。磁盘目标不变。建议先导出副本。是否继续？'))return;if(rootPath!==operationRoot)return;const r=await window.myIDE.fs.copyClear(operationRoot,record.operationId);if(r?.ok)MI.toast('恢复记录已清理','ok');else MI.toast(r?.error||'清理失败，记录已保留','err');},record.phase==='corrupt');
+        add('清理记录',async()=>{if(!await Modal.confirm('清理恢复记录','将永久删除此记录的原字节恢复副本，之后不能用它撤销。磁盘目标不变。建议先导出副本。是否继续？'))return;if(rootPath!==operationRoot)return;const r=await window.myIDE.fs.copyClear(operationRoot,record.operationId);if(!r?.ok)MI.toast(r?.error||'清理失败，记录已保留','err');},record.phase==='corrupt');
         body.appendChild(row);
       }
     }
@@ -1032,7 +1027,7 @@ const Tree = (() => {
   }
 
   async function pasteTo(destDir) {
-    if (!destDir) { MI.toast('请先打开文件夹', 'err'); return; }
+    if (!destDir) { MI.toast('请先打开一个项目', 'err'); return; }
     // 剪切态（Ctrl+X）：粘贴即移动——剪切必然来自应用内记录（cutMode 只由 Ctrl+X 置位）
     if (cutMode) {
       const targets = copiedPaths.filter((s) => {
@@ -1132,7 +1127,6 @@ const Tree = (() => {
       invalidateAll();
       render();
       App.refreshGit();
-      MI.toast('✅ 已移动 ' + ok + ' 项', 'ok');
       MI.log('INFO', 'tree', 'move ' + ok + ' item(s) → ' + destDir);
     }
   }
@@ -1193,7 +1187,6 @@ const Tree = (() => {
         if(!r?.ok){MI.toast('撤销失败: '+(r?.error||'未返回成功')+'；记录已保留，可重试','err');return;}
         const i=undoStack.indexOf(latest);if(i>=0)undoStack.splice(i,1);
         if(rootPath===operationRoot){invalidateAll();render();App.refreshGit();}
-        MI.toast('↩ 已撤销 '+latest.label,'ok');
       }catch(e){MI.toast('撤销失败: '+String(e.message||e)+'；记录已保留，可重试','err');}
       finally{undoBusy=false;}
       return;
@@ -1214,7 +1207,7 @@ const Tree = (() => {
         const r=await performPathChange(latest.newPath,latest.oldPath,(condition)=>window.myIDE.fs.relocate(latest.newPath,latest.oldPath,condition),expected);
         if(!r?.ok){MI.toast('撤销失败: '+(r?.error||'未返回成功')+'；记录已保留，可重试', 'err');return;}
         const i=undoStack.indexOf(latest);if(i>=0)undoStack.splice(i,1);
-        invalidateAll();render();App.refreshGit();MI.toast('↩ 已撤销 '+latest.label, 'ok');
+        invalidateAll();render();App.refreshGit();
       }finally{undoBusy=false;}
       return;
     }
@@ -1226,7 +1219,6 @@ const Tree = (() => {
       invalidateAll();
       render();
       App.refreshGit();
-      MI.toast('↩ 已撤销 ' + (a.label || '操作'), 'ok');
     } catch (e) {
       MI.toast('撤销失败: ' + String((e && e.message) || e), 'err');
     }
@@ -1267,7 +1259,6 @@ const Tree = (() => {
     catch(e){MI.toast('创建失败: '+String(e.message||e),'err');return;}
     if(!r?.ok){MI.toast('创建失败: '+(r?.error||'未返回成功')+(r?.pendingPath?'；临时项已保留：'+r.pendingPath:''),'err');return;}
     pushUndo({type:'create',path:r.path,projectRoot:operationRoot,after:r.after,label:'新建 '+name});
-    MI.toast('✅ 已创建 '+name+(rootPath!==operationRoot?'（原项目）':''),'ok');
     if(r.warning)MI.toast(r.warning+'；撤销记录已保留','err');
     if(rootPath===operationRoot){
       invalidateAll();render();App.refreshGit();
@@ -1511,7 +1502,6 @@ const Tree = (() => {
     saveHidden();
     invalidateAll();
     render();
-    MI.toast('已隐藏 ' + list.length + ' 项，可通过「隐藏项」查看', 'ok');
   }
   function unhideItems(paths) {
     const list = (paths || []).map(norm).filter(Boolean);
@@ -1520,7 +1510,6 @@ const Tree = (() => {
     saveHidden();
     invalidateAll();
     render();
-    MI.toast('已取消隐藏 ' + list.length + ' 项', 'ok');
   }
   function hideItem(item) {
     hideItems([item.path]);
@@ -1568,7 +1557,7 @@ const Tree = (() => {
     } finally { markBusy(item.path, false); }
     if (r.ok) {
       if(!r.noop)pushUndo({ type: 'rename', oldPath: item.path, newPath: r.path, after:r.after, oldName: item.name, label: item.name + ' 的重命名' });
-      invalidateAll(); MI.toast('已重命名为 ' + name, 'ok'); render(); App.refreshGit();
+      invalidateAll(); render(); App.refreshGit();
     }
     else MI.toast('重命名失败: ' + r.error, 'err');
     return r;
@@ -1636,10 +1625,7 @@ const Tree = (() => {
     if(r?.changedPaths?.length&&rootPath===operationRoot){invalidateAll();render();App.refreshGit();}
     if(r?.cancelled)return r;
     if(!r?.ok){MI.toast('删除未完成: '+(r?.error||'未返回成功')+(r?.kind==='trash'?'；请核对系统回收站与原路径':'；恢复记录已保留，可从「恢复文件操作」核对'),'err');return r;}
-    // targets 为空 = 这些路径在磁盘上本来就不在了（重复删除）。别说成「已删除 N 项」，
-    // 更别提「Ctrl+Z 可恢复」——压根没有可恢复的东西。
-    if(!r.targets?.length){MI.toast('这些项已经不在磁盘上了，已刷新列表','ok');return r;}
-    MI.toast('已'+(r.kind==='trash'?'移到系统回收站':'删除')+' '+r.targets.length+' 项'+(r.kind==='trash'?'（从系统回收站恢复）':'（Ctrl+Z 可恢复）')+(rootPath!==operationRoot?'（原项目）':''),'ok');return r;
+    return r;
   }
   const trashItems=paths=>removeItems(paths,true);
 
@@ -1936,7 +1922,7 @@ const Tree = (() => {
      * 复用 createItem，不复制创建逻辑（否则撤销栈与路径校验会不一致）。
      */
     createItemAt: type => {
-      if (!rootPath) { MI.toast('先打开一个项目', 'err'); return; }
+      if (!rootPath) { MI.toast('请先打开一个项目', 'err'); return; }
       const picked = getSelection();
       let anchor;
       if (picked.length === 1) {

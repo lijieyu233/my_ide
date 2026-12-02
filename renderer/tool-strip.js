@@ -139,7 +139,7 @@ window.ToolStrip = (() => {
     // 不能把最后一个可见工具也藏掉 —— 留着它是为了让用户随时能找回其余图标。
     const visible=Object.keys(actions).filter(key=>!hidden.has(key));
     if (visible.length<=1){MI.toast('至少保留一个工具图标；全部隐藏可用工具条顶端的眼睛按钮恢复','err');return;}
-    hidden.add(name); writeHidden(); applyHidden(); MI.toast('已隐藏「'+labels[name]+'」，右键空白处可恢复','ok');
+    hidden.add(name); writeHidden(); applyHidden();
   }
   function showTool_(name) {
     if (!hidden.delete(name))return false;
@@ -147,7 +147,7 @@ window.ToolStrip = (() => {
   }
   function showAll() {
     if (!hidden.size)return;
-    hidden.clear(); writeHidden(); applyHidden(); MI.toast('已显示全部工具','ok');
+    hidden.clear(); writeHidden(); applyHidden();
   }
   // 工具条空白处 / 隐藏列表的右键菜单：恢复入口。
   function emptyMenu(x,y) {
@@ -397,7 +397,6 @@ window.ToolStrip = (() => {
         if(hiddenNow)rightHidden.delete(name);else rightHidden.add(name);
         try{localStorage.setItem(rightHiddenKey,JSON.stringify([...rightHidden]));}catch{}
         applyRightHidden();
-        MI.toast(hiddenNow?'已显示「'+(rightLabels[name]||name)+'」':'已隐藏「'+(rightLabels[name]||name)+'」，右键空白处可恢复','ok');
       };
       menu.append(hide);
     }

@@ -199,9 +199,10 @@ const QuickLaunch = (() => {
     dialog = document.createElement('dialog'); dialog.className = 'ql-dialog';
     dialog.setAttribute('aria-label', title);
     dialog.__restore = restore;
-    dialog.innerHTML = '<form><h2>' + title + '</h2><fieldset>' + content + '</fieldset><div class="ql-dialog-foot"><button type="button" data-locate hidden>定位已有入口</button><button type="button" data-cancel>取消</button><button type="submit" class="ql-primary">保存</button></div></form>';
+    dialog.innerHTML = '<form><div class="ql-dialog-head"><h2>' + title + '</h2><button type="button" class="x" data-close aria-label="关闭"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div><fieldset>' + content + '</fieldset><div class="ql-dialog-foot"><button type="button" data-locate hidden>定位已有入口</button><button type="button" data-cancel>取消</button><button type="submit" class="ql-primary">保存</button></div></form>';
     document.body.append(dialog);
     dialog.querySelector('[data-cancel]').onclick = closeDialog;
+    dialog.querySelector('[data-close]').onclick = closeDialog;
     dialog.addEventListener('cancel', ev => { ev.preventDefault(); closeDialog(); });
     // 原生dialog自管提交/取消，不能让工作台的全局按键同时消费Enter/Escape。
     dialog.addEventListener('keydown', ev => { ev.stopPropagation(); });
@@ -211,8 +212,9 @@ const QuickLaunch = (() => {
       current.querySelector('fieldset').disabled = true;
       current.querySelector('[type="submit"]').disabled = true;
       current.querySelector('[data-cancel]').disabled = true;
+      current.querySelector('[data-close]').disabled = true;
       try { if (await submit(data)) closeDialog(); }
-      finally { if (current.isConnected) { current.querySelector('fieldset').disabled = false; current.querySelector('[type="submit"]').disabled = !!loadError || !!current.__submitDisabled?.(); current.querySelector('[data-cancel]').disabled = false; } }
+      finally { if (current.isConnected) { current.querySelector('fieldset').disabled = false; current.querySelector('[type="submit"]').disabled = !!loadError || !!current.__submitDisabled?.(); current.querySelector('[data-cancel]').disabled = false; current.querySelector('[data-close]').disabled = false; } }
     };
     if (dialog.showModal) dialog.showModal(); else dialog.setAttribute('open', '');
     dialog.querySelector('input, select')?.focus();
