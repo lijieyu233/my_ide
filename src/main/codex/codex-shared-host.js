@@ -78,7 +78,12 @@ async function ready(port) {
 }
 
 async function launch(executable, args, cwd, env, windowsHide) {
-  const child = spawn(executable, args, { cwd, env, windowsHide, detached: true, stdio: 'ignore' });
+  const cleanEnv = env ? { ...env } : undefined;
+  if (cleanEnv) {
+    delete cleanEnv.ELECTRON_ENABLE_LOGGING;
+    delete cleanEnv.ELECTRON_LOG_FILE;
+  }
+  const child = spawn(executable, args, { cwd, env: cleanEnv, windowsHide, detached: true, stdio: 'ignore' });
   await new Promise((resolve, reject) => {
     child.once('spawn', resolve);
     child.once('error', reject);

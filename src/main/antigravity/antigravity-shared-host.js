@@ -161,6 +161,8 @@ function createSharedHost({
       await fs.unlink(stateFile()).catch(() => {});
 
       const env = { ...process.env, ...extraEnv, ELECTRON_RUN_AS_NODE: '1' };
+      delete env.ELECTRON_ENABLE_LOGGING;
+      delete env.ELECTRON_LOG_FILE;
       const child = spawnImpl(execPath, [daemonScript, dir()], {
         cwd: os.tmpdir(),
         env,
