@@ -1561,10 +1561,25 @@ const GitPanel = (() => {
     more.title = '更多 Git 操作'; more.setAttribute('aria-label', more.title); more.setAttribute('aria-haspopup', 'menu');
     more.onclick = () => {
       const operationRoot = root, epoch = rootGeneration;
-      openFloatMenu(more, tools.filter(button => button.hidden).map(button => ({
-        label: button.textContent.trim(), title: button.title, disabled: button.disabled, danger: button === roll,
+      const toItem = (button) => ({
+        label: button.textContent.trim(),
+        title: button.title,
+        icon: button.querySelector('svg.ic')?.outerHTML || '',
+        disabled: button.disabled,
+        danger: button === roll,
         run: () => { if (root === operationRoot && rootGeneration === epoch && bar.isConnected) button.click(); }
-      })));
+      });
+      const groups = [
+        [tools[3], tools[4]],
+        [tools[5], tools[6], tools[7], tools[8]],
+        [roll],
+      ].map((g) => g.filter((b) => b && b.hidden)).filter((g) => g.length);
+      const menuItems = [];
+      groups.forEach((g, idx) => {
+        if (idx > 0) menuItems.push({ sep: true });
+        for (const button of g) menuItems.push(toItem(button));
+      });
+      openFloatMenu(more, menuItems);
     };
     bar.append(more);
     dif.id = 'cd-diff'; roll.id = 'cd-discard'; tools[0].id = 'cd-refresh';
@@ -3012,13 +3027,21 @@ const GitPanel = (() => {
     menu.className = 'git-float-menu'; menu.setAttribute('role', 'menu');
     menu.onkeydown = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFloatMenu(); anchor.focus(); } };
     for (const it of items) {
+      if (it.sep) {
+        const sep = document.createElement('div');
+        sep.className = 'git-float-sep';
+        sep.setAttribute('role', 'separator');
+        menu.appendChild(sep);
+        continue;
+      }
       const d = document.createElement('div');
       // `checked` 不为 undefined 的条目 = **可勾选的状态项**（分组方式 / 显示开关）：
       //   渲染成「固定宽勾选列 + 文字」，并把当前项高亮（.on）—— 只靠一个 ✓ 字符，
       //   用户看不出当前选的是哪个（2026-09-27："不能很好的看出当前选择的状态"）。
       const isCheck = it.checked !== undefined;
       d.className = 'ctx-item' + (it.danger ? ' danger' : '') + (it.header ? ' ctx-title' : '')
-        + (isCheck ? ' ctx-check' + (it.checked ? ' on' : '') : '');
+        + (isCheck ? ' ctx-check' + (it.checked ? ' on' : '') : '')
+        + (!isCheck && it.icon ? ' ctx-with-ic' : '');
       if (isCheck) {
         const ck = document.createElement('span');
         ck.className = 'ck';
@@ -3027,6 +3050,16 @@ const GitPanel = (() => {
         tx.className = 'tx';
         tx.textContent = it.label;
         d.appendChild(ck);
+        d.appendChild(tx);
+      } else if (it.icon) {
+        const ic = document.createElement('span');
+        ic.className = 'ctx-ic';
+        ic.setAttribute('aria-hidden', 'true');
+        ic.innerHTML = it.icon;
+        const tx = document.createElement('span');
+        tx.className = 'tx';
+        tx.textContent = it.label;
+        d.appendChild(ic);
         d.appendChild(tx);
       } else {
         d.textContent = it.label;

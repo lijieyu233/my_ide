@@ -6398,9 +6398,10 @@ assert_(panel, 'CM6 搜索面板出现');
     assert_(!$(dom, '#ai-usage'), '不再保留常驻 usage DOM');
     const contextDetails = $(dom, '#ai-context-details');
     assert_(contextDetails && contextDetails.getAttribute('aria-label') === '上下文占用', '上下文占用入口可访问');
+    assert_($(dom, '#ai-context-details .ai-ctx-ring-pct'), '上下文入口显示环形百分比');
     click(contextDetails);
     await tick();
-    const usageEl = $(dom, '#modal-mask .ai-context-usage');
+    const usageEl = $(dom, '.ai-ctx-pop .ai-context-usage');
     assert_(usageEl && usageEl.textContent.includes('上下文约'), '明细显示上下文估算');
     assert_(usageEl.textContent.includes('输入 2.0k'), '累计输入 tokens（1200+800）');
     assert_(usageEl.textContent.includes('输出 400'), '累计输出 tokens（300+100）');
@@ -6408,6 +6409,7 @@ assert_(panel, 'CM6 搜索面板出现');
     assert_(usageEl.textContent.includes('80%'), '缓存命中率（1600/2000）');
     click($(dom, '#cb-x'));
     await tick();
+    assert_(!$(dom, '.ai-ctx-pop'), '关闭上下文悬浮卡');
     // 撤销检查点
     click($(dom, '#ai-undo'));
     await new Promise((r) => setTimeout(r, 30));
@@ -8988,13 +8990,15 @@ assert_(panel, 'CM6 搜索面板出现');
     // 上下文明细
     click($(dom, '#ai-context-details'));
     await tick(); await tick();
-    const bd = $allIn($(dom, '#modal-mask'), '.ai-bd-row');
+    const ctxPopEl = $(dom, '.ai-ctx-pop');
+    assert_(ctxPopEl, '点击圆环打开上下文悬浮卡');
+    const bd = $allIn(ctxPopEl, '.ai-bd-row');
     assert_(bd.length >= 3, '明细列出每条上下文 + 对话历史: ' + bd.length);
     const bdTx = bd.map((x) => x.textContent).join('|');
     assert_(bdTx.includes('当前选区') && bdTx.includes('剪贴板') && bdTx.includes('对话历史'), '明细内容完整');
-    assert_($allIn($(dom, '#modal-mask'), '.ai-bd-bar').length >= 3, '有占比条（谁占地方一眼看出）');
     click($(dom, '#cb-x'));
     await tick();
+    assert_(!$(dom, '.ai-ctx-pop'), '关闭悬浮卡');
     // 固定：跨「新对话」保留
     click($(dom, '#ai-chips .ai-ctx-pin'));
     await tick();

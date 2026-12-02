@@ -8,7 +8,7 @@ function fixture(){
   const ui=createUI({ipcMain:{handle:(name,fn)=>handlers.set(name,fn)},WebContentsView:View,getWindow:()=>win,stopRequest:()=>stopped++});
   const data={owner:1,context:{requestId:'one'},effect:{kind:'write'},call:{id:'one'}};
   const start=async()=>{const controller=new AbortController(),promise=ui.confirm(data,controller.signal);await new Promise(r=>setImmediate(r));const view=views.at(-1),event={sender:view.webContents,senderFrame:view.webContents.mainFrame};return {controller,promise,view,event};};
-  return {ui,win,data,start,handlers,stopped:()=>stopped};
+  return {ui,win,data,start,handlers,views,stopped:()=>stopped};
 }
 (async()=>{
   await test('宿主/陌生页面/子frame/未知nonce不能批准，真实独立页面才能结束',async()=>{const f=fixture(),s=await f.start(),answer=f.handlers.get('ai-approval:answer'),id=s.view.webContents.data.id;for(const [event,nonce]of [[{...s.event,sender:{}},id],[{...s.event,senderFrame:{}},id],[s.event,'fake']])assert.equal(answer(event,nonce,{approved:true,scope:'once'}).errorCode,'INVALID_AI_APPROVAL_SENDER');assert(!s.view.webContents.closed);assert(answer(s.event,id,{approved:true,scope:'once'}).ok);assert.deepEqual(await s.promise,{approved:true,scope:'once'});assert(s.view.webContents.closed);assert.equal(answer(s.event,id,{approved:true,scope:'once'}).errorCode,'INVALID_AI_APPROVAL_SENDER');});
@@ -17,5 +17,21 @@ function fixture(){
   await test('可信停止按钮终止所属任务，宿主伪造停止不能触发',async()=>{const f=fixture(),s=await f.start(),stop=f.handlers.get('ai-approval:stop'),id=s.view.webContents.data.id;assert.equal(stop({...s.event,sender:{}},id).errorCode,'INVALID_AI_APPROVAL_SENDER');assert.equal(f.stopped(),0);assert(stop(s.event,id).ok);await assert.rejects(s.promise,e=>e.code==='CANCELLED_AI_REQUEST');assert.equal(f.stopped(),1);});
   await test('独立视图隔离参数与隐藏模式、窗口缩小后的边界',async()=>{const f=fixture(),s=await f.start();assert(s.view.options.webPreferences.sandbox);assert(s.view.options.webPreferences.contextIsolation);assert(!s.view.options.webPreferences.nodeIntegration);assert(!s.view.options.webPreferences.partition.startsWith('persist:'));assert.equal(s.view.webContents.windowOpen().action,'deny');f.win.getContentSize=()=>[230,310];f.win.emit('resize');assert(s.view.bounds.x+s.view.bounds.width<=230);assert(s.view.bounds.y+s.view.bounds.height<=310);s.controller.abort();await assert.rejects(s.promise);});
   await test('同窗口只开一项确认，不会覆盖先前等待',async()=>{const f=fixture(),s=await f.start();await assert.rejects(f.ui.confirm(f.data,new AbortController().signal),e=>e.code==='AI_APPROVAL_BUSY');s.controller.abort();await assert.rejects(s.promise);});
+  await test('策略类确认按内容自适应高度，仅可信发送方可触发 resize 且随窗口裁剪',async()=>{
+    const f=fixture(),controller=new AbortController(),promise=f.ui.open({...f.data,type:'policy',danger:true},controller.signal);
+    await new Promise(r=>setImmediate(r));
+    const view=f.views.at(-1),id=view.webContents.data.id,event={sender:view.webContents,senderFrame:view.webContents.mainFrame};
+    const resize=f.handlers.get('ai-approval:resize');
+    assert(view.bounds.height<=240,'policy 初始高度不再撑满 620px: '+view.bounds.height);
+    assert.equal(resize({...event,sender:{}},id,190).errorCode,'INVALID_AI_APPROVAL_SENDER');
+    assert.equal(resize(event,'fake',190).errorCode,'INVALID_AI_APPROVAL_SENDER');
+    assert.equal(resize(event,id,NaN).errorCode,'INVALID_AI_APPROVAL_SIZE');
+    const res=resize(event,id,185);
+    assert(res.ok&&view.bounds.height===185,'可信页面触发 resize 后同步更新边界');
+    f.win.getContentSize=()=>[800,300];
+    f.win.emit('resize');
+    assert(view.bounds.height<=146,'主窗口变矮时继续裁剪确认高度: '+view.bounds.height);
+    controller.abort();await assert.rejects(promise);
+  });
   console.log('独立AI确认：'+passed+' 通过 / 0 失败');
 })().catch(e=>{console.error(e.stack);process.exitCode=1;});

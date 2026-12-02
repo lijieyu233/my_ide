@@ -1,6 +1,23 @@
 (() => {
   let request = null, settled = false;
   const $ = id => document.getElementById(id), line = (text, className = '') => { const node = document.createElement('div'); node.className = className; node.textContent = text; $('preview').appendChild(node); };
+  function syncHeight() {
+    if (!request || typeof window.aiApproval?.resize !== 'function') return;
+    const send = () => {
+      if (!request || settled) return;
+      const rootEl = document.querySelector('.ai-confirm');
+      if (!rootEl) return;
+      let total = 4;
+      for (const child of rootEl.children) {
+        if (child.hidden) continue;
+        if (child.id === 'preview') total += Math.min(380, child.scrollHeight);
+        else total += child.offsetHeight;
+      }
+      void window.aiApproval.resize(request.id, Math.max(150, total)).catch(() => {});
+    };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(send));
+    else send();
+  }
   async function answer(approved, scope = 'once') {
     if (!request || settled) return; settled = true;
     document.querySelectorAll('button').forEach(b => b.disabled = true);
@@ -25,6 +42,7 @@
       $('note').textContent = '允许本次对话修改项目文件、执行命令。危险命令、清空文件和禁止项仍受保护；关闭面板、切项目或开始新对话时恢复。';
       line('仅限上方项目与当前对话，不保存为永久授权。');
     } else if (data.type === 'policy') {
+      $('target').hidden = true;
       $('title').textContent = '更改 AI 访问权限'; $('accept').textContent = '保存权限';
       $('note').textContent = '保存后即时生效，旧操作批准将失效。';
       if (data.modeChanged) {
@@ -140,9 +158,10 @@
       $('fold').hidden = false;
     }
     $('reject').focus();
+    syncHeight();
   });
   $('accept').onclick = () => answer(true); $('reject').onclick = $('close').onclick = () => answer(false);
   $('stop').onclick=()=>{if(request&&!settled){settled=true;window.aiApproval.stop(request.id).catch(()=>{});}};
-  $('fold').onclick=()=>{const hidden=$('preview').hidden=!$('preview').hidden;$('fold').textContent=hidden?'展开 diff':'收起 diff';};
+  $('fold').onclick=()=>{const hidden=$('preview').hidden=!$('preview').hidden;$('fold').textContent=hidden?'展开 diff':'收起 diff';syncHeight();};
   document.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); answer(false); } });
 })();

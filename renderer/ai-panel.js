@@ -388,10 +388,37 @@ const AiPanel = (() => {
     }
     return parts.join(' · ');
   }
+  const CTX_RING_CIRC = 43.982; // 2 * π * 7 (SVG circle r=7)
+  const CTX_POP_RING_CIRC = 37.699; // 2 * π * 6 (SVG circle r=6)
+  function contextPercentInfo() {
+    const hasDsh = Number.isFinite(usageSum.dshUsed) && Number.isFinite(usageSum.dshSize) && usageSum.dshSize > 0;
+    const used = hasDsh ? usageSum.dshUsed : estTokens();
+    const size = hasDsh ? usageSum.dshSize : Math.round(CTX_LIMIT_CHARS / 3.2);
+    const rawPct = size > 0 ? (used / size) * 100 : 0;
+    const pct = Math.min(100, Math.max(0, Math.round(rawPct)));
+    const label = used > 0 && pct === 0 ? '<1%' : pct + '%';
+    const arcRatio = used > 0 ? Math.max(0.04, Math.min(1, rawPct / 100)) : 0;
+    const tier = pct >= 80 ? 'ring-high' : (pct >= 50 ? 'ring-warn' : 'ring-ok');
+    return {
+      native: hasDsh, used, size, pct, label, arcRatio, tier,
+      dashOffset: +(CTX_RING_CIRC * (1 - arcRatio)).toFixed(2),
+      popDashOffset: +(CTX_POP_RING_CIRC * (1 - arcRatio)).toFixed(2),
+    };
+  }
   function renderUsage() {
     if (backgroundView) return;
-    const el = document.getElementById('ai-context-details'), page = currentPage();
-    if (el) el.title = '上下文占用 · ' + page.name + (page.projectContext ? '' : '（未附带项目文件）');
+    const el = document.getElementById('ai-context-details'), page = currentPage(), info = contextPercentInfo();
+    if (el) {
+      el.title = '上下文占用 · ' + info.label + (page.projectContext ? '' : '（未附带项目文件）');
+      el.classList.toggle('ring-ok', info.tier === 'ring-ok');
+      el.classList.toggle('ring-warn', info.tier === 'ring-warn');
+      el.classList.toggle('ring-high', info.tier === 'ring-high');
+      const arc = el.querySelector('.ai-ctx-ring-arc');
+      if (arc) arc.style.strokeDashoffset = String(info.dashOffset);
+      const pctEl = el.querySelector('.ai-ctx-ring-pct');
+      if (pctEl) pctEl.textContent = info.label;
+    }
+    if (ctxPop && ctxPop.isConnected) fillCtxPop(ctxPop);
     renderSessionOrigin();
   }
   function addUsage(u) {
@@ -403,56 +430,129 @@ const AiPanel = (() => {
     renderUsage();
   }
 
-  // ---------- 上下文预算明细 ----------
-  // 「上下文 ~12k tok」这种单个数字没法指导行动：用户想知道「谁在占地方、要不要摘掉」。
-  // 数字按需放在明细里；输入区只保留一个入口，不再常驻占用一行。
-  function showCtxBreakdown() {
+  // ---------- 上下文预算明细（圆环悬浮 / 点击轻量卡片）----------
+  let ctxPop = null, ctxPopPinned = false, ctxPopHideTimer = null, ctxPopOutHandler = null, ctxPopKeyHandler = null;
+  function clearCtxPopTimer() { if (ctxPopHideTimer) { clearTimeout(ctxPopHideTimer); ctxPopHideTimer = null; } }
+  function closeCtxPop() {
+    clearCtxPopTimer();
+    if (ctxPopOutHandler) { document.removeEventListener('mousedown', ctxPopOutHandler); ctxPopOutHandler = null; }
+    if (ctxPopKeyHandler) { document.removeEventListener('keydown', ctxPopKeyHandler); ctxPopKeyHandler = null; }
+    if (ctxPop) { ctxPop.remove(); ctxPop = null; }
+    ctxPopPinned = false;
+    document.getElementById('ai-context-details')?.setAttribute('aria-expanded', 'false');
+  }
+  const CTX_IC_DIR = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.2A1.2 1.2 0 0 1 3.2 3h3.1l1.2 1.4h5.3A1.2 1.2 0 0 1 14 5.6v6.2A1.2 1.2 0 0 1 12.8 13H3.2A1.2 1.2 0 0 1 2 11.8z"/></svg>';
+  const CTX_IC_FILE = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h5.5L12.5 5.5V13.5H4zM9.5 2.5v3h3"/></svg>';
+  const CTX_IC_CHAT = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3.5h10v7H6.5L3.5 13v-2.5H3z"/></svg>';
+  function fillCtxPop(pop) {
     const estOf = (n) => Math.round(n / 3.2);
-    const rows = [];
-    for (const f of effectiveCtxFiles()) {
+    const info = contextPercentInfo();
+    const files = effectiveCtxFiles();
+    const rows = files.map((f) => {
       const n = String(f.content || '').length;
-      rows.push({
-        ic: f.isDir ? '\u{1F5C2}' : '\u{1F4C4}',
-        nm: f.path,
-        sub: fmtK(n) + ' 字符 · ~' + fmtK(estOf(n)) + ' tok',
-        tag: f.pin ? '已固定' : (f.auto ? '跟随当前文件' : (f.dropped ? '拖入' : '')),
-        weight: n,
-      });
-    }
-    let msgChars = 0;
-    for (const mm of contextHistory()) msgChars += (typeof mm.content === 'string' ? mm.content.length : 200);
-    rows.push({ ic: '\u{1F5E8}', nm: '对话历史（' + msgs.length + ' 条）', sub: fmtK(msgChars) + ' 字符 · ~' + fmtK(estOf(msgChars)) + ' tok', tag: '不可摘', weight: msgChars });
-    const maxW = Math.max(1, ...rows.map((r) => r.weight));
-    const box = document.createElement('div');
-    box.style.cssText = 'display:flex;flex-direction:column;min-width:420px;max-width:600px;max-height:64vh';
-    let html = '<div class="m-head">\u{1F4CA} 上下文占用 <span class="x" id="cb-x">\u2715</span></div>' +
-      '<div class="m-body" style="overflow:auto">' +
-      '<div style="font-size:12px;color:var(--text-dim);margin-bottom:8px">' +
-        '当前上下文约 <b>' + fmtK(estTokens()) + ' tok</b>（按字符数估算；接入模型返回 usage 后以真实值为准）。' +
-        '附带的文件每条消息都会重发一次 —— 太大就摘掉一些。</div>' +
-        '<p class="ai-context-usage">' + esc(contextUsageText()) + '</p>';
-    for (const r of rows) {
-      const pct = Math.max(2, Math.round((r.weight / maxW) * 100));
-      html += '<div class="ai-bd-row">' +
+      return { ic: f.isDir ? CTX_IC_DIR : CTX_IC_FILE, nm: f.path, pin: !!f.pin, auto: !!f.auto, removable: !f.pin && !f.auto, file: f, tok: estOf(n) };
+    });
+    let hChars = 0;
+    for (const mm of contextHistory()) hChars += (typeof mm.content === 'string' ? mm.content.length : 200);
+    rows.push({ ic: CTX_IC_CHAT, nm: '对话历史（' + msgs.length + ' 条）', pin: false, auto: false, removable: false, file: null, tok: estOf(hChars) });
+
+    const quota = info.native ? (fmtK(info.used) + ' / ' + fmtK(info.size)) : ('~' + fmtK(estTokens()) + ' tok');
+    const hasCum = !!(usageSum.in || usageSum.out);
+    const cumVisible = hasCum
+      ? ('输入 ' + fmtK(usageSum.in) + ' · 输出 ' + fmtK(usageSum.out)
+        + ((usageSum.cacheHit || usageSum.cacheMiss) ? ' · 缓存命中 ' + Math.round(usageSum.cacheHit / (usageSum.cacheHit + usageSum.cacheMiss) * 100) + '%（' + fmtK(usageSum.cacheHit) + ' tok）' : ''))
+      : '';
+    const fullUsage = contextUsageText();
+    const cumSrPrefix = hasCum && fullUsage.includes(cumVisible) ? fullUsage.slice(0, fullUsage.indexOf(cumVisible)) : fullUsage;
+
+    const removableList = ctxFiles.filter((f) => !f.auto && !f.pin);
+    let html = '<div class="ai-ctx-pop-hd">' +
+      '<svg class="ai-ctx-pop-ring ' + info.tier + '" viewBox="0 0 16 16" aria-hidden="true">' +
+        '<circle class="ai-ctx-ring-track" cx="8" cy="8" r="6"/>' +
+        '<circle class="ai-ctx-ring-arc" cx="8" cy="8" r="6" style="stroke-dasharray:' + CTX_POP_RING_CIRC + ';stroke-dashoffset:' + info.popDashOffset + '"/>' +
+      '</svg>' +
+      '<span class="ai-ctx-pop-title">上下文</span>' +
+      '<span class="ai-ctx-pop-pct">' + esc(info.label) + '</span>' +
+      '<span class="ai-ctx-pop-quota">' + esc(quota) + '</span>' +
+      '<button type="button" class="ai-ctx-pop-x" id="cb-x" title="关闭" aria-label="关闭">×</button>' +
+      '</div>';
+    html += hasCum
+      ? '<div class="ai-context-usage"><span class="sr-only">' + esc(cumSrPrefix) + '</span>' + esc(cumVisible) + '</div>'
+      : '<div class="ai-context-usage sr-only">' + esc(fullUsage) + '</div>';
+    html += '<div class="ai-ctx-pop-list">';
+    rows.forEach((r, idx) => {
+      html += '<div class="ai-bd-row" data-bd-idx="' + idx + '">' +
         '<span class="ai-bd-ic">' + r.ic + '</span>' +
-        '<span class="ai-bd-main"><span class="ai-bd-nm" title="' + esc(r.nm) + '">' + esc(r.nm) + '</span>' +
-        '<span class="ai-bd-sub">' + esc(r.sub) + (r.tag ? ' · ' + esc(r.tag) : '') + '</span>' +
-        '<span class="ai-bd-bar"><i style="width:' + pct + '%"></i></span></span></div>';
-    }
-    if (ctxFiles.length > 1) {
-      html += '<div style="margin-top:10px"><button class="tb-btn" id="cb-clear">摘掉所有未固定的上下文</button></div>';
-    }
+        '<span class="ai-bd-nm" title="' + esc(r.nm) + '">' + esc(r.nm) + '</span>' +
+        (r.pin ? '<span class="ai-bd-pin" title="已固定" aria-label="已固定"></span>' : '') +
+        (r.auto ? '<span class="ai-bd-auto">当前</span>' : '') +
+        '<span class="ai-bd-right"><span class="ai-bd-tok">~' + esc(fmtK(r.tok)) + '</span>' +
+        (r.removable ? '<button type="button" class="ai-bd-rm" data-bd-rm="' + idx + '" title="从上下文移除" aria-label="移除">×</button>' : '') +
+        '</span></div>';
+    });
     html += '</div>';
-    box.innerHTML = html;
-    Modal.show(box);
-    const close = () => Modal.hide();
-    box.querySelector('#cb-x').onclick = close;
-    const cl = box.querySelector('#cb-clear');
-    if (cl) cl.onclick = () => {
+    if (removableList.length > 0) {
+      html += '<div class="ai-ctx-pop-ft"><button type="button" class="ai-ctx-pop-clear" id="cb-clear">清空未固定</button></div>';
+    }
+    pop.innerHTML = html;
+    const xBtn = pop.querySelector('#cb-x');
+    if (xBtn) xBtn.onclick = (e) => { e.stopPropagation(); closeCtxPop(); };
+    pop.querySelectorAll('.ai-bd-rm').forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const r = rows[Number(btn.dataset.bdRm)];
+        if (r?.file) { removeCtx(r.file.path); renderUsage(); }
+      };
+    });
+    const cl = pop.querySelector('#cb-clear');
+    if (cl) cl.onclick = (e) => {
+      e.stopPropagation();
       ctxFiles = ctxFiles.filter((f) => f.auto || f.pin);
-      renderChips(); renderFollow(); renderUsage(); close();
+      renderChips(); renderFollow(); renderUsage();
       MI.toast('已摘掉未固定的上下文', 'ok');
     };
+  }
+  function openCtxPop(pinned = false) {
+    clearCtxPopTimer();
+    const panel = document.getElementById('ai-panel'), trigger = document.getElementById('ai-context-details');
+    if (!panel || !trigger) return;
+    if (ctxPop && ctxPop.isConnected) {
+      if (pinned) ctxPopPinned = true;
+      fillCtxPop(ctxPop);
+      return;
+    }
+    closePermPop();
+    const pop = document.createElement('div');
+    pop.className = 'ai-ctx-pop';
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-label', '上下文占用明细');
+    fillCtxPop(pop);
+    panel.append(pop);
+    const anchor = trigger.getBoundingClientRect(), bounds = panel.getBoundingClientRect();
+    if (anchor.width && bounds.width) {
+      pop.style.top = 'auto';
+      pop.style.bottom = Math.max(8, bounds.bottom - anchor.top + 8) + 'px';
+      pop.style.left = Math.max(8, Math.min(anchor.left - bounds.left, bounds.width - pop.offsetWidth - 8)) + 'px';
+      pop.style.right = 'auto';
+    }
+    pop.addEventListener('mouseenter', () => clearCtxPopTimer());
+    pop.addEventListener('mouseleave', () => {
+      if (!ctxPopPinned) { clearCtxPopTimer(); ctxPopHideTimer = setTimeout(closeCtxPop, 180); }
+    });
+    ctxPop = pop;
+    ctxPopPinned = !!pinned;
+    trigger.setAttribute('aria-expanded', 'true');
+    ctxPopOutHandler = (ev) => {
+      if (!ctxPop) { document.removeEventListener('mousedown', ctxPopOutHandler); ctxPopOutHandler = null; return; }
+      if (!ctxPop.contains(ev.target) && !(ev.target.closest && ev.target.closest('#ai-context-details'))) closeCtxPop();
+    };
+    ctxPopKeyHandler = (ev) => { if (ev.key === 'Escape') closeCtxPop(); };
+    document.addEventListener('mousedown', ctxPopOutHandler);
+    document.addEventListener('keydown', ctxPopKeyHandler);
+  }
+  function showCtxBreakdown() {
+    if (ctxPop && ctxPop.isConnected && ctxPopPinned) { closeCtxPop(); return; }
+    openCtxPop(true);
   }
 
   // ---------- 上下文压缩 ----------
@@ -764,34 +864,51 @@ const AiPanel = (() => {
       panel.append(pop);permPop=pop;document.getElementById('ai-perm')?.setAttribute('aria-expanded','true');return;
     }
     if(getConfig().engine==='antigravity'){
-      const state=antigravityState(),pop=document.createElement('div');pop.className='ai-perm-pop';pop.dataset.scope=inputViewKey();
+      closeCtxPop();
+      const state=antigravityState(),pop=document.createElement('div');pop.className='ai-perm-pop ai-perm-pop--compact';pop.dataset.scope=inputViewKey();
       const mode=antigravityPermissionMode();
+      const sbLabel=antigravitySandboxLabel(state),sbReason=antigravitySandboxReason(state);
+      const sbDetail=[sbLabel,sbReason].filter(Boolean).join('：');
+      const sbAvail=state.sandboxAvailable===true&&!sbReason;
+      const roText=state.readOnly||state.executionAllowed===false?'只读':'';
+      const permHd=document.createElement('div');permHd.className='ai-perm-hd';
+      const hdLeft=document.createElement('div');hdLeft.className='ai-perm-hd-l';
+      const lb=document.createElement('span');lb.className='ai-perm-lb';lb.textContent='权限';hdLeft.append(lb);
+      if(!sbAvail){
+        const sbDot=document.createElement('span');sbDot.className='ai-perm-sb-dot';sbDot.title=sbDetail||'终端沙箱不可用';
+        sbDot.innerHTML='<i aria-hidden="true"></i>无沙箱'+(sbDetail?'<span class="sr-only"> '+esc(sbDetail)+'</span>':'');
+        hdLeft.append(sbDot);
+      }
+      if(roText){
+        const roTag=document.createElement('span');roTag.className='ai-perm-ro-tag';roTag.textContent=roText;hdLeft.append(roTag);
+      }
+      const cfgBtn=document.createElement('button');cfgBtn.type='button';cfgBtn.className='ai-perm-icbtn';cfgBtn.dataset.antigravityPermAction='settings';cfgBtn.title='CLI 设置';cfgBtn.setAttribute('aria-label','CLI 设置');
+      cfgBtn.innerHTML='<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 11.5h11"/><circle cx="5.5" cy="4.5" r="1.4" fill="currentColor"/><circle cx="10.5" cy="11.5" r="1.4" fill="currentColor"/></svg>';
+      cfgBtn.onclick=()=>{closePermPop();if(window.Settings?.open)Settings.open('ai');};
+      permHd.append(hdLeft,cfgBtn);
       const permSec=document.createElement('div');permSec.className='ai-perm-sec';
-      permSec.innerHTML='<span class="ai-perm-lb">Antigravity 权限</span>'+segHtml('antigravityPermission',mode,antigravityPermissionLabels);
+      permSec.append(permHd);
+      permSec.insertAdjacentHTML('beforeend',segHtml('antigravityPermission',mode,antigravityPermissionLabels));
       pop.append(permSec);
-      const notes=[
-        antigravitySandboxLabel(state),
-        antigravitySandboxReason(state),
-        state.readOnly?'当前会话只读':state.executionAllowed===false?'当前页面只读':mode==='full-access'?'已启用 --dangerously-skip-permissions（切换档位后自动重连生效）':mode==='workspace-auto'?'项目目录内文件读写自动放行；终端命令与项目外文件仍弹窗确认':'未命中白名单的工具操作会在本窗口弹出确认',
-        '减少重复弹窗：可在上方切换权限档位，或在下方管理 CLI 原生规则（/permissions / settings.json）。',
-      ].filter(Boolean);
-      for(const text of notes){const row=document.createElement('div');row.className='ai-perm-note';row.textContent=text;pop.append(row);}
       const cliDetails=document.createElement('details');cliDetails.className='ai-perm-local';if(localOpen)cliDetails.open=true;
-      const cliSummary=document.createElement('summary');cliSummary.textContent='CLI 原生规则（settings.json）';
+      const cliSummary=document.createElement('summary');cliSummary.title='CLI 原生规则（/permissions / settings.json）';
+      cliSummary.innerHTML='<svg class="ic ai-perm-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.2 2.5 7.8 6l-3.6 3.5"/></svg><span>原生规则</span><span class="sr-only">（/permissions / settings.json）</span><span class="ai-perm-rule-cnt"></span>';
       const cliBox=document.createElement('div');cliBox.className='ai-agy-cli-rules';
       cliDetails.append(cliSummary,cliBox);pop.append(cliDetails);
+      const cntEl=cliSummary.querySelector('.ai-perm-rule-cnt');
       const renderCliRules=data=>{
         cliBox.replaceChildren();
-        if(!data||data.ok===false){const msg=document.createElement('div');msg.className='ai-perm-note';msg.textContent=data?.error||'读取 CLI 配置失败';cliBox.append(msg);return;}
+        if(!data||data.ok===false){if(cntEl)cntEl.textContent='';const msg=document.createElement('div');msg.className='ai-perm-note';msg.textContent=data?.error||'读取 CLI 配置失败';cliBox.append(msg);return;}
         const perms=data.permissions||{allow:[],ask:[],deny:[]};
         const list=[['allow','Allow（自动放行）',perms.allow||[]],['ask','Ask（总是询问）',perms.ask||[]],['deny','Deny（拒绝）',perms.deny||[]]];
-        let hasAny=false;
+        let count=0;
         for(const [bucket,title,rules] of list){
           for(const rule of rules){
-            hasAny=true;
-            const row=document.createElement('div');row.className='ai-perm-item';
-            const span=document.createElement('span');span.textContent=bucket+': '+rule;span.title=title+' — '+rule;
-            const del=document.createElement('button');del.type='button';del.className='tb-btn';del.dataset.agyRuleRemove=bucket+':'+rule;del.textContent='删除';
+            count++;
+            const row=document.createElement('div');row.className='ai-perm-rule-row';
+            const tag=document.createElement('span');tag.className='ai-perm-bkt bkt-'+bucket;tag.textContent=bucket;
+            const span=document.createElement('span');span.className='ai-perm-rule-txt';span.textContent=rule;span.title=title+' — '+rule;
+            const del=document.createElement('button');del.type='button';del.className='ai-perm-rule-del';del.dataset.agyRuleRemove=bucket+':'+rule;del.title='删除规则';del.setAttribute('aria-label','删除规则');del.textContent='×';
             del.onclick=async()=>{
               del.disabled=true;
               try{
@@ -803,15 +920,16 @@ const AiPanel = (() => {
                 MI.toast('已删除规则','ok');
               }catch(e){MI.toast(e?.message||'保存失败','err');}finally{del.disabled=false;}
             };
-            row.append(span,del);cliBox.append(row);
+            row.append(tag,span,del);cliBox.append(row);
           }
         }
-        if(!hasAny){const empty=document.createElement('div');empty.className='ai-perm-note';empty.textContent='暂无自定义 CLI 规则';cliBox.append(empty);}
+        if(cntEl)cntEl.textContent=String(count);
+        if(!count){const empty=document.createElement('div');empty.className='ai-perm-rule-empty';empty.textContent='暂无规则';cliBox.append(empty);}
         if(typeof window.myIDE?.ai?.antigravityCliPermissionsSave==='function'){
-          const form=document.createElement('div');form.className='ai-perm-item';form.style.cssText='margin-top:6px;gap:4px';
+          const form=document.createElement('div');form.className='ai-perm-rule-form';
           const sel=document.createElement('select');sel.dataset.agyRuleBucket='1';sel.innerHTML='<option value="allow">allow</option><option value="ask">ask</option><option value="deny">deny</option>';
-          const inp=document.createElement('input');inp.type='text';inp.placeholder='如 command(git)';inp.dataset.agyRuleInput='1';inp.style.cssText='flex:1;min-width:0';
-          const addBtn=document.createElement('button');addBtn.type='button';addBtn.className='tb-btn';addBtn.dataset.agyRuleAdd='1';addBtn.textContent='添加';
+          const inp=document.createElement('input');inp.type='text';inp.placeholder='command(git)';inp.dataset.agyRuleInput='1';
+          const addBtn=document.createElement('button');addBtn.type='button';addBtn.className='ai-perm-rule-add';addBtn.dataset.agyRuleAdd='1';addBtn.textContent='添加';
           addBtn.onclick=async()=>{
             const rule=inp.value.trim(),bucket=sel.value;
             if(!rule){MI.toast('请输入规则，例如 command(git)','err');return;}
@@ -829,19 +947,9 @@ const AiPanel = (() => {
         }
       };
       if(typeof window.myIDE?.ai?.antigravityCliPermissionsGet==='function'){
-        const loading=document.createElement('div');loading.className='ai-perm-note';loading.textContent='正在读取 CLI 配置…';cliBox.append(loading);
+        const loading=document.createElement('div');loading.className='ai-perm-rule-empty';loading.textContent='读取中…';cliBox.append(loading);
         void window.myIDE.ai.antigravityCliPermissionsGet().then(data=>{if(permPop===pop)renderCliRules(data);}).catch(e=>{if(permPop===pop)renderCliRules({ok:false,error:e?.message});});
       }
-      const actions=document.createElement('div');actions.className='ai-perm-item';actions.style.cssText='margin-top:8px;gap:6px;flex-wrap:wrap;justify-content:flex-start';
-      const addAction=(text,action,handler)=>{const btn=document.createElement('button');btn.type='button';btn.className='tb-btn';btn.dataset.antigravityPermAction=action;btn.textContent=text;btn.onclick=()=>{closePermPop();handler();};actions.append(btn);};
-      addAction('切到桌面端模式','switch-desktop',()=>{void setConfig({engine:'antigravity-desktop'});});
-      addAction('Remote Control','remote-control',()=>{openAntigravityRemoteControl();});
-      if(typeof window.myIDE?.ai?.antigravityOpenApp==='function'){
-        addAction('打开 Antigravity','open-app',async()=>{try{const r=await window.myIDE.ai.antigravityOpenApp();if(r?.ok===false)MI.toast(r.error||'无法打开 Antigravity 桌面应用','err');}catch(e){MI.toast(e?.message||'无法打开 Antigravity 桌面应用','err');}});
-      }
-      addAction('CLI 设置','settings',()=>{if(window.Settings?.open)Settings.open('ai');});
-      addAction('重新连接','reconnect',()=>{void reconnectAntigravity();});
-      pop.append(actions);
       panel.append(pop);
       const anchor=document.getElementById('ai-perm')?.getBoundingClientRect(),bounds=panel.getBoundingClientRect();
       if(anchor&&bounds.width){
@@ -7599,6 +7707,7 @@ const AiPanel = (() => {
       chip.appendChild(x);
       box.appendChild(chip);
     }
+    renderUsage();
   }
   function removeCtx(path) {
     const wasAuto = ctxFiles.some((f) => f.auto && f.path === path);
@@ -8680,7 +8789,16 @@ const AiPanel = (() => {
     if (permBtn) permBtn.onclick = (e) => { e.stopPropagation(); if(codexDesktopOwnsCurrentSession())void updateNativeQueue(null,'openDesktop');else togglePermPop(); };
     syncPermBtn();
     const contextDetails = document.getElementById('ai-context-details');
-    if (contextDetails) contextDetails.onclick = showCtxBreakdown;
+    if (contextDetails) {
+      contextDetails.onclick = (e) => { e.stopPropagation(); showCtxBreakdown(); };
+      contextDetails.addEventListener('mouseenter', () => {
+        clearCtxPopTimer();
+        if (!ctxPop || !ctxPop.isConnected) openCtxPop(false);
+      });
+      contextDetails.addEventListener('mouseleave', () => {
+        if (!ctxPopPinned) { clearCtxPopTimer(); ctxPopHideTimer = setTimeout(closeCtxPop, 180); }
+      });
+    }
     const cfgBtn = document.getElementById('ai-cfg');
     if (cfgBtn) cfgBtn.onclick = () => { Settings.open('ai'); };
     initDrop(); // 拖文件进面板 = 加进上下文

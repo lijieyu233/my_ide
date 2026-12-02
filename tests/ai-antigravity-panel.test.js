@@ -179,15 +179,16 @@ async function test(name,fn){const f=fixture();fixtures.push(f);await fn(f);pass
  await test('跨项目的迟到入队回执只消费原草稿，原生队列不会在重启草稿中重复',async f=>{
   await f.enable();f.type('A 执行');f.enter();await until(()=>f.calls.length===1);let accept;f.inputGate=()=>new Promise(resolve=>accept=resolve);f.type('A 入队');f.enter();await until(()=>!!accept);await f.root('C:/fixture/B');f.type('B 新草稿');accept({ok:true,accepted:true});await tick();assert.equal(f.w.document.getElementById('ai-input').value,'B 新草稿');await f.root('C:/fixture/A');assert.equal(f.w.document.getElementById('ai-input').value,'');assert.equal(f.calls.length,1);
  });
- await test('权限弹层展示中文沙箱原因、白名单指引与快捷操作按钮',async f=>{
+ await test('权限弹层精简为纯权限控件，保留沙箱提示与 CLI 设置入口',async f=>{
   await f.enable();
   assert.match(f.w.document.getElementById('ai-dsh-info').title,/24H2/);
   f.w.document.getElementById('ai-perm').click();
   const pop=f.w.document.querySelector('.ai-perm-pop');assert(pop);
   assert.match(pop.textContent,/24H2/);assert.match(pop.textContent,/\/permissions/);
-  pop.querySelector('[data-antigravity-perm-action="open-app"]').click();await until(()=>f.openAppCalls===1);
-  f.w.document.getElementById('ai-perm').click();
-  f.w.document.querySelector('.ai-perm-pop [data-antigravity-perm-action="settings"]').click();
+  for(const removed of ['open-app','switch-desktop','remote-control','reconnect']){
+    assert.equal(pop.querySelector('[data-antigravity-perm-action="'+removed+'"]'),null,'不再在权限弹层中混入 '+removed);
+  }
+  pop.querySelector('[data-antigravity-perm-action="settings"]').click();
   assert.deepEqual(f.settingsOpens,['ai']);
  });
  await test('权限弹层支持切换 Antigravity 3 档权限及增删 CLI 原生规则',async f=>{
