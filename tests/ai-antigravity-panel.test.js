@@ -389,5 +389,44 @@ async function test(name,fn){const f=fixture();fixtures.push(f);await fn(f);pass
   sendBtn.click();
   await until(()=>sendBtn.getAttribute('aria-label')==='发送消息'&&runState.classList.contains('hidden'));
  });
+ await test('Antigravity 脱离后台重进首轮会话时渲染用户消息、思考与工具进度并清理重复草稿',async f=>{
+  const doc=f.w.document;
+  const draftText='1 md表格ui样式优化';
+  f.items=[
+   {localSessionId:'local-t1',sessionId:'native-t1',nativeSessionId:'native-t1',rootDir:'C:/fixture/A',cwd:'C:/fixture/A',title:'Md表格UI样式优化',updatedAt:1796100005000,readOnly:false},
+  ];
+  await f.enable();
+  f.w.AiPanel.syncSessionSidebar(true);
+  await until(()=>[...doc.querySelectorAll('.ai-hist-open')].some(b=>b.textContent.includes('Md表格UI样式优化')));
+
+  // 预设同内容的残留输入框草稿（模拟首轮刚发出尚未完成时刷新/重进）
+  const composerKey=JSON.stringify(['myide-ai-sessions:C:/fixture/A:antigravity','local-t1']);
+  f.w.localStorage.setItem(composerKey,JSON.stringify({text:draftText,images:[],files:[]}));
+
+  f.optionGate=()=>({ok:true,executionAllowed:true,capabilities:f.capabilities,nativeSessionId:'native-t1',backgroundRunning:true,backgroundUpdates:[{sessionUpdate:'agent_message_chunk'}],configOptions:[]});
+  f.historyResult={
+   ok:true,rootDir:'C:/fixture/A',nativeSessionId:'native-t1',readOnly:false,
+   backgroundRunning:true,
+   messages:[{role:'user',content:draftText}],
+   backgroundUpdates:[
+    {sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'正在检索样式'}},
+    {sessionUpdate:'tool_call',toolCallId:'det-1',title:'Get-ChildItem',status:'in_progress'},
+    {sessionUpdate:'tool_call_update',toolCallId:'det-1',status:'completed'},
+   ],
+  };
+  [...doc.querySelectorAll('.ai-hist-row')].find(r=>r.querySelector('.ai-hist-nm')?.textContent==='Md表格UI样式优化').querySelector('.ai-hist-open').click();
+
+  const msgsEl=doc.getElementById('ai-msgs');
+  const inputEl=doc.getElementById('ai-input');
+  await until(()=>msgsEl.textContent.includes(draftText)&&msgsEl.textContent.includes('Get-ChildItem'));
+  assert.equal(msgsEl.querySelector('.ai-welcome'),null,'不应停留在欢迎页');
+  assert(msgsEl.textContent.includes('正在检索样式'),'应渲染已有思考内容');
+  assert.equal(inputEl.value,'','应清理与进行中用户消息重复的草稿');
+
+  await f.event({type:'detachedUpdate',nativeSessionId:'native-t1',update:{sessionUpdate:'tool_call',toolCallId:'det-2',title:'git grep',status:'in_progress'}});
+  await f.event({type:'detachedUpdate',nativeSessionId:'native-t1',update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'正在输出修改方案'}}});
+  assert(msgsEl.textContent.includes('git grep'),'实时追加 detached tool_call 到聊天过程区');
+  assert(msgsEl.textContent.includes('正在输出修改方案'),'实时流式渲染 detached 正文回复');
+ });
  console.log('Antigravity renderer: '+passed+' passed');
 })().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>fixtures.forEach(f=>f.close()));

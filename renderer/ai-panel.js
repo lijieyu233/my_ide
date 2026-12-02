@@ -1710,6 +1710,95 @@ const AiPanel = (() => {
     el.classList.add('running');
     textEl.textContent = label;
   }
+  function applyAgyDetachedUpdates(updates) {
+    if (backgroundView || !agyDetachedRunning() || !Array.isArray(updates) || !updates.length) return;
+    if (historyReplayJob || dshSessionAccess?.state === 'loading') {
+      const q = (agyDetachedRun.queuedUpdates ||= []);
+      for (const u of updates) {
+        if (q.length >= 512) break;
+        q.push(u);
+      }
+      return;
+    }
+    msgsEl?.querySelector('.ai-welcome')?.remove();
+    const live = (agyDetachedRun.live ||= {
+      rows: new Map(),
+      thought: null,
+      thoughtPart: null,
+      replyEl: null,
+      replyText: '',
+      afterActivity: false,
+    });
+    let touched = false;
+    for (const update of updates) {
+      if (!update || typeof update !== 'object') continue;
+      if (update.sessionUpdate === 'agent_thought_chunk' && update.content?.text) {
+        if (live.replyEl && !live.afterActivity) {
+          finishLiveText(live.replyEl);
+          live.replyEl.querySelector('.ai-cursor')?.remove();
+          live.afterActivity = true;
+        }
+        const group = toolRows.get(live.thought)?.group;
+        if (!group || group !== msgsEl.lastElementChild || toolGroups.get(group)?.closed || toolGroups.get(group)?.items?.lastElementChild !== live.thought) {
+          live.thoughtPart = { kind: 'thought', text: '' };
+          live.thought = renderDshThought(live.thoughtPart);
+        }
+        live.thoughtPart.text += String(update.content.text || '');
+        paintLiveText(live.thought.querySelector('pre'), live.thoughtPart.text, { plain: true });
+        const rowMeta = toolRows.get(live.thought);
+        if (rowMeta?.tx) rowMeta.tx.textContent = ' · ' + firstActivityLine(live.thoughtPart.text);
+        touched = true;
+        continue;
+      }
+      if (['tool_call', 'tool_call_update'].includes(update.sessionUpdate)) {
+        if (live.replyEl && !live.afterActivity) {
+          finishLiveText(live.replyEl);
+          live.replyEl.querySelector('.ai-cursor')?.remove();
+          live.afterActivity = true;
+        }
+        const keyId = update.toolCallId || ('det-' + live.rows.size);
+        let entry = update.toolCallId ? live.rows.get(update.toolCallId) : null;
+        if (!entry) {
+          const call = { id: keyId, name: update.title || 'Antigravity 原生工具', args: update.rawInput || {} };
+          const activity = { kind: 'tool', call };
+          const row = call.name.startsWith('mcp__myide__') ? null : renderDshActivity(activity, keyId);
+          entry = { row, call, activity };
+          if (update.toolCallId) live.rows.set(update.toolCallId, entry);
+        }
+        if (update.status) {
+          entry.activity.status = update.status;
+          setDshToolState(entry.row, update.status);
+        }
+        const output = (update.content || []).map(block =>
+          block?.content?.text || (block?.type === 'diff' ? [block.path, '− ' + (block.oldText || ''), '+ ' + (block.newText || '')].join('\n') : '')
+        ).filter(Boolean).join('\n');
+        if (output && entry.row) {
+          entry.activity.output = output;
+          entry.row.title = output;
+          setDshToolOutput(entry.row, output);
+        }
+        touched = true;
+        continue;
+      }
+      if (update.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text' && update.content.text) {
+        if (!live.replyEl || live.afterActivity) {
+          sealActivityGroup();
+          live.replyText = '';
+          live.replyEl = addMsg('assistant', '');
+          live.afterActivity = false;
+        }
+        live.replyText += String(update.content.text || '');
+        paintLiveText(live.replyEl, live.replyText, { cursor: true });
+        const copyBtn = live.replyEl.querySelector('.ai-copy');
+        if (copyBtn) {
+          const textSnapshot = live.replyText;
+          copyBtn.onclick = () => MI.copyText(textSnapshot);
+        }
+        touched = true;
+      }
+    }
+    if (touched) scrollBottom();
+  }
   const antigravityStateKey = () => JSON.stringify([getConfig().antigravityPath || '',sessionRoot(),curSessionId || '']);
   const antigravityState = () => antigravityStates.get(antigravityStateKey()) || {};
   const antigravitySandboxLabel = state => state.sandbox?.label || (state.sandbox?.available===true || state.sandbox?.state==='available' ? '沙箱可用' : state.sandbox?.available===false || state.sandbox?.state==='unavailable' || state.sandbox?.status==='unavailable' ? '沙箱不可用' : '沙箱待确认');
@@ -1971,8 +2060,17 @@ const AiPanel = (() => {
       refreshModelSel();
     }
     if (result.backgroundRunning === true) {
-      agyDetachedRun = { nativeSessionId: resolvedNativeId, sessionId: id, rootDir: sessionRoot(), stopping: false, label: 'Antigravity 后台运行中…' };
+      agyDetachedRun = { nativeSessionId: resolvedNativeId, sessionId: id, rootDir: sessionRoot(), stopping: false, label: 'Antigravity 后台运行中…', live: null, queuedUpdates: [] };
       renderAgyDetachedRunState(result.backgroundUpdates);
+      const lastUserMsg = [...msgs].reverse().find(m => m?.role === 'user');
+      const sentText = typeof lastUserMsg?.content === 'string' ? lastUserMsg.content.trim() : '';
+      if (sentText && inputEl && inputEl.value.trim() === sentText) {
+        inputEl.value = '';
+        pendingImages = [];
+        autoGrowInput();
+        renderImages();
+        saveAntigravityComposer();
+      }
     } else {
       if (agyDetachedRun?.nativeSessionId === resolvedNativeId) agyDetachedRun = null;
       if (agyBgActivity?.nativeSessionId === resolvedNativeId) agyBgActivity = null;
@@ -1982,6 +2080,13 @@ const AiPanel = (() => {
     dshSessionAccess={...dshSessionAccess,state:result.readOnly||(result.unknown&&!result.backgroundRunning)?'blocked':'ready',readOnly:result.readOnly,unknown:result.backgroundRunning?false:result.unknown,hasHistory:true,error:result.readOnly?'该外部会话只读':(result.unknown&&!result.backgroundRunning)?'原输入提交状态待核对':'',hostId:resolvedNativeId};
     const all=loadSessions();saveSessions([{...saved,...target,id,nativeSessionId:dshSessionAccess.hostId,msgs,ts:toEpochMs(target.ts) || toEpochMs(saved?.ts) || 0,title:target.title || saved?.title || sessTitle(msgs)},...all.filter(item=>item.id!==id)]);
     await replayHistory(()=>ticket===sessionLoadTicket&&scope===sessKey()&&id===curSessionId);
+    if (ticket === sessionLoadTicket && scope === sessKey() && id === curSessionId && agyDetachedRun?.nativeSessionId === resolvedNativeId) {
+      applyAgyDetachedUpdates(result.backgroundUpdates);
+      if (agyDetachedRun.queuedUpdates?.length) {
+        const queued = agyDetachedRun.queuedUpdates.splice(0);
+        applyAgyDetachedUpdates(queued);
+      }
+    }
     renderUsage();refreshHistInPlace();void refreshAntigravityOptions();
   }
 
@@ -8680,9 +8785,10 @@ const AiPanel = (() => {
         if (recentlyCompleted) return;
         const hadRun = !!agyDetachedRun;
         if (!agyDetachedRun) {
-          agyDetachedRun = { nativeSessionId: event.nativeSessionId, sessionId: curSessionId, rootDir: sessionRoot(), stopping: false, label: 'Antigravity 后台运行中…' };
+          agyDetachedRun = { nativeSessionId: event.nativeSessionId, sessionId: curSessionId, rootDir: sessionRoot(), stopping: false, label: 'Antigravity 后台运行中…', live: null, queuedUpdates: [] };
         }
         renderAgyDetachedRunState([event.update]);
+        applyAgyDetachedUpdates([event.update]);
         if (!hadRun) setBusyUI(busy);
       }
       return;

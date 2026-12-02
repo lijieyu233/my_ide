@@ -1004,12 +1004,36 @@ function createService(options = {}) {
       const active = activeTurnFor(conn, record.id);
       const storeKey = resolveStoreKey(info);
       if (active) {
+        const baseMessages = historyMessages(record.history);
+        let mergedMessages = baseMessages;
+        if (Array.isArray(record.pendingInput) && record.pendingInput.length) {
+          const textParts = [];
+          const imgs = [];
+          for (const block of record.pendingInput) {
+            if (block?.type === 'text' && typeof block.text === 'string' && block.text.trim()) textParts.push(block.text);
+            else if (block?.type === 'image' && typeof block.mimeType === 'string' && typeof block.data === 'string') {
+              imgs.push(`data:${block.mimeType};base64,${block.data}`);
+            }
+          }
+          const pendingText = textParts.join('\n\n');
+          if (pendingText || imgs.length) {
+            const pendingUserMsg = {
+              role: 'user',
+              content: pendingText || '[图片]',
+              ...(imgs.length ? { _imgs: imgs } : {}),
+            };
+            const lastMsg = baseMessages[baseMessages.length - 1];
+            if (!lastMsg || lastMsg.role !== 'user' || lastMsg.content !== pendingUserMsg.content) {
+              mergedMessages = [...baseMessages, pendingUserMsg];
+            }
+          }
+        }
         return {
           ok: true,
           sessionId: record.id,
           nativeSessionId: record.id,
           history: clone(record.history || []),
-          messages: historyMessages(record.history),
+          messages: mergedMessages,
           configOptions: clone(record.configOptions?.length ? record.configOptions : cachedConfigOptions(info.root, storeKey)),
           readOnly: record.external === true,
           unknown: false,

@@ -316,6 +316,7 @@ async function withEnv(fn) {
         assert.equal(hist.ok, true);
         assert.equal(hist.backgroundRunning, true);
         assert.equal(hist.unknown, false);
+        assert.equal(hist.messages.some(m => m.role === 'user' && m.content.includes('SLOW_DETACH run')), true);
         assert.ok(hist.backgroundUpdates.length >= 1);
 
         const info = await svc2.inspect({ antigravityPath: env.exePath }, ctx);
