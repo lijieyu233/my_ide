@@ -243,25 +243,64 @@ const Outline = (() => {
   const IC_EXPAND = (window.Icons || {}).expandAll || '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 8h6" opacity=".55"/><path d="M5.6 6.1 8 3.7l2.4 2.4"/><path d="M5.6 9.9 8 12.3l2.4-2.4"/></svg>';
   const IC_COLLAPSE = (window.Icons || {}).collapseAll || '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 8h6" opacity=".55"/><path d="M5.6 3.7 8 6.1l2.4-2.4"/><path d="M5.6 12.3 8 9.9l2.4 2.4"/></svg>';
   const IC_SYNC = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 5h9M9 2l3 3-3 3M13 11H4m3-3-3 3 3 3"/></svg>';
-  function mountFilterActions(toolbar) {
-    let box = toolbar.querySelector('.panel-title-actions');
-    if(box){updateSyncButton(box);return;}
-    box = document.createElement('span');
-    box.className = 'panel-title-actions';
-    const mk = (svg, title, fn) => {
-      const b = document.createElement('button');
-      b.className = 'vt-btn';
-      b.innerHTML = svg;
-      b.title = title;
-      // 只有 title＝hover 才看得到；读屏 / 键盘用户拿不到，必须同时给 aria-label。
-      b.setAttribute('aria-label', title);
-      b.onclick = (e) => { e.stopPropagation(); fn(); };
-      box.appendChild(b);
-    };
-    mk(IC_EXPAND, '展开全部章节', () => setAllCollapsed(false));
-    mk(IC_COLLAPSE, '收起全部章节', () => setAllCollapsed(true));
-    toolbar.appendChild(box);
+  const IC_CLEAR = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>';
+  function escHtml(s) {
+    return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  }
+  function highlightRaw(raw, q) {
+    if (!q) return escHtml(raw);
+    const re = new RegExp('(' + q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi');
+    return raw.split(re).map((seg, idx) => (idx % 2 === 1 ? '<mark class="ol-hl">' + escHtml(seg) + '</mark>' : escHtml(seg))).join('');
+  }
+  function formatOutlineText(text, isMd, q) {
+    const s = String(text || '');
+    if (!isMd) return highlightRaw(s, q);
+    return s.split(/(`[^`]+`)/g).map((part) => {
+      if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+        return '<code class="ol-code">' + highlightRaw(part.slice(1, -1), q) + '</code>';
+      }
+      const stripped = part.replace(/\*\*(.+?)\*\*/g, '$1').replace(/~~(.+?)~~/g, '$1');
+      return highlightRaw(stripped, q);
+    }).join('');
+  }
+  function mountHeaderActions() {
+    const title = panel && panel.querySelector('.panel-title');
+    if (!title) return null;
+    let count = title.querySelector('#outline-count');
+    if (!count) {
+      count = document.createElement('span');
+      count.id = 'outline-count';
+      count.className = 'ol-count';
+      count.hidden = true;
+      title.appendChild(count);
+    }
+    let box = title.querySelector('.panel-title-actions');
+    if (!box) {
+      box = document.createElement('span');
+      box.className = 'panel-title-actions';
+      const mk = (svg, titleText, fn) => {
+        const b = document.createElement('button');
+        b.className = 'vt-btn';
+        b.innerHTML = svg;
+        b.title = titleText;
+        // 只有 title＝hover 才看得到；读屏 / 键盘用户拿不到，必须同时给 aria-label。
+        b.setAttribute('aria-label', titleText);
+        b.onclick = (e) => { e.stopPropagation(); fn(); };
+        box.appendChild(b);
+      };
+      mk(IC_EXPAND, '展开全部章节', () => setAllCollapsed(false));
+      mk(IC_COLLAPSE, '收起全部章节', () => setAllCollapsed(true));
+      title.appendChild(box);
+    }
     updateSyncButton(box);
+    return { count, box };
+  }
+  function setHeaderMeta(countText, showActions) {
+    const meta = mountHeaderActions();
+    if (!meta) return;
+    meta.count.textContent = countText || '';
+    meta.count.hidden = !countText;
+    meta.box.hidden = !showActions;
   }
   function updateSyncButton(box) {
     let button=box.querySelector('#outline-sync');
@@ -297,10 +336,20 @@ const Outline = (() => {
       wrap.id = 'outline-filter';
       wrap.hidden = true;
       wrap.innerHTML = '<span class="tree-search-wrap">' + IC_SEARCH +
-        '<input id="outline-search" type="text" placeholder="过滤标题…" autocomplete="off" spellcheck="false" aria-label="过滤大纲标题"></span>';
+        '<input id="outline-search" type="text" placeholder="过滤标题…" autocomplete="off" spellcheck="false" aria-label="过滤大纲标题">' +
+        '<button type="button" id="outline-search-clear" class="ol-search-clear" aria-label="清除过滤" title="清除过滤" hidden>' + IC_CLEAR + '</button></span>';
       panel.insertBefore(wrap, el);   // 标题栏之下、树之上
       const input = wrap.querySelector('input');
+      const clearBtn = wrap.querySelector('#outline-search-clear');
       input.value = filterText;
+      if (clearBtn) {
+        clearBtn.hidden = !filterText;
+        clearBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          setFilter('');
+          input.focus();
+        });
+      }
       input.addEventListener('input', (ev) => {
         if (ev.isComposing) return;   // 拼音组合中不按半成品字母过滤
         filterText = input.value;
@@ -316,7 +365,7 @@ const Outline = (() => {
         }
       });
     }
-    mountFilterActions(wrap);
+    mountHeaderActions();
     return wrap;
   }
   function setFilter(v) {
@@ -329,17 +378,30 @@ const Outline = (() => {
   // 命中路径无视折叠态：收起的父节点下面藏着命中项，等于什么都没过滤出来。
   function applyFilter() {
     const rows = itemRows();
-    const q = filterText.trim().toLowerCase();
+    const qRaw = filterText.trim();
+    const q = qRaw.toLowerCase();
+    const clearBtn = panel && panel.querySelector('#outline-search-clear');
+    if (clearBtn) clearBtn.hidden = !filterText;
     const noMatch = panel && panel.querySelector('#outline-no-match');
     if (!rows.length) { noMatch?.remove(); return; }
     if (!q) {
-      rows.forEach((r, i) => { r.classList.remove('ol-filtered'); r.classList.toggle('ol-hidden', isHidden(i)); });
+      rows.forEach((r, i) => {
+        r.classList.remove('ol-filtered');
+        r.classList.toggle('ol-hidden', isHidden(i));
+        const txt = r.querySelector('.ol-text');
+        if (txt && txt.querySelector('mark.ol-hl') && headings[i]) {
+          txt.innerHTML = formatOutlineText(headings[i].text, !headings[i].key?.startsWith('json:'), '');
+        }
+      });
+      if (headings.length) setHeaderMeta(String(headings.length), true);
       noMatch?.remove();
       return;
     }
     const keep = new Set();
+    let directHits = 0;
     headings.forEach((h, i) => {
       if (!h.text.toLowerCase().includes(q)) return;
+      directHits++;
       keep.add(i);
       let lv = h.level;
       for (let k = i - 1; k >= 0 && lv > 1; k--) {
@@ -350,7 +412,12 @@ const Outline = (() => {
       const hit = keep.has(i);
       r.classList.toggle('ol-filtered', !hit);
       r.classList.toggle('ol-hidden', !hit);
+      if (hit && headings[i]) {
+        const txt = r.querySelector('.ol-text');
+        if (txt) txt.innerHTML = formatOutlineText(headings[i].text, !headings[i].key?.startsWith('json:'), qRaw);
+      }
     });
+    setHeaderMeta(directHits + '/' + headings.length, true);
     // 选中项被滤掉时落到第一条命中项：否则 ↑↓ / ←→ 会从一个看不见的行出发，像"按了没反应"。
     if (selIdx >= 0 && rows[selIdx] && rows[selIdx].classList.contains('ol-filtered')) {
       select(rows.findIndex((r) => !r.classList.contains('ol-filtered')));
@@ -362,7 +429,7 @@ const Outline = (() => {
         d.className = 'tree-search-empty';
         el.appendChild(d);
       }
-      el.querySelector('#outline-no-match').textContent = '没有匹配「' + filterText.trim() + '」的标题';
+      el.querySelector('#outline-no-match').textContent = '没有匹配「' + qRaw + '」的标题';
     } else noMatch?.remove();
   }
 
@@ -412,13 +479,14 @@ const Outline = (() => {
     el.removeAttribute('aria-activedescendant');
     headings = [];
     owner=tab?{documentId:tab.id,revision:tab.editRevision,path:tab.path}:null;
-    if(tab?.reader){owner=null;const title=document.querySelector('#panel-outline .panel-title');if(title?.firstChild?.nodeType===3)title.firstChild.textContent='阅读目录';document.querySelector('#outline-filter')?.setAttribute('hidden','');window.Reader?.renderOutline(el,tab);return;}
+    if(tab?.reader){owner=null;const title=document.querySelector('#panel-outline .panel-title');if(title?.firstChild?.nodeType===3)title.firstChild.textContent='阅读目录';setHeaderMeta('',false);document.querySelector('#outline-filter')?.setAttribute('hidden','');window.Reader?.renderOutline(el,tab);return;}
     const readerTitle=document.querySelector('#panel-outline .panel-title');if(readerTitle?.firstChild?.nodeType===3)readerTitle.firstChild.textContent='大纲';
     loadCollapsed();
     const filter = mountFilter();
     const isMd = tab && /\.(md|markdown)$/i.test(tab.name || ''),isJson=tab&&/\.json$/i.test(tab.name||'');
     if (!isMd&&!isJson) {
       selIdx = -1; selKey = '';
+      setHeaderMeta('', false);
       filter?.setAttribute('hidden','');
       renderEmpty(tab ? '当前文件没有大纲' : '打开 Markdown 或 JSON 文件查看大纲');
       return;
@@ -428,10 +496,12 @@ const Outline = (() => {
     if (!headings.length) {
       selIdx = -1; selKey = '';
       setFilter('');
+      setHeaderMeta('', false);
       filter?.setAttribute('hidden','');
       renderEmpty(isJson?'未找到可识别的 JSON 结构':'未找到标题');
       return;
     }
+    setHeaderMeta(String(headings.length), true);
     filter?.removeAttribute('hidden');
     // 内容变化后行号/文本对不上 → 丢弃失效的收起 key
     const validKeys = new Set(headings.map(hKey));
@@ -442,6 +512,7 @@ const Outline = (() => {
     const wrap = document.createElement('div');
     wrap.className = 'outline-list';
     const ancestorLevels = [];
+    const qRaw = filterText.trim();
     headings.forEach((h, i) => {
       while (ancestorLevels.length && ancestorLevels.at(-1) >= h.level) ancestorLevels.pop();
       const depth = ancestorLevels.length;
@@ -452,8 +523,9 @@ const Outline = (() => {
       const toggleable = hasKids||hasJsonFold(i);
       const isCol = collapsed.has(hKey(h));
       const row = document.createElement('div');
-      row.className = 'outline-item' + (toggleable ? ' ol-branch' : '');
+      row.className = 'outline-item ol-lv-' + Math.min(Math.max(1, h.level || 1), 3) + (toggleable ? ' ol-branch' : '');
       row.style.setProperty('--outline-depth', String(depth));
+      if (!isJson && h.level) row.dataset.olLevel = 'H' + h.level;
       row.title = h.text + '\n右键：复制 / 折叠本级或本级及内部 · 双击：'+(leafFold(i)?'折叠/展开本级':'大纲列表折叠展开');
       row.dataset.idx = String(i);
       row.id = 'outline-heading-' + i;
@@ -473,7 +545,7 @@ const Outline = (() => {
       }
       const txt = document.createElement('span');
       txt.className = 'ol-text';
-      txt.textContent = h.text;
+      txt.innerHTML = formatOutlineText(h.text, !isJson, qRaw);
 
       row.appendChild(arrow);
       row.appendChild(txt);
