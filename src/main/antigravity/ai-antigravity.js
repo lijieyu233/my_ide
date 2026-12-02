@@ -174,6 +174,48 @@ function createService(options = {}) {
   }
   function emitBackgroundEvent(event) {
     if (disposed || !event) return;
+    if (event.type === 'subagentUpdate') {
+      const fgRun = [...nativeRuns.values()].find(r =>
+        !r.finished && !r.stopping && r.record?.id === event.nativeSessionId && (!event.root || r.info?.root === event.root));
+      if (fgRun) {
+        const toolCallId = 'subagent:' + event.subagentId;
+        fgRun.subagentSeen ||= new Set();
+        const isUpdate = fgRun.subagentSeen.has(toolCallId);
+        if (!isUpdate) fgRun.subagentSeen.add(toolCallId);
+        const update = {
+          sessionUpdate: isUpdate ? 'tool_call_update' : 'tool_call',
+          toolCallId,
+          kind: 'other',
+          title: '子代理 · ' + (event.role || event.subagentId.slice(0, 8)),
+          status: event.status === 'completed' ? 'completed' : 'in_progress',
+          rawInput: { subagentId: event.subagentId, role: event.role || '' },
+          content: [{ type: 'content', content: { type: 'text', text: event.summary || '' } }],
+        };
+        touch(fgRun);
+        if (!fgRun.outputTruncated && !fgRun.pending.size && (!fgRun.phase || ['running', 'submitting', 'inactive'].includes(fgRun.phase))) {
+          phase(fgRun, 'running', event.activeCount > 0 ? 'Antigravity 子代理运行中（' + event.activeCount + ' 个）' : 'Antigravity 正在处理');
+        } else if (fgRun.outputTruncated && fgRun.phase === 'inactive') {
+          phase(fgRun, 'content_limit', 'Antigravity 本轮显示内容已达本地上限，已保留收到的内容并等待原生终态');
+        }
+        emit(fgRun, { type: 'native', update });
+        return;
+      }
+      try {
+        options.onBackgroundEvent?.({
+          type: 'backgroundUpdate',
+          cwd: event.cwd,
+          root: event.root,
+          nativeSessionId: event.nativeSessionId,
+          update: {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'subagent:' + event.subagentId,
+            title: '子代理 · ' + (event.role || event.subagentId.slice(0, 8)) + (event.latestAction ? ' · ' + event.latestAction : ''),
+            status: event.status === 'completed' ? 'completed' : 'in_progress',
+          },
+        });
+      } catch {}
+      return;
+    }
     if (event.type === 'backgroundReply') {
       const sid = event.nativeSessionId;
       const trimmed = String(event.text || '').trim();

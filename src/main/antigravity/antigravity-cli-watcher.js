@@ -5,8 +5,10 @@ const fsPromises = require('node:fs/promises');
 const path = require('node:path');
 
 const BG_TASK_RE = /Tool is running as a background task with task id:\s*([^\s\r\n"'`]+)/g;
+const SUBAGENT_CREATED_RE = /Created the following subagent:\s*\{[\s\S]*?"conversationId"\s*:\s*"([^"]+)"/;
 const TAIL_SCAN_BYTES = 96 * 1024;
 const MAX_LINE_BYTES = 8 * 1024 * 1024;
+const SUBAGENT_CHUNK_BYTES = 256 * 1024;
 
 function isSafeSessionId(sessionId) {
   return typeof sessionId === 'string' && /^[a-zA-Z0-9._-]{1,128}$/.test(sessionId) && sessionId !== '.' && sessionId !== '..';
@@ -116,6 +118,66 @@ function scanPendingTasksFromRows(rows) {
   return pending;
 }
 
+function unquoteJsonString(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (typeof parsed === 'string') return parsed;
+    } catch {}
+  }
+  return trimmed;
+}
+
+function extractCreatedSubagentId(text) {
+  if (typeof text !== 'string' || !text) return '';
+  const m = SUBAGENT_CREATED_RE.exec(text);
+  return m && isSafeSessionId(m[1]) ? m[1] : '';
+}
+
+function extractInvokedSubagentRoles(row) {
+  if (row?.type !== 'PLANNER_RESPONSE' || !Array.isArray(row.tool_calls)) return [];
+  const roles = [];
+  for (const tc of row.tool_calls) {
+    if (tc?.name !== 'invoke_subagent') continue;
+    const raw = tc.args?.Role ?? tc.arguments?.Role ?? '';
+    roles.push(unquoteJsonString(typeof raw === 'string' ? raw : ''));
+  }
+  return roles;
+}
+
+function formatSubagentToolAction(tc) {
+  const name = typeof tc?.name === 'string' ? tc.name : '';
+  const args = tc?.args || tc?.arguments || {};
+  if (name === 'edit_file' || name === 'write_file' || name === 'read_file') {
+    const filePath = unquoteJsonString(args.Path || args.path || '');
+    const file = filePath ? path.basename(filePath) : '';
+    const verb = { edit_file: '修改', write_file: '写入', read_file: '读取' }[name];
+    return verb + (file ? ' ' + file : '文件');
+  }
+  if (name === 'run_command') {
+    const summary = unquoteJsonString(args.toolSummary || args.CommandLine || '');
+    return summary ? '执行命令：' + summary.slice(0, 64) : '执行命令';
+  }
+  if (name === 'manage_task') return '检查后台任务';
+  if (name === 'update_focus' || name === 'update_steps') return '';
+  return name || '';
+}
+
+function formatSubagentSummary(sub) {
+  const header = `状态：${sub.status === 'completed' ? '已完成' : '运行中'} · 已执行 ${sub.stepCount} 步` +
+    (sub.status !== 'completed' && sub.latestAction ? ` · 当前：${sub.latestAction}` : '');
+  const lines = [header];
+  for (const action of (sub.recentActions || []).slice(-10)) {
+    lines.push('• ' + action);
+  }
+  if (sub.status === 'completed' && sub.finalSummary) {
+    lines.push('结论：' + sub.finalSummary.slice(0, 300));
+  }
+  return lines.join('\n');
+}
+
 function createCliTranscriptWatcher({
   cliDataDir,
   pollMs = 700,
@@ -146,12 +208,20 @@ function createCliTranscriptWatcher({
     }
   }
 
+  function activeSubagentCount(entry) {
+    let count = 0;
+    for (const sub of entry.subagents.values()) {
+      if (sub.status === 'in_progress') count++;
+    }
+    return count;
+  }
+
   function evictIfNeeded(keepId) {
     while (watched.size > maxWatched) {
       let victimKey = null;
       let oldest = Infinity;
       for (const [id, entry] of watched) {
-        if (id === keepId || entry.pendingTasks.size > 0) continue;
+        if (id === keepId || entry.pendingTasks.size > 0 || entry.foregroundActive || activeSubagentCount(entry) > 0) continue;
         if (entry.lastActivityAt < oldest) {
           oldest = entry.lastActivityAt;
           victimKey = id;
@@ -188,6 +258,8 @@ function createCliTranscriptWatcher({
         foregroundEndedAt: 0,
         lastEmittedText: '',
         pendingTasks: new Set(),
+        pendingSubagentRoles: [],
+        subagents: new Map(),
         polling: false,
         lastActivityAt: Date.now(),
       };
@@ -199,6 +271,135 @@ function createCliTranscriptWatcher({
       entry.lastActivityAt = Date.now();
     }
     return entry;
+  }
+
+  function emitSubagentUpdate(entry, sub, { force = false } = {}) {
+    const summary = formatSubagentSummary(sub);
+    const digest = sub.status + '|' + sub.stepCount + '|' + sub.latestAction + '|' + sub.finalSummary.slice(0, 80);
+    if (!force && digest === sub.lastDigest) return;
+    sub.lastDigest = digest;
+    safeEmit({
+      type: 'subagentUpdate',
+      cwd: entry.cwd,
+      root: entry.root,
+      nativeSessionId: entry.sessionId,
+      subagentId: sub.id,
+      role: sub.role,
+      status: sub.status,
+      stepCount: sub.stepCount,
+      latestAction: sub.latestAction,
+      summary,
+      activeCount: activeSubagentCount(entry),
+    });
+  }
+
+  function trackSubagentsFromParentRow(entry, row) {
+    if (!row || typeof row !== 'object') return;
+    if (row.type === 'PLANNER_RESPONSE') {
+      for (const role of extractInvokedSubagentRoles(row)) {
+        if (entry.pendingSubagentRoles.length >= 32) entry.pendingSubagentRoles.shift();
+        entry.pendingSubagentRoles.push(role);
+      }
+      return;
+    }
+    if (row.type === 'GENERIC') {
+      const subId = extractCreatedSubagentId(typeof row.content === 'string' ? row.content : '');
+      if (subId && !entry.subagents.has(subId)) {
+        if (entry.subagents.size >= 32) {
+          for (const [oldId, oldSub] of entry.subagents) {
+            if (oldSub.status === 'completed') { entry.subagents.delete(oldId); break; }
+          }
+          if (entry.subagents.size >= 32) {
+            const firstKey = entry.subagents.keys().next().value;
+            if (firstKey) entry.subagents.delete(firstKey);
+          }
+        }
+        const role = entry.pendingSubagentRoles.shift() || ('子代理 ' + subId.slice(0, 8));
+        const sub = {
+          id: subId,
+          role,
+          filePath: transcriptPath(cliDataDir, subId, false),
+          offset: 0,
+          remainder: '',
+          stepCount: 0,
+          recentActions: [],
+          latestAction: '已启动',
+          finalSummary: '',
+          status: 'in_progress',
+          lastActivityAt: Date.now(),
+          lastStepIndex: -1,
+          lastDigest: '',
+        };
+        entry.subagents.set(subId, sub);
+        emitSubagentUpdate(entry, sub, { force: true });
+      }
+      return;
+    }
+    if (row.type === 'SYSTEM_MESSAGE') {
+      const content = typeof row.content === 'string' ? row.content : '';
+      if (content.includes('All your subagents and background tasks have been stopped')) {
+        for (const sub of entry.subagents.values()) {
+          if (sub.status === 'in_progress') {
+            sub.status = 'completed';
+            sub.latestAction = '已停止';
+            emitSubagentUpdate(entry, sub, { force: true });
+          }
+        }
+        return;
+      }
+      for (const [subId, sub] of entry.subagents) {
+        if (sub.status === 'in_progress' && content.includes(subId)) {
+          sub.status = 'completed';
+          emitSubagentUpdate(entry, sub, { force: true });
+        }
+      }
+    }
+  }
+
+  async function pollSubagent(entry, sub) {
+    if (disposed || sub.status !== 'in_progress') return;
+    let st;
+    try { st = await fsPromises.stat(sub.filePath); } catch { return; }
+    if (st.size < sub.offset) {
+      sub.offset = st.size;
+      sub.remainder = '';
+      return;
+    }
+    if (st.size === sub.offset) return;
+    const end = Math.min(st.size, sub.offset + SUBAGENT_CHUNK_BYTES);
+    const { text, bytesRead } = await readRangeChunk(sub.filePath, sub.offset, end);
+    if (bytesRead <= 0) return;
+    sub.offset += bytesRead;
+    const { rows, remainder } = parseJsonLines(text, sub.remainder);
+    sub.remainder = remainder;
+    for (const row of rows) {
+      if (disposed) break;
+      if (Number.isInteger(row.step_index)) {
+        if (row.step_index <= sub.lastStepIndex) continue;
+        sub.lastStepIndex = row.step_index;
+        sub.stepCount = Math.max(sub.stepCount, row.step_index + 1);
+      } else {
+        sub.stepCount++;
+      }
+      sub.lastActivityAt = Date.now();
+      entry.lastActivityAt = Date.now();
+      if (row.type === 'PLANNER_RESPONSE') {
+        if (Array.isArray(row.tool_calls) && row.tool_calls.length > 0) {
+          for (const tc of row.tool_calls) {
+            const action = formatSubagentToolAction(tc);
+            if (!action) continue;
+            sub.latestAction = action;
+            if (sub.recentActions.at(-1) !== action) {
+              sub.recentActions.push(action);
+              if (sub.recentActions.length > 10) sub.recentActions.shift();
+            }
+          }
+        } else if (typeof row.content === 'string' && row.content.trim()) {
+          sub.finalSummary = row.content.trim().replace(/\s+/g, ' ').slice(0, 300);
+        }
+      }
+    }
+    emitSubagentUpdate(entry, sub);
   }
 
   async function initBaseline(entry, { emitWaiting = false } = {}) {
@@ -245,8 +446,12 @@ function createCliTranscriptWatcher({
     const entry = upsertEntry(sessionId, meta);
     entry.foregroundActive = true;
     entry.pendingTasks.clear();
+    entry.pendingSubagentRoles = [];
+    entry.subagents.clear();
     entry.lastForegroundText = '';
     entry.lastActivityAt = Date.now();
+    if (!entry.initialized) void initBaseline(entry, { emitWaiting: false });
+    ensureTimer();
   }
 
   async function syncAfterForeground(sessionId, meta = {}) {
@@ -415,40 +620,52 @@ function createCliTranscriptWatcher({
     if (disposed || entry.polling) return;
     entry.polling = true;
     try {
+      const fg = entry.foregroundActive || isForegroundActive(entry.sessionId);
       const now = Date.now();
-      if (idleExpireMs > 0 && entry.pendingTasks.size === 0 && (now - entry.lastActivityAt) > idleExpireMs) {
+      if (idleExpireMs > 0 && !fg && entry.pendingTasks.size === 0 && activeSubagentCount(entry) === 0 && (now - entry.lastActivityAt) > idleExpireMs) {
         watched.delete(entry.sessionId);
         maybeStopTimer();
         return;
       }
-      let st;
-      try { st = await fsPromises.stat(entry.filePath); } catch { return; }
-      if (!entry.initialized) {
-        await initBaseline(entry, { emitWaiting: false });
-        return;
-      }
-      const fg = entry.foregroundActive || isForegroundActive(entry.sessionId);
-      if (fg) {
-        if (st.size !== entry.offset) {
+      let st = null;
+      try { st = await fsPromises.stat(entry.filePath); } catch {}
+      if (st) {
+        if (!entry.initialized) {
+          await initBaseline(entry, { emitWaiting: false });
+        } else if (st.size < entry.offset) {
           entry.offset = st.size;
           entry.remainder = '';
+        } else if (st.size > entry.offset) {
+          const { text, bytesRead } = await readRangeChunk(entry.filePath, entry.offset, st.size);
+          if (bytesRead > 0) {
+            entry.offset += bytesRead;
+            const { rows, remainder } = parseJsonLines(text, entry.remainder);
+            entry.remainder = remainder;
+            for (const row of rows) {
+              if (disposed) break;
+              if (fg || entry.foregroundActive || isForegroundActive(entry.sessionId)) {
+                if (Number.isInteger(row.step_index) && row.step_index > entry.lastStepIndex) {
+                  entry.lastStepIndex = row.step_index;
+                }
+                entry.lastActivityAt = Date.now();
+                trackSubagentsFromParentRow(entry, row);
+              } else {
+                trackSubagentsFromParentRow(entry, row);
+                await processRow(entry, row);
+              }
+            }
+          }
         }
-        return;
-      }
-      if (st.size < entry.offset) {
-        entry.offset = st.size;
+      } else if (!entry.initialized) {
+        entry.initialized = true;
+        entry.offset = 0;
         entry.remainder = '';
-        return;
       }
-      if (st.size === entry.offset) return;
-      const { text, bytesRead } = await readRangeChunk(entry.filePath, entry.offset, st.size);
-      if (bytesRead <= 0) return;
-      entry.offset += bytesRead;
-      const { rows, remainder } = parseJsonLines(text, entry.remainder);
-      entry.remainder = remainder;
-      for (const row of rows) {
-        if (disposed || entry.foregroundActive || isForegroundActive(entry.sessionId)) break;
-        await processRow(entry, row);
+      if (!disposed && entry.subagents.size > 0) {
+        const activeSubs = [...entry.subagents.values()].filter(s => s.status === 'in_progress');
+        if (activeSubs.length > 0) {
+          await Promise.all(activeSubs.map(s => pollSubagent(entry, s)));
+        }
       }
     } finally {
       entry.polling = false;
@@ -483,4 +700,9 @@ module.exports = {
   extractTaskIds,
   scanPendingTasksFromRows,
   transcriptPath,
+  unquoteJsonString,
+  extractCreatedSubagentId,
+  extractInvokedSubagentRoles,
+  formatSubagentToolAction,
+  formatSubagentSummary,
 };

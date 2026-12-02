@@ -664,6 +664,124 @@ async function test(name, fn) { await fn(); passed++; console.log('PASS ' + name
         await fs.rm(cliDataDir, { recursive: true, force: true });
       }
     });
+    await test('CLI transcript watcher streams live subagent progress into foreground run and keeps heartbeat alive', async () => {
+      const cliDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'myide-agy-subwatch-'));
+      const uuidSid = '22222222-3333-4444-8555-666666666666';
+      const subId = 'sub-worker-1';
+      const f = fixture({
+        hold: true,
+        options: {
+          cliDataDir,
+          watchPollMs: 25,
+          idleWarningMs: 110,
+        },
+        foreign: [],
+      });
+      const origFactory = f.options.connectFactory;
+      const service = createService({
+        ...f.options,
+        connectFactory: async args => {
+          const out = await origFactory(args);
+          const origReq = out.rpc.request;
+          out.rpc.request = async (method, params, hooks) => {
+            if (method === 'session/new') {
+              return { sessionId: uuidSid, configOptions: [{ id: 'model', category: 'model', type: 'select', currentValue: 'model-a', options: [{ value: 'model-a' }] }] };
+            }
+            return origReq(method, params, hooks);
+          };
+          return out;
+        },
+      });
+      try {
+        await f.service.dispose();
+        const ctx = f.context();
+        const parentLogsDir = path.join(cliDataDir, 'brain', uuidSid, '.system_generated', 'logs');
+        await fs.mkdir(parentLogsDir, { recursive: true });
+        const parentFile = path.join(parentLogsDir, 'transcript.jsonl');
+        await fs.writeFile(parentFile, '');
+
+        const events = [];
+        const sendPromise = service.chat({}, [{ role: 'user', content: 'run parallel workers' }], [], ctx, e => events.push(e));
+        await until(() => events.some(e => e.type === 'status' && e.phase === 'submitting') && f.pending.size > 0);
+
+        await fs.appendFile(parentFile, [
+          JSON.stringify({
+            step_index: 1,
+            type: 'PLANNER_RESPONSE',
+            status: 'DONE',
+            tool_calls: [{ name: 'invoke_subagent', args: { Role: '"Batch 2 Core Worker"' } }],
+          }),
+          JSON.stringify({
+            step_index: 2,
+            type: 'GENERIC',
+            status: 'DONE',
+            content: `Created the following subagent:\n{\n  "conversationId": "${subId}"\n}`,
+          }),
+        ].join('\n') + '\n');
+
+        await until(() => events.some(e =>
+          e.type === 'native' &&
+          e.update?.sessionUpdate === 'tool_call' &&
+          e.update?.toolCallId === 'subagent:' + subId &&
+          e.update?.title === '子代理 · Batch 2 Core Worker' &&
+          e.update?.status === 'in_progress'
+        ));
+
+        const subLogsDir = path.join(cliDataDir, 'brain', subId, '.system_generated', 'logs');
+        await fs.mkdir(subLogsDir, { recursive: true });
+        const subFile = path.join(subLogsDir, 'transcript.jsonl');
+        await fs.writeFile(subFile, JSON.stringify({
+          step_index: 0,
+          type: 'PLANNER_RESPONSE',
+          status: 'DONE',
+          tool_calls: [{ name: 'edit_file', args: { Path: '"D:/repo/settings.js"' } }],
+        }) + '\n');
+        await new Promise(resolve => setTimeout(resolve, 50));
+        await fs.appendFile(subFile, JSON.stringify({
+          step_index: 1,
+          type: 'PLANNER_RESPONSE',
+          status: 'DONE',
+          tool_calls: [{ name: 'run_command', args: { toolSummary: '"Run unit tests"' } }],
+        }) + '\n');
+        await new Promise(resolve => setTimeout(resolve, 50));
+        await fs.appendFile(subFile, JSON.stringify({
+          step_index: 2,
+          type: 'PLANNER_RESPONSE',
+          status: 'DONE',
+          content: 'Finished Domain 1 edits and tests.',
+        }) + '\n');
+
+        await until(() => events.some(e => {
+          if (e.type !== 'native' || e.update?.sessionUpdate !== 'tool_call_update') return false;
+          if (e.update?.toolCallId !== 'subagent:' + subId) return false;
+          const text = e.update?.content?.[0]?.content?.text || '';
+          return text.includes('修改 settings.js') && text.includes('执行命令：Run unit tests');
+        }));
+        assert.equal(events.filter(e => e.phase === 'inactive').length, 0);
+
+        await fs.appendFile(parentFile, JSON.stringify({
+          step_index: 3,
+          type: 'SYSTEM_MESSAGE',
+          status: 'DONE',
+          content: `[Message] sender=${subId} content=done`,
+        }) + '\n');
+
+        await until(() => events.some(e =>
+          e.type === 'native' &&
+          e.update?.sessionUpdate === 'tool_call_update' &&
+          e.update?.toolCallId === 'subagent:' + subId &&
+          e.update?.status === 'completed'
+        ));
+
+        f.connections[0].complete();
+        const result = await sendPromise;
+        assert.equal(result.complete, true);
+        assert.equal(result.outputTruncated, false);
+      } finally {
+        await service.dispose();
+        await fs.rm(cliDataDir, { recursive: true, force: true });
+      }
+    });
     console.log(`Antigravity session service: ${passed} passed`);
   } finally { await fs.rm(temp, { recursive: true, force: true }); }
 })().catch(cause => { console.error(cause); process.exitCode = 1; });
