@@ -25,4 +25,4 @@ MyIDE 是 Electron 桌面应用：主进程提供操作系统与服务能力，�
 
 增加格式预览先参考[渲染器插件 API](../plugins/README.md)。增加 AI 工具需同时补 schema、权限与归属校验、实际执行和测试；只声明名称不算接入。具体约束见[模块清单](archive/dev-logs/开发文档-171-AI操作接口模块清单.md)和[实施记录](archive/dev-logs/开发文档-173-AI工作台操作接口实施.md)。
 
-源码协作见 [CONTRIBUTING](../CONTRIBUTING.md) 与 [AGENTS](../AGENTS.md)，发布验收见[开发与发布](development.md)。
+源码协作见 [AGENTS](../AGENTS.md)，发布验收见[开发与发布](development.md)。

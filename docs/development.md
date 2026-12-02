@@ -45,7 +45,7 @@ npm run check:editor-panes
 
 ## 文档与截图更新
 
-用户入口是 [README](../README.md)、[English README](../README.en.md) 和[文档导航](README.md)。新能力应写清操作、场景、限制并链接验证记录。
+用户入口是 [README](../README.md) 和[文档导航](README.md)。新能力应写清操作、场景、限制并链接验证记录。
 
 [工作台演示截图](images/workspace.png)来自隐藏真实应用中的隔离项目，使用虚构文档与代码，展示项目目录、编辑区和 AI 入口。分屏截图仅作为编辑能力的专项资料，不担任产品主图。不要使用包含真实私有内容、密钥或服务器认证信息的截图。
 

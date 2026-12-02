@@ -2395,7 +2395,7 @@ app.whenReady().then(async () => {
     win.webContents.once('did-finish-load', async () => {
       const wc = win.webContents;
       try {
-        const docPath = path.join(__dirname, 'preview-test.md');
+        const docPath = path.join(__dirname, 'tests', 'fixtures', 'preview-test.md');
         await new Promise((r) => setTimeout(r, 1800)); // 等 app.js 启动
         // 光标层（drawSelection）只在编辑器持有焦点时绘制 —— 窗口不聚焦时自检量到的
         // 光标高度是 0，会把「点击高度与光标一致」三项误判成失败。

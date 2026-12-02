@@ -1,6 +1,6 @@
 # MyIDE 快速开始 / Getting started
 
-Choose a Windows portable preview or run from source. Local editing does not require AI. See [English overview](../README.en.md).
+Choose a Windows portable preview or run from source. Local editing does not require AI.
 
 ## 下载 Windows 便携版
 
@@ -8,7 +8,7 @@ Choose a Windows portable preview or run from source. Local editing does not req
 
 便携版无需安装 Node.js 或 npm。下载后完整解压到普通可写目录，运行其中的 MyIDE.exe；保留同目录资源，勿直接在压缩包中双击；未签名的应用可能显示系统发布者提示，应核对发布来源和 SHA256，而不是关闭系统安全功能。项目依赖的 Git、语言运行时和远程服务仍需自行准备。
 
-[预发布验收与校验信息](release-preview.md) · [版本记录](../CHANGELOG.md)
+[预发布验收与校验信息](release-preview.md)
 
 ## 从源码运行
 

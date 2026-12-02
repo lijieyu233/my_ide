@@ -71,7 +71,7 @@
 | `npm run test:dom` | jsdom 全套交互断言（当前基线 **269 通过 / 0 失败**） |
 | `npm run check:md` / `npm run check:launch` | 真 Electron 窗口里的脚本化走查 |
 | `node_modules\electron\dist\electron.exe . --check-ui` | UI 细节自检：真实窗口 + 真实 IPC + 每阶段截图 `check-ui-*.png`，步骤在 `scripts/check-ui-steps.js` |
-| `node_modules\electron\dist\electron.exe . --check-live` | Live Preview 自检：打开 `preview-test.md` 逐项断言 + `check-live.png` + `check-live-out.txt`，含 live↔preview **一致性**断言组（脚本 `scripts/check-live-page.js`）。当前基线 **101 通过 / 0 失败 / 6 跳过** |
+| `node_modules\electron\dist\electron.exe . --check-live` | Live Preview 自检：打开 `tests/fixtures/preview-test.md` 逐项断言 + `check-live.png` + `check-live-out.txt`，含 live↔preview **一致性**断言组（脚本 `scripts/check-live-page.js`）。当前基线 **101 通过 / 0 失败 / 6 跳过** |
 
 **所有自检默认 headless（`show:false` + `skipTaskbar`）** —— 一跑就在用户桌面上弹窗抢焦点是绝对禁忌
 （用户原话：「你把桌面占据了我怎么用」）。要肉眼看着它跑才加 `-show` 后缀（`--check-ui-show` / `--check-live-show`）；

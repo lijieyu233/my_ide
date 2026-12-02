@@ -4,7 +4,7 @@
 
 MyIDE 是面向 Windows 的开源桌面应用。你可以用它整理技术资料、维护代码项目、检查服务和处理日常开发任务。AI 助手能读取当前工作状态，在授权范围内操作应用中的工具；你也可以直接使用每个模块。
 
-[English](README.en.md) · [下载与启动](docs/getting-started.md) · [使用场景](docs/workflows.md) · [完整能力](docs/features.md) · [文档](docs/README.md)
+[下载与启动](docs/getting-started.md) · [使用场景](docs/workflows.md) · [完整能力](docs/features.md) · [文档](docs/README.md)
 
 ![MyIDE 项目工作台：项目目录、文档编辑与 AI 助手在同一窗口协作](docs/images/workspace.png)
 
@@ -60,10 +60,10 @@ npm start
 
 MyIDE 基于 Electron、JavaScript 和 CodeMirror 6，当前持续在 dev 分支开发，主要验证 Windows。它侧重文档与项目工作流，尚未提供完整 IDE 的语言服务、调试器和扩展生态。
 
-AI 工具供应用内助手调用，目前未发布独立公共 HTTP API 或 MCP 服务。远程模型、翻译与服务器操作会按请求发送相关内容；本地文件存储不代表所有功能离线。版本的验证范围和已知问题见 [发布说明](CHANGELOG.md)。
+AI 工具供应用内助手调用，目前未发布独立公共 HTTP API 或 MCP 服务。远程模型、翻译与服务器操作会按请求发送相关内容；本地文件存储不代表所有功能离线。版本的验证范围和已知问题见 [预发布验收记录](docs/release-preview.md)。
 
 ## 参与项目
 
-[用户文档](docs/README.md) · [反馈问题](https://github.com/lijieyu233/my_ide/issues) · [贡献指南](CONTRIBUTING.md) · [架构与扩展](docs/architecture.md)
+[用户文档](docs/README.md) · [反馈问题](https://github.com/lijieyu233/my_ide/issues) · [架构与扩展](docs/architecture.md)
 
 项目代码采用 [MIT License](LICENSE)。第三方依赖及随包资源遵循各自许可证。

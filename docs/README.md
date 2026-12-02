@@ -2,7 +2,7 @@
 
 MyIDE 是把 AI 助手、本地文档与开发工具连接起来的 Windows 工作台。先了解工作流，再按模块查操作；实现和测试记录放在后面。
 
-[项目介绍](../README.md) · [English overview](../README.en.md) · [下载与启动](getting-started.md)
+[项目介绍](../README.md) · [下载与启动](getting-started.md)
 
 ## 开始工作 / Start working
 
@@ -33,7 +33,7 @@ MyIDE 是把 AI 助手、本地文档与开发工具连接起来的 Windows 工�
 
 ## 开发者入口 / For developers
 
-[架构与扩展](architecture.md) · [贡献指南](../CONTRIBUTING.md) · [开发与发布](development.md) · [版本记录](../CHANGELOG.md)
+[架构与扩展](architecture.md) · [开发与发布](development.md) · [预发布验收](release-preview.md)
 
 实现依据：[AI 接口模块清单](archive/dev-logs/开发文档-171-AI操作接口模块清单.md)、[AI 接口实施](archive/dev-logs/开发文档-173-AI工作台操作接口实施.md)、[后台目录结构](archive/dev-logs/开发文档-172-后台源码模块目录整理.md)。
 

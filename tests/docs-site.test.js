@@ -7,7 +7,7 @@ const root = path.resolve(__dirname, '..');
 const result = build();
 let checks = 0, sourceLinks = 0, siteLinks = 0;
 const pass = name => { checks++; console.log('PASS '+name); };
-const sourceFiles = [...pages.map(p=>p[0]), 'docs/discoverability.md', 'SECURITY.md'];
+const sourceFiles = [...pages.map(p=>p[0]), 'docs/discoverability.md'];
 for (const source of sourceFiles) {
   const text = fs.readFileSync(path.join(root, source), 'utf8');
   assert(!text.includes('\uFFFD'), 'invalid UTF8 '+source);
@@ -57,14 +57,13 @@ for (const [,file] of pages) {
   }
   dom.window.close();
 }
-pass('13页服务端HTML、唯一标题/描述、canonical、导航、锚点与资源有效（'+siteLinks+'）');
+pass(pages.length+'页服务端HTML、唯一标题/描述、canonical、导航、锚点与资源有效（'+siteLinks+'）');
 const home = new JSDOM(fs.readFileSync(path.join(result.out,'index.html'),'utf8'));
-assert(home.window.document.querySelector('link[hreflang="en"]'));
 assert(home.window.document.querySelector('main').textContent.includes('SSH/SFTP'));
 assert(home.window.document.querySelector('main').textContent.includes('数据库'));
 assert(![...home.window.document.querySelectorAll('h2,h3')].some(h=>/分屏|双视图/.test(h.textContent)));
 home.window.close();
-pass('首页保留核心工具与双语入口，分屏归入编辑细节');
+pass('首页保留核心工具入口，分屏归入编辑细节');
 const sitemap = fs.readFileSync(path.join(result.out,'sitemap.xml'),'utf8');
 assert.equal((sitemap.match(/<url>/g)||[]).length,pages.length);
 assert(fs.readFileSync(path.join(result.out,'robots.txt'),'utf8').includes(base+'sitemap.xml'));
