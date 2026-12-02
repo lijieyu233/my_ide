@@ -3,12 +3,13 @@ const {JSDOM}=require('jsdom');
 const source=fs.readFileSync(path.join(__dirname,'../renderer/ai-panel.js'),'utf8'),html=fs.readFileSync(path.join(__dirname,'../renderer/index.html'),'utf8');
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 async function until(fn){for(let i=0;i<100;i++){if(fn())return;await new Promise(resolve=>setTimeout(resolve,5));}throw Error('condition timeout');}
-function fixture(){
+function fixture(opts={}){
   const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'http://fixture.test'}),w=dom.window;
+  if(opts.storage)for(const [k,v] of Object.entries(opts.storage))w.localStorage.setItem(k,v);
   const f={w,calls:[],aborts:[],inputs:[],reviews:[],answers:[],options:[],history:[],items:[],queue:[],notices:[],openAppCalls:0,settingsOpens:[],capabilities:{send:true,config:true,queue:true,image:false,steer:false},executionAllowed:true};
   let model='gemini-test',reasoning='high';
   const configOptions=()=>[{id:'model-selector',category:'model',currentValue:model,options:[{value:'gemini-test',name:'Gemini 测试'},{value:'gemini-next',name:'Gemini 另一个'}]},{id:'thinking-level',category:'thought_level',currentValue:reasoning,options:[{value:'high',name:'高'},{value:'low',name:'低'}]}];
-  w.App={root:'C:/fixture/A',getPageContext:()=>({id:'project',name:'项目',projectContext:true}),showAi:()=>w.document.getElementById('ai-panel').classList.remove('hidden'),getProjects:()=>[],knownProjects:()=>[],showTool(){},refreshAll(){}};
+  w.App={root:Object.hasOwn(opts,'root')?opts.root:'C:/fixture/A',getPageContext:()=>({id:'project',name:'项目',projectContext:true}),showAi:()=>w.document.getElementById('ai-panel').classList.remove('hidden'),getProjects:()=>[],knownProjects:()=>[],showTool(){},refreshAll(){}};
   w.Viewer={activeTab:null};w.MI={toast:(text,type)=>f.notices.push({text,type}),log(){}};w.Settings={open:tab=>f.settingsOpens.push(tab)};w.Modal={show(){},hide(){},confirm:async()=>true};
   const config=()=>({ok:true,executionAllowed:f.executionAllowed,capabilities:f.capabilities,permission:{mode:f.antigravityPermission||'ask',label:'逐次确认'},sandbox:{state:'unavailable',label:'沙箱不可用',reason:'windows_build_unsupported'},configOptions:configOptions(),unknown:!!f.unknown});
   f.cliRunning = false; f.cliStopped = false; f.cliActions = [];
@@ -37,7 +38,7 @@ function fixture(){
     antigravityOpenApp:async()=>{f.openAppCalls++;return {ok:true,launchRequested:true};},
     antigravityOptions:async(cfg,id,apply)=>{f.options.push({cfg,id,apply});f.cliRunning=true;if(f.optionGate)return f.optionGate(cfg,id,apply);if(apply?.configId==='model-selector')model=apply.value;if(apply?.configId==='thinking-level')reasoning=apply.value;return config();},
     antigravitySessions:async()=>({ok:true,items:f.items,projects:[{id:'project-A',title:'A',roots:['C:/fixture/A']}]}),
-    antigravityHistory:async(cfg,target)=>{f.history.push({cfg,target});return f.historyResult || {ok:true,rootDir:target.rootId,nativeSessionId:target.nativeSessionId,readOnly:false,messages:[{role:'user',content:'原会话问题'},{role:'assistant',content:'原会话正文'}]};},
+    antigravityHistory:async(cfg,target)=>{f.history.push({cfg,target});return f.onHistory ? f.onHistory(cfg,target) : (f.historyResult || {ok:true,rootDir:target.rootId,nativeSessionId:target.nativeSessionId,readOnly:false,messages:[{role:'user',content:'原会话问题'},{role:'assistant',content:'原会话正文'}]});},
     antigravityQueue:async()=>({ok:true,queue:{available:true,paused:!!f.paused,items:f.queue.slice()}}),
     antigravityInput:async(cfg,target,action)=>{f.inputs.push({cfg,target,action});if(f.inputGate)return f.inputGate(cfg,target,action);if(action.kind==='enqueue')f.queue.push({id:'q-'+f.inputs.length,state:'queued',text:action.message._text,message:action.message});if(action.kind==='remove')f.queue=f.queue.filter(item=>item.id!==action.itemId);if(action.kind==='pause')f.paused=true;if(action.kind==='resume')f.paused=false;if(action.kind==='reconcile'){f.unknown=false;f.paused=true;}return {ok:true,accepted:true,queue:{available:true,paused:!!f.paused,items:f.queue.slice()}};},
     antigravityReview:async(context,id)=>{f.reviews.push({context,id});return {ok:true};},
@@ -51,6 +52,7 @@ function fixture(){
   f.enter=(extras={})=>w.document.getElementById('ai-input').dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true,...extras}));
   f.finish=(i,result={})=>{const call=f.calls[i];call.resolve({ok:true,status:'completed',complete:true,finishReason:'stop',text:'回复 '+i,...result,context:call.context});};
   f.root=async root=>{w.App.root=root;w.AiPanel.onProjectChange();await until(()=>w.AiPanel.aiState().dshState==='ready');};
+  f.spawn=nextOpts=>{const sub=fixture(nextOpts);fixtures.push(sub);return sub;};
   f.close=async()=>{if(f.closed)return;f.closed=true;f.calls.forEach(call=>call.resolve({ok:true,status:'completed',complete:true,finishReason:'stop',text:'',context:call.context}));await tick();dom.window.close();};
   return f;
 }
@@ -448,6 +450,63 @@ async function test(name,fn){const f=fixture();fixtures.push(f);await fn(f);pass
   f.finish(0,{ok:false,status:'unknown',complete:false,submissionUnknown:true,detached:true,writeState:'written',text:'',error:'Antigravity 提交或停止状态待核对，未自动重发'});
   await tick();
   assert.equal(f.w.document.getElementById('ai-input').value,'','detach 收尾不回填已发送正文');
+ });
+ await test('重启或重载后恢复上次打开的跨工程 Antigravity 会话，不回跳编辑器工程旧会话',async f=>{
+  f.w.localStorage.setItem('myide-ai-sessions:C:/fixture/A:antigravity',JSON.stringify([
+   {id:'antigravity:native-A',nativeSessionId:'native-A',title:'Math Problem Solution',ts:1000,msgs:[{role:'user',content:'旧A问题'},{role:'assistant',content:'Math Problem Solution'}]},
+  ]));
+  f.w.localStorage.setItem('myide-ai-sessions:C:/fixture/A:antigravity:active','antigravity:native-A');
+  f.items=[
+   {sessionId:'native-A',cwd:'C:/fixture/A',rootDir:'C:/fixture/A',title:'Math Problem Solution',updatedAt:1795700000000,readOnly:false},
+   {sessionId:'native-B',cwd:'C:/fixture/B',rootDir:'C:/fixture/B',title:'跨工程活跃会话',updatedAt:1796200000000,readOnly:false},
+  ];
+  f.onHistory=(_cfg,target)=>target.nativeSessionId==='native-B'
+   ? {ok:true,rootDir:'C:/fixture/B',nativeSessionId:'native-B',readOnly:false,messages:[{role:'user',content:'B 工程问题'},{role:'assistant',content:'B 工程正文'}]}
+   : {ok:true,rootDir:'C:/fixture/A',nativeSessionId:'native-A',readOnly:false,messages:[{role:'user',content:'旧A问题'},{role:'assistant',content:'Math Problem Solution'}]};
+  await f.enable();
+  f.w.AiPanel.syncSessionSidebar(true);
+  await until(()=>f.w.document.querySelector('[data-id="antigravity:native-B"]'));
+  f.w.document.querySelector('[data-id="antigravity:native-B"] .ai-hist-open').click();
+  await until(()=>f.w.document.getElementById('ai-msgs').textContent.includes('B 工程正文'));
+  assert.equal(f.w.AiPanel.dshView().rootId,'C:/fixture/B');
+
+  const snapshot={};
+  for(let i=0;i<f.w.localStorage.length;i++){
+   const k=f.w.localStorage.key(i);
+   snapshot[k]=f.w.localStorage.getItem(k);
+  }
+  await f.close();
+
+  const f2=f.spawn({storage:snapshot,root:''});
+  f2.onHistory=(_cfg,target)=>target.nativeSessionId==='native-B'
+   ? {ok:true,rootDir:'C:/fixture/B',nativeSessionId:'native-B',readOnly:false,messages:[{role:'user',content:'B 工程问题'},{role:'assistant',content:'B 工程正文'}]}
+   : {ok:true,rootDir:'C:/fixture/A',nativeSessionId:'native-A',readOnly:false,messages:[{role:'user',content:'旧A问题'},{role:'assistant',content:'Math Problem Solution'}]};
+  f2.w.App.root='C:/fixture/A';
+  f2.w.AiPanel.onEditorProjectChange();
+  await until(()=>f2.history.length>=1&&f2.w.document.getElementById('ai-msgs').textContent.includes('B 工程正文'));
+  assert.equal(f2.w.AiPanel.dshView().rootId,'C:/fixture/B','重启后仍定位到跨工程 B');
+  assert.equal(f2.history.at(-1).target.nativeSessionId,'native-B','重启后拉取的是 B 工程上次会话');
+  assert.equal(f2.history.at(-1).target.rootId,'C:/fixture/B');
+  assert.equal(f2.w.document.getElementById('ai-session-origin').textContent,'会话工程 · B');
+  assert(!f2.w.document.getElementById('ai-msgs').textContent.includes('Math Problem Solution'),'不得回跳到编辑器工程 A 的旧会话');
+ });
+ await test('本地缓存缺失时冷启动不将 active 的 antigravity 会话回退到旧缓存首条',async f=>{
+  const f2=f.spawn({
+   root:'',
+   storage:{
+    'myide-ai-cfg':JSON.stringify({engine:'antigravity'}),
+    'myide-ai-sessions:C:/fixture/A:antigravity':JSON.stringify([
+     {id:'local-old',title:'Math Problem Solution',ts:1000,msgs:[{role:'user',content:'old'},{role:'assistant',content:'Math Problem Solution'}]},
+    ]),
+    'myide-ai-sessions:C:/fixture/A:antigravity:active':'antigravity:uncached-a2',
+   },
+  });
+  f2.onHistory=(_cfg,target)=>({ok:true,rootDir:target.rootId,nativeSessionId:target.nativeSessionId,readOnly:false,messages:[{role:'user',content:'未缓存问题'},{role:'assistant',content:'未缓存目标正文'}]});
+  f2.w.App.root='C:/fixture/A';
+  f2.w.AiPanel.onEditorProjectChange();
+  await until(()=>f2.history.length===1&&f2.w.document.getElementById('ai-msgs').textContent.includes('未缓存目标正文'));
+  assert.equal(f2.w.AiPanel.aiState().current,'antigravity:uncached-a2');
+  assert.equal(f2.history[0].target.nativeSessionId,'uncached-a2');
  });
  console.log('Antigravity renderer: '+passed+' passed');
 })().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>fixtures.forEach(f=>f.close()));

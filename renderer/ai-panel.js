@@ -2049,8 +2049,9 @@ const AiPanel = (() => {
     const parked=parkedRecordOf(id);if(parked){restoreBackgroundRun({sessionId:id,hit:parked});return;}
     saveAntigravityComposer();persistSession();detachRun();
     if (targetRoot && pathKey(targetRoot) !== pathKey(workspaceRoot())) {
-      conversationRoot = targetRoot;
-      conversationPage = { id: 'project', name: sessionRootLabel(targetRoot), projectContext: true };
+      const sameEditor = pathKey(targetRoot) === pathKey(editorRoot());
+      conversationRoot = sameEditor ? null : targetRoot;
+      conversationPage = sameEditor ? null : { id: 'project', name: sessionRootLabel(targetRoot), projectContext: true };
       loadedSessionKey = sessKey();
       if (antigravityCatalog.scope) antigravityCatalog.scope = loadedSessionKey;
     }
@@ -2058,8 +2059,11 @@ const AiPanel = (() => {
     curSessionId=id;restoreAntigravityComposer();
     dshOptionsTicket++;
     const saved=loadSessions().find(item=>item.id===id), nativeId=target.nativeSessionId || saved?.nativeSessionId || (dshSessionAccess?.sessionId===id?dshSessionAccess.hostId:'');
-    const ticket=++sessionLoadTicket;msgs=saved?.msgs || [];usageSum={in:0,out:0,cacheHit:0,cacheMiss:0};clearMessageView();replayMsgs();renderUsage();rememberSession();renderSessionOrigin();
+    const ticket=++sessionLoadTicket;msgs=saved?.msgs || [];usageSum={in:0,out:0,cacheHit:0,cacheMiss:0};clearMessageView();replayMsgs();renderUsage();
     dshSessionAccess={sessionId:id,hostId:nativeId||'',state:nativeId?'loading':'ready',scope:dshScope(),epoch:pageEpoch,error:''};
+    rememberSession();
+    rememberLastAntigravitySession({ id, nativeSessionId: nativeId, rootDir: sessionRoot(), title: target.title || saved?.title || (msgs.length ? sessTitle(msgs) : '') });
+    renderSessionOrigin();
     setBusyUI(false);
     if(!nativeId){void refreshAntigravityOptions();return;}
     if(antigravityCliStopped||antigravitySignedOut||antigravityAccountBusy)return;
@@ -2095,6 +2099,7 @@ const AiPanel = (() => {
     }
     dshSessionAccess={...dshSessionAccess,state:result.readOnly||(result.unknown&&!result.backgroundRunning)?'blocked':'ready',readOnly:result.readOnly,unknown:result.backgroundRunning?false:result.unknown,hasHistory:true,error:result.readOnly?'该外部会话只读':(result.unknown&&!result.backgroundRunning)?'原输入提交状态待核对':'',hostId:resolvedNativeId};
     const all=loadSessions();saveSessions([{...saved,...target,id,nativeSessionId:dshSessionAccess.hostId,msgs,ts:toEpochMs(target.ts) || toEpochMs(saved?.ts) || 0,title:target.title || saved?.title || sessTitle(msgs)},...all.filter(item=>item.id!==id)]);
+    rememberLastAntigravitySession({ id, nativeSessionId: resolvedNativeId, rootDir: sessionRoot(), title: target.title || saved?.title || sessTitle(msgs) });
     await replayHistory(()=>ticket===sessionLoadTicket&&scope===sessKey()&&id===curSessionId);
     if (ticket === sessionLoadTicket && scope === sessKey() && id === curSessionId && agyDetachedRun?.nativeSessionId === resolvedNativeId) {
       applyAgyDetachedUpdates(result.backgroundUpdates);
@@ -4957,7 +4962,52 @@ const AiPanel = (() => {
   }
   let loadedSessionKey=null;
   let sessionLoadTicket=0;
-  function rememberSession(){if(dshSessionAccess?.foreign)return;if((backgroundView||nativeEngine())&&curSessionId)try{localStorage.setItem(sessKey()+':active',curSessionId);}catch{}}
+  const LS_AGY_LAST = LS_SESS + ':antigravity:last-active';
+  function loadLastAntigravitySession() {
+    try {
+      const value = JSON.parse(localStorage.getItem(LS_AGY_LAST) || 'null');
+      if (!value || typeof value !== 'object' || !value.id || !value.rootDir) return null;
+      return value;
+    } catch { return null; }
+  }
+  function rememberLastAntigravitySession(extra = null) {
+    if (backgroundView || getConfig().engine !== 'antigravity' || dshSessionAccess?.foreign) return;
+    const id = extra?.id || curSessionId, rootDir = extra?.rootDir || sessionRoot();
+    if (!id || !rootDir) return;
+    const prev = loadLastAntigravitySession();
+    const saved = loadSessions(LS_SESS + ':' + rootDir + ':antigravity').find(item => item.id === id);
+    const nativeSessionId = extra?.nativeSessionId
+      || (dshSessionAccess?.sessionId === id ? dshSessionAccess.hostId : '')
+      || saved?.nativeSessionId
+      || (String(id).startsWith('antigravity:') ? String(id).slice('antigravity:'.length) : '')
+      || (prev?.id === id ? prev.nativeSessionId : '')
+      || '';
+    const title = extra?.title
+      || saved?.title
+      || (id === curSessionId && msgs.length ? sessTitle(msgs) : '')
+      || (prev?.id === id ? prev.title : '')
+      || '';
+    try {
+      localStorage.setItem(LS_AGY_LAST, JSON.stringify({
+        id,
+        nativeSessionId,
+        rootDir,
+        title,
+        ts: Date.now(),
+      }));
+    } catch {}
+  }
+  function clearLastAntigravitySession(ids = null) {
+    try {
+      const last = loadLastAntigravitySession();
+      if (last && (!ids || ids.has(last.id))) localStorage.removeItem(LS_AGY_LAST);
+    } catch {}
+  }
+  function rememberSession(){
+    if(dshSessionAccess?.foreign)return;
+    if((backgroundView||nativeEngine())&&curSessionId)try{localStorage.setItem(sessKey()+':active',curSessionId);}catch{}
+    if(!backgroundView&&getConfig().engine==='antigravity'&&curSessionId)rememberLastAntigravitySession();
+  }
   function sessTitle(list) {
     const first = (list || []).find((m) => m.role === 'user');
     const t = (first && (first._text || (typeof first.content === 'string' ? first.content : ''))) || '';
@@ -6787,6 +6837,7 @@ const AiPanel = (() => {
   function deleteHistoryRecords(ids) {
     saveSessions(loadSessions().filter(item => !ids.has(item.id)));
     if (ids.has(curSessionId)) { resetDshWatch();stopRun(true);clearSessionPermissions();curSessionId = null;localStorage.removeItem(sessKey()+':active'); }
+    clearLastAntigravitySession(ids);
     refreshHistInPlace();
   }
 
@@ -7602,6 +7653,7 @@ const AiPanel = (() => {
       setBusyUI(busy);document.getElementById('ai-stop')?.classList.toggle('hidden',!busy);
       for(const event of record.pending)handleDshEvent(event);
       renderUsage();renderBackgroundStatus();scrollBottom();
+      if (getConfig().engine === 'antigravity') rememberLastAntigravitySession();
       ensureDshWatch(record.run.status !== 'active');
       return true;
     }
@@ -7626,6 +7678,7 @@ const AiPanel = (() => {
     setBusyUI(busy);document.getElementById('ai-stop')?.classList.toggle('hidden',!busy);
     for(const event of record.pending)handleDshEvent(event);
     renderUsage();renderBackgroundStatus();scrollBottom();
+    if (getConfig().engine === 'antigravity') rememberLastAntigravitySession();
     ensureDshWatch(record.run.status !== 'active');
     return true;
   }
@@ -7694,7 +7747,20 @@ const AiPanel = (() => {
   // 恢复首次连接或用户主动切换的会话范围。
   function onProjectChange(restoreModeSelection = false) {
     if(getConfig().engine==='antigravity'&&loadedSessionKey?.endsWith(':antigravity'))saveAntigravityComposer();
+    const isInitialLoad = loadedSessionKey === null;
+    let restoredAgyLast = null;
+    if (getConfig().engine === 'antigravity' && isInitialLoad && conversationRoot === null) {
+      const lastAgy = loadLastAntigravitySession();
+      if (lastAgy && loadSessions(LS_SESS + ':' + lastAgy.rootDir + ':antigravity').find(item => item.id === lastAgy.id)?.archived !== true) {
+        restoredAgyLast = lastAgy;
+        if (pathKey(lastAgy.rootDir) !== pathKey(editorRoot())) {
+          conversationRoot = lastAgy.rootDir;
+          conversationPage = { id: 'project', name: sessionRootLabel(lastAgy.rootDir), projectContext: true };
+        }
+      }
+    }
     const nextKey=sessKey(),harness=nativeEngine(),codex=isCodex();
+    if (restoredAgyLast && antigravityCatalog.scope) antigravityCatalog.scope = nextKey;
     // 同一项目重复通知不能重置对话；重启后恢复明确的当前选择，项目之间仍保持独立历史。
     if(harness&&loadedSessionKey===nextKey){refreshDshOptions();return;}
     resetDshWatch();
@@ -7747,9 +7813,47 @@ const AiPanel = (() => {
     let saved;
     if(harness){
       const all=loadSessions(),active=localStorage.getItem(nextKey+':active'),draft=localStorage.getItem(nextKey+':draft');
-      saved=all.find(item=>item.id===active)||(draft!==active||!active?all[0]:null);
-      curSessionId=saved?.id||active||(getConfig().engine==='antigravity'?'s-'+window.crypto.randomUUID():null);
-      if(getConfig().engine==='antigravity'&&!saved&&!active)localStorage.setItem(nextKey+':draft',curSessionId);
+      if (getConfig().engine === 'antigravity') {
+        const preferredId = restoredAgyLast?.id || active;
+        const found = preferredId ? all.find(item => item.id === preferredId) : null;
+        if (found && !found.archived) {
+          saved = restoredAgyLast
+            ? {
+                ...found,
+                nativeSessionId: found.nativeSessionId || restoredAgyLast.nativeSessionId || '',
+                rootDir: found.rootDir || restoredAgyLast.rootDir || '',
+                title: found.title || restoredAgyLast.title || '',
+              }
+            : found;
+        } else if (restoredAgyLast && !found?.archived && restoredAgyLast.nativeSessionId) {
+          saved = {
+            id: restoredAgyLast.id,
+            nativeSessionId: restoredAgyLast.nativeSessionId,
+            rootDir: restoredAgyLast.rootDir,
+            title: restoredAgyLast.title || '',
+          };
+        } else if (!restoredAgyLast && active && /^antigravity:.+/.test(active) && !found?.archived) {
+          saved = {
+            id: active,
+            nativeSessionId: active.slice('antigravity:'.length),
+            rootDir: sessionRoot(),
+          };
+        } else if (preferredId && draft === preferredId) {
+          saved = null;
+        } else {
+          saved = all.find(item => !item.archived) || all[0] || null;
+        }
+        curSessionId = saved?.id
+          || (preferredId && draft === preferredId ? preferredId : null)
+          || (!restoredAgyLast && !found?.archived ? active : null)
+          || 's-' + window.crypto.randomUUID();
+        if (!saved && (!preferredId || curSessionId !== preferredId || draft === preferredId)) {
+          localStorage.setItem(nextKey + ':draft', curSessionId);
+        }
+      } else {
+        saved=all.find(item=>item.id===active)||(draft!==active||!active?all[0]:null);
+        curSessionId=saved?.id||active||null;
+      }
       rememberSession();
       if(getConfig().engine==='antigravity')restoreAntigravityComposer();
       if(saved)usageSum=Object.assign(usageSum,saved.usage||{});
