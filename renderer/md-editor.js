@@ -1205,8 +1205,8 @@ window.MdEditor = (() => {
     mmdTheme = want;
     mermaidCache.clear();
   }
-  // 渲染完成/命中缓存后挂「点击放大」+ 右上角操作组（含 Live Preview 切源码按钮）
-  function attachFs(card, view, wrap) {
+  // 渲染完成/命中缓存后挂「点击放大」+ 右上角操作组（方案 A 排列切换 + 源码 + 全屏）
+  function attachFs(card, view, wrap, code, modeId, onRenderMode, onApplySvg) {
     if (!window.MI || !MI.attachMermaidFullscreen) return;
     const onEditSource = view ? () => {
       try {
@@ -1219,7 +1219,14 @@ window.MdEditor = (() => {
         view.focus();
       } catch {}
     } : null;
-    MI.attachMermaidFullscreen(card, card.querySelector('svg'), onEditSource ? { onEditSource } : undefined);
+    const svgNode = [...card.children].find((n) => n.tagName && n.tagName.toLowerCase() === 'svg') || card.querySelector('svg');
+    MI.attachMermaidFullscreen(card, svgNode, {
+      code,
+      mode: modeId,
+      ...(onEditSource ? { onEditSource } : {}),
+      ...(onRenderMode ? { onRenderMode } : {}),
+      ...(onApplySvg ? { onApplySvg } : {}),
+    });
   }
   class MermaidWidget extends WidgetType {
     constructor(code) { super(); this.code = code; }
@@ -1230,24 +1237,62 @@ window.MdEditor = (() => {
       const card = document.createElement('div');
       card.className = 'cm-md-mermaid-card';
       wrap.appendChild(card);
-      const cached = mermaidCache.get(this.code);
-      if (cached != null) { card.innerHTML = cached; attachFs(card, view, wrap); return wrap; }
-      card.textContent = '渲染中…';
-      (async () => {
+      const layout = window.MI && MI.MermaidLayout;
+      let renderSeq = 0;
+      const mount = (modeId, svgHtml) => {
+        card.innerHTML = svgHtml;
+        attachFs(card, view, wrap, this.code, modeId, (nextMode) => paint(nextMode), (nextMode, nextSvg) => {
+          if (!wrap.isConnected) return;
+          mount(nextMode, nextSvg);
+          measureView(view);
+        });
+      };
+      const paint = async (targetMode) => {
+        const seq = ++renderSeq;
+        if (layout) {
+          const modeId = targetMode ? layout.setMode(this.code, targetMode) : layout.getMode(this.code);
+          const cached = layout.getCached(this.code, modeId);
+          if (cached != null) {
+            if (wrap.isConnected || !targetMode) { mount(modeId, cached); if (targetMode) measureView(view); }
+            return;
+          }
+          if (!targetMode) card.textContent = '渲染中…';
+          try {
+            const svg = await layout.render(this.code, modeId);
+            if (seq !== renderSeq || !wrap.isConnected) return;
+            mount(modeId, svg);
+            measureView(view);
+          } catch (e) {
+            if (seq !== renderSeq) return;
+            const msg = String((e && e.message) || e);
+            if (targetMode) { window.MI && MI.toast && MI.toast('切换排列失败: ' + msg, 'err'); return; }
+            if (wrap.isConnected) card.innerHTML = '<pre class="mermaid-err">mermaid 渲染失败: ' + msg.replace(/</g, '&lt;') + '</pre>';
+          }
+          return;
+        }
+        // 独立测试环境兜底（未加载 plugin-loader 时）
+        const cached = mermaidCache.get(this.code);
+        if (cached != null) { mount('auto', cached); return; }
+        card.textContent = '渲染中…';
         try {
           if (window.VendorLoader) await VendorLoader.load('mermaid');
           if (!window.mermaid || !mermaid.render) throw new Error('mermaid 未加载');
-          ensureMermaidTheme();                 // 按当前主题初始化（首次 / 换主题后）
+          ensureMermaidTheme();
           const id = 'mmd-lp-' + Math.random().toString(36).slice(2);
           const { svg } = await mermaid.render(id, this.code);
           mermaidCache.set(this.code, svg);
-          if (wrap.isConnected) { card.innerHTML = svg; attachFs(card, view, wrap); measureView(view); }
+          if (wrap.isConnected) { mount('auto', svg); measureView(view); }
         } catch (e) {
           const msg = String((e && e.message) || e);
           mermaidCache.set(this.code, null);
           if (wrap.isConnected) card.innerHTML = '<pre class="mermaid-err">mermaid 渲染失败: ' + msg.replace(/</g, '&lt;') + '</pre>';
         }
-      })();
+      };
+      // 命中缓存时同步渲染，避免 CM6 重建 widget 闪烁
+      const initMode = layout ? layout.getMode(this.code) : 'auto';
+      const initCached = layout ? layout.getCached(this.code, initMode) : mermaidCache.get(this.code);
+      if (initCached != null) { mount(initMode, initCached); return wrap; }
+      paint();
       return wrap;
     }
     ignoreEvent() { return true; }

@@ -8690,6 +8690,50 @@ assert_(panel, 'CM6 搜索面板出现');
     delete FAKE_FS[P + '/mmd.md'];
   });
 
+  await okAsync('mermaid 图：方案A悬停分段切换排列方式 + 全屏同步回写（不改原文）', async () => {
+    const rawDoc = '# 图\n\n```mermaid\nflowchart TD\n  A --> B\n```\n\n```mermaid\nsequenceDiagram\n  A->>B: hi\n```\n';
+    try {
+      g(dom, `window.__mmdCalls = []; window.mermaid = { initialize(){}, render: async (id, src) => { window.__mmdCalls.push(src); const w = /\\bLR\\b/.test(src) ? 240 : 120; return { svg: '<svg viewBox="0 0 ' + w + ' 60"><rect width="' + w + '" height="60"/></svg>' }; } }; true`);
+      FAKE_FS[P + '/mmd-layout.md'] = { type: 'file', content: rawDoc };
+      await g(dom, 'localStorage.setItem("myide-md-mode", "preview"); true');
+      await g(dom, 'Viewer.openFile("' + P + '/mmd-layout.md")');
+      for (let i = 0; i < 12 && $allIn($(dom, '.md-view'), '.mermaid-box svg').length < 2; i++) await tick();
+      const boxes = $allIn($(dom, '.md-view'), '.mermaid-box');
+      assert_(boxes.length === 2, '两张 mermaid 图均渲染, got ' + boxes.length);
+      const flowBox = boxes[0], seqBox = boxes[1];
+      const segBtns = $allIn(flowBox, '.mmd-seg .mmd-seg-btn');
+      assert_(segBtns.length === 5, '流程图有 5 个排列模式按钮, got ' + segBtns.length);
+      assert_($allIn(flowBox, '.mmd-seg svg').length === 0, '排列分段纯文本不额外增加 SVG');
+      assert_($allIn(seqBox, '.mmd-seg').length === 0, '时序图不显示无意义的排列切换');
+      // 卡片上点击「横排」→ 源码改写为 LR + init 配置 + 加上横向滚动类
+      click(flowBox.querySelector('.mmd-seg-btn[data-mmd-mode="lr"]'));
+      await tick(); await tick();
+      assert_(flowBox.classList.contains('mmd-layout-lr'), '切换横排后挂上 mmd-layout-lr');
+      assert_(flowBox.querySelector('.mmd-seg-btn[data-mmd-mode="lr"]').classList.contains('active'), '卡片横排按钮点亮');
+      const lrSrc = g(dom, 'window.__mmdCalls.at(-1)');
+      assert_(/flowchart LR/.test(lrSrc) && /"ranker":"tight-tree"/.test(lrSrc), '横排改写生效: ' + lrSrc);
+      // 点开全屏 → 底部条同步高亮「横排」，切「直角」后同步回卡片
+      click(flowBox);
+      await tick();
+      const ov = $(dom, '.svg-fullscreen');
+      assert_(ov && ov.querySelector('.zoom-mode-btn[data-mmd-mode="lr"]').classList.contains('active'), '全屏底部条同步高亮当前排列');
+      click(ov.querySelector('.zoom-mode-btn[data-mmd-mode="td-ortho"]'));
+      await tick(); await tick();
+      const orthoSrc = g(dom, 'window.__mmdCalls.at(-1)');
+      assert_(/flowchart TD/.test(orthoSrc) && /"curve":"stepAfter"/.test(orthoSrc), '全屏切直角竖排生效: ' + orthoSrc);
+      assert_(!flowBox.classList.contains('mmd-layout-lr'), '切回竖排后移除 mmd-layout-lr');
+      assert_(flowBox.querySelector('.mmd-seg-btn[data-mmd-mode="td-ortho"]').classList.contains('active'), '卡片同步点亮直角按钮');
+      assert_(g(dom, 'Viewer.activeTab.content') === rawDoc, '纯预览重排不修改 Markdown 原文');
+    } finally {
+      if ($(dom, '.svg-fullscreen')) {
+        dom.window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await tick();
+      }
+      await g(dom, 'localStorage.setItem("myide-md-mode", "live"); delete window.__mmdCalls; true');
+      delete FAKE_FS[P + '/mmd-layout.md'];
+    }
+  });
+
   await okAsync('项目栏：溢出淡出提示（滚到最右自动取消）+ 结构', async () => {
     const bar = $(dom, '#project-bar');
     assert_(bar, '项目栏存在');

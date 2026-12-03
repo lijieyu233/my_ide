@@ -182,7 +182,7 @@ function scrollToAnchor(container, rawId) {
 // 返回：{ scale, setScale, zoomBy, fit, reset, refresh, apply, destroy }
 MI.createZoomer = function (opts) {
   const stage = opts.stage;
-  const el = opts.el;
+  let el = opts.el;
   const MIN = opts.min || 0.05;
   const MAX = opts.max || 16;
   const STEP = opts.step || 1.25;
@@ -369,6 +369,14 @@ MI.createZoomer = function (opts) {
   const keyTarget = opts.keys === true ? window : opts.keys || null;
   keyTarget?.addEventListener('keydown', onKey);
 
+  function setElement(nextEl, reFit) {
+    if (!nextEl || nextEl === el) return refresh(reFit);
+    if (opts.dblclick) el.removeEventListener('dblclick', onDblClick);
+    el = nextEl;
+    if (opts.dblclick) el.addEventListener('dblclick', onDblClick);
+    return refresh(reFit !== false);
+  }
+
   function destroy() {
     stage.removeEventListener('wheel', onWheel);
     stage.removeEventListener('mousedown', onDown);
@@ -383,7 +391,7 @@ MI.createZoomer = function (opts) {
   if (mode === 'fit') scale = fitScale();
   apply();
 
-  return { get scale() { return scale; }, setScale, zoomBy, fit, reset, refresh, apply, destroy };
+  return { get scale() { return scale; }, setScale, zoomBy, fit, reset, refresh, setElement, apply, destroy };
 };
 
 // ---------- 图片查看器（标签页内嵌）：缩放工具条 + 滚轮缩放 + 拖拽平移 ----------
@@ -459,9 +467,175 @@ MI.showImgLightbox = function (src, alt, onClose) {
   return Object.assign(z, { close });
 };
 
+// ---------- Mermaid 排列方式切换（纯预览重排，不修改原 Markdown 源码） ----------
+// 支持：流程图（原样 / 紧凑竖排 / 直角竖排 / 横排 / 横排直角）及状态/类/ER图（原样 / 竖排 / 横排）。
+// 预览、Live Preview、全屏查看器三处共用同一套预设、源码改写与 SVG 缓存。
+MI.MermaidLayout = (() => {
+  const FLOW_MODES = [
+    { id: 'auto', short: '原样', title: '源码原样（保持原图方向与间距）', dir: null, fc: null },
+    { id: 'td-compact', short: '紧凑', title: '紧凑竖排（TD · 宽节点少折行 · 压缩高度）', dir: 'TD', fc: { ranker: 'tight-tree', rankSpacing: 28, nodeSpacing: 24, wrappingWidth: 340, padding: 10, curve: 'basis' } },
+    { id: 'td-ortho', short: '直角', title: '直角竖排（TD · 正交折线 · 宽节点）', dir: 'TD', fc: { ranker: 'network-simplex', rankSpacing: 34, nodeSpacing: 30, wrappingWidth: 340, padding: 10, curve: 'stepAfter' } },
+    { id: 'lr', short: '横排', title: '横向展开（LR · 自左向右 · 宽屏视角）', dir: 'LR', fc: { ranker: 'tight-tree', rankSpacing: 38, nodeSpacing: 24, wrappingWidth: 220, padding: 10, curve: 'basis' } },
+    { id: 'lr-ortho', short: '横直角', title: '横向直角（LR · 正交折线 · 宽屏视角）', dir: 'LR', fc: { ranker: 'network-simplex', rankSpacing: 42, nodeSpacing: 26, wrappingWidth: 230, padding: 10, curve: 'stepAfter' } },
+  ];
+  const DIR_MODES = [
+    { id: 'auto', short: '原样', title: '源码原样（保持原图方向）', dir: null, fc: null },
+    { id: 'td', short: '竖排', title: '纵向展开（TD · 自上而下）', dir: 'TB', fc: null },
+    { id: 'lr', short: '横排', title: '横向展开（LR · 自左向右）', dir: 'LR', fc: null },
+  ];
+  const prefMap = new Map();     // hash(code) -> modeId（同会话内记住每张图的选择）
+  const svgCache = new Map();    // theme|mode|code -> svg string
+  let lastTheme = null;
+  let lastMermaid = null;
+
+  function hashCode(s) {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(36) + ':' + s.length;
+  }
+
+  // 提取去掉前置 frontmatter / 注释 / 空行后的首个有效声明行
+  function inspectDiagram(code) {
+    const raw = String(code || '').replace(/^\uFEFF/, '');
+    let pos = 0;
+    let frontmatterEnd = 0;
+    const fm = /^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(raw);
+    if (fm) { pos = fm[0].length; frontmatterEnd = fm[0].length; }
+    const rest = raw.slice(pos);
+    const lines = rest.split(/\r?\n/);
+    let headerIdx = -1;
+    let headerLine = '';
+    for (let i = 0; i < lines.length; i++) {
+      const t = lines[i].trim();
+      if (!t || t.startsWith('%%')) continue;
+      headerIdx = i;
+      headerLine = t;
+      break;
+    }
+    if (headerIdx < 0) return { kind: 'other', frontmatterEnd };
+    if (/^(?:flowchart|graph)(?:\s|$)/i.test(headerLine)) return { kind: 'flowchart', frontmatterEnd, headerIdx, lines };
+    if (/^(?:stateDiagram(?:-v2)?|classDiagram(?:-v2)?|erDiagram)\b/i.test(headerLine)) return { kind: 'directional', frontmatterEnd, headerIdx, lines };
+    return { kind: 'other', frontmatterEnd };
+  }
+
+  function modesFor(code) {
+    const info = inspectDiagram(code);
+    if (info.kind === 'flowchart') return FLOW_MODES;
+    if (info.kind === 'directional') return DIR_MODES;
+    return [];
+  }
+
+  function getMode(code) {
+    const modes = modesFor(code);
+    if (!modes.length) return 'auto';
+    const saved = prefMap.get(hashCode(String(code || '').trim()));
+    return modes.some((m) => m.id === saved) ? saved : 'auto';
+  }
+
+  function setMode(code, modeId) {
+    const modes = modesFor(code);
+    if (!modes.length) return 'auto';
+    const valid = modes.some((m) => m.id === modeId) ? modeId : 'auto';
+    prefMap.set(hashCode(String(code || '').trim()), valid);
+    return valid;
+  }
+
+  function isHorizontal(code, modeId) {
+    const m = modesFor(code).find((x) => x.id === modeId);
+    return !!(m && m.dir === 'LR');
+  }
+
+  function rewrite(code, modeId) {
+    const modes = modesFor(code);
+    const mode = modes.find((m) => m.id === modeId);
+    if (!mode || mode.id === 'auto') return String(code || '');
+    const raw = String(code || '').replace(/^\uFEFF/, '');
+    const info = inspectDiagram(raw);
+    const prefix = raw.slice(0, info.frontmatterEnd);
+    const lines = info.lines ? info.lines.slice() : raw.slice(info.frontmatterEnd).split(/\r?\n/);
+    if (info.kind === 'flowchart') {
+      if (mode.dir && info.headerIdx >= 0) {
+        const line = lines[info.headerIdx];
+        if (/^(\s*(?:flowchart|graph)\s+)(?:TB|TD|BT|RL|LR)\b/i.test(line)) {
+          lines[info.headerIdx] = line.replace(/^(\s*(?:flowchart|graph)\s+)(?:TB|TD|BT|RL|LR)\b/i, '$1' + mode.dir);
+        } else {
+          lines[info.headerIdx] = line.replace(/^(\s*(?:flowchart|graph)\b)/i, '$1 ' + mode.dir);
+        }
+      }
+      let body = lines.join('\n');
+      if (mode.fc && !/%%\{\s*init\s*:/i.test(body)) {
+        body = '%%{init: ' + JSON.stringify({ flowchart: mode.fc }) + '}%%\n' + body;
+      }
+      return prefix + body;
+    }
+    if (info.kind === 'directional' && mode.dir && info.headerIdx >= 0) {
+      let replaced = false;
+      for (let i = info.headerIdx + 1; i < lines.length; i++) {
+        if (/^\s*direction\s+(?:TB|TD|BT|RL|LR)\b/i.test(lines[i])) {
+          lines[i] = lines[i].replace(/(direction\s+)(?:TB|TD|BT|RL|LR)\b/i, '$1' + mode.dir);
+          replaced = true;
+          break;
+        }
+      }
+      if (!replaced) lines.splice(info.headerIdx + 1, 0, '  direction ' + mode.dir);
+      return prefix + lines.join('\n');
+    }
+    return raw;
+  }
+
+  function currentTheme() {
+    // 浅色判断走 Theme.isLight()：写死 contains('theme-light') 时，
+    // 新加的浅色主题（雾白/樱雾/纸墨）会被当成深色，mermaid 出白底白框。
+    return (window.Theme && Theme.isLight && Theme.isLight()) ? 'default' : 'dark';
+  }
+
+  function ensureTheme() {
+    if (!window.mermaid || !mermaid.initialize) return currentTheme();
+    const want = currentTheme();
+    if (lastTheme === want && lastMermaid === window.mermaid) return want;
+    try { mermaid.initialize({ startOnLoad: false, securityLevel: 'loose', theme: want }); } catch {}
+    lastTheme = want;
+    lastMermaid = window.mermaid;
+    svgCache.clear();
+    return want;
+  }
+
+  function cacheKey(code, modeId) {
+    return currentTheme() + '|' + (modeId || 'auto') + '|' + String(code || '');
+  }
+
+  function getCached(code, modeId) {
+    if (lastTheme !== currentTheme() || lastMermaid !== window.mermaid) return null;
+    return svgCache.has(cacheKey(code, modeId)) ? svgCache.get(cacheKey(code, modeId)) : null;
+  }
+
+  async function render(code, modeId) {
+    if (window.VendorLoader) await VendorLoader.load('mermaid');
+    if (!window.mermaid || !mermaid.render) throw new Error('mermaid 未加载');
+    const theme = ensureTheme();
+    const mode = modeId || getMode(code);
+    const key = theme + '|' + mode + '|' + String(code || '');
+    if (svgCache.has(key)) return svgCache.get(key);
+    const prepared = rewrite(code, mode);
+    const id = 'mmd-' + Math.random().toString(36).slice(2);
+    const { svg } = await mermaid.render(id, prepared);
+    if (svgCache.size > 120) svgCache.clear();
+    svgCache.set(key, svg);
+    return svg;
+  }
+
+  function clearCache() { svgCache.clear(); }
+
+  return { modesFor, getMode, setMode, isHorizontal, rewrite, ensureTheme, getCached, render, clearCache };
+})();
+
 // ---------- SVG（mermaid 图）全屏查看 ----------
-// md 预览 / Live Preview 两处的 mermaid 图共用：克隆 SVG 进浮层，可缩放、双击切换、Esc/点空白关闭
-MI.showSvgFullscreen = function (svgEl) {
+// md 预览 / Live Preview 两处的 mermaid 图共用：克隆 SVG 进浮层，可缩放、双击切换、Esc/点空白关闭；
+// 传入 opts.code 时在底部悬浮条同步提供排列方式分段切换，重排后自动适应窗口并回同步卡片。
+MI.showSvgFullscreen = function (svgEl, opts) {
   if (!svgEl) return null;
   const old = document.querySelector('.svg-fullscreen');
   if (old) old.remove();
@@ -471,14 +645,18 @@ MI.showSvgFullscreen = function (svgEl) {
   stage.className = 'img-stage svg-fs-stage';
   const card = document.createElement('div');
   card.className = 'svg-fs-card';
-  const svg = svgEl.cloneNode(true);
-  // 清掉原图的尺寸约束（内联 max-width / width 属性），交给缩放器接管
-  try {
-    svg.removeAttribute('width');
-    svg.removeAttribute('height');
-    svg.style.maxWidth = 'none';
-    svg.style.maxHeight = 'none';
-  } catch {}
+  const prepareSvg = (srcSvg) => {
+    const s = srcSvg.cloneNode(true);
+    // 清掉原图的尺寸约束（内联 max-width / width 属性），交给缩放器接管
+    try {
+      s.removeAttribute('width');
+      s.removeAttribute('height');
+      s.style.maxWidth = 'none';
+      s.style.maxHeight = 'none';
+    } catch {}
+    return s;
+  };
+  let svg = prepareSvg(svgEl);
   card.appendChild(svg);
   stage.appendChild(card);
   const bar = document.createElement('div');
@@ -496,18 +674,131 @@ MI.showSvgFullscreen = function (svgEl) {
     stage, el: svg, bar, initial: 'fit', keys: true, dblclick: true, maxFitScale: 1.5, padX: 60, padY: 52,
     extra: [['关闭', '关闭（Esc）', () => close(), '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true" style="width:12px;height:12px;vertical-align:-2px"><path d="M4 4l8 8M12 4l-8 8"/></svg>关闭']],
   });
+  // 若该图支持排列切换，在「关闭」之前插入分段切换组（实时重排 + 自动 fit）
+  const code = opts && opts.code;
+  const modes = code && MI.MermaidLayout ? MI.MermaidLayout.modesFor(code) : [];
+  if (modes.length) {
+    let curMode = (opts && opts.mode) || MI.MermaidLayout.getMode(code);
+    let seq = 0;
+    const seps = bar.querySelectorAll('.zoom-sep');
+    const sepBeforeClose = seps.length ? seps[seps.length - 1] : null;
+    const seg = document.createElement('span');
+    seg.className = 'zoom-seg';
+    seg.setAttribute('role', 'group');
+    seg.setAttribute('aria-label', '排列方式');
+    const btns = new Map();
+    const syncActive = () => {
+      btns.forEach((btn, id) => {
+        const on = id === curMode;
+        btn.classList.toggle('active', on);
+        btn.setAttribute('aria-pressed', String(on));
+      });
+    };
+    for (const m of modes) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'zoom-btn zoom-mode-btn';
+      b.textContent = m.short;
+      b.title = m.title;
+      b.dataset.mmdMode = m.id;
+      b.addEventListener('mousedown', (e) => e.preventDefault());
+      b.addEventListener('click', async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (m.id === curMode) return;
+        const mySeq = ++seq;
+        curMode = MI.MermaidLayout.setMode(code, m.id);
+        syncActive();
+        try {
+          const nextHtml = await MI.MermaidLayout.render(code, curMode);
+          if (mySeq !== seq || !box.isConnected) return;
+          const tmp = document.createElement('div');
+          tmp.innerHTML = nextHtml;
+          const rawNext = tmp.querySelector('svg');
+          if (!rawNext) return;
+          const nextSvg = prepareSvg(rawNext);
+          card.innerHTML = '';
+          card.appendChild(nextSvg);
+          svg = nextSvg;
+          z.setElement(nextSvg, true);
+          if (opts && typeof opts.onModeChange === 'function') opts.onModeChange(curMode, nextHtml);
+        } catch {}
+      });
+      btns.set(m.id, b);
+      seg.appendChild(b);
+    }
+    syncActive();
+    const extraSep = document.createElement('span');
+    extraSep.className = 'zoom-sep';
+    extraSep.setAttribute('aria-hidden', 'true');
+    if (sepBeforeClose) {
+      bar.insertBefore(extraSep, sepBeforeClose);
+      bar.insertBefore(seg, sepBeforeClose);
+    } else {
+      bar.appendChild(extraSep);
+      bar.appendChild(seg);
+    }
+  }
   stage.addEventListener('click', (e) => { if (e.target === stage) close(); });
   window.addEventListener('keydown', onKey);
   return z;
 };
 
 // 给承载 mermaid 图的容器挂「点击放大」+ 右上角操作组（md 预览 .mermaid-box / Live Preview .cm-md-mermaid-card）
+// 方案 A：悬停右上角分段切换排列方式（仅对流程图/状态图/类图/ER图出现）+ 源码 + 全屏
 MI.attachMermaidFullscreen = function (container, svg, opts) {
   if (!container || !svg) return;
   container.classList.add('has-fs-btn');
   container.title = '点击放大查看';
+  // 重新挂载前先清掉旧浮层控件，防止切换排列重绘时叠出重复按钮
+  [...container.children].forEach((n) => {
+    if (n.classList && (n.classList.contains('mmd-actions') || n.classList.contains('mmd-zoom-hint'))) n.remove();
+  });
+  const code = opts && opts.code;
+  const modes = code && MI.MermaidLayout ? MI.MermaidLayout.modesFor(code) : [];
+  const curMode = (opts && opts.mode) || (code && MI.MermaidLayout ? MI.MermaidLayout.getMode(code) : 'auto');
+  container.classList.toggle('mmd-layout-lr', !!(code && MI.MermaidLayout && MI.MermaidLayout.isHorizontal(code, curMode)));
+
+  const openFs = () => {
+    const liveSvg = [...container.children].find((n) => n.tagName && n.tagName.toLowerCase() === 'svg') || svg;
+    MI.showSvgFullscreen(liveSvg, code ? {
+      code,
+      mode: container.dataset.mmdMode || curMode,
+      onModeChange: (nextMode, nextSvgHtml) => {
+        if (opts && typeof opts.onApplySvg === 'function') opts.onApplySvg(nextMode, nextSvgHtml);
+        else if (opts && typeof opts.onRenderMode === 'function') opts.onRenderMode(nextMode);
+      },
+    } : undefined);
+  };
+  container.dataset.mmdMode = curMode;
+  container.__mmdOpenFs = openFs;
+
   const actions = document.createElement('div');
   actions.className = 'mmd-actions';
+  if (modes.length && opts && typeof opts.onRenderMode === 'function') {
+    const seg = document.createElement('div');
+    seg.className = 'mmd-seg';
+    seg.setAttribute('role', 'group');
+    seg.setAttribute('aria-label', '排列方式');
+    for (const m of modes) {
+      const mb = document.createElement('button');
+      mb.type = 'button';
+      mb.className = 'mmd-seg-btn' + (m.id === curMode ? ' active' : '');
+      mb.textContent = m.short;
+      mb.title = m.title;
+      mb.dataset.mmdMode = m.id;
+      mb.setAttribute('aria-pressed', String(m.id === curMode));
+      mb.addEventListener('mousedown', (e) => e.preventDefault());
+      mb.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (m.id === (container.dataset.mmdMode || curMode)) return;
+        opts.onRenderMode(m.id);
+      });
+      seg.appendChild(mb);
+    }
+    actions.appendChild(seg);
+  }
   if (opts && typeof opts.onEditSource === 'function') {
     const srcBtn = document.createElement('button');
     srcBtn.type = 'button';
@@ -533,7 +824,7 @@ MI.attachMermaidFullscreen = function (container, svg, opts) {
   b.addEventListener('click', (e) => {
     e.preventDefault();
     e.stopPropagation();
-    MI.showSvgFullscreen(svg);
+    container.__mmdOpenFs?.();
   });
   actions.appendChild(b);
   container.appendChild(actions);
@@ -542,14 +833,17 @@ MI.attachMermaidFullscreen = function (container, svg, opts) {
   hint.setAttribute('aria-hidden', 'true');
   hint.textContent = '点击放大';
   container.appendChild(hint);
-  container.addEventListener('click', (e) => {
-    if (e.target && e.target.closest && e.target.closest('.mmd-actions')) return;
-    const sel = window.getSelection && window.getSelection();
-    if (sel && sel.type === 'Range' && String(sel).trim()) return;
-    e.preventDefault();
-    e.stopPropagation();
-    MI.showSvgFullscreen(svg);
-  });
+  if (!container.__mmdClickBound) {
+    container.__mmdClickBound = true;
+    container.addEventListener('click', (e) => {
+      if (e.target && e.target.closest && e.target.closest('.mmd-actions')) return;
+      const sel = window.getSelection && window.getSelection();
+      if (sel && sel.type === 'Range' && String(sel).trim()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      container.__mmdOpenFs?.();
+    });
+  }
 };
 
 // Markdown
@@ -756,32 +1050,45 @@ MI.registerRenderer(['md', 'markdown'], ({ path, content }) => {
       pre.insertBefore(r, pre.firstChild);
     }
   });
-  // mermaid 图（```mermaid 围栏）：mermaid.render 转 SVG 替换代码块
+  // mermaid 图（```mermaid 围栏）：mermaid.render 转 SVG 替换代码块（支持方案 A 悬停/全屏排列切换）
   if (window.mermaid || window.VendorLoader) {
     const blocks = [...wrap.querySelectorAll('pre code.language-mermaid, pre code.lang-mermaid')];
     if (blocks.length) {
-      blocks.forEach(async (el) => {
+      blocks.forEach((el) => {
         const code = el.textContent;
         const pre = el.parentElement;
         const div = document.createElement('div');
         div.className = 'mermaid-box';
         pre.replaceWith(div);
-        try {
-          if (window.VendorLoader) await VendorLoader.load('mermaid');
-          // 浅色判断走 Theme.isLight()：写死 contains('theme-light') 时，
-          // 新加的浅色主题（雾白/樱雾/纸墨）会被当成深色，mermaid 出白底白框。
-          mermaid.initialize({ startOnLoad: false, securityLevel: 'loose', theme: (window.Theme && Theme.isLight && Theme.isLight()) ? 'default' : 'dark' });
-          const id = 'mmd-' + Math.random().toString(36).slice(2);
-          const { svg } = await mermaid.render(id, code);
-          div.innerHTML = svg;
-          MI.attachMermaidFullscreen(div, div.querySelector('svg')); // 右上角「⛶ 全屏」
-        } catch (e) {
-          // 渲染失败：显示源码（可读可改），不吞错
-          const pre2 = document.createElement('pre');
-          pre2.className = 'mermaid-err';
-          pre2.textContent = 'mermaid 渲染失败:\n' + code + '\n\n' + String((e && e.message) || e);
-          div.replaceWith(pre2);
-        }
+        let renderSeq = 0;
+        const mountSvg = (modeId, svgHtml) => {
+          div.innerHTML = svgHtml;
+          const svgNode = [...div.children].find((n) => n.tagName && n.tagName.toLowerCase() === 'svg') || div.querySelector('svg');
+          MI.attachMermaidFullscreen(div, svgNode, {
+            code,
+            mode: modeId,
+            onRenderMode: (nextMode) => paint(nextMode),
+            onApplySvg: (nextMode, nextSvgHtml) => mountSvg(nextMode, nextSvgHtml),
+          });
+        };
+        const paint = async (targetMode) => {
+          const seq = ++renderSeq;
+          const modeId = targetMode ? MI.MermaidLayout.setMode(code, targetMode) : MI.MermaidLayout.getMode(code);
+          try {
+            const svg = await MI.MermaidLayout.render(code, modeId);
+            if (seq !== renderSeq || !div.isConnected) return;
+            mountSvg(modeId, svg);
+          } catch (e) {
+            if (seq !== renderSeq) return;
+            // 首次渲染失败：显示源码（可读可改），不吞错；切排列失败保留当前图
+            if (targetMode) { MI.toast && MI.toast('切换排列失败: ' + String((e && e.message) || e), 'err'); return; }
+            const pre2 = document.createElement('pre');
+            pre2.className = 'mermaid-err';
+            pre2.textContent = 'mermaid 渲染失败:\n' + code + '\n\n' + String((e && e.message) || e);
+            div.replaceWith(pre2);
+          }
+        };
+        paint();
       });
     }
   }
