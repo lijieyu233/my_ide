@@ -353,6 +353,7 @@ const App = (() => {
       const p = document.getElementById('panel-' + t);
       if (p) p.classList.toggle('hidden', sideCollapsed || sidePanel !== t);
     }
+    syncSidebarScrollHint();
     const projectPanelVisible = !sideCollapsed && sidePanel === 'project' && !document.body.classList.contains('sidebar-collapsed');
     if (projectPanelVisible && !lastProjectPanelVisible) requestAnimationFrame(() => window.Tree?.scrollSelectedIntoView?.());
     lastProjectPanelVisible = projectPanelVisible;
@@ -1437,6 +1438,48 @@ const App = (() => {
     });
   }
 
+  // ---------- 悬浮岛屿：滚动显线（内容滚入头部下方才浮现发丝线与轻投影） ----------
+  const SIDEBAR_SCROLL_SEL = '#tree, #outline, #cd-files, #db-tables, #tasks-body, #launch-body, #remote-profiles, #search-list, #bw-groups-list:not(.hidden), #bw-sb-list:not(.hidden), .ai-hist-rows';
+  function syncSidebarScrollHint() {
+    const sidebar = document.getElementById('sidebar');
+    if (!sidebar) return;
+    const panel = [...sidebar.children].find((el) => !el.classList.contains('hidden'));
+    const scroller = panel?.querySelector(SIDEBAR_SCROLL_SEL);
+    sidebar.classList.toggle('is-scrolled', !!(scroller && scroller.scrollTop > 4));
+  }
+  function initIslandScrollHints() {
+    const sidebar = document.getElementById('sidebar');
+    if (sidebar) {
+      sidebar.addEventListener('scroll', (e) => {
+        const t = e.target;
+        if (!t || t.matches?.('textarea, input, select')) return;
+        sidebar.classList.toggle('is-scrolled', t.scrollTop > 4);
+      }, { capture: true, passive: true });
+      syncSidebarScrollHint();
+    }
+    const viewer = document.getElementById('viewer');
+    const tabbar = document.getElementById('tabbar');
+    if (viewer && tabbar) {
+      const syncViewer = () => {
+        const scroller = viewer.querySelector('.cm-scroller, .md-view, textarea.editor, .editor-pane-view') || viewer;
+        tabbar.classList.toggle('is-scrolled', !!(scroller && scroller.scrollTop > 4));
+      };
+      viewer.addEventListener('scroll', (e) => {
+        const t = e.target;
+        if (!t || t.scrollHeight <= t.clientHeight) return;
+        tabbar.classList.toggle('is-scrolled', t.scrollTop > 4);
+      }, { capture: true, passive: true });
+      document.getElementById('tab-scroll')?.addEventListener('click', () => requestAnimationFrame(syncViewer), { passive: true });
+    }
+    const aiMsgs = document.getElementById('ai-msgs');
+    const aiHead = document.querySelector('#ai-panel .ai-panel-header');
+    if (aiMsgs && aiHead) {
+      const syncAi = () => aiHead.classList.toggle('is-scrolled', aiMsgs.scrollTop > 4);
+      aiMsgs.addEventListener('scroll', syncAi, { passive: true });
+      syncAi();
+    }
+  }
+
   // ---------- 初始化 ----------
   let inited = false;
   function init() {
@@ -1562,6 +1605,7 @@ const App = (() => {
     document.getElementById('tree-collapse').onclick = () => Tree.collapseAll();
     document.getElementById('tree-expand').onclick = () => Tree.expandAll();
     initSidebarResizer();
+    initIslandScrollHints();
     // 项目栏滚轮横向滚动：项目过多时末尾按钮被截断，垂直滚轮直接转横向
     //（仅横向溢出且本次无 deltaX 时拦截，不影响触控板原生横滚）
     const pbar = document.getElementById('project-bar');
