@@ -10158,6 +10158,23 @@ assert_(panel, 'CM6 搜索面板出现');
   await saveCase('系统回收站取消/失败不调用永久删除且不新增应用undo',async(d,_viewer,bridge)=>{
     const w=d.window,p=P+'/notes.txt';let calls=0;bridge.trashCommit=async()=>{calls++;return {error:'系统拒绝',errorCode:'TRASH_FAILED'};};bridge.remove=async()=>{throw Error('不能回落永久删除');};w.Modal.confirm=async()=>false;await w.Tree.trashItems([p]);assert.equal(calls,0);w.Modal.confirm=async()=>true;await w.Tree.trashItems([p]);assert.equal(calls,1);assert(FAKE_FS[p]);await w.Tree.undo();assert(FAKE_FS[p]);assert.equal((await bridge.copyList(P)).records.length,0);
   });
+  await saveCase('取消覆盖确认清理 prepared 备份，不白占恢复预算',async(d,_viewer,bridge)=>{
+    const w=d.window,source='C:/external/notes.txt';FAKE_FS[source]={type:'file',content:'新正文'};
+    w.Modal.confirm=async()=>false;
+    await w.Tree.copyInto([source],P,'粘贴');
+    assert.equal((await bridge.copyList(P)).records.length,0,'取消覆盖不应残留 prepared 恢复记录');
+  });
+  await saveCase('复制遇到恢复预算不足时提供直达「恢复文件操作」入口',async(d,_viewer,bridge)=>{
+    const w=d.window,source='C:/external/big.bin';FAKE_FS[source]={type:'file',content:'大内容'};
+    bridge.copyPrepare=async()=>({error:'未完成的恢复记录已占 5 条 / 24.9MiB，超出预算',errorCode:'RECOVERY_LIMIT'});
+    bridge.copyList=async()=>({ok:true,records:[],otherUnfinished:[{operationId:'op-other',kind:'delete',projectRoot:'C:/other-proj',phase:'partial',label:'删除 video.mp4',bytes:26109226,createdAt:Date.now(),hasChanges:true,otherProject:true}],budget:{count:1,maxCount:50,bytes:26109226,maxBytes:1024*1024*1024,finishedCount:2,finishedBytes:4096}});
+    w.Modal.confirm=async()=>true;
+    await w.Tree.copyInto([source],P,'粘贴');await tick();await tick();
+    const box=w.document.querySelector('.copy-recovery');
+    assert(box,'遇到 RECOVERY_LIMIT 确认后直接打开恢复文件操作弹窗');
+    assert(box.textContent.includes('其它项目占用预算的未完成记录'),'弹窗展示跨项目占用预算的未完成记录');
+    assert(box.textContent.includes('other-proj'),'展示其它项目名称方便定位');
+  });
   await saveCase('恢复预算拒绝只有明确两次确认才能改用系统回收站',async(d,_viewer,bridge)=>{
     const w=d.window,p=P+'/notes.txt';let calls=0,confirms=0;bridge.deletePrepare=async()=>({error:'恢复预算已满',errorCode:'RECOVERY_LIMIT'});bridge.trashCommit=async()=>{calls++;return {ok:true,changedPaths:[]};};w.Modal.confirm=async()=>false;await w.Tree.removeItems([p]);assert.equal(calls,0);
     w.Modal.confirm=async()=>++confirms===1;await w.Tree.removeItems([p]);assert.equal(calls,0);w.Modal.confirm=async()=>true;await w.Tree.removeItems([p]);assert.equal(calls,1);assert(FAKE_FS[p]);

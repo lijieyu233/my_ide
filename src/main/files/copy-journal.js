@@ -6,7 +6,9 @@ const key=p=>process.platform==='win32'?path.resolve(p).toLowerCase():path.resol
 const inside=(a,b)=>key(a)===key(b)||key(b).startsWith(key(a)+path.sep);
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function createService(root,native=Native,options={}){
-  root=path.resolve(root);const maxBytes=256*1024*1024;
+  // 预算上限放宽到 1GiB（原 256MiB 遇大素材/跨项目残留极易误拦，见 2026-12-03 实测）
+  root=path.resolve(root);const maxBytes=1024*1024*1024,maxCount=50;
+  const fmtMiB=n=>n>=1024*1024?(n/(1024*1024)).toFixed(1)+'MiB':Math.max(1,Math.round(n/1024))+'KiB';
   // 进度上报：只在「每完成一项」和「阶段切换」时调，节流放在这里而不是调用方，
   // 避免 4078 项 × 两轮 = 8000+ 次 IPC。见开发文档-243。
   const report=typeof options.report==='function'?options.report:()=>{};
@@ -52,6 +54,32 @@ function createService(root,native=Native,options={}){
     return {operationId:m.id,kind:m.kind,projectRoot:m.project,targets:m.targets,createdAt:m.createdAt,phase:m.truncated?'uncertain':m.phase,bytes:m.reservedBytes,published,remaining,temporaryPaths,label:(m.kind==='delete'?'删除 ':'')+m.targets.map(p=>path.basename(p)).slice(0,3).join('、'),hasChanges:published>0||temporaryPaths.length>0||['copying','deleting','partial','undo-partial'].includes(m.phase)};}
   function list(project){if(!fs.existsSync(root))return [];real(root,true);const entries=[];for(const id of fs.readdirSync(root).filter(n=>uuid.test(n))){try{const m=load(id);if(key(m.project)===key(project))entries.push(summary(m));}catch(e){entries.push({operationId:id,phase:'corrupt',label:'不可读取的恢复记录',error:String(e.message||e),projectRoot:project,remaining:1});}}return entries.sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));}
   /**
+   * 供「恢复文件操作」弹窗使用：返回当前项目记录 + 其它项目仍占用全局预算的未完成记录 + 实时预算占用。
+   * 2026-12-03 实测：begin() 跨项目汇总未完成预算，而 list(project) 只看当前项目，
+   * 导致其它项目的一条 partial 记录（24.9MiB）在界面上完全不可见却能挡住新粘贴。
+   */
+  function listOverview(project){
+    if(!fs.existsSync(root))return {records:[],otherUnfinished:[],budget:{count:0,maxCount,bytes:0,maxBytes,finishedCount:0,finishedBytes:0}};
+    real(root,true);
+    const records=[],otherUnfinished=[];
+    let count=0,bytes=0,finishedCount=0,finishedBytes=0;
+    const want=project?key(project):null;
+    for(const id of fs.readdirSync(root).filter(n=>uuid.test(n))){
+      try{
+        const m=load(id),s=summary(m),needs=stillNeedsBudget(m),sameProject=want&&key(m.project)===want;
+        if(needs){count++;bytes+=m.reservedBytes||0;}
+        else{finishedCount++;finishedBytes+=m.reservedBytes||0;}
+        if(sameProject)records.push(s);
+        else if(needs)otherUnfinished.push({...s,otherProject:true});
+      }catch(e){
+        count++;
+        records.push({operationId:id,phase:'corrupt',label:'不可读取的恢复记录',error:String(e.message||e),projectRoot:project,remaining:1});
+      }
+    }
+    const byTime=(a,b)=>(b.createdAt||0)-(a.createdAt||0);
+    return {records:records.sort(byTime),otherUnfinished:otherUnfinished.sort(byTime),budget:{count,maxCount,bytes,maxBytes,finishedCount,finishedBytes}};
+  }
+  /**
    * 这条记录还需要占用预算吗？
    *
    * 为什么加这个（2026-11-03 用户报「多选删除删不掉」）：
@@ -75,7 +103,7 @@ function createService(root,native=Native,options={}){
   }
   function begin(m){
     fs.mkdirSync(root,{recursive:true});real(root,true);
-    const old=fs.readdirSync(root).filter(n=>uuid.test(n));let used=0,count=0;
+    const old=fs.readdirSync(root).filter(n=>uuid.test(n));let used=0,count=0,otherCount=0,otherBytes=0;
     for(const id of old){
       let loaded;
       try{loaded=load(id);}catch{throw fail('RECOVERY_CORRUPT','已有恢复记录不可读取，请先导出或处理');}
@@ -83,8 +111,12 @@ function createService(root,native=Native,options={}){
       // 和「还能不能开始新操作」无关。
       if(!stillNeedsBudget(loaded))continue;
       used+=loaded.reservedBytes;count++;
+      if(key(loaded.project)!==key(m.project)){otherCount++;otherBytes+=loaded.reservedBytes;}
     }
-    if(count>=50||used+m.reservedBytes>maxBytes)throw fail('RECOVERY_LIMIT','未完成的恢复记录已达 50 条 / 256MiB 预算，请先导出并清理；已完成的历史记录可在「恢复文件操作」里清理');
+    if(count>=maxCount||used+m.reservedBytes>maxBytes){
+      const otherHint=otherCount?`（含其它项目 ${otherCount} 条 / ${fmtMiB(otherBytes)}）`:'';
+      throw fail('RECOVERY_LIMIT',`未完成的恢复记录已占 ${count} 条 / ${fmtMiB(used)}${otherHint}，本次需 ${fmtMiB(m.reservedBytes)}，超出 ${maxCount} 条 / 1GiB 预算，请在「恢复文件操作」中导出或清理`);
+    }
     const serialized=JSON.stringify({...m,checksum:digest(m)});if(Buffer.byteLength(serialized)>32*1024*1024)throw fail('COPY_LIMIT','操作清单超过32MiB预算');
     const folder=path.join(root,m.id);fs.mkdirSync(folder);const fd=fs.openSync(path.join(folder,'manifest.json'),'wx',0o600);try{fs.writeFileSync(fd,serialized);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
   }
@@ -107,7 +139,7 @@ function createService(root,native=Native,options={}){
       if(before?.kind==='dir'&&sourceVersion.streams.length)throw fail('UNSUPPORTED_METADATA','含目录数据流的merge尚不能安全恢复，未复制');
       const children=sourceVersion.kind==='dir'?fs.readdirSync(source).sort():null;
       reservedBytes+=before?.kind==='file'?before.bytes:0;reservedBytes+=before?.kind==='dir'?0:sourceVersion.bytes;
-      if(reservedBytes>maxBytes)throw fail('COPY_LIMIT','本次原字节恢复/复制负载超过256MiB预算');
+      if(reservedBytes>maxBytes)throw fail('COPY_LIMIT','本次原字节恢复/复制负载超过1GiB预算');
       const row={index:items.length,source,target,sourceVersion,before,children,state:before?.kind==='dir'?'merge':'ready'};items.push(row);
       // 扫描本身在大目录上也要几秒，先让用户看到「正在统计」，否则确认框弹出前全是空白。
       progress('scanning',items.length,0);
@@ -215,7 +247,7 @@ function createService(root,native=Native,options={}){
     for(const p of selected)for(let parent=path.dirname(p);key(parent)!==key(project);parent=path.dirname(parent))if(!parents[parent])parents[parent]=native.snapshot(real(parent,true));
     function walk(source){validateName(path.basename(source));if(items.length>=10000)throw fail('COPY_LIMIT','删除超过10000项，可选择系统回收站');
       const before=native.snapshot(source);if(before.kind==='file'&&fs.statSync(source).nlink>1)throw fail('MULTIPLE_LINKS','硬链接暂不能保全链接关系，可选择系统回收站');reservedBytes+=before.bytes;
-      if(reservedBytes>maxBytes)throw fail('COPY_LIMIT','原字节恢复超过256MiB预算，尚未删除；可选择系统回收站');
+      if(reservedBytes>maxBytes)throw fail('COPY_LIMIT','原字节恢复超过1GiB预算，尚未删除；可选择系统回收站');
       const children=before.kind==='dir'?fs.readdirSync(source).sort():null;
       items.push({index:items.length,source,target:source,sourceVersion:before,before,children,state:'ready'});
       progress('scanning',items.length,0);
@@ -350,6 +382,6 @@ function createService(root,native=Native,options={}){
     return {ok:true,cleared,kept,freedBytes:freed};
   }
   function ranges(project,id){const m=load(id);validateProject(m,project);return [m.destDir,...m.sources];}
-  return {prepare,commit,undo,prepareDelete,commitDelete,undoDelete,trashPlan,validateTrash,list,exportRecovery,clear,clearFinished,stillNeedsBudget,ranges,location:home};
+  return {prepare,commit,undo,prepareDelete,commitDelete,undoDelete,trashPlan,validateTrash,list,listOverview,exportRecovery,clear,clearFinished,stillNeedsBudget,ranges,location:home};
 }
 module.exports={createService};

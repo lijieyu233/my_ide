@@ -162,6 +162,20 @@ try{
   assert(fs.existsSync(file),'不能误删已变化的内容');
   assert.equal(fs.readFileSync(file,'utf8'),'后来内容');
  });
+ check('跨项目未完成记录在 listOverview 中可见且可按原归属清理',()=>{
+  const home=fs.mkdtempSync(path.join(temp,'cross-')),pA=path.join(home,'projA'),pB=path.join(home,'projB'),src=path.join(home,'src'),cache=path.join(home,'cache');
+  for(const d of [pA,pB,src])fs.mkdirSync(d,{recursive:true});
+  const svc=createService(cache),f1=write(path.join(src,'a.bin'),'A'.repeat(2048));
+  const doneB=svc.prepare(pB,[f1],pB);assert(doneB.ok);assert(svc.commit(pB,doneB.operationId,true).ok);
+  const pendingB=svc.prepare(pB,[f1],pB);assert(pendingB.ok);
+  const ov=svc.listOverview(pA);
+  assert.equal(ov.records.length,0,'当前项目无记录');
+  assert.equal(ov.otherUnfinished.length,1,'其它项目的未完成记录必须可见，不再隐形挡路');
+  assert.equal(ov.otherUnfinished[0].operationId,pendingB.operationId);
+  assert.equal(ov.budget.count,1);assert(ov.budget.bytes>=2048);assert.equal(ov.budget.finishedCount,1);
+  assert(svc.clear(ov.otherUnfinished[0].projectRoot,pendingB.operationId).ok);
+  assert.equal(svc.listOverview(pA).otherUnfinished.length,0);
+ });
  console.log('结果: '+passed+' 通过, 0 失败');}finally{if(path.dirname(path.resolve(temp))!==path.resolve(os.tmpdir())||!path.basename(temp).startsWith('myide-copy-test-'))throw Error('Unsafe cleanup');// 清理失败不能吃掉测试结论：第 17 条（预算/批量清理）会留下仍被占用的句柄，
 // 之前 rmSync 在这里抛 EPERM，整个脚本崩溃，后面所有用例都没机会跑
 // （2026-11-05 实测：稳定卡在 17 项，新增的删除用例永远执行不到）。

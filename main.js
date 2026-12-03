@@ -1728,7 +1728,7 @@ ipcMain.handle('fs:trashCommit',(e,project,plan)=>pathResult(()=>PathJobs.withRa
   }catch(e){failure=e;break;}
   return {ok:!failure,partial:!!failure,changedPaths:[...changedPaths,...uncertainPaths],completedPaths:changedPaths,uncertainPaths,targets:checked.targets,error:failure&&String(failure.message||failure),errorCode:failure?.code|| (failure?'TRASH_FAILED':undefined)};
 })));
-ipcMain.handle('fs:copyList',(e,project)=>pathResult(()=>copySerial(async()=>({ok:true,records:await copyRun(e.sender,'','list',project)}))));
+ipcMain.handle('fs:copyList',(e,project)=>pathResult(()=>copySerial(async()=>({ok:true,...(await copyRun(e.sender,'','listOverview',project))}))));
 ipcMain.handle('fs:copyClear',(e,project,id)=>pathResult(()=>copySerial(()=>copyRun(e.sender,'','clear',project,id))));
 // 批量清理已完成记录（2026-11-03）：用户机器上 35 条 complete 记录占满 256MiB 预算，
 // 导致之后每次删除都报 RECOVERY_LIMIT，而 UI 只能一条条点清理。

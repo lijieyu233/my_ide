@@ -41,13 +41,13 @@ function streams(file){const a=api(),data=Buffer.alloc(600),h=a.first(path.toNam
   try{do{const name=data.toString('utf16le',8).split('\0')[0];if(name!=='::$DATA')out.push(name);}while(a.next(h,data));if(a.error()!==38)throw error('数据流枚举失败');}finally{a.findClose(h);}return out.sort();
 }
 const stamp=s=>[s.dev,s.ino,s.size,s.mode,s.nlink,s.mtimeMs,s.ctimeMs].join(':');
-function snapshot(file,limit=256*1024*1024){
+function snapshot(file,limit=1024*1024*1024){
   const st=fs.lstatSync(file);if(st.isSymbolicLink()||!st.isFile()&&!st.isDirectory())throw fail('LINK_PATH','复制项含链接或特殊文件');
   const kind=st.isDirectory()?'dir':'file',named=streams(file),a=api(),attributes=a.attrs(path.toNamespacedPath(file));if(attributes===0xffffffff)throw error('无法读取属性');
   if(attributes&(0x4000|0x800|0x400|0x1000|0x200))throw fail('UNSUPPORTED_METADATA','加密、压缩、稀疏、离线或重解析对象尚不能可靠复制/恢复');
   const sddl=security(file),block=Buffer.alloc(64*1024),hash=createHash('sha256');let bytes=0;
   for(const suffix of [...(kind==='file'?['']:[]),...named]){
-    const name=file+suffix,s=fs.statSync(name);bytes+=s.size;if(bytes>limit)throw fail('COPY_LIMIT','恢复数据超过256MiB预算');hash.update(JSON.stringify([suffix,s.size]));
+    const name=file+suffix,s=fs.statSync(name);bytes+=s.size;if(bytes>limit)throw fail('COPY_LIMIT','恢复数据超过1GiB预算');hash.update(JSON.stringify([suffix,s.size]));
     const fd=fs.openSync(name,'r');try{let n;while((n=fs.readSync(fd,block,0,block.length,null)))hash.update(block.subarray(0,n));}finally{fs.closeSync(fd);}
     if(stamp(fs.statSync(name))!==stamp(s))throw fail('STALE_OPERATION','读取期间复制内容已变化');
   }

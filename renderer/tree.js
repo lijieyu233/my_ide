@@ -947,7 +947,11 @@ const Tree = (() => {
       if(prepared.conflicts.length){
         const show=prepared.conflicts.slice(0,5).join('、')+(prepared.conflicts.length>5?' 等 '+prepared.conflicts.length+' 项':'');
         overwrite=await Modal.confirm('覆盖同名文件','目标目录已存在同名项：\n'+show+'\n\n覆盖前原字节已保留；目录合并保留未选内容。可从「恢复文件操作」撤销或导出。是否继续？');
-        if(!overwrite)return {cancelled:true,operationId:prepared.operationId};
+        if(!overwrite){
+          // 用户取消覆盖确认时清理未执行的 prepared 备份，避免残留长期占用恢复预算
+          if(rootPath===operationRoot&&prepared.operationId)await window.myIDE.fs.copyClear?.(operationRoot,prepared.operationId).catch(()=>{});
+          return {cancelled:true,operationId:prepared.operationId};
+        }
       }
       if(rootPath!==operationRoot)return {error:'项目已切换，复制未执行；恢复记录已保留',errorCode:'PROJECT_CHANGED'};
       const result=await window.myIDE.fs.copyCommit(operationRoot,prepared.operationId,overwrite);
@@ -958,7 +962,15 @@ const Tree = (() => {
     if(result?.operationId&&result.published)pushUndo({type:'copy',operationId:result.operationId,projectRoot:operationRoot,targets:result.targets,label:actionLabel+' '+result.targets.length+' 项'});
     if(result?.cancelled)return 0;
     if(result?.changedPaths?.length&&rootPath===operationRoot){invalidateAll();render();App.refreshGit();}
-    if(!result?.ok){MI.toast(actionLabel+'失败: '+(result?.error||'未返回成功')+'；可从「恢复文件操作」核对已完成部分','err');return 0;}
+    if(!result?.ok){
+      if(result?.errorCode==='RECOVERY_LIMIT'){
+        if(await Modal.confirm('恢复预算不足',(result.error||'未完成的恢复记录已达预算上限')+'\n\n是否现在打开「恢复文件操作」查看并清理？'))showCopyRecovery();
+        return 0;
+      }
+      const suffix=(result?.partial||result?.published||result?.changedPaths?.length)?'；可从「恢复文件操作」核对已完成部分':'';
+      MI.toast(actionLabel+'失败: '+(result?.error||'未返回成功')+suffix,'err');
+      return 0;
+    }
     return result.targets.length;
   }
 
@@ -987,9 +999,17 @@ const Tree = (() => {
     async function refresh(){const r=await window.myIDE.fs.copyList(operationRoot);if(!box.isConnected)return;body.replaceChildren();
       const note=document.createElement('p');note.textContent='覆盖或删除前的原字节与实际新增项按项目持久保留。恢复会核对当前版本；后来编辑的文件不会被旧记录删除或覆盖。';body.appendChild(note);
       if(!r?.ok){note.textContent=r?.error||'无法读取恢复记录';return;}
-      if(!r.records.length){const empty=document.createElement('p');empty.textContent='当前项目没有恢复记录';body.appendChild(empty);}
-      // 批量清理（2026-11-03）：已完成记录会一直占着 256MiB 预算，攒满后所有删除/粘贴
-      // 都会被 RECOVERY_LIMIT 拒掉，而原来只能一条条点。这里一次清掉不需要保留的那些。
+      const fmtSize=n=>{if(!Number.isFinite(n)||n<=0)return '0 B';if(n>=1024*1024)return (n/(1024*1024)).toFixed(1)+' MiB';if(n>=1024)return Math.round(n/1024)+' KiB';return n+' B';};
+      if(r.budget){
+        const meta=document.createElement('div');meta.className='copy-recovery-budget';
+        const cap=Math.round((r.budget.maxBytes||1024*1024*1024)/(1024*1024));
+        const fin=r.budget.finishedCount?` · 已完成历史 ${r.budget.finishedCount} 条（${fmtSize(r.budget.finishedBytes)}，不占新操作预算）`:'';
+        meta.textContent=`未完成预算占用：${r.budget.count} / ${r.budget.maxCount||50} 条 · ${fmtSize(r.budget.bytes)} / ${cap} MiB${fin}`;
+        body.appendChild(meta);
+      }
+      const otherList=Array.isArray(r.otherUnfinished)?r.otherUnfinished:[];
+      if(!r.records.length&&!otherList.length){const empty=document.createElement('p');empty.textContent='当前项目没有恢复记录';body.appendChild(empty);}
+      // 批量清理：一次清掉当前项目不需要保留原字节的已完成记录。
       const finished=r.records.filter(x=>!['preparing','prepared','copying','deleting','undoing','restoring','partial','undo-partial','uncertain','corrupt'].includes(x.phase)&&!x.temporaryPaths?.length);
       if(finished.length>1){
         const bulk=document.createElement('div');bulk.className='copy-recovery-bulk';
@@ -1006,21 +1026,33 @@ const Tree = (() => {
         };
         bulk.appendChild(b);body.appendChild(bulk);
       }
-      for(const record of r.records){
+      const renderRow=(record,otherProject)=>{
+        const targetRoot=otherProject?(record.projectRoot||operationRoot):operationRoot;
         const row=document.createElement('div');row.className='copy-recovery-row';
-        const text=document.createElement('div');text.textContent=record.label+' · '+(phases[record.phase]||'结果待核对')+(record.createdAt?' · '+new Date(record.createdAt).toLocaleString():'');row.appendChild(text);
+        const text=document.createElement('div');
+        const sizePart=Number.isFinite(record.bytes)&&record.bytes>0?' · '+fmtSize(record.bytes):'';
+        const projPart=otherProject&&record.projectRoot?' · 项目：'+record.projectRoot.split(/[\\/]/).filter(Boolean).pop():'';
+        text.textContent=record.label+' · '+(phases[record.phase]||'结果待核对')+sizePart+projPart+(record.createdAt?' · '+new Date(record.createdAt).toLocaleString():'');
+        row.appendChild(text);
         if(record.temporaryPaths?.length){const pending=document.createElement('p');pending.textContent='保留的暂存项：'+record.temporaryPaths.join('、');row.appendChild(pending);}
         const buttons=document.createElement('div');buttons.className='copy-recovery-actions';row.appendChild(buttons);
-        const add=(label,action,disabled=false)=>{const b=document.createElement('button');b.className='tb-btn';b.textContent=label;b.disabled=disabled;b.onclick=async()=>{
+        const add=(label,action,disabled=false,title='')=>{const b=document.createElement('button');b.className='tb-btn';b.textContent=label;b.disabled=disabled;if(title)b.title=title;b.onclick=async()=>{
           if(busy)return;if(rootPath!==operationRoot){MI.toast('项目已切换，请重新打开恢复文件操作','err');return;}
           busy=true;buttons.querySelectorAll('button').forEach(x=>x.disabled=true);
           try{await action();}catch(e){MI.toast(String(e.message||e),'err');}finally{busy=false;await refresh();}
         };buttons.appendChild(b);};
-        add('恢复',()=>restoreCopy(operationRoot,record),!record.hasChanges||['corrupt','uncertain'].includes(record.phase));
-        add('导出副本',async()=>{const r=await window.myIDE.fs.copyExport(operationRoot,record.operationId);if(!r?.ok&&!r?.cancelled)MI.toast(r?.error||'导出失败，记录已保留','err');},record.phase==='corrupt');
-        add('打开恢复目录',async()=>{const r=await window.myIDE.fs.copyOpen(record.operationId);if(r?.error)MI.toast(r.error,'err');});
-        add('清理记录',async()=>{if(!await Modal.confirm('清理恢复记录','将永久删除此记录的原字节恢复副本，之后不能用它撤销。磁盘目标不变。建议先导出副本。是否继续？'))return;if(rootPath!==operationRoot)return;const r=await window.myIDE.fs.copyClear(operationRoot,record.operationId);if(!r?.ok)MI.toast(r?.error||'清理失败，记录已保留','err');},record.phase==='corrupt');
+        if(!otherProject)add('恢复',()=>restoreCopy(operationRoot,record),!record.hasChanges||['corrupt','uncertain'].includes(record.phase));
+        add('导出副本',async()=>{const res=await window.myIDE.fs.copyExport(targetRoot,record.operationId);if(!res?.ok&&!res?.cancelled)MI.toast(res?.error||'导出失败，记录已保留','err');},record.phase==='corrupt');
+        add('打开恢复目录',async()=>{const res=await window.myIDE.fs.copyOpen(record.operationId);if(res?.error)MI.toast(res.error,'err');});
+        add('清理记录',async()=>{if(!await Modal.confirm('清理恢复记录','将永久删除此记录的原字节恢复副本，之后不能用它撤销。磁盘目标不变。建议先导出副本。是否继续？'))return;if(rootPath!==operationRoot)return;const res=await window.myIDE.fs.copyClear(targetRoot,record.operationId);if(!res?.ok)MI.toast(res?.error||'清理失败，记录已保留','err');},record.phase==='corrupt');
         body.appendChild(row);
+      };
+      for(const record of r.records)renderRow(record,false);
+      if(otherList.length){
+        const sep=document.createElement('div');sep.className='copy-recovery-sec';
+        sep.textContent=`其它项目占用预算的未完成记录（${otherList.length} 条）`;
+        body.appendChild(sep);
+        for(const record of otherList)renderRow(record,true);
       }
     }
     await refresh();
@@ -1612,7 +1644,11 @@ const Tree = (() => {
       const recovery=systemTrash?'之后从系统回收站恢复，本应用Ctrl+Z不能撤销此方式。':'原字节已保全。Ctrl+Z或「恢复文件操作」可恢复目录、二进制及文本。';
       const hasDirty=dirty.length||window.Viewer?.openTabs?.some(t=>t.dirty&&paths.some(p=>DocumentPaths.contains(p,t.path)));
       const input=hasDirty?'\n\n有未保存的输入：只删除磁盘内容，输入仍留在编辑器，请另存副本；恢复后需比较磁盘再保存。':'';
-      if(!approved&&!await Modal.confirm(systemTrash?'移到系统回收站':'删除',`确定${systemTrash?'移走':'删除'}「${show}」等 ${prepared.targets.length} 项吗？\n\n${recovery}${input}`))return {cancelled:true};
+      if(!approved&&!await Modal.confirm(systemTrash?'移到系统回收站':'删除',`确定${systemTrash?'移走':'删除'}「${show}」等 ${prepared.targets.length} 项吗？\n\n${recovery}${input}`)){
+        // 取消删除确认时清掉未执行的 prepared 备份，避免白占恢复预算
+        if(!systemTrash&&stillHere()&&prepared?.operationId)await window.myIDE.fs.copyClear?.(operationRoot,prepared.operationId).catch(()=>{});
+        return {cancelled:true};
+      }
       if(!stillHere())return {error:'项目已切换，删除未执行',errorCode:'PROJECT_CHANGED'};
       const result=systemTrash?await window.myIDE.fs.trashCommit(operationRoot,prepared):await window.myIDE.fs.deleteCommit(operationRoot,prepared.operationId);
       return {...result,kind:systemTrash?'trash':'delete',operationId:systemTrash?undefined:prepared.operationId,targets:prepared.targets};
@@ -1907,7 +1943,7 @@ const Tree = (() => {
       if(r?.ok){if(!r.noop)pushUndo({type:'move',oldPath:target,newPath:r.path,after:r.after,label:'AI移动'});invalidateAll();await render();App.refreshGit();}return r;}
     if(args.operation==='delete')return removeItems([target],false,true);
     if(args.operation==='copy') {const directory=relative(args.destination),operationRoot=rootPath,targets=[directory+'/'+target.split('/').pop()];
-      const perform=async dirty=>{if(dirty?.length)return fail('UNSAVED_CHANGES','相关标签有未保存内容，已保留');const prepared=await myIDE.fs.copyPrepare(operationRoot,[target],directory);if(!prepared?.ok)return prepared;if(prepared.conflicts?.length)return {...fail('COPY_CONFLICT','目标已存在，未覆盖'),conflicts:prepared.conflicts};if(rootPath!==operationRoot)return fail('PROJECT_CHANGED','项目已切换');return {...await myIDE.fs.copyCommit(operationRoot,prepared.operationId,false),operationId:prepared.operationId,targets:prepared.targets};};
+      const perform=async dirty=>{if(dirty?.length)return fail('UNSAVED_CHANGES','相关标签有未保存内容，已保留');const prepared=await myIDE.fs.copyPrepare(operationRoot,[target],directory);if(!prepared?.ok)return prepared;if(prepared.conflicts?.length){if(prepared.operationId)await myIDE.fs.copyClear?.(operationRoot,prepared.operationId).catch(()=>{});return {...fail('COPY_CONFLICT','目标已存在，未覆盖'),conflicts:prepared.conflicts};}if(rootPath!==operationRoot)return fail('PROJECT_CHANGED','项目已切换');return {...await myIDE.fs.copyCommit(operationRoot,prepared.operationId,false),operationId:prepared.operationId,targets:prepared.targets};};
       const r=await Viewer.withCopyChange([target],targets,perform);if(r?.published)pushUndo({type:'copy',operationId:r.operationId,projectRoot:operationRoot,targets:r.targets,label:'AI复制'});if(r?.changedPaths?.length){invalidateAll();await render();App.refreshGit();}return r;
     }
     return fail('INVALID_TOOL_ARGS','未知文件树操作');
