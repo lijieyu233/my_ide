@@ -79,7 +79,12 @@
   <aside id="sidebar">
     <section id="panel-sessions" class="hidden" aria-label="会话导航"></section>
     <div id="panel-project">
-      <div class="panel-title">项目
+      <div class="panel-title">
+        <div class="tree-views" role="group" aria-label="文件视图">
+          <button class="vt-btn active" type="button" data-tree-view="project" aria-pressed="true" aria-controls="tree" title="项目全部文件">全部</button>
+          <button id="tree-open-only" class="vt-btn" type="button" data-tree-view="open" aria-pressed="false" aria-controls="tree" title="已打开的文件">已开<span id="tree-open-count">0</span></button>
+          <button id="tree-git-only" class="vt-btn" type="button" data-tree-view="git" aria-pressed="false" aria-controls="tree" title="只显示 Git 跟踪的文件">Git</button>
+        </div>
         <span class="panel-title-actions">
           <button id="tree-sort" class="vt-btn" type="button" aria-label="排序" title="排序"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 12.6V3.4M2.6 5.8L5 3.4l2.4 2.4M11 3.4v9.2M8.6 10.2L11 12.6l2.4-2.4"/></svg></button>
           <button id="tree-collapse" class="vt-btn" type="button" aria-label="收起全部目录" title="收起全部目录"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 8h6" opacity=".55"/><path d="M5.6 3.7 8 6.1l2.4-2.4"/><path d="M5.6 12.3 8 9.9l2.4 2.4"/></svg></button>
@@ -90,18 +95,11 @@
         <div class="tree-search-row-wrap">
           <span class="tree-search-wrap">
             <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.4"/><path d="M10.4 10.4L14 14"/></svg>
-            <input id="tree-search" type="text" placeholder="搜索文件…" autocomplete="off" spellcheck="false" title="搜索项目内文件（回车跳转）">
+            <input id="tree-search" type="text" placeholder="文件名或相对路径…" autocomplete="off" spellcheck="false" title="搜索项目内文件（回车跳转）">
+            <button type="button" id="tree-search-clear" class="tree-search-clear" aria-label="清除搜索" title="清除搜索" hidden><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg></button>
           </span>
-          <button id="tree-filter-toggle" class="vt-btn" type="button" aria-expanded="false" aria-controls="tree-viewbar" title="文件视图与隐藏项筛选"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11l-4.2 5v4l-2.6-1.3V8.5z"/></svg></button>
-        </div>
-        <div id="tree-viewbar" class="tree-viewbar">
-          <div class="tree-views" role="group" aria-label="文件视图">
-            <button class="vt-btn active" type="button" data-tree-view="project" aria-pressed="true" aria-controls="tree">项目文件</button>
-            <button id="tree-open-only" class="vt-btn" type="button" data-tree-view="open" aria-pressed="false" aria-controls="tree">已打开 <span id="tree-open-count">0</span></button>
-            <button id="tree-git-only" class="vt-btn" type="button" data-tree-view="git" aria-pressed="false" aria-controls="tree">Git 跟踪</button>
-          </div>
           <div class="tree-hide-control">
-            <button id="tree-hide-mode" class="vt-btn" type="button" aria-expanded="false" aria-controls="tree-hide-menu"><span>隐藏项</span><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6l3.5 3.5L11.5 6"/></svg></button>
+            <button id="tree-hide-mode" class="vt-btn" type="button" aria-expanded="false" aria-controls="tree-hide-menu" title="隐藏项：不显示隐藏项"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 2.5l11 11M6.3 4.3A6.4 6.4 0 0 1 8 4c3.9 0 6.2 4 6.2 4a11 11 0 0 1-2.1 2.5M9.7 11.7A6.4 6.4 0 0 1 8 12c-3.9 0-6.2-4-6.2-4a11 11 0 0 1 2.2-2.6"/></svg><span class="sr-only">隐藏项</span></button>
             <div id="tree-hide-menu" role="group" aria-label="隐藏项" hidden>
               <button class="vt-btn" type="button" data-hide-mode="normal" aria-pressed="true">不显示隐藏项</button>
               <button class="vt-btn" type="button" data-hide-mode="all" aria-pressed="false">包含隐藏项</button>

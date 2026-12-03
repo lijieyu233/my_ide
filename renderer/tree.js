@@ -603,9 +603,15 @@ const Tree = (() => {
     clearTimeout(searchDeb);
     const input = document.getElementById('tree-search');
     if (input) input.value = '';
+    syncTreeSearchClear();
     searchState = null;
     searchIdx = 0;
     render();
+  }
+  function syncTreeSearchClear() {
+    const clr = document.getElementById('tree-search-clear');
+    const input = document.getElementById('tree-search');
+    if (clr && input) clr.hidden = !input.value;
   }
 
   // ---------- 右键运行 ----------
@@ -1559,10 +1565,18 @@ const Tree = (() => {
     invalidateAll();
     render();
   }
+  const IC_HIDE_OFF = '<path d="M2.5 2.5l11 11M6.3 4.3A6.4 6.4 0 0 1 8 4c3.9 0 6.2 4 6.2 4a11 11 0 0 1-2.1 2.5M9.7 11.7A6.4 6.4 0 0 1 8 12c-3.9 0-6.2-4-6.2-4a11 11 0 0 1 2.2-2.6"/>';
+  const IC_HIDE_ON = '<path d="M1.8 8s2.3-4 6.2-4 6.2 4 6.2 4-2.3 4-6.2 4-6.2-4-6.2-4z"/><circle cx="8" cy="8" r="1.8"/>';
   function applyHideModeBtn() {
     const btn = document.getElementById('tree-hide-mode');
     if (!btn) return;
-    btn.querySelector('span').textContent = { normal: '隐藏项', hidden: '仅隐藏', all: '含隐藏' }[hideMode];
+    const shortLabel = { normal: '隐藏项', hidden: '仅隐藏', all: '含隐藏' }[hideMode];
+    const fullLabel = { normal: '不显示隐藏项', hidden: '仅显示隐藏项', all: '包含隐藏项' }[hideMode];
+    const span = btn.querySelector('span');
+    if (span) span.textContent = shortLabel;
+    const svg = btn.querySelector('svg.ic');
+    if (svg) svg.innerHTML = hideMode === 'normal' ? IC_HIDE_OFF : IC_HIDE_ON;
+    btn.title = '隐藏项：' + fullLabel;
     btn.classList.toggle('active', hideMode !== 'normal');
     for (const option of document.querySelectorAll('#tree-hide-menu button')) {
       option.setAttribute('aria-pressed', String(option.dataset.hideMode === hideMode));
@@ -1803,6 +1817,7 @@ const Tree = (() => {
 
   function updateTreeSearch(immediate = false) {
     const q = document.getElementById('tree-search')?.value.trim();
+    syncTreeSearchClear();
     clearTimeout(searchDeb);
     searchIdx = 0;
     searchState = !isOpenView() && q && rootPath ? { q, root: rootPath, files: null, limit: 200, loading: false, error: '' } : null;
@@ -1819,6 +1834,15 @@ const Tree = (() => {
   // ---------- 项目面板顶部控件 ----------
   (function bindHead() {
     const searchInput = document.getElementById('tree-search');
+    const searchClear = document.getElementById('tree-search-clear');
+    if (searchClear && searchInput) {
+      syncTreeSearchClear();
+      searchClear.onclick = (e) => {
+        e.stopPropagation();
+        endSearch();
+        searchInput.focus();
+      };
+    }
     if (searchInput) {
       searchInput.addEventListener('input', () => updateTreeSearch());
       searchInput.addEventListener('compositionstart', () => { searchComposing = true; clearTimeout(searchDeb); });
