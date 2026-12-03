@@ -9470,7 +9470,67 @@ assert_(panel, 'CM6 搜索面板出现');
     await tick(); await tick();
     assert_(!!$(dom, '.tab.active .tic svg'), '标签页左侧有文件类型图标（SVG，不是 emoji）');
     assert_($allIn($(dom, '.tab.active'), '.tname').length === 1, '标签页仍有名字节点');
-    assert_($(dom, '#tab-actions .file-actions-path').textContent === P + '/note.md', '地址显示完整文件路径');
+    const pathBtn = $(dom, '#tab-actions .file-actions-path');
+    assert_(pathBtn.title === P + '/note.md', '地址 tooltip 保留完整文件路径');
+    const segs = [...pathBtn.querySelectorAll('.file-actions-seg')].map(el => el.textContent);
+    assert_(segs.length === 1 && segs[0] === P.split('/').pop() && pathBtn.querySelector('.file-actions-name').textContent === 'note.md', '项目内文件显示相对面包屑: ' + JSON.stringify(segs));
+    await g(dom, 'Viewer.closeAll()');
+    await tick();
+  });
+
+  await okAsync('标签栏方案 A 不塌缩 + 地址栏方案 1 相对面包屑折叠与点击复制', async () => {
+    const deepFile = P + '/01-现状与架构/a/b/c/心理引擎维度字典.md';
+    const extFile = 'C:/Users/Admin/.gemini/antigravity-cli/settings.json';
+    FAKE_FS[deepFile] = { content: '# 维度字典\n' };
+    FAKE_FS[extFile] = { content: '{"ok":true}\n' };
+    const manyNames = [
+      '心理引擎维度字典.md', '心理引擎全景图谱.md', '音频引擎管线设计.md',
+      '视觉引擎管线设计.md', '融合评分引擎说明.md', '危机干预词表清单.md',
+      '量表计分规则文档.md', '多轮访谈状态机.md', '百炼转写接入说明.md',
+      '专业端接口契约.md', '医疗端展示规范.md', '本人端隐私说明.md', '部署与监控手册.md',
+    ];
+    for (const nm of manyNames) {
+      FAKE_FS[P + '/01-现状与架构/' + nm] = { content: '# ' + nm + '\n' };
+      await g(dom, 'Viewer.openFile(' + JSON.stringify(P + '/01-现状与架构/' + nm) + ')');
+    }
+    await tick(); await tick();
+    // 13 个中文长标题标签不应塌缩成 "… [6]"
+    const tabTexts = [...dom.window.document.querySelectorAll('#tab-scroll .tab .tname')].map(el => el.textContent);
+    assert_(tabTexts.length === 13, '应有 13 个打开标签: ' + tabTexts.length);
+    assert_(tabTexts.every(t => !/^…(\s*\[\d+\])?$/.test(t) && t.includes('.md')), '13 个标签均保持可读标题不塌缩: ' + JSON.stringify(tabTexts));
+    assert_($(dom, '#tab-scroll .tab-all')?.textContent.trim() === '13', '右侧显示全部标签计数 13');
+
+    // 超深项目内文件折叠中段：root › … › b › c › 文件名
+    await g(dom, 'Viewer.openFile(' + JSON.stringify(deepFile) + ')');
+    await tick(); await tick();
+    const deepBtn = $(dom, '#tab-actions .file-actions-path');
+    assert_(deepBtn.title === deepFile, '超深文件 title 仍为完整路径');
+    const deepSegs = [...deepBtn.querySelectorAll('.file-actions-seg')].map(el => el.textContent);
+    assert_(deepSegs.join('/') === P.split('/').pop() + '/…/b/c', '超深目录折叠中段: ' + deepSegs.join('/'));
+    assert_(deepBtn.querySelector('.file-actions-name').textContent === '心理引擎维度字典.md', '末段高亮文件名');
+
+    // 点击地址栏一键复制完整路径并展示已复制态
+    let copied = '';
+    const origCopy = dom.window.myIDE.clip.copy;
+    dom.window.myIDE.clip.copy = async (text) => { copied = text; return true; };
+    try {
+      deepBtn.click();
+      await tick();
+      assert_(copied === deepFile, '点击面包屑复制完整绝对路径: ' + copied);
+      assert_(deepBtn.classList.contains('copied') && deepBtn.querySelector('.file-actions-copied-tag')?.textContent === '已复制', '复制后显示内联已复制反馈');
+    } finally {
+      dom.window.myIDE.clip.copy = origCopy;
+    }
+
+    // 项目外文件保留末两级目录
+    await g(dom, 'Viewer.openFile(' + JSON.stringify(extFile) + ')');
+    await tick(); await tick();
+    const extBtn = $(dom, '#tab-actions .file-actions-path');
+    assert_(extBtn.title === extFile, '项目外文件 title 为完整路径');
+    const extSegs = [...extBtn.querySelectorAll('.file-actions-seg')].map(el => el.textContent);
+    assert_(extSegs.join('/') === '…/.gemini/antigravity-cli', '项目外文件保留末两级目录: ' + extSegs.join('/'));
+    assert_(extBtn.querySelector('.file-actions-name').textContent === 'settings.json', '项目外文件名正确');
+
     await g(dom, 'Viewer.closeAll()');
     await tick();
   });

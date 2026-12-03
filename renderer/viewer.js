@@ -1130,9 +1130,37 @@ const Viewer = (() => {
     upload: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 9.2V2M5.2 4.8L8 2l2.8 2.8"/><path d="M2.8 10.6v2.2a1 1 0 0 0 1 1h8.4a1 1 0 0 0 1-1v-2.2"/></svg>',
     // 导出：方框 + 向下的箭头（「落成一个文件」），与「外部打开」的斜向箭头区分开
     export: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v7.2M5.2 6.6L8 9.4l2.8-2.8"/><path d="M2.8 10.6v2.2a1 1 0 0 0 1 1h8.4a1 1 0 0 0 1-1v-2.2"/></svg>',
+    chevR: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4.2L9.8 8 6 11.8"/></svg>',
+    check: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8.5l3.1 3.1 6.5-6.8"/></svg>',
   };
 
   const markdownImageUploads = new WeakSet();
+
+  // 地址栏方案 1：项目内相对面包屑（项目内裁去工作区前缀，超深折叠中段；项目外保留末两级目录）。
+  function buildFileBreadcrumb(fullPath, fallbackName) {
+    const raw = String(fullPath || '');
+    const norm = window.DocumentPaths ? DocumentPaths.normalize(raw) : raw.replace(/\\/g, '/').replace(/\/+$/, '');
+    const parts = norm.split('/').filter(Boolean);
+    const fileName = parts.pop() || fallbackName || raw;
+    const root = window.App?.root;
+    let dirSegs = [];
+    if (root && window.DocumentPaths?.contains(root, norm)) {
+      const normRoot = DocumentPaths.normalize(root);
+      const rootName = normRoot.split('/').filter(Boolean).pop() || normRoot;
+      const rel = norm.slice(normRoot.length).replace(/^\/+/, '');
+      const relParts = rel.split('/').filter(Boolean);
+      relParts.pop();
+      dirSegs = rootName ? [rootName, ...relParts] : relParts;
+    } else if (parts.length <= 2) {
+      dirSegs = parts;
+    } else {
+      dirSegs = ['…', ...parts.slice(-2)];
+    }
+    if (dirSegs.length > 3) {
+      dirSegs = [dirSegs[0], '…', dirSegs[dirSegs.length - 2], dirSegs[dirSegs.length - 1]];
+    }
+    return { dirSegs, fileName };
+  }
 
   // 标签刷新和视图切换都可能改变可用操作。
   function renderTabActions() {
@@ -1144,17 +1172,59 @@ const Viewer = (() => {
     if(previewFeedback){const status=document.createElement('span');status.id='preview-tab-status';status.setAttribute('role','status');status.textContent=previewFeedback;status.title=previewFeedback;fileActions.appendChild(status);}
     const tab = currentTab();
     if (!tab) return;
-    const filePath = document.createElement('span');
+    const filePath = document.createElement('button');
+    filePath.type = 'button';
     filePath.className = 'file-actions-path';
     filePath.title = tab.path;
-    const nameStart = Math.max(tab.path.lastIndexOf('/'), tab.path.lastIndexOf('\\')) + 1;
-    const directory = document.createElement('span');
-    directory.className = 'file-actions-directory';
-    directory.textContent = tab.path.slice(0, nameStart);
+    filePath.setAttribute('aria-label', tab.path + '，点击复制完整路径');
+    const { dirSegs, fileName } = buildFileBreadcrumb(tab.path, tab.name);
+    dirSegs.forEach((seg, idx) => {
+      const s = document.createElement('span');
+      s.className = 'file-actions-seg' + (idx === 0 ? ' is-root' : '') + (seg === '…' ? ' is-ellipsis' : '');
+      s.textContent = seg;
+      filePath.append(s);
+      const sep = document.createElement('span');
+      sep.className = 'file-actions-sep';
+      sep.setAttribute('aria-hidden', 'true');
+      sep.innerHTML = ACT_IC.chevR;
+      filePath.append(sep);
+    });
     const name = document.createElement('span');
     name.className = 'file-actions-name';
-    name.textContent = tab.path.slice(nameStart);
-    filePath.append(directory, name);
+    name.textContent = fileName;
+    const copyIc = document.createElement('span');
+    copyIc.className = 'file-actions-copy';
+    copyIc.setAttribute('aria-hidden', 'true');
+    copyIc.innerHTML = ACT_IC.copy;
+    filePath.append(name, copyIc);
+    let copiedTimer = 0;
+    let copiedTag = null;
+    filePath.onclick = async (e) => {
+      e.stopPropagation();
+      try {
+        await window.MI?.copyText?.(tab.path);
+      } catch {
+        return;
+      }
+      if (!filePath.isConnected) return;
+      clearTimeout(copiedTimer);
+      filePath.classList.add('copied');
+      copyIc.innerHTML = ACT_IC.check;
+      if (!copiedTag) {
+        copiedTag = document.createElement('span');
+        copiedTag.className = 'file-actions-copied-tag';
+        copiedTag.setAttribute('aria-hidden', 'true');
+        copiedTag.textContent = '已复制';
+        filePath.append(copiedTag);
+      }
+      copiedTimer = setTimeout(() => {
+        if (!filePath.isConnected) return;
+        filePath.classList.remove('copied');
+        copyIc.innerHTML = ACT_IC.copy;
+        copiedTag?.remove();
+        copiedTag = null;
+      }, 1300);
+    };
     fileActions.prepend(filePath);
     const acts = document.createElement('div');
     acts.className = 'ed-actions';
@@ -1330,12 +1400,16 @@ const Viewer = (() => {
   function fitTabLabels(){
     if(!tabScroll.isConnected)return;
     const scope=paneLayout?.visible?document.getElementById('editor-panes'):tabScroll;
-    const entries=TabDescriptions.describe(tabs,window.App?.root),label=scope.querySelector('.tab-label'),width=label?.getBoundingClientRect().width||108;
+    const entries=TabDescriptions.describe(tabs,window.App?.root);
+    // 方案 A：标签不挤压横向滚动，使用固定宽度预算避免“读自身已收缩宽度→再截短→更窄”的死亡循环。
+    const nameWidth=paneLayout?.visible?132:168;
+    const hintWidth=paneLayout?.visible?68:88;
     let context=null;if(!/jsdom/i.test(navigator.userAgent)){try{context=document.createElement('canvas').getContext('2d');}catch{}}
     const measure=(value,font)=>{if(context){context.font=font;return context.measureText(value).width;}return Array.from(value).reduce((sum,char)=>sum+(/[\u0000-\u00ff]/.test(char)?6:12),0);};
-    const nameFont=getComputedStyle(scope.querySelector('.tname')||scope).font||'12px sans-serif',pathFont=getComputedStyle(scope.querySelector('.tpath')||scope).font||'10px sans-serif';
-    const names=TabDescriptions.compact(entries.map(entry=>entry.name),width,value=>measure(value,nameFont));
-    const hints=TabDescriptions.compact(entries.map(entry=>entry.pathHint),width,value=>measure(value,pathFont));
+    const fontOf=(el,fallback)=>{const cs=getComputedStyle(el);return cs.font||(cs.fontSize?cs.fontSize+' '+(cs.fontFamily||'sans-serif'):fallback);};
+    const nameFont=fontOf(scope.querySelector('.tname')||scope,'12px sans-serif'),pathFont=fontOf(scope.querySelector('.tpath')||scope,'10.5px sans-serif');
+    const names=TabDescriptions.compact(entries.map(entry=>entry.name),nameWidth,value=>measure(value,nameFont));
+    const hints=TabDescriptions.compact(entries.map(entry=>entry.pathHint),hintWidth,value=>measure(value,pathFont));
     entries.forEach((entry,i)=>{const row=scope.querySelector('.tab[data-tab-id="'+entry.id+'"]');if(!row)return;
       row.querySelector('.tname').textContent=names[i];const path=row.querySelector('.tpath');if(path)path.textContent=hints[i];});
   }
