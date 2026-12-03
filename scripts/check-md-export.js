@@ -163,6 +163,36 @@ const wait = async (s, ms = 10000) => { const end = Date.now() + ms; while (Date
     check('磁盘上的文件大小合理（>1KB，含内联图片）', disk.length > 1024, disk.length + ' 字节');
     check('磁盘文件是完整 HTML', disk.trimEnd().endsWith('</html>'), disk.slice(-30));
 
+    // ②b 真实加载导出的 HTML 并点击 Mermaid 放大，确认 SVG 非 0 尺寸且缩放正常
+    const previewWin = new BrowserWindow({ show: false, width: 1100, height: 800, webPreferences: { contextIsolation: true, nodeIntegration: false } });
+    try {
+      await previewWin.loadFile(outPath);
+      await sleep(300);
+      const zoomCheck = await previewWin.webContents.executeJavaScript(`(() => {
+        const mmd = document.querySelector('.md-view .mermaid-box');
+        if (!mmd) return { ok: false, reason: 'no mermaid-box' };
+        mmd.click();
+        const lb = document.querySelector('.lightbox.open');
+        const svg = lb && lb.querySelector('.lb-svg-card svg');
+        const rect = svg ? svg.getBoundingClientRect() : null;
+        const pctBefore = lb?.querySelector('.lb-pct')?.textContent || '';
+        lb?.querySelector('[data-act="in"]')?.click();
+        const pctAfter = lb?.querySelector('.lb-pct')?.textContent || '';
+        const rectAfter = svg ? svg.getBoundingClientRect() : null;
+        return {
+          ok: !!(lb && svg && rect && rect.width > 40 && rect.height > 40 && rectAfter && rectAfter.width > rect.width),
+          w: rect ? Math.round(rect.width) : 0,
+          h: rect ? Math.round(rect.height) : 0,
+          w2: rectAfter ? Math.round(rectAfter.width) : 0,
+          pctBefore,
+          pctAfter,
+        };
+      })()`, true);
+      check('导出 HTML 点击 Mermaid 放大后 SVG 正常渲染且可继续缩放', zoomCheck.ok, JSON.stringify(zoomCheck));
+    } finally {
+      previewWin.destroy();
+    }
+
     // ③ 非 md 文件必须拒绝
     await probe(`window.Viewer.openFile(${JSON.stringify(project.split(path.sep).join('/') + '/plain.txt')})`);
     await sleep(800);

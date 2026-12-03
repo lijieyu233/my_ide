@@ -485,37 +485,67 @@ ${calloutRules}
 .md-view .mermaid-box.mmd-layout-lr > svg { max-width: none; }
 .md-view .mermaid-err { color: ${t.red}; font-size: 12px; padding: 6px; white-space: pre-wrap; text-align: left; }
 
-/* 图片 / Mermaid 点击放大弹层 */
+/* 图片 / Mermaid 点击放大弹层（支持滚轮缩放、拖拽平移、适应/1:1） */
 img.zoomable { cursor: zoom-in; transition: opacity .15s ease; }
 img.zoomable:hover { opacity: .88; }
 .lightbox {
   position: fixed; inset: 0; z-index: 9999; display: none;
-  align-items: center; justify-content: center;
-  background: rgba(0, 0, 0, .86); cursor: zoom-out;
+  background: rgba(0, 0, 0, .86); user-select: none;
 }
-.lightbox.open { display: flex; }
-.lightbox img {
-  max-width: 96vw; max-height: 92vh; width: auto; height: auto;
+.lightbox.open { display: block; }
+.lightbox .lb-stage {
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  overflow: hidden; cursor: zoom-out;
+}
+.lightbox .lb-content {
+  transform-origin: center center;
+  flex-shrink: 0; cursor: grab;
+  will-change: transform;
+}
+.lightbox .lb-content.dragging { cursor: grabbing; }
+.lightbox .lb-content img {
+  display: block; max-width: none; max-height: none;
   border-radius: 6px; box-shadow: 0 8px 40px rgba(0, 0, 0, .6);
-  cursor: default; background: ${t.bg};
+  background: ${t.bg}; pointer-events: none;
 }
 .lightbox .lb-svg-card {
-  max-width: 94vw; max-height: 90vh; overflow: auto;
-  padding: 24px 28px; border-radius: 12px; cursor: default;
+  display: inline-block; padding: 24px 28px; border-radius: 12px;
   background-color: ${mmdBg};
   background-image: radial-gradient(${mmdDot} 1px, transparent 1px);
   background-size: 16px 16px;
   border: 1px solid ${mmdBorder};
   box-shadow: 0 12px 44px rgba(0, 0, 0, .55);
 }
-.lightbox .lb-svg-card svg { max-width: 90vw; max-height: 82vh; width: auto; height: auto; display: block; }
+.lightbox .lb-svg-card svg {
+  display: block; max-width: none; max-height: none;
+  pointer-events: none;
+}
+.lightbox .lb-bar {
+  position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 2px;
+  height: 34px; padding: 3px 6px; border-radius: 10px;
+  background: ${withAlpha(t.bgPanel, 0.92)};
+  border: 1px solid ${withAlpha(t.text, 0.14)};
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .42);
+  color: ${t.text}; font-size: 12px; white-space: nowrap;
+}
+.lightbox .lb-btn {
+  border: 0; background: transparent; color: ${t.text};
+  height: 26px; min-width: 26px; padding: 0 8px; border-radius: 6px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 12px; cursor: pointer;
+}
+.lightbox .lb-btn:hover { background: ${withAlpha(t.text, 0.1)}; color: ${t.textBright}; }
+.lightbox .lb-pct { min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; color: ${t.textDim}; }
+.lightbox .lb-sep { width: 1px; height: 14px; margin: 0 4px; background: ${withAlpha(t.text, 0.14)}; }
 .lightbox .lb-cap {
-  position: absolute; bottom: 1rem; left: 0; right: 0;
+  position: absolute; bottom: 58px; left: 0; right: 0;
   text-align: center; color: ${t.textDim}; font-size: .82em;
   padding: 0 1rem; pointer-events: none;
 }
 .lightbox .lb-close {
-  position: absolute; top: .6rem; right: .9rem;
+  position: absolute; top: .7rem; right: .9rem; z-index: 2;
   width: 2.2rem; height: 2.2rem; border: 0; border-radius: 50%;
   background: rgba(255, 255, 255, .12); color: #fff;
   display: inline-flex; align-items: center; justify-content: center;
@@ -543,8 +573,7 @@ img.zoomable:hover { opacity: .88; }
   const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   // ---------- 图片 / Mermaid 点击放大 ----------
-  // 纯原生、零依赖、内联到单文件：双击直接打开、发给别人也不丢交互。
-  // Esc / 点击空白处 / 滚轮 关闭。
+  // 纯原生、零依赖、内联到单文件：支持滚轮缩放、拖拽平移、双击切换适应/1:1、Esc/点击空白关闭。
   const LIGHTBOX_JS = `<script>
 (function(){
   var imgs = document.querySelectorAll('.md-view img');
@@ -552,44 +581,115 @@ img.zoomable:hover { opacity: .88; }
   if (!imgs.length && !mmds.length) return;
   var box = document.createElement('div');
   box.className = 'lightbox';
-  box.innerHTML = '<button type="button" class="lb-close" title="关闭 (Esc)" aria-label="关闭"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button><img alt="" style="display:none"><div class="lb-svg-card" style="display:none"></div><div class="lb-cap"></div>';
+  box.innerHTML = ''
+    + '<button type="button" class="lb-close" title="关闭 (Esc)" aria-label="关闭"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>'
+    + '<div class="lb-stage"><div class="lb-content"><img alt="" style="display:none"><div class="lb-svg-card" style="display:none"></div></div></div>'
+    + '<div class="lb-cap"></div>'
+    + '<div class="lb-bar" role="toolbar" aria-label="缩放控制">'
+    + '<button type="button" class="lb-btn" data-act="out" title="缩小 (-)">－</button>'
+    + '<span class="lb-pct">100%</span>'
+    + '<button type="button" class="lb-btn" data-act="in" title="放大 (+)">＋</button>'
+    + '<span class="lb-sep"></span>'
+    + '<button type="button" class="lb-btn" data-act="fit" title="适应窗口 (0)">适应</button>'
+    + '<button type="button" class="lb-btn" data-act="one" title="原始尺寸 (1)">1:1</button>'
+    + '</div>';
   document.body.appendChild(box);
+  var stage = box.querySelector('.lb-stage');
+  var content = box.querySelector('.lb-content');
   var big = box.querySelector('img');
   var svgCard = box.querySelector('.lb-svg-card');
   var cap = box.querySelector('.lb-cap');
+  var pctEl = box.querySelector('.lb-pct');
+  var scale = 1, tx = 0, ty = 0, natW = 0, natH = 0, padW = 0, padH = 0;
+  var dragging = false, moved = false, sx = 0, sy = 0, ox = 0, oy = 0;
+
+  function apply(){
+    content.style.transform = 'translate(' + tx + 'px,' + ty + 'px) scale(' + scale + ')';
+    pctEl.textContent = Math.round(scale * 100) + '%';
+  }
+  function fitScale(){
+    var bw = (natW || 600) + padW, bh = (natH || 400) + padH;
+    var vw = Math.max(200, window.innerWidth - 64);
+    var vh = Math.max(160, window.innerHeight - 110);
+    return Math.max(0.15, Math.min(vw / bw, vh / bh, 1.5));
+  }
+  function fit(){ scale = fitScale(); tx = 0; ty = 0; apply(); }
+  function zoomTo(next){
+    scale = Math.max(0.15, Math.min(5, next));
+    apply();
+  }
   function close(){
     box.classList.remove('open');
     big.style.display = 'none';
     big.removeAttribute('src');
+    big.style.width = ''; big.style.height = '';
     svgCard.style.display = 'none';
     svgCard.innerHTML = '';
     cap.textContent = '';
     document.body.style.overflow = '';
   }
-  function openImg(src, alt){
+  function openImg(src, alt, w, h){
     svgCard.style.display = 'none';
     svgCard.innerHTML = '';
-    big.src = src; big.alt = alt || ''; big.style.display = '';
+    padW = 0; padH = 0;
+    natW = w || 0; natH = h || 0;
+    big.alt = alt || '';
+    big.style.display = '';
     cap.textContent = alt || '';
     box.classList.add('open'); document.body.style.overflow = 'hidden';
+    big.onload = function(){
+      natW = big.naturalWidth || natW || 600;
+      natH = big.naturalHeight || natH || 400;
+      big.style.width = natW + 'px';
+      big.style.height = natH + 'px';
+      fit();
+    };
+    big.src = src;
+    if (big.complete && big.naturalWidth) big.onload();
+  }
+  function measureSvg(svgEl){
+    var w = 0, h = 0;
+    try {
+      var vb = svgEl.viewBox && svgEl.viewBox.baseVal;
+      if (vb && vb.width > 0 && vb.height > 0) { w = vb.width; h = vb.height; }
+    } catch (e) {}
+    if (!w || !h) {
+      var r = svgEl.getBoundingClientRect ? svgEl.getBoundingClientRect() : null;
+      if (r && r.width > 0 && r.height > 0) { w = r.width; h = r.height; }
+    }
+    if (!w || !h) {
+      w = parseFloat(svgEl.getAttribute('width')) || 640;
+      h = parseFloat(svgEl.getAttribute('height')) || 420;
+    }
+    return { w: Math.ceil(w), h: Math.ceil(h) };
   }
   function openSvg(svgEl){
     big.style.display = 'none';
     big.removeAttribute('src');
     svgCard.innerHTML = '';
+    var sz = measureSvg(svgEl);
+    natW = sz.w; natH = sz.h; padW = 56; padH = 48;
     var clone = svgEl.cloneNode(true);
     clone.removeAttribute('style');
+    clone.setAttribute('width', String(natW));
+    clone.setAttribute('height', String(natH));
+    clone.style.width = natW + 'px';
+    clone.style.height = natH + 'px';
+    clone.style.maxWidth = 'none';
+    clone.style.maxHeight = 'none';
     svgCard.appendChild(clone);
-    svgCard.style.display = '';
+    svgCard.style.display = 'inline-block';
     cap.textContent = '';
     box.classList.add('open'); document.body.style.overflow = 'hidden';
+    fit();
   }
+
   for (var i = 0; i < imgs.length; i++) {
     var img = imgs[i];
     img.classList.add('zoomable');
     img.addEventListener('click', function(e){
       e.preventDefault();
-      openImg(this.currentSrc || this.src, this.alt);
+      openImg(this.currentSrc || this.src, this.alt, this.naturalWidth, this.naturalHeight);
     });
   }
   for (var j = 0; j < mmds.length; j++) {
@@ -600,17 +700,55 @@ img.zoomable:hover { opacity: .88; }
       openSvg(svg);
     });
   }
+  content.addEventListener('mousedown', function(e){
+    if (e.button !== 0) return;
+    dragging = true; moved = false;
+    sx = e.clientX; sy = e.clientY; ox = tx; oy = ty;
+    content.classList.add('dragging');
+    e.preventDefault();
+  });
+  window.addEventListener('mousemove', function(e){
+    if (!dragging) return;
+    var dx = e.clientX - sx, dy = e.clientY - sy;
+    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) moved = true;
+    tx = ox + dx; ty = oy + dy;
+    apply();
+  });
+  window.addEventListener('mouseup', function(){
+    if (!dragging) return;
+    dragging = false;
+    content.classList.remove('dragging');
+  });
+  content.addEventListener('dblclick', function(e){
+    e.stopPropagation();
+    if (Math.abs(scale - 1) < 0.05) fit(); else { scale = 1; tx = 0; ty = 0; apply(); }
+  });
   box.addEventListener('click', function(e){
-    if (e.target === box || e.target.closest('.lb-close')) close();
+    if (e.target.closest('.lb-close')) { close(); return; }
+    var btn = e.target.closest('.lb-btn');
+    if (btn) {
+      var act = btn.getAttribute('data-act');
+      if (act === 'in') zoomTo(scale * 1.25);
+      else if (act === 'out') zoomTo(scale / 1.25);
+      else if (act === 'fit') fit();
+      else if (act === 'one') { scale = 1; tx = 0; ty = 0; apply(); }
+      return;
+    }
+    if (e.target === stage && !moved) close();
+    moved = false;
   });
   document.addEventListener('keydown', function(e){
     if (!box.classList.contains('open')) return;
     if (e.key === 'Escape' || e.key === 'Esc') { e.preventDefault(); close(); }
+    else if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomTo(scale * 1.2); }
+    else if (e.key === '-') { e.preventDefault(); zoomTo(scale / 1.2); }
+    else if (e.key === '0') { e.preventDefault(); fit(); }
+    else if (e.key === '1') { e.preventDefault(); scale = 1; tx = 0; ty = 0; apply(); }
   });
   box.addEventListener('wheel', function(e){
-    if (svgCard.style.display !== 'none' && svgCard.contains(e.target)) return;
     e.preventDefault();
-    close();
+    var factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+    zoomTo(scale * factor);
   }, { passive: false });
 })();
 </script>`;
