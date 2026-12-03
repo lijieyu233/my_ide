@@ -1543,7 +1543,6 @@ body.theme-light-family #panel-git { color-scheme: light; }
 #panel-git.git-not-repo #cd-branch,
 #panel-git.git-not-repo #cd-dirty,
 #panel-git.git-not-repo .git-sync,
-#panel-git.git-not-repo #cd-sync-status,
 #panel-git.git-not-repo .cd-msgbox { display: none; }
 #panel-git:not(.git-not-repo) .git-title-text { display: none; }
 /* 方案 B1：38px 极限单行头部（左：分支胶囊 + 修改数 ｜ 右：同步微胶囊 + 高频 5 按钮 + ⋯） */
@@ -1682,12 +1681,43 @@ body.theme-light-family #panel-git { color-scheme: light; }
 .git-primary-long { display:none; }
 .git-primary-short { display:inline; }
 .git-primary-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.git-sync-target { color: var(--text-dim); font-size: .9em; margin-top: 5px; overflow-wrap: anywhere; }
-#cd-sync-status { margin: 6px 8px 2px; padding: 7px 8px; border: 1px solid var(--border); border-radius: 6px; overflow-wrap: anywhere; max-height: 210px; overflow: auto; flex-shrink: 0; }
-#cd-sync-status[data-kind="error"], #cd-sync-status[data-kind="push-error"] { border-color: var(--yellow); }
-#cd-sync-status pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .9em; max-height: 120px; overflow: auto; margin: 6px 0; user-select: text; }
-#cd-sync-status details { margin-top: 5px; }
-#cd-sync-status .git-sync-actions { margin-top: 7px; }
+.git-sync-target { color: var(--text-dim); font-size: 11px; margin-top: 3px; overflow-wrap: anywhere; }
+#cd-sync-status {
+  position: relative;
+  pointer-events: auto;
+  width: max-content;
+  min-width: min(260px, 100%);
+  max-width: 100%;
+  padding: 8px 28px 8px 12px;
+  background: var(--btn-bg);
+  border: 1px solid var(--menu-border);
+  border-left: 3px solid var(--accent);
+  border-radius: 5px;
+  color: var(--text-bright);
+  font-size: 12px;
+  line-height: 1.45;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .4);
+  overflow-wrap: anywhere;
+  max-height: 240px;
+  overflow: auto;
+  animation: toast-in .18s ease-out;
+}
+#cd-sync-status[hidden] { display: none; }
+#cd-sync-status[data-kind="busy"] { padding-right: 14px; }
+#cd-sync-status[data-kind="ok"] { border-left-color: var(--green); }
+#cd-sync-status[data-kind="error"], #cd-sync-status[data-kind="push-error"] { border-left-color: var(--red); }
+#cd-sync-status .git-sync-close {
+  position: absolute; top: 6px; right: 6px;
+  width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px;
+  background: transparent; color: var(--text-dim); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+#cd-sync-status .git-sync-close:hover { background: var(--bg-hover); color: var(--text-bright); }
+#cd-sync-status .git-sync-close svg.ic { width: 12px; height: 12px; }
+#cd-sync-status pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .9em; max-height: 120px; overflow: auto; margin: 6px 0 2px; user-select: text; color: var(--text); }
+#cd-sync-status details { margin-top: 6px; color: var(--text-dim); }
+#cd-sync-status details > summary { cursor: pointer; user-select: none; }
+#cd-sync-status .git-sync-actions { margin-top: 8px; gap: 6px; }
 /* 提交面板标题栏按钮：无边框、hover 才浮底色（老版每个按钮都有描边，一排下来像表单） */
 .panel-title-actions { display: flex; align-items: center; gap: 2px; }
 .panel-title-actions .vt-btn {

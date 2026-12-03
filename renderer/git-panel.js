@@ -527,8 +527,10 @@ const GitPanel = (() => {
 
   // ---------- 拉取 / 推送 ----------
   let syncing = false;
+  let syncNoticeTimer = null;
   const safeSyncText = value => String(value || '').replace(/(https?:\/\/)[^\s/@]+(?::[^\s/@]*)?@/gi, '$1***@');
   function showSyncNotice(notice) {
+    if (syncNoticeTimer) { clearTimeout(syncNoticeTimer); syncNoticeTimer = null; }
     const box = document.getElementById('cd-sync-status');
     for (const id of ['cd-pull','cd-push','cd-pull-options']) {
       const b=document.getElementById(id);if(b)b.disabled=syncing;
@@ -573,6 +575,19 @@ const GitPanel = (() => {
       box.append(actions);
     }
     if(notice.detail){const details=document.createElement('details'),label=document.createElement('summary'),pre=document.createElement('pre');label.textContent='查看详细信息';pre.textContent=safeSyncText(notice.detail);details.append(label,pre);box.append(details);}
+    if (notice.kind !== 'busy') {
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'git-sync-close';
+      close.setAttribute('aria-label', '关闭提示');
+      close.title = '关闭提示';
+      close.innerHTML = IC.close;
+      close.onclick = () => showSyncNotice(null);
+      box.append(close);
+    }
+    if (notice.kind === 'ok') {
+      syncNoticeTimer = setTimeout(() => { syncNoticeTimer = null; showSyncNotice(null); }, 3200);
+    }
   }
   // 拉取策略（M4 收尾）：默认快进保持一键直达；分叉时的两种策略收进下拉，
   // 不给"悄悄合并改历史"的默认行为 —— 用户点了什么就该发生什么。
@@ -601,7 +616,6 @@ const GitPanel = (() => {
     if(root!==operationRoot||rootGeneration!==generation)return;
     showSyncNotice({kind:r.conflict?'error':'ok',text:r.conflict?'更新遇到冲突，请在下方「解决冲突」中处理。':r.upToDate?'已经是最新代码，无需更新。':'最新代码已拉取。',target:r.target,strategy:strategy||'ff'});
     if (window.GitLog && GitLog.isOpen()) GitLog.refresh();
-    if (r.conflict) MI.toast('拉取（' + (r.strategy || '') + '）出现冲突，请在上方「解决冲突」里处理', 'err');
   }
   function openPullMenu(anchor) {
     openFloatMenu(anchor, PULL_STRATEGIES.map((s) => ({ label: s.label, title: s.title, run: () => doPull(s.key) })));
@@ -644,7 +658,6 @@ const GitPanel = (() => {
       refresh();
       return true;
     }
-    MI.toast('推送失败：' + error, 'err');
     return false;
   }
 
@@ -658,7 +671,7 @@ const GitPanel = (() => {
     if (!p.ok || p.configured === false) {
       const error = safeSyncText(p.configured === false ? '未配置远程仓库地址' : p.error || '当前无可推送的提交');
       if (p.code === 'REMOTE_MISSING' || /未配置远程/.test(error)) showSyncNotice({kind:'push-error',code:'REMOTE_MISSING',text:error});
-      MI.toast(error, 'err');
+      else MI.toast(error, 'err');
       return false;
     }
     const box = document.createElement('div');
