@@ -22,8 +22,8 @@ function createStore(fileValue, options = {}) {
         }
         for (const [key, queue] of Object.entries(data.outbox)) {
           if (!Array.isArray(queue?.items)) throw Error('invalid');
-          queue.paused = true;
           for (const item of queue.items) if (['submitting', 'accepted'].includes(item.state)) item.state = 'unknown';
+          queue.paused = queue.items.some(item => !['completed', 'abandoned'].includes(item.state));
         }
         state = data;
       } catch (error) {

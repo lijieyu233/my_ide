@@ -239,11 +239,12 @@ async function withEnv(fn) {
 
       const svc1 = createService({ storePath: env.storePath, runtime: env.runtime, sharedHost, connectionIdleMs: 0 });
       const events = [];
-      const chatPromise = svc1.chat({ antigravityPath: env.exePath }, [{ role: 'user', content: 'FAST_DETACH please' }], [], { ...ctx, requestId: 'req-1' }, e => events.push(e));
+      const queued = await svc1.changeInput({ antigravityPath: env.exePath }, ctx, { kind: 'queue', text: 'FAST_DETACH please' });
+      const chatPromise = svc1.dispatchQueued({ antigravityPath: env.exePath }, { ...ctx, requestId: 'req-1' }, queued.itemId, e => events.push(e));
       await until(() => events.some(e => e.type === 'status' && e.phase === 'submitting'));
       await until(async () => (await sharedHost.status()).activeTurnCount === 1);
 
-      // Simulate closing MyIDE mid-turn after prompt has reached the daemon.
+      // Simulate closing MyIDE mid-turn after queued prompt has reached the daemon.
       await svc1.dispose();
       const chatResult = await chatPromise;
       assert.equal(chatResult.submissionUnknown, true);
@@ -267,6 +268,11 @@ async function withEnv(fn) {
         assert.equal(hist.unknown, false);
         assert.equal(hist.messages.some(m => m.content === 'background done reply'), true);
         assert.equal(hist.configOptions.length, 2);
+
+        // Detached completion must also reconcile the in-flight outbox item out of 'unknown' + unpause empty queue!
+        const outboxAfter = await svc2.changeInput({ antigravityPath: env.exePath }, ctx, { kind: 'list' });
+        assert.equal(outboxAfter.items[0].state, 'completed');
+        assert.equal(outboxAfter.paused, false);
 
         const info = await svc2.inspect({ antigravityPath: env.exePath }, ctx);
         assert.equal(info.unknown, false);

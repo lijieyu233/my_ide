@@ -1944,6 +1944,7 @@ const AiPanel = (() => {
     antigravityConnectionInfo(); refreshModelSel(); setBusyUI(busy); void refreshNativeQueue(true);
     syncAiLifecycle(true);
     if(currentRun?.engine==='antigravity'&&currentRun.status==='completed')queueMicrotask(()=>dispatchAntigravityQueue(currentRun));
+    else if(agyPendingQueueDispatchKey&&agyPendingQueueDispatchKey===key&&!busy&&!agyDetachedRun&&!agyBgActivity&&antigravityCanSend()){agyPendingQueueDispatchKey='';queueMicrotask(()=>dispatchAntigravityQueue(null));}
     return configFailure || result;
   }
   async function reconnectAntigravity() {
@@ -8892,13 +8893,15 @@ const AiPanel = (() => {
     if(steerButton){steerButton.classList.toggle('hidden',!antigravityCap('steer'));steerButton.textContent='插入';steerButton.title='向当前 Antigravity 轮次插入要求（Alt+Enter）';steerButton.disabled=!target||!hasInputDraft()||nativeInputPending||currentRun?.antigravityStopping;}
     const box=document.getElementById('ai-input-queue');if(!box)return;
     const reconcile=dshSessionAccess?.unknown&&dshSessionAccess?.hasHistory;
-    box.classList.toggle('hidden',!queue?.items?.length&&!reconcile);box.replaceChildren();if(!queue?.items?.length&&!reconcile)return;
-    const head=document.createElement('div');head.className='ai-queue-head';const label=document.createElement('span');label.textContent=reconcile?'原输入提交状态待核对':'待发 '+queue.items.length+' 条'+(queue.paused?' · 已暂停':'');head.append(label);
+    const visibleItems=(queue?.items || []).filter(item=>!['completed','abandoned'].includes(item.state));
+    box.classList.toggle('hidden',!visibleItems.length&&!reconcile);box.replaceChildren();if(!visibleItems.length&&!reconcile)return;
+    const head=document.createElement('div');head.className='ai-queue-head';const label=document.createElement('span');label.textContent=reconcile?'原输入提交状态待核对':'待发 '+visibleItems.length+' 条'+(queue?.paused?' · 已暂停':'');head.append(label);
     const add=(row,label,kind,item,disabled=false)=>{const button=document.createElement('button');button.className='ai-queue-action';button.type='button';button.textContent=label;button.dataset.queueAction=kind;button.disabled=disabled||nativeInputPending||!target;button.onclick=()=>updateAntigravityQueue(item,kind);row.append(button);};
-    if(reconcile)add(head,'放弃未确认输入','reconcile');else add(head,queue.paused?'继续待发':'暂停待发',queue.paused?'resume':'pause');
+    if(reconcile)add(head,'放弃未确认输入','reconcile');else add(head,queue?.paused?'继续待发':'暂停待发',queue?.paused?'resume':'pause');
     const refresh=document.createElement('button');refresh.type='button';refresh.className='ai-queue-action';refresh.textContent='刷新';refresh.onclick=()=>refreshAntigravityQueue(false);head.append(refresh);box.append(head);
-    for(const item of queue?.items || []){const row=document.createElement('div');row.className='ai-queue-item';row.dataset.queueId=item.id;const mode=document.createElement('span');mode.className='ai-queue-mode';mode.textContent=['submitting','unknown','accepted'].includes(item.state)?'待核对':'下一轮';const text=document.createElement('span');text.className='ai-queue-text';text.textContent=item.text||item.message?._text||'（图片或附件）';text.title=text.textContent;row.append(mode,text);if(!['submitting','unknown','accepted','completed'].includes(item.state)){add(row,'编辑','edit',item);add(row,'撤回','remove',item);}box.append(row);}
+    for(const item of visibleItems){const row=document.createElement('div');row.className='ai-queue-item';row.dataset.queueId=item.id;const mode=document.createElement('span');mode.className='ai-queue-mode';mode.textContent=['submitting','unknown','accepted'].includes(item.state)?'待核对':item.state==='failed'?'发送失败':'下一轮';const text=document.createElement('span');text.className='ai-queue-text';text.textContent=item.text||item.message?._text||'（图片或附件）';text.title=text.textContent;row.append(mode,text);if(!['submitting','unknown','accepted','completed','failed'].includes(item.state)){add(row,'编辑','edit',item);add(row,'撤回','remove',item);}else if(item.state==='failed'||(item.state==='unknown'&&!dshSessionAccess?.unknown)){add(row,'移除','remove',item);}box.append(row);}
   }
+  let antigravityIdleDispatching=false,agyPendingQueueDispatchKey='';
   async function dispatchAntigravityQueue(previous) {
     if(previous?.antigravityQueueDispatching)return;
     const record=previous?.background;
@@ -8906,23 +8909,35 @@ const AiPanel = (() => {
       if(record.run!==previous||record.run.status==='active')return;
       return withBackgroundView(record,()=>dispatchAntigravityQueueCurrent(previous,record));
     }
-    if(getConfig().engine==='antigravity'&&!busy&&(!previous||runIsCurrent(previous)))return dispatchAntigravityQueueCurrent(previous);
+    if(getConfig().engine==='antigravity'&&!busy&&!agyDetachedRun&&!agyBgActivity&&(!previous||runIsCurrent(previous))){
+      if(!previous&&!antigravityCanSend()){agyPendingQueueDispatchKey=antigravityStateKey();return;}
+      return dispatchAntigravityQueueCurrent(previous);
+    }
   }
   async function dispatchAntigravityQueueCurrent(previous,record) {
-    if(busy||previous&&previous.status!=='completed'||!antigravityCanSend())return;
+    if(busy||(!record&&(agyDetachedRun||agyBgActivity))||previous&&previous.status!=='completed'||!antigravityCanSend())return;
+    if(!previous&&antigravityIdleDispatching)return;
     const key=antigravityStateKey(),target=antigravityTarget(),cfg={...getConfig()};
     if(previous)previous.antigravityQueueDispatching=true;
-    let result;try{result=await window.myIDE.ai.antigravityQueue(cfg,target);}catch{return;}
-    const start=()=>{
-      if(key!==antigravityStateKey()||busy||!antigravityCanSend()||!result?.ok)return;
-      const queue=result.queue || {items:result.items || [],paused:result.paused};antigravityQueues.set(key,queue);
-      const item=!queue.paused&&queue.items?.find(entry=>['queued','pending'].includes(entry.state || 'queued'));if(!item)return;
-      const run=beginRun();run.antigravityQueueItemId=item.id;
-      busy=true;if(record){record.run=run;run.background=record;}
-      const message=item.message || {role:'user',content:item.text || '',_text:item.text || ''};msgs.push(message);addMsg('user',message._text || item.text || '',{imgs:message._imgs || []});
-      void continueStream(run);if(!record)setBusyUI(true);
-    };
-    if(record){if(record.run===previous)withBackgroundView(record,start);}else start();
+    else antigravityIdleDispatching=true;
+    let dispatched=false;
+    try{
+      let result;try{result=await window.myIDE.ai.antigravityQueue(cfg,target);}catch{return;}
+      const start=()=>{
+        if(key!==antigravityStateKey()||busy||(!record&&(agyDetachedRun||agyBgActivity))||!antigravityCanSend()||!result?.ok)return;
+        const queue=result.queue || {items:result.items || [],paused:result.paused};antigravityQueues.set(key,queue);
+        const item=!queue.paused&&queue.items?.find(entry=>['queued','pending'].includes(entry.state || 'queued'));if(!item){if(!record)renderNativeInputUI();return;}
+        dispatched=true;
+        const run=beginRun();run.antigravityQueueItemId=item.id;
+        busy=true;if(record){record.run=run;run.background=record;}
+        const message=item.message || {role:'user',content:item.text || '',_text:item.text || ''};msgs.push(message);addMsg('user',message._text || item.text || '',{imgs:message._imgs || []});
+        void continueStream(run);if(!record)setBusyUI(true);
+      };
+      if(record){if(record.run===previous)withBackgroundView(record,start);}else start();
+    }finally{
+      if(previous){if(!dispatched)previous.antigravityQueueDispatching=false;}
+      else antigravityIdleDispatching=false;
+    }
   }
   async function handleAntigravityEvent(event) {
     if (event.type === 'backgroundUpdate') {
@@ -8963,12 +8978,16 @@ const AiPanel = (() => {
         refreshHistInPlace();
         void refreshAntigravityCatalog({ background: true });
       }
+      if (matchesCurrent && !event.hasPendingTask && !busy) {
+        queueMicrotask(() => dispatchAntigravityQueue(null));
+      }
       return;
     }
     if (event.type === 'backgroundCompleted') {
+      const matchesCurrent = !backgroundView && getConfig().engine === 'antigravity' && event.nativeSessionId && event.nativeSessionId === dshSessionAccess?.hostId;
       if (event.nativeSessionId) {
         agyObservedRunning.delete(event.nativeSessionId);
-        const viewing = !backgroundView && getConfig().engine === 'antigravity' && event.nativeSessionId === dshSessionAccess?.hostId && canSeeHistoryReply();
+        const viewing = matchesCurrent && canSeeHistoryReply();
         saveHistoryCompletion(historyAgyKey(event.nativeSessionId), 'bg:' + Date.now(), !viewing);
       }
       if (agyBgActivity?.nativeSessionId === event.nativeSessionId) {
@@ -8976,6 +8995,9 @@ const AiPanel = (() => {
         renderAgyDetachedRunState(null, true);
       }
       refreshHistInPlace();
+      if (matchesCurrent && !busy) {
+        queueMicrotask(() => dispatchAntigravityQueue(null));
+      }
       return;
     }
     if (event.type === 'detachedUpdate') {
@@ -9013,6 +9035,7 @@ const AiPanel = (() => {
       renderAgyDetachedRunState(null, true);
       setBusyUI(busy);
       if (matchesCurrent) {
+        agyPendingQueueDispatchKey = antigravityStateKey();
         void openAntigravitySession({ id: curSessionId, nativeSessionId: event.nativeSessionId, forceReload: true });
       } else {
         refreshHistInPlace();
@@ -9021,9 +9044,12 @@ const AiPanel = (() => {
       return;
     }
     if(event.type==='queueReady'){
-      const target=event.target || event.context,matching=run=>run?.engine==='antigravity'&&run.identity.sessionId===target?.sessionId&&pathKey(run.identity.rootId)===pathKey(target?.rootId);
+      const target=event.target || event.context,targetRoot=target?.rootId || target?.workspaceRoot || target?.cwd || '';
+      const matching=run=>run?.engine==='antigravity'&&run.identity.sessionId===target?.sessionId&&pathKey(run.identity.rootId)===pathKey(targetRoot);
       if(matching(currentRun))return dispatchAntigravityQueue(currentRun);
-      const parked=[...backgroundRuns.values()].find(record=>matching(record.run));if(parked)return dispatchAntigravityQueue(parked.run);return;
+      const parked=[...backgroundRuns.values()].find(record=>matching(record.run));if(parked)return dispatchAntigravityQueue(parked.run);
+      if(!backgroundView&&getConfig().engine==='antigravity'&&!busy&&curSessionId===target?.sessionId&&pathKey(sessionRoot())===pathKey(targetRoot))return dispatchAntigravityQueue(null);
+      return;
     }
     const parked=parkedFor(event.context),run=parked?.run || currentRun;
     if(run?.engine!=='antigravity'||!identityMatches(event.context,run.stream?.context)||run.antigravityStopping&&['permission','question'].includes(event.type))return;

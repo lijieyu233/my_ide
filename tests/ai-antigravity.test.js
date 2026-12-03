@@ -265,6 +265,32 @@ async function test(name, fn) { await fn(); passed++; console.log('PASS ' + name
       const file = path.join(temp, 'queue-unknown.json'), f = fixture({ hold: true, options: { storePath: file } }); const c = f.context(), item = await f.service.changeInput({}, c, { kind: 'queue', text: 'uncertain' }); const sending = f.service.dispatchQueued({}, f.context(), item.itemId); await until(() => f.pending.size); f.connections[0].close(); assert((await sending).submissionUnknown); await f.service.dispose();
       const g = fixture({ options: { storePath: file } }); try { const list = await g.service.changeInput({}, g.context(), { kind: 'list' }); assert.equal(list.items[0].state, 'unknown'); await assert.rejects(g.service.changeInput({}, g.context(), { kind: 'resume' })); assert.equal(g.calls.length, 0); } finally { await g.service.dispose(); }
     });
+    await test('completed queue does not pause after restart and orphaned unknown item can be removed when session is clean', async () => {
+      const file = path.join(temp, 'queue-clean-restart.json'), f = fixture({ options: { storePath: file } }); const c = f.context();
+      try {
+        const a = await f.service.changeInput({}, c, { kind: 'queue', text: 'done-before-restart' });
+        assert((await f.service.dispatchQueued({}, f.context(), a.itemId)).complete);
+      } finally { await f.service.dispose(); }
+      const g = fixture({ options: { storePath: file } });
+      try {
+        const listed = await g.service.changeInput({}, g.context(), { kind: 'list' });
+        assert.equal(listed.paused, false);
+        const b = await g.service.changeInput({}, g.context(), { kind: 'queue', text: 'after-restart' });
+        assert.equal((await g.service.changeInput({}, g.context(), { kind: 'list' })).paused, false);
+        await g.service.changeInput({}, g.context(), { kind: 'remove', itemId: b.itemId });
+      } finally { await g.service.dispose(); }
+      // Simulate legacy orphaned unknown outbox item on an already-clean session (session.unknown === false)
+      const raw = JSON.parse(await fs.readFile(file, 'utf8'));
+      for (const q of Object.values(raw.outbox)) { q.paused = true; q.items.push({ id: 'orphan-1', state: 'unknown', message: { role: 'user', content: 'orphan' } }); }
+      await fs.writeFile(file, JSON.stringify(raw), 'utf8');
+      const h = fixture({ options: { storePath: file } });
+      try {
+        await h.service.changeInput({}, h.context(), { kind: 'remove', itemId: 'orphan-1' });
+        const after = await h.service.changeInput({}, h.context(), { kind: 'list' });
+        assert(!after.items.some(i => i.id === 'orphan-1'));
+        assert.equal(after.paused, false);
+      } finally { await h.service.dispose(); }
+    });
     await test('lazy dataDir resolves only on first storage access', async () => {
       let target = 'invalid-before-ready', reads = 0; const f = fixture({ options: { dataDir: () => { reads++; return target; } } }); assert.equal(reads, 0); target = path.join(temp, 'lazy-profile');
       try { await f.send(); assert.equal(reads, 1); assert((await fs.readFile(path.join(target, 'antigravity-sessions.json'), 'utf8')).includes('opaque:id:')); } finally { await f.service.dispose(); }

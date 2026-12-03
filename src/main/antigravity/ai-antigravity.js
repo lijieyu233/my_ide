@@ -980,10 +980,20 @@ function createService(options = {}) {
       own.lastStopReason = reason;
       delete own.pendingInput;
       delete own.unconfirmedUpdates;
+      const queue = data.outbox[storeKey];
+      if (queue && Array.isArray(queue.items)) {
+        for (const item of queue.items) {
+          if (['submitting', 'accepted', 'unknown'].includes(item.state)) {
+            item.state = status === 'completed' ? 'completed' : 'failed';
+          }
+        }
+        if (status !== 'completed') queue.paused = true;
+        else if (!queue.items.some(item => item.state === 'queued')) queue.paused = false;
+      }
       updated = own;
     });
     if (status === 'completed') {
-      await queueReady(info, { ...info, engine: 'antigravity', sessionId: info.sessionId, page: { id: 'project', projectContext: true, projectId: info.projectId } }).catch(() => {});
+      await queueReady(info, { ...info, rootId: info.cwd, workspaceRoot: info.cwd, engine: 'antigravity', sessionId: info.sessionId, page: { id: 'project', projectContext: true, projectId: info.projectId } }).catch(() => {});
     }
     return updated;
   }
@@ -1374,11 +1384,18 @@ function createService(options = {}) {
       const conn = connections.get(info.root);
       await store.transaction(data => {
         const record = data.sessions[storeKey]; assertRecord(record, info, context);
-        if (!record.unknown || !record.lastHistoryLoadedAt || record.lastHistoryLoadedAt < (record.unknownSince || record.createdAt || 0) || conn && nativeRuns.has(nativeKey(conn, record.id))) throw error('请先成功加载原会话历史并确认没有本地活动轮次', 'AGY_RECONCILE_HISTORY');
-        (record.abandonedReceipts ||= []).push({ input: record.pendingInput || [], updates: record.unconfirmedUpdates || [], at: Date.now() });
-        record.unknown = false; record.clean = true; delete record.pendingInput; delete record.unconfirmedUpdates;
         const queue = data.outbox[storeKey];
-        if (queue) { queue.paused = true; for (const item of queue.items) if (item.state === 'unknown') item.state = 'abandoned'; }
+        const hasUnknownQueueItem = !!queue?.items.some(item => item.state === 'unknown');
+        const activeNative = conn && nativeRuns.has(nativeKey(conn, record.id));
+        if ((!record.unknown && !hasUnknownQueueItem) || activeNative || (record.unknown && (!record.lastHistoryLoadedAt || record.lastHistoryLoadedAt < (record.unknownSince || record.createdAt || 0)))) throw error('请先成功加载原会话历史并确认没有本地活动轮次', 'AGY_RECONCILE_HISTORY');
+        if (record.unknown) {
+          (record.abandonedReceipts ||= []).push({ input: record.pendingInput || [], updates: record.unconfirmedUpdates || [], at: Date.now() });
+          record.unknown = false; record.clean = true; delete record.pendingInput; delete record.unconfirmedUpdates;
+        }
+        if (queue) {
+          for (const item of queue.items) if (item.state === 'unknown') item.state = 'abandoned';
+          queue.paused = queue.items.some(item => item.state === 'queued');
+        }
       });
       return { ok: true, abandonedReceipt: true, resubmitted: false };
     }
@@ -1392,6 +1409,9 @@ function createService(options = {}) {
         if (!opaqueId(id) || queue.items.some(item => item.id === id)) throw error('Antigravity 待发消息身份重复', 'AGY_IDENTITY');
         const message = queueMessage(action);
         promptContent([message], context.page);
+        if (queue.paused && !data.sessions[storeKey]?.unknown && !queue.items.some(item => ['queued', 'submitting', 'accepted', 'unknown'].includes(item.state))) {
+          queue.paused = false;
+        }
         queue.items.push({ id, message: clone(message), state: 'queued', projectId: info.projectId, cwd: info.cwd, localSessionId: context.sessionId, createdAt: Date.now() });
         return { ok: true, itemId: id };
       }
@@ -1401,9 +1421,15 @@ function createService(options = {}) {
         queue.paused = false;
       } else if (['edit', 'remove'].includes(action.kind)) {
         const item = queue.items.find(item => item.id === action.itemId);
-        if (!item || item.state !== 'queued') throw error('只能编辑或撤回尚未派发的 Antigravity 消息', 'AGY_QUEUE_STATE');
-        if (action.kind === 'remove') queue.items = queue.items.filter(row => row.id !== action.itemId);
-        else { const message = queueMessage(action); promptContent([message], context.page); item.message = clone(message); }
+        const sessionActive = [...runs.values()].some(run => (run.storeKey || run.info?.key) === storeKey);
+        const canRemoveOrphan = action.kind === 'remove' && item && (item.state === 'failed' || (item.state === 'unknown' && !data.sessions[storeKey]?.unknown && !sessionActive));
+        if (!item || (item.state !== 'queued' && !canRemoveOrphan)) throw error('只能编辑或撤回尚未派发的 Antigravity 消息', 'AGY_QUEUE_STATE');
+        if (action.kind === 'remove') {
+          queue.items = queue.items.filter(row => row.id !== action.itemId);
+          if (queue.paused && !data.sessions[storeKey]?.unknown && !queue.items.some(row => ['queued', 'submitting', 'accepted', 'unknown'].includes(row.state))) {
+            queue.paused = false;
+          }
+        } else { const message = queueMessage(action); promptContent([message], context.page); item.message = clone(message); }
         queueNotified.delete(item.id);
       } else throw error('Antigravity 队列操作无效', 'AGY_QUEUE_ACTION');
       return { ok: true, ...clone(queue) };

@@ -177,8 +177,9 @@ const ANTIGRAVITY = require('./src/main/antigravity/ai-antigravity').createServi
     if (!wc || wc.isDestroyed()) return;
     const itemId = item.id || item.localMessageId;
     if (!itemId) return;
-    const target = { ...context, engine: 'antigravity' };
-    const key = JSON.stringify([wc.id, target.rootId, target.sessionId, itemId]);
+    const target = { ...context, rootId: context.rootId || context.workspaceRoot || context.cwd || '', engine: 'antigravity' };
+    const normRoot = String(target.rootId).replace(/\\/g, '/').toLowerCase();
+    const key = JSON.stringify([wc.id, normRoot, target.sessionId, itemId]);
     if (antigravityQueueReady.size >= 128) antigravityQueueReady.delete(antigravityQueueReady.keys().next().value);
     antigravityQueueReady.set(key, target);
     wc.send('ai:antigravity-event', { type: 'queueReady', context: target, target, itemId, item });
@@ -1140,9 +1141,18 @@ ipcMain.handle('ai:chat', async (e, cfg, messages, tools, context) => {
     if (isCodexEngine(cfg?.engine)) codexView = await codexSessionView(e, context, cfg.engine);
     if (cfg?.engine === 'antigravity') {
       if (context?.antigravityQueueItemId) {
-        const key = JSON.stringify([e.sender.id, context.rootId, context.sessionId, context.antigravityQueueItemId]);
-        queued = antigravityQueueReady.get(key);
-        if (!queued) throw Object.assign(Error('待发会话已变化，请刷新后再继续'), {code:'ANTIGRAVITY_QUEUE_STALE'});
+        const normRoot = value => String(value || '').replace(/\\/g, '/').toLowerCase();
+        const key = JSON.stringify([e.sender.id, normRoot(context.rootId), context.sessionId, context.antigravityQueueItemId]);
+        queued = antigravityQueueReady.get(key) || null;
+        if (!queued) {
+          // 前台继续待发或重连后的排队派发，若当前视图本身就是目标会话，允许直接用当前可信目标派发（底层 runQueued 仍做严格归属与 FIFO 校验）。
+          const current = await antigravityBridge.currentTarget(e, cfg, context).catch(() => null);
+          if (current && current.sessionId === context.sessionId && normRoot(current.rootId || current.workspaceRoot) === normRoot(context.rootId)) {
+            queued = current;
+          } else {
+            throw Object.assign(Error('待发会话已变化，请刷新后再继续'), {code:'ANTIGRAVITY_QUEUE_STALE'});
+          }
+        }
       }
       antigravityScope = queued || await antigravityBridge.currentTarget(e, cfg, context);
       const admission = JSON.stringify([e.sender.id, antigravityScope.workspaceRoot, antigravityScope.projectId, antigravityScope.sessionId]);
@@ -1202,8 +1212,11 @@ ipcMain.handle('ai:chat', async (e, cfg, messages, tools, context) => {
       else send('ai:antigravity-event', { ...event, context });
     };
     try {
-      if (queued) antigravityQueueReady.delete(JSON.stringify([e.sender.id, scope.rootId, scope.sessionId, antigravityQueueItemId]));
-      r = queued
+      if (antigravityQueueItemId) {
+        const normRoot = String(scope.rootId || scope.workspaceRoot || '').replace(/\\/g, '/').toLowerCase();
+        antigravityQueueReady.delete(JSON.stringify([e.sender.id, normRoot, scope.sessionId, antigravityQueueItemId]));
+      }
+      r = antigravityQueueItemId
         ? await ANTIGRAVITY.dispatchQueued(cfg, scope, antigravityQueueItemId, emit)
         : await ANTIGRAVITY.chat(cfg, messages, [], scope, emit);
       r = { ...r, engine: 'antigravity', context };

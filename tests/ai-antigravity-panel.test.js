@@ -541,5 +541,35 @@ async function test(name,fn){const f=fixture();fixtures.push(f);await fn(f);pass
   assert(!f.w.document.querySelector('[data-id="antigravity:native-bg-1"]').classList.contains('unread'),'查看后清除 unread 类');
   assert(f.w.document.querySelector('[data-id="antigravity:native-bg-2"] .ai-hist-unread'),'未查看的另一会话仍保留未读状态点');
  });
+ await test('Antigravity 已完成待发不滞留，孤立待核对可移除，后台任务完成后自动派发下一条待发',async f=>{
+  f.items=[{sessionId:'native-q-1',cwd:'C:/fixture/A',rootDir:'C:/fixture/A',title:'待发回归',updatedAt:1796282000000,running:false,readOnly:false}];
+  f.onHistory=()=>({ok:true,rootDir:'C:/fixture/A',nativeSessionId:'native-q-1',readOnly:false,unknown:false,messages:[{role:'user',content:'第一轮'},{role:'assistant',content:'第一轮回复'}]});
+  f.queue=[
+   {id:'q-done',state:'completed',text:'已完成旧项',message:{role:'user',content:'已完成旧项',_text:'已完成旧项'}},
+   {id:'q-orphan',state:'unknown',text:'孤立待核对项',message:{role:'user',content:'孤立待核对项',_text:'孤立待核对项'}},
+  ];
+  f.paused=true;
+  await f.enable();
+  f.w.AiPanel.syncSessionSidebar(true);
+  await until(()=>f.w.document.querySelector('[data-id="antigravity:native-q-1"]'));
+  f.w.document.querySelector('[data-id="antigravity:native-q-1"] .ai-hist-open').click();
+  await until(()=>f.w.document.getElementById('ai-msgs').textContent.includes('第一轮回复'));
+  await until(()=>f.w.document.querySelectorAll('#ai-input-queue .ai-queue-item').length===1);
+  // 已完成项不应渲染在待发栏，仅剩孤立待核对项且提供「移除」出口
+  const orphanRow=f.w.document.querySelector('#ai-input-queue .ai-queue-item[data-queue-id="q-orphan"]');
+  assert(orphanRow,'孤立待核对项可见');
+  assert(!f.w.document.querySelector('#ai-input-queue .ai-queue-item[data-queue-id="q-done"]'),'已完成项不再滞留待发栏');
+  const removeBtn=orphanRow.querySelector('[data-queue-action="remove"]');
+  assert(removeBtn,'会话已正常时允许移除孤立待核对项');
+  removeBtn.click();
+  await until(()=>f.queue.every(i=>i.id!=='q-orphan'));
+  // 后台任务完成后，未暂停的待发项应自动派发
+  f.paused=false;
+  f.queue.push({id:'q-bg-next',state:'queued',text:'后台完成后自动发送',message:{role:'user',content:'后台完成后自动发送',_text:'后台完成后自动发送'}});
+  await f.event({type:'backgroundReply',nativeSessionId:'native-q-1',text:'后台任务最终结果',hasPendingTask:false,stepIndex:99});
+  await until(()=>f.calls.length===1);
+  assert.equal(f.calls[0].context.antigravityQueueItemId,'q-bg-next');
+  assert.equal(f.calls[0].messages.length,0);
+ });
  console.log('Antigravity renderer: '+passed+' passed');
 })().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>fixtures.forEach(f=>f.close()));
