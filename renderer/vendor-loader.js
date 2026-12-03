@@ -2,6 +2,7 @@
 window.VendorLoader = (() => {
   const sources = {
     mermaid: ['vendor/mermaid.min.js', 'mermaid'],
+    mermaidElk: ['vendor/mermaid-layout-elk.min.js', 'mermaidLayoutElk'],
     docx: ['vendor/docx-preview.min.js', 'docxPreview'],
     xlsx: ['vendor/xlsx.min.js', 'XLSX'],
     pptx: ['vendor/pptx-preview.min.js', 'pptxPreview'],

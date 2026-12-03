@@ -468,25 +468,27 @@ MI.showImgLightbox = function (src, alt, onClose) {
 };
 
 // ---------- Mermaid 排列方式切换（纯预览重排，不修改原 Markdown 源码） ----------
-// 支持：流程图（原样 / 紧凑竖排 / 直角竖排 / 横排 / 横排直角）及状态/类/ER图（原样 / 竖排 / 横排）。
-// 预览、Live Preview、全屏查看器三处共用同一套预设、源码改写与 SVG 缓存。
+// 支持：流程图（原样 / 紧凑竖排 / 直角竖排 / 多列 ELK / 横排 / 横排直角）及状态/类/ER图（原样 / 竖排 / 横排）。
+// 预览、Live Preview、全屏查看器三处共用同一套预设、源码改写与 SVG 缓存；ELK 引擎按需懒加载。
 MI.MermaidLayout = (() => {
   const FLOW_MODES = [
-    { id: 'auto', short: '原样', title: '源码原样（保持原图方向与间距）', dir: null, fc: null },
-    { id: 'td-compact', short: '紧凑', title: '紧凑竖排（TD · 宽节点少折行 · 压缩高度）', dir: 'TD', fc: { ranker: 'tight-tree', rankSpacing: 28, nodeSpacing: 24, wrappingWidth: 340, padding: 10, curve: 'basis' } },
-    { id: 'td-ortho', short: '直角', title: '直角竖排（TD · 正交折线 · 宽节点）', dir: 'TD', fc: { ranker: 'network-simplex', rankSpacing: 34, nodeSpacing: 30, wrappingWidth: 340, padding: 10, curve: 'stepAfter' } },
-    { id: 'lr', short: '横排', title: '横向展开（LR · 自左向右 · 宽屏视角）', dir: 'LR', fc: { ranker: 'tight-tree', rankSpacing: 38, nodeSpacing: 24, wrappingWidth: 220, padding: 10, curve: 'basis' } },
-    { id: 'lr-ortho', short: '横直角', title: '横向直角（LR · 正交折线 · 宽屏视角）', dir: 'LR', fc: { ranker: 'network-simplex', rankSpacing: 42, nodeSpacing: 26, wrappingWidth: 230, padding: 10, curve: 'stepAfter' } },
+    { id: 'auto', short: '原样', title: '源码原样（保持原图方向与间距）', dir: null, init: null },
+    { id: 'td-compact', short: '紧凑', title: '紧凑竖排（TD · 宽节点少折行 · 压缩高度）', dir: 'TD', init: { flowchart: { ranker: 'tight-tree', rankSpacing: 28, nodeSpacing: 24, wrappingWidth: 340, padding: 10, curve: 'basis' } } },
+    { id: 'td-ortho', short: '直角', title: '直角竖排（TD · 正交折线 · 宽节点）', dir: 'TD', init: { flowchart: { ranker: 'network-simplex', rankSpacing: 34, nodeSpacing: 30, wrappingWidth: 340, padding: 10, curve: 'stepAfter' } } },
+    { id: 'elk', short: '多列', title: '智能多列（ELK · 紧凑二维正交排布 · 一屏总览）', dir: 'TD', needsElk: true, init: { layout: 'elk', elk: { mergeEdges: false, nodePlacementStrategy: 'NETWORK_SIMPLEX' }, flowchart: { wrappingWidth: 420 } } },
+    { id: 'lr', short: '横排', title: '横向展开（LR · 自左向右 · 宽屏视角）', dir: 'LR', init: { flowchart: { ranker: 'tight-tree', rankSpacing: 38, nodeSpacing: 24, wrappingWidth: 220, padding: 10, curve: 'basis' } } },
+    { id: 'lr-ortho', short: '横直角', title: '横向直角（LR · 正交折线 · 宽屏视角）', dir: 'LR', init: { flowchart: { ranker: 'network-simplex', rankSpacing: 42, nodeSpacing: 26, wrappingWidth: 230, padding: 10, curve: 'stepAfter' } } },
   ];
   const DIR_MODES = [
-    { id: 'auto', short: '原样', title: '源码原样（保持原图方向）', dir: null, fc: null },
-    { id: 'td', short: '竖排', title: '纵向展开（TD · 自上而下）', dir: 'TB', fc: null },
-    { id: 'lr', short: '横排', title: '横向展开（LR · 自左向右）', dir: 'LR', fc: null },
+    { id: 'auto', short: '原样', title: '源码原样（保持原图方向）', dir: null, init: null },
+    { id: 'td', short: '竖排', title: '纵向展开（TD · 自上而下）', dir: 'TB', init: null },
+    { id: 'lr', short: '横排', title: '横向展开（LR · 自左向右）', dir: 'LR', init: null },
   ];
   const prefMap = new Map();     // hash(code) -> modeId（同会话内记住每张图的选择）
   const svgCache = new Map();    // theme|mode|code -> svg string
   let lastTheme = null;
   let lastMermaid = null;
+  let elkRegisteredFor = null;
 
   function hashCode(s) {
     let h = 2166136261;
@@ -566,8 +568,8 @@ MI.MermaidLayout = (() => {
         }
       }
       let body = lines.join('\n');
-      if (mode.fc && !/%%\{\s*init\s*:/i.test(body)) {
-        body = '%%{init: ' + JSON.stringify({ flowchart: mode.fc }) + '}%%\n' + body;
+      if (mode.init && !/%%\{\s*init\s*:/i.test(body)) {
+        body = '%%{init: ' + JSON.stringify(mode.init) + '}%%\n' + body;
       }
       return prefix + body;
     }
@@ -612,11 +614,27 @@ MI.MermaidLayout = (() => {
     return svgCache.has(cacheKey(code, modeId)) ? svgCache.get(cacheKey(code, modeId)) : null;
   }
 
+  async function ensureElk() {
+    if (!window.mermaid || typeof mermaid.registerLayoutLoaders !== 'function') return;
+    if (elkRegisteredFor === window.mermaid) return;
+    if (!window.mermaidLayoutElk && window.VendorLoader) {
+      await VendorLoader.load('mermaidElk');
+    }
+    if (Array.isArray(window.mermaidLayoutElk)) {
+      mermaid.registerLayoutLoaders(window.mermaidLayoutElk);
+      elkRegisteredFor = window.mermaid;
+    }
+  }
+
   async function render(code, modeId) {
     if (window.VendorLoader) await VendorLoader.load('mermaid');
     if (!window.mermaid || !mermaid.render) throw new Error('mermaid 未加载');
-    const theme = ensureTheme();
     const mode = modeId || getMode(code);
+    const modeObj = modesFor(code).find((m) => m.id === mode);
+    if ((modeObj && modeObj.needsElk) || /\blayout\s*:\s*['"]?elk\b/i.test(String(code || ''))) {
+      await ensureElk();
+    }
+    const theme = ensureTheme();
     const key = theme + '|' + mode + '|' + String(code || '');
     if (svgCache.has(key)) return svgCache.get(key);
     const prepared = rewrite(code, mode);

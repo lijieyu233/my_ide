@@ -6,7 +6,7 @@ const asar = require('@electron/asar');
 const runtimeFiles = ['main.js', 'src/main/files/file-write.js', 'src/main/files/file-replace-win.js', 'src/main/files/text-format.js', 'src/main/files/path-move.js', 'src/main/files/path-jobs.js', 'src/main/files/path-worker.js', 'src/main/files/path-create.js', 'src/main/files/file-create-win.js', 'src/main/files/copy-journal.js', 'src/main/files/file-copy-win.js', 'preload.js', 'src/main/git/git-worker.js', 'src/main/git/git-service.js', 'src/main/git/git-status.js','src/main/git/git-index.js','src/main/git/git-hunks.js', 'src/main/git/git-queue.js', 'src/main/git/git-native.js',
   'src/main/git/git-ops.js', 'src/main/db/db-service.js', 'src/main/ai/ai-service.js', 'src/main/launch/launch-ops.js', 'src/main/launch/launch-service.js'];
 const resources = ['package.json', 'build/icon.png', 'renderer/index.html',
-  'renderer/vendor/cm6-bundle.min.js', 'renderer/vendor/mermaid.min.js', 'renderer/vendor/docx-preview.min.js',
+  'renderer/vendor/cm6-bundle.min.js', 'renderer/vendor/mermaid.min.js', 'renderer/vendor/mermaid-layout-elk.min.js', 'renderer/vendor/docx-preview.min.js',
   'renderer/vendor/xlsx.min.js', 'renderer/vendor/pptx-preview.min.js',
   'node_modules/sql.js/dist/sql-wasm.wasm'];
 // 这些入口只在源码自检模式调用，不能为了让静态扫描通过而把开发脚本打入发行包。

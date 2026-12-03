@@ -8702,9 +8702,15 @@ assert_(panel, 'CM6 搜索面板出现');
       assert_(boxes.length === 2, '两张 mermaid 图均渲染, got ' + boxes.length);
       const flowBox = boxes[0], seqBox = boxes[1];
       const segBtns = $allIn(flowBox, '.mmd-seg .mmd-seg-btn');
-      assert_(segBtns.length === 5, '流程图有 5 个排列模式按钮, got ' + segBtns.length);
+      assert_(segBtns.length === 6, '流程图有 6 个排列模式按钮（含多列 ELK）, got ' + segBtns.length);
       assert_($allIn(flowBox, '.mmd-seg svg').length === 0, '排列分段纯文本不额外增加 SVG');
       assert_($allIn(seqBox, '.mmd-seg').length === 0, '时序图不显示无意义的排列切换');
+      // 卡片上点击「多列（ELK）」→ 注入 layout:elk 配置
+      click(flowBox.querySelector('.mmd-seg-btn[data-mmd-mode="elk"]'));
+      await tick(); await tick();
+      const elkSrc = g(dom, 'window.__mmdCalls.at(-1)');
+      assert_(/flowchart TD/.test(elkSrc) && /"layout":"elk"/.test(elkSrc), '多列 ELK 改写生效: ' + elkSrc);
+      assert_(flowBox.querySelector('.mmd-seg-btn[data-mmd-mode="elk"]').classList.contains('active'), '卡片多列按钮点亮');
       // 卡片上点击「横排」→ 源码改写为 LR + init 配置 + 加上横向滚动类
       click(flowBox.querySelector('.mmd-seg-btn[data-mmd-mode="lr"]'));
       await tick(); await tick();
