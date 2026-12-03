@@ -40,6 +40,25 @@ async function test(name,fn){await fn();passed++;console.log('ok '+name);}
     f.api.setConfig({baseUrl:'http://a.invalid',model:'a'});f.api.run('old');f.q('#tr-src').value='edited';f.q('#tr-src').dispatchEvent(new f.w.Event('input'));f.pending[0]({text:'old translation'});await f.tick();assert.equal(f.q('#tr-dst').textContent,'');assert(!f.q('#tr-do').disabled);
     f.change('#tr-target','繁体中文');assert.equal(f.api.getConfig().target,'繁体中文');f.api.closeBox();f.api.run('');assert.equal(f.q('#tr-src').value,'');
   }finally{f.dom.window.close();}});
+  await test('方案C快捷交互：语言互换支持自定义语言并回填译文、清空与卡片复制按钮同步状态',async()=>{const f=fixture();try{
+    f.api.setConfig({baseUrl:'http://a.invalid',model:'a',source:'英文',target:'中文'});
+    f.api.run('hydrogen');
+    assert.equal(f.q('#tr-clear').hidden,false);
+    assert.equal(f.q('#tr-copy-ic').hidden,true);
+    f.pending.at(-1)({text:'氢'});await f.tick();
+    assert.equal(f.q('#tr-copy-ic').hidden,false);
+    f.q('#tr-copy-ic').click();
+    assert.equal(f.calls.at(-1).copied,'氢');
+    f.q('#tr-swap').click();
+    assert.equal(f.q('#tr-source').value,'中文');
+    assert.equal(f.q('#tr-target').value,'英文');
+    assert.equal(f.q('#tr-src').value,'氢');
+    f.q('#tr-clear').click();
+    assert.equal(f.q('#tr-src').value,'');
+    assert.equal(f.q('#tr-dst').textContent,'');
+    assert.equal(f.q('#tr-clear').hidden,true);
+    assert.equal(f.q('#tr-copy-ic').hidden,true);
+  }finally{f.dom.window.close();}});
   await test('网页快捷键匹配完整修饰键并跟随改键/解绑，IME与重复按键不触发',async()=>{
     const wc=new(require('events').EventEmitter)(),translated=[];let keys=['ctrl+alt+t'],prevented=0,script;
     wc.isDestroyed=()=>false;wc.executeJavaScript=async value=>{script=value;return '';};

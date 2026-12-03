@@ -72,38 +72,72 @@ const Translate = (() => {
     requestSerial++;
   }
 
+  const IC_X = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+  const IC_SWAP = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 5.5h9.5M9.5 2.8L12.5 5.5l-3 2.7M13 10.5H3.5M6.5 7.8L3.5 10.5l3 2.7"/></svg>';
+  const IC_GEAR = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 2.2v1.4M8 12.4v1.4M2.2 8h1.4M12.4 8h1.4M3.9 3.9l1 1M11.1 11.1l1 1M12.1 3.9l-1 1M4.9 11.1l-1 1"/></svg>';
+  const IC_COPY = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.4"/><path d="M3.5 10.5h-.5a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v.5"/></svg>';
+  const IC_CHECK = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8.5l3.1 3.1 6.5-6.8"/></svg>';
+
   function showBox(initialSrc) {
     closeBox();
+    const initCfg = getConfig();
+    const srcLangs = ['自动检测', ...LANGUAGES, ...(LANGUAGES.includes(initCfg.source) || initCfg.source === '自动检测' ? [] : [initCfg.source])];
     box = document.createElement('div');
     box.className = 'modal-panel tr-box';
     // 自管 Esc：焦点在文本框里时也关掉（否则全局 Esc 的语义在这里就不一致了）
     box.dataset.selfEsc = '1';
     box.innerHTML = `
-      <div class="m-head">翻译 <button type="button" class="x" id="tr-x" aria-label="关闭"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
-      <div class="tr-body">
-        <div class="tr-controls">
-          <label>原文语言<select id="tr-source">${['自动检测',...LANGUAGES,...(LANGUAGES.includes(getConfig().source)||getConfig().source==='自动检测'?[]:[getConfig().source])].map(x=>`<option value="${esc(x)}" ${x===getConfig().source?'selected':''}>${esc(x)}</option>`).join('')}</select></label>
-          <label>目标语言<input id="tr-target" list="tr-languages" value="${esc(getConfig().target)}" aria-label="目标语言"><datalist id="tr-languages">${LANGUAGES.map(x=>`<option value="${esc(x)}">`).join('')}</datalist></label>
-        </div>
-        <div class="tr-service-row"><label for="tr-provider">翻译服务</label><select id="tr-provider">${getProfiles().map(p=>`<option value="${esc(p.id)}" ${p.id===store().activeId?'selected':''}>${esc(p.name||p.model||'翻译服务')}</option>`).join('')}</select><button class="tb-btn" id="tr-settings" title="管理翻译服务">设置</button></div>
-        <textarea class="tr-src" id="tr-src" spellcheck="false" rows="3"
-          placeholder="输入或粘贴要翻译的文本（未选中文本时直接在这里写）"></textarea>
-        <div class="tr-arrow"><svg class="ic" style="margin:0 auto;width:14px;height:14px" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M4.5 9.5L8 13l3.5-3.5"/></svg></div>
-        <div class="tr-dst" id="tr-dst"></div>
+      <div class="tr-top-strip">
+        <select class="tr-lang-select" id="tr-source" aria-label="原文语言" title="原文语言">${srcLangs.map(x=>`<option value="${esc(x)}" ${x===initCfg.source?'selected':''}>${esc(x)}</option>`).join('')}</select>
+        <button type="button" class="tr-ic-btn" id="tr-swap" aria-label="互换语言" title="互换原文与目标语言">${IC_SWAP}</button>
+        <input class="tr-lang-target" id="tr-target" list="tr-languages" value="${esc(initCfg.target)}" aria-label="目标语言" title="目标语言（可直接输入自定义语言）">
+        <datalist id="tr-languages">${LANGUAGES.map(x=>`<option value="${esc(x)}">`).join('')}</datalist>
+        <span class="tr-top-spacer"></span>
+        <select class="tr-svc-select" id="tr-provider" aria-label="翻译服务" title="切换翻译服务">${getProfiles().map(p=>`<option value="${esc(p.id)}" ${p.id===store().activeId?'selected':''}>${esc(p.name||p.model||'翻译服务')}</option>`).join('')}</select>
+        <button type="button" class="tr-ic-btn" id="tr-settings" aria-label="管理翻译服务" title="管理翻译服务">${IC_GEAR}</button>
+        <button type="button" class="tr-ic-btn x" id="tr-x" aria-label="关闭" title="关闭（Esc）">${IC_X}</button>
       </div>
-      <div class="m-foot">
+      <div class="tr-body">
+        <div class="tr-src-box">
+          <textarea class="tr-src" id="tr-src" spellcheck="false" rows="3"
+            placeholder="输入或粘贴要翻译的词句…"></textarea>
+          <button type="button" class="tr-ic-btn tr-clear-btn" id="tr-clear" aria-label="清空原文" title="清空原文" hidden>${IC_X}</button>
+        </div>
+        <div class="tr-dst-card">
+          <div class="tr-dst" id="tr-dst"></div>
+          <button type="button" class="tr-ic-btn tr-copy-ic" id="tr-copy-ic" aria-label="复制译文" title="复制译文" hidden>${IC_COPY}</button>
+        </div>
+      </div>
+      <div class="tr-foot">
         <span class="tr-hint">回车翻译 · Shift+Enter 换行</span>
-        <button class="tb-btn" id="tr-copy">复制译文</button>
-        <button class="tb-btn" id="tr-do">翻译</button>
-        <button class="tb-btn m-ok" id="tr-close">关闭</button>
+        <button type="button" class="tr-btn-ghost" id="tr-close">关闭</button>
+        <button type="button" class="tr-btn-ghost" id="tr-copy">复制</button>
+        <button type="button" class="tr-btn-primary" id="tr-do">翻译</button>
       </div>`;
     Modal.show(box);
 
     const srcEl = box.querySelector('#tr-src');
     const dstEl = box.querySelector('#tr-dst');
-    const currentBox=box,button=box.querySelector('#tr-do');
-    let translated=false;
+    const sourceEl = box.querySelector('#tr-source');
+    const targetEl = box.querySelector('#tr-target');
+    const clearBtn = box.querySelector('#tr-clear');
+    const copyIcBtn = box.querySelector('#tr-copy-ic');
+    const copyBtn = box.querySelector('#tr-copy');
+    const currentBox = box, button = box.querySelector('#tr-do');
+    let translated = false;
+    let copyTimer = null;
     srcEl.value = initialSrc || '';
+
+    function syncUtilityButtons() {
+      if (clearBtn) clearBtn.hidden = !srcEl.value;
+      if (copyIcBtn) copyIcBtn.hidden = !translated || dstEl.classList.contains('tr-pending') || !(dstEl.textContent || '').trim();
+    }
+    function resetCopyFeedback() {
+      if (copyTimer) { clearTimeout(copyTimer); copyTimer = null; }
+      if (copyIcBtn) { copyIcBtn.classList.remove('copied'); copyIcBtn.innerHTML = IC_COPY; }
+      if (copyBtn) { copyBtn.classList.remove('copied'); copyBtn.textContent = '复制'; }
+    }
+    syncUtilityButtons();
 
     async function doTranslate() {
       const src = srcEl.value.trim();
@@ -112,8 +146,10 @@ const Translate = (() => {
       if(!cfg.baseUrl||!cfg.model){MI.toast('请先配置翻译服务','err');return;}
       const target = cfg.target || '中文';
       const ticket=++requestSerial;translated=false;button.disabled=true;
+      resetCopyFeedback();
       dstEl.classList.add('tr-pending');
       dstEl.textContent = '翻译中…';
+      syncUtilityButtons();
       let r;
       try {
         r = await window.myIDE.llm.chat(cfg, [
@@ -131,11 +167,53 @@ const Translate = (() => {
       if (r?.error || !r?.text) MI.toast('翻译失败：' + (r?.error || '服务没有返回结果'), 'err');
       else dstEl.textContent = r.text;
       translated=!!(r&&!r.error&&r.text);
+      syncUtilityButtons();
+    }
+
+    function copyResult() {
+      const txt = dstEl.textContent || '';
+      if (!translated || !txt.trim() || dstEl.classList.contains('tr-pending')) { MI.toast('还没有译文', 'err'); return; }
+      MI.copyText(txt);
+      resetCopyFeedback();
+      if (copyIcBtn) { copyIcBtn.classList.add('copied'); copyIcBtn.innerHTML = IC_CHECK; }
+      if (copyBtn) { copyBtn.classList.add('copied'); copyBtn.innerHTML = IC_CHECK + '<span>已复制</span>'; }
+      copyTimer = setTimeout(() => resetCopyFeedback(), 1300);
     }
 
     box.querySelector('#tr-x').onclick = closeBox;
     box.querySelector('#tr-close').onclick = closeBox;
     box.querySelector('#tr-do').onclick = () => doTranslate();
+    box.querySelector('#tr-copy').onclick = copyResult;
+    if (copyIcBtn) copyIcBtn.onclick = copyResult;
+    if (clearBtn) {
+      clearBtn.onclick = () => {
+        requestSerial++; button.disabled = false; translated = false;
+        resetCopyFeedback();
+        srcEl.value = '';
+        dstEl.classList.remove('tr-pending'); dstEl.textContent = '';
+        syncUtilityButtons();
+        srcEl.focus();
+      };
+    }
+    box.querySelector('#tr-swap').onclick = () => {
+      const prevSrc = sourceEl.value;
+      const prevDst = targetEl.value.trim() || '中文';
+      const nextSrc = prevDst;
+      const nextDst = prevSrc === '自动检测' ? (prevDst === '中文' ? '英文' : '中文') : prevSrc;
+      if (![...sourceEl.options].some((o) => o.value === nextSrc)) {
+        const opt = document.createElement('option');
+        opt.value = nextSrc; opt.textContent = nextSrc;
+        sourceEl.appendChild(opt);
+      }
+      sourceEl.value = nextSrc;
+      targetEl.value = nextDst;
+      setLanguages(nextSrc, nextDst);
+      if (translated && (dstEl.textContent || '').trim()) {
+        srcEl.value = dstEl.textContent.trim();
+        syncUtilityButtons();
+      }
+      if (srcEl.value.trim()) doTranslate();
+    };
     box.querySelector('#tr-settings').onclick=()=>{
       const before=JSON.stringify(getConfig());
       // 设置覆盖在翻译上方，返回时更新实际选用的服务，原文和已完成的译文仍留在原弹窗。
@@ -145,22 +223,21 @@ const Translate = (() => {
         currentBox.style.display='';
         const cfg=getConfig(),service=currentBox.querySelector('#tr-provider');
         service.innerHTML=getProfiles().map(p=>`<option value="${esc(p.id)}">${esc(p.name||p.model||'翻译服务')}</option>`).join('');service.value=cfg.id||'';
-        currentBox.querySelector('#tr-target').value=cfg.target;
+        targetEl.value=cfg.target;
         if(before!==JSON.stringify(cfg)){
-          requestSerial++;button.disabled=false;translated=false;dstEl.classList.remove('tr-pending');dstEl.textContent='';
+          requestSerial++;button.disabled=false;translated=false;resetCopyFeedback();dstEl.classList.remove('tr-pending');dstEl.textContent='';syncUtilityButtons();
           if(srcEl.value.trim())doTranslate();
         }
       });
     };
-    const changeLanguage=()=>{setLanguages(box.querySelector('#tr-source').value,box.querySelector('#tr-target').value.trim());if(srcEl.value.trim())doTranslate();};
-    box.querySelector('#tr-source').onchange=changeLanguage;box.querySelector('#tr-target').onchange=changeLanguage;
+    const changeLanguage=()=>{setLanguages(sourceEl.value,targetEl.value.trim());if(srcEl.value.trim())doTranslate();};
+    sourceEl.onchange=changeLanguage;targetEl.onchange=changeLanguage;
     box.querySelector('#tr-provider').onchange=e=>{selectProfile(e.target.value);if(srcEl.value.trim())doTranslate();};
-    srcEl.addEventListener('input',()=>{requestSerial++;button.disabled=false;translated=false;dstEl.classList.remove('tr-pending');dstEl.textContent='';});
-    box.querySelector('#tr-copy').onclick = () => {
-      const txt = dstEl.textContent || '';
-      if (!translated || !txt.trim() || dstEl.classList.contains('tr-pending')) { MI.toast('还没有译文', 'err'); return; }
-      MI.copyText(txt);
-    };
+    srcEl.addEventListener('input',()=>{requestSerial++;button.disabled=false;translated=false;resetCopyFeedback();dstEl.classList.remove('tr-pending');dstEl.textContent='';syncUtilityButtons();});
+    box.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeBox(); }
+    });
     srcEl.addEventListener('keydown', (e) => {
       // 回车直接翻译（2026-11-03 用户要求），Ctrl+Enter 保留。
       // ⚠ 必须排除输入法组合态：中文输入时按回车是「上屏候选词」，
@@ -169,7 +246,6 @@ const Translate = (() => {
       // Shift+Enter 留给换行 —— 多行原文（尤其是粘贴的段落）需要它。
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Enter' && !e.shiftKey && !e.altKey) { e.preventDefault(); doTranslate(); }
-      else if (e.key === 'Escape') { e.preventDefault(); closeBox(); }
     });
 
     srcEl.focus();
