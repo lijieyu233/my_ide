@@ -67,6 +67,16 @@ console.log(a);
 
 > 引用块测试
 
+> [!tip] 提示标题
+> Callout 样式同步验证
+
+## 流程图
+
+\`\`\`mermaid
+flowchart TD
+  A[开始] --> B[完成]
+\`\`\`
+
 ==高亮== 与 ~~删除线~~
 `;
 fs.writeFileSync(path.join(project, 'doc.md'), MD);
@@ -102,23 +112,44 @@ const wait = async (s, ms = 10000) => { const end = Date.now() + ms; while (Date
     // ① 生成 HTML（不写盘，直接验内容）
     const built = await probe(`(async () => {
       const r = await window.MdExport.build(window.Viewer.activeTab);
-      return { html: r.html, title: r.title, imgStats: r.imgStats };
+      return { html: r.html, title: r.title, imgStats: r.imgStats, mermaidStats: r.mermaidStats };
     })()`);
+    const headCss = built.html.split('<body')[0];
     check('生成的 HTML 有 doctype 与 <html>', /^<!doctype html>/i.test(built.html) && /<html/i.test(built.html));
     check('标题取正文第一个 H1', built.title === '导出测试文档', built.title);
     check('CSS 内联进 <style>（单文件自包含）', /<style>[\s\S]*<body/i.test(built.html));
-    check('导出样式不依赖应用主题变量', !/var\(--/.test(built.html.split('<body')[0]));
+    check('导出样式不依赖应用主题变量', !/var\(--/.test(headCss));
+    check('导出样式与当前主题画布色一致（Codex）', /body\s*\{[\s\S]*background:\s*rgb\(31,\s*34,\s*35\)/.test(headCss));
+    check('导出样式含方案B表格、代码高亮、Callout、Mermaid 微卡规则',
+      headCss.includes('.md-view .md-table-wrap')
+      && headCss.includes('.hljs-keyword')
+      && headCss.includes('.md-view .md-callout')
+      && headCss.includes('.md-view .mermaid-box')
+      && !/\.md-view h1\s*\{[^}]*border-bottom/.test(headCss));
     // 渲染器会在文字外包一层 <span>（PreviewLocation 做行号定位用），断言要容忍它
     check('含 h1/h2 标题', /<h1[^>]*>(?:<span>)?导出测试文档/.test(built.html) && /<h2[^>]*>(?:<span>)?列表/.test(built.html));
     check('含加粗与行内代码', /<strong>(?:<span>)?加粗/.test(built.html) && /<code>行内代码<\/code>/.test(built.html));
     check('含列表与嵌套列表', /<ul>[\s\S]*<li>(?:<span>)?第一项/.test(built.html) && /<ul>[\s\S]*<ul>/.test(built.html));
     check('含代码块（带语言 class）', /<pre[^>]*><code[^>]*class="[^"]*language-js/.test(built.html), JSON.stringify(built.html.match(/<pre[\s\S]{0,120}/)?.[0]));
-    check('含表格', /<table>[\s\S]*<th/.test(built.html));
-    check('含引用块', /<blockquote>/.test(built.html));
+    check('含表格（方案B容器）', /<div class="md-table-wrap"><table>[\s\S]*<th/.test(built.html));
+    check('含引用块与 Callout', /<blockquote>/.test(built.html) && /class="md-callout co-tip"/.test(built.html));
+    check('Mermaid 已渲染为内联 SVG（非空壳）', /<div class="mermaid-box">[\s\S]*<svg[\s\S]*<\/svg>[\s\S]*<\/div>/.test(built.html) && built.mermaidStats?.rendered === 1, JSON.stringify(built.mermaidStats));
     check('含高亮与删除线（marked 扩展生效）', /<mark>(?:<span>)?高亮/.test(built.html) && /<del>(?:<span>)?删除线/.test(built.html));
     check('图片被转成 base64 内嵌', /<img[^>]+src="data:image\/png;base64,/.test(built.html), JSON.stringify(built.imgStats));
     check('图片内嵌统计正确', built.imgStats.inlined === 1 && built.imgStats.failed === 0, JSON.stringify(built.imgStats));
     check('导出文件不再引用本地相对路径', !/<img[^>]+src="img\//.test(built.html));
+
+    // ①b 切到反重力主题再导出，确认配色实时跟随当前主题且无 var(-- 泄漏
+    const agBuilt = await probe(`(async () => {
+      Theme.set('antigravity');
+      const r = await window.MdExport.build(window.Viewer.activeTab);
+      Theme.set('codex');
+      return { head: r.html.split('<body')[0] };
+    })()`);
+    check('切到反重力主题后导出配色同步（#17171a / #79adff）',
+      !/var\(--/.test(agBuilt.head)
+      && /body\s*\{[\s\S]*background:\s*rgb\(23,\s*23,\s*26\)/.test(agBuilt.head)
+      && /color:\s*rgb\(121,\s*173,\s*255\)/.test(agBuilt.head));
 
     // ② 真实写盘（不弹保存框，直接走 fs.writeFile）
     const outPath = path.join(home, 'out.html');

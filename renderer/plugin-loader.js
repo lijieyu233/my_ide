@@ -1077,6 +1077,7 @@ MI.registerRenderer(['md', 'markdown'], ({ path, content }) => {
         const pre = el.parentElement;
         const div = document.createElement('div');
         div.className = 'mermaid-box';
+        div.dataset.mermaidSource = code;
         pre.replaceWith(div);
         let renderSeq = 0;
         const mountSvg = (modeId, svgHtml) => {
