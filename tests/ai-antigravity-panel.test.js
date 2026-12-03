@@ -508,5 +508,38 @@ async function test(name,fn){const f=fixture();fixtures.push(f);await fn(f);pass
   assert.equal(f2.w.AiPanel.aiState().current,'antigravity:uncached-a2');
   assert.equal(f2.history[0].target.nativeSessionId,'uncached-a2');
  });
+ await test('Antigravity 后台会话完成后未查看显示绿色未读状态提示，点击查看后清除',async f=>{
+  f.items=[
+   {sessionId:'native-bg-1',cwd:'C:/fixture/A',rootDir:'C:/fixture/A',title:'Md表格UI样式优化与图表交互',updatedAt:1796281000000,running:true,readOnly:false},
+   {sessionId:'native-bg-2',cwd:'C:/fixture/A',rootDir:'C:/fixture/A',title:'Markdown UI分割线优化方案',updatedAt:1796281500000,running:true,readOnly:false},
+   {sessionId:'native-cur',cwd:'C:/fixture/A',rootDir:'C:/fixture/A',title:'my_ide',updatedAt:1796281800000,running:false,readOnly:false},
+  ];
+  f.onHistory=(_cfg,target)=>({ok:true,rootDir:'C:/fixture/A',nativeSessionId:target.nativeSessionId,readOnly:false,messages:[{role:'user',content:'问题'},{role:'assistant',content:'已完成回复：'+target.nativeSessionId}]});
+  await f.enable();
+  f.w.document.hasFocus=()=>true;
+  f.w.AiPanel.syncSessionSidebar(true);
+  await until(()=>f.w.document.querySelector('[data-id="antigravity:native-cur"]'));
+  // 先停留在 my_ide 会话
+  f.w.document.querySelector('[data-id="antigravity:native-cur"] .ai-hist-open').click();
+  await until(()=>f.w.document.getElementById('ai-msgs').textContent.includes('已完成回复：native-cur'));
+  // 场景1：native-bg-1 在目录轮询中从 running 变为已完成 → 立即显示未读绿点
+  f.items[0]={...f.items[0],running:false,updatedAt:1796281900000};
+  f.w.document.querySelector('[data-hist-refresh]').click();
+  await until(()=>f.w.document.querySelector('[data-id="antigravity:native-bg-1"] .ai-hist-unread'));
+  const row1=f.w.document.querySelector('[data-id="antigravity:native-bg-1"]');
+  assert(row1.classList.contains('unread'),'目录轮询完成态标为 unread');
+  assert(row1.querySelector('.ai-hist-unread'),'完成未查看会话应有未读状态点');
+  // 场景2：native-bg-2 通过 detachedCompleted 后台事件完成 → 立即显示未读绿点
+  f.items[1]={...f.items[1],running:false,updatedAt:1796281950000};
+  await f.event({type:'detachedCompleted',nativeSessionId:'native-bg-2',result:{stopReason:'end_turn'}});
+  await until(()=>f.w.document.querySelector('[data-id="antigravity:native-bg-2"] .ai-hist-unread'));
+  assert(f.w.document.querySelector('[data-id="antigravity:native-bg-2"]').classList.contains('unread'),'detachedCompleted 应标为 unread');
+  // 点击查看 native-bg-1 → 未读状态点清除，native-bg-2 仍保留未读状态点
+  f.w.document.querySelector('[data-id="antigravity:native-bg-1"] .ai-hist-open').click();
+  await until(()=>f.w.document.getElementById('ai-msgs').textContent.includes('已完成回复：native-bg-1'));
+  await until(()=>!f.w.document.querySelector('[data-id="antigravity:native-bg-1"] .ai-hist-unread'));
+  assert(!f.w.document.querySelector('[data-id="antigravity:native-bg-1"]').classList.contains('unread'),'查看后清除 unread 类');
+  assert(f.w.document.querySelector('[data-id="antigravity:native-bg-2"] .ai-hist-unread'),'未查看的另一会话仍保留未读状态点');
+ });
  console.log('Antigravity renderer: '+passed+' passed');
 })().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>fixtures.forEach(f=>f.close()));

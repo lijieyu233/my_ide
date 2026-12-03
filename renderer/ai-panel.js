@@ -1967,6 +1967,9 @@ const AiPanel = (() => {
     if (!result.ok || actual !== value) { MI.toast(result.error || 'Antigravity 尚未确认配置，保留原选择','err'); return; }
     await setConfig({[id === 'model' ? 'antigravityModel' : 'antigravityReasoning']:actual});
   }
+  const agyObservedRunning = new Set();
+  const agyObservedUpdated = new Map();
+  let agyCatalogSeededScope = '';
   async function refreshAntigravityCatalog({manual = false,background = false} = {}) {
     if (getConfig().engine !== 'antigravity' || antigravityCliStopped || antigravitySignedOut || antigravityAccountBusy) return;
     const cfg = {...getConfig(),...dshView()}, scope = sessKey(), launcher = cfg.antigravityPath || '';
@@ -1977,7 +1980,27 @@ const AiPanel = (() => {
         const result = await window.myIDE.ai.antigravitySessions(cfg);
         if (getConfig().engine !== 'antigravity' || scope !== sessKey() || antigravityCatalogRequest !== request) return;
         if (!result?.ok) throw Error(result?.error || '会话目录读取失败');
-        antigravityCatalog = {...result,scope,launcher,items:result.items || result.sessions || [],projects:result.projects || []};
+        const nextItems = result.items || result.sessions || [];
+        const seeded = agyCatalogSeededScope === scope;
+        for (const item of nextItems) {
+          const nativeId = item.nativeSessionId || item.sessionId;
+          if (!nativeId) continue;
+          const updatedMs = toEpochMs(item.updatedAt);
+          const wasRunning = agyObservedRunning.has(nativeId);
+          const prevUpdated = agyObservedUpdated.get(nativeId);
+          if (item.running) {
+            agyObservedRunning.add(nativeId);
+          } else {
+            agyObservedRunning.delete(nativeId);
+            if (wasRunning || (seeded && prevUpdated != null && updatedMs > prevUpdated)) {
+              const viewing = !backgroundView && getConfig().engine === 'antigravity' && canSeeHistoryReply() && dshSessionAccess?.hostId === nativeId;
+              saveHistoryCompletion(historyAgyKey(nativeId), 'ts:' + (updatedMs || Date.now()), !viewing);
+            }
+          }
+          if (updatedMs) agyObservedUpdated.set(nativeId, updatedMs);
+        }
+        agyCatalogSeededScope = scope;
+        antigravityCatalog = {...result,scope,launcher,items:nextItems,projects:result.projects || []};
       } catch(error) { if (manual && !antigravityCliStopped && scope === sessKey()) MI.toast(error.message,'err'); }
       finally {
         if (antigravityCatalogRequest === request) {
@@ -2348,6 +2371,9 @@ const AiPanel = (() => {
       }
     } catch {}
   }
+  const agyDesktopObservedRunning = new Set();
+  const agyDesktopObservedUpdated = new Map();
+  let agyDesktopCatalogSeeded = false;
   async function refreshAntigravityDesktopCatalog({ background = false, manual = false } = {}) {
     if (!isAgyDesktop()) return;
     if (agyDesktopCatalogRequest) return agyDesktopCatalogRequest;
@@ -2357,7 +2383,26 @@ const AiPanel = (() => {
         const res = await window.myIDE?.ai?.antigravityDesktopList?.({ workspaceRoot: root, scope: 'all', limit: 120 });
         if (!isAgyDesktop()) return;
         if (res?.ok) {
-          agyDesktopCatalog = { ...res, items: res.items || [], projects: res.projects || [], fetchedAt: Date.now() };
+          const nextItems = res.items || [];
+          for (const item of nextItems) {
+            const cid = item.id;
+            if (!cid) continue;
+            const updatedMs = toEpochMs(item.updatedAt);
+            const wasRunning = agyDesktopObservedRunning.has(cid);
+            const prevUpdated = agyDesktopObservedUpdated.get(cid);
+            if (item.running) {
+              agyDesktopObservedRunning.add(cid);
+            } else {
+              agyDesktopObservedRunning.delete(cid);
+              if (wasRunning || (agyDesktopCatalogSeeded && prevUpdated != null && updatedMs > prevUpdated)) {
+                const viewing = isAgyDesktop() && agyDesktopActiveId === cid && canSeeHistoryReply() && !agyDesktopRunning(cid);
+                saveHistoryCompletion(historyAgyDesktopKey(cid), 'ts:' + (updatedMs || Date.now()), !viewing);
+              }
+            }
+            if (updatedMs) agyDesktopObservedUpdated.set(cid, updatedMs);
+          }
+          agyDesktopCatalogSeeded = true;
+          agyDesktopCatalog = { ...res, items: nextItems, projects: res.projects || [], fetchedAt: Date.now() };
           dshOptionsState = 'ready';
         } else if (!background || manual) {
           MI.toast(res?.error || '读取 Antigravity 桌面端会话失败', 'err');
@@ -2435,7 +2480,7 @@ const AiPanel = (() => {
     renderAgyDesktopArtifacts();
     void window.myIDE?.ai?.antigravityDesktopWatch?.(nativeId);
     dshOptionsState = 'ready';
-    refreshModelSel(); setBusyUI(false); antigravityDesktopConnectionInfo(); syncAgyDesktopRunState();
+    refreshModelSel(); setBusyUI(false); antigravityDesktopConnectionInfo(); syncAgyDesktopRunState(); refreshHistInPlace();
   }
   async function sendAntigravityDesktop() {
     if (rejectDshSend()) return;
@@ -2479,17 +2524,22 @@ const AiPanel = (() => {
       if (cid) {
         if (payload.event.event === 'Stop') {
           agyDesktopHookRunning.set(cid, { running: false, label: '', ts: Date.now() });
+          agyDesktopObservedRunning.delete(cid);
           if (cid === agyDesktopActiveId && agyDesktopActiveData) agyDesktopActiveData.running = false;
+          const viewing = isAgyDesktop() && cid === agyDesktopActiveId && canSeeHistoryReply();
+          saveHistoryCompletion(historyAgyDesktopKey(cid), 'hook:' + Date.now(), !viewing);
         } else if (['SessionStart', 'PostToolUse'].includes(payload.event.event)) {
           const label = payload.event.event === 'PostToolUse' && payload.event.toolName
             ? '桌面端刚完成 ' + payload.event.toolName + '，正在继续'
             : '桌面端正在思考';
           agyDesktopHookRunning.set(cid, { running: true, label, ts: Date.now() });
+          agyDesktopObservedRunning.add(cid);
         }
       }
       if (isAgyDesktop()) {
         antigravityDesktopConnectionInfo();
         syncAgyDesktopRunState();
+        refreshHistInPlace();
         void refreshAntigravityDesktopCatalog({ background: true });
       } else if (payload.event.event === 'Stop') {
         MI.toast('Antigravity 桌面端任务已完成', 'ok');
@@ -5157,14 +5207,23 @@ const AiPanel = (() => {
   } catch {}
   const historyRunKey = (engine, id, root) => JSON.stringify([engine, pathKey(root), id]);
   const historyCodexKey = id => 'codex:' + id;
+  const historyAgyKey = id => 'antigravity:' + id;
+  const historyAgyDesktopKey = id => 'agyd:' + id;
   function historyCompletionKey(run) {
     const { sessionId, rootId } = run.identity;
+    if (run.engine === 'antigravity') {
+      const nativeId = run.nativeState?.threadId
+        || (dshSessionAccess?.sessionId === sessionId ? dshSessionAccess.hostId : '')
+        || loadSessions(LS_SESS + ':' + rootId + ':antigravity').find(s => s.id === sessionId)?.nativeSessionId
+        || (String(sessionId || '').startsWith('antigravity:') ? String(sessionId).slice(12) : '');
+      if (nativeId) return historyAgyKey(nativeId);
+    }
     const threadId = isCodex(run.engine) && run.nativeState?.threadId;
     return threadId ? historyCodexKey(threadId) : historyRunKey(run.engine, sessionId, rootId);
   }
   const canSeeHistoryReply = () => !backgroundView && panel && !panel.classList.contains('hidden') &&
     !document.hidden && document.hasFocus() && !historyReplayJob &&
-    (!dshSessionAccess || dshSessionAccess.state === 'ready');
+    (!dshSessionAccess || dshSessionAccess.state === 'ready' || (dshSessionAccess.readOnly && dshSessionAccess.hasHistory));
 
   function saveHistoryCompletion(key, turn, unread) {
     const previous = historyCompletions.get(key);
@@ -5185,6 +5244,15 @@ const AiPanel = (() => {
       const threadId = item?.threadId || dshSessionAccess?.hostId || currentRun?.nativeState?.threadId;
       // When following an external turn, wait for the final history refresh before clearing its mark.
       if (threadId && (!codexLiveView?.observed || codexLiveView.threadId !== threadId)) keys.push(historyCodexKey(threadId));
+    } else if (engine === 'antigravity') {
+      const saved = loadSessions().find(item => item.id === curSessionId);
+      const nativeId = (dshSessionAccess?.sessionId === curSessionId ? dshSessionAccess.hostId : '')
+        || saved?.nativeSessionId
+        || (String(curSessionId).startsWith('antigravity:') ? String(curSessionId).slice(12) : '');
+      if (nativeId && agyDetachedRun?.nativeSessionId !== nativeId) keys.push(historyAgyKey(nativeId));
+    } else if (engine === 'antigravity-desktop') {
+      const nativeId = agyDesktopActiveId || (String(curSessionId).startsWith('agyd:') ? String(curSessionId).slice(5) : '');
+      if (nativeId && !agyDesktopRunning(nativeId)) keys.push(historyAgyDesktopKey(nativeId));
     }
     for (const key of keys) {
       const mark = historyCompletions.get(key);
@@ -5194,7 +5262,9 @@ const AiPanel = (() => {
 
   function historyReplyUnread(engine, session) {
     const native = session.codexThreadId && historyCompletions.get(historyCodexKey(session.codexThreadId));
-    return !!(native?.unread || historyCompletions.get(historyRunKey(engine, session.id, session.rootDir))?.unread);
+    const agy = engine === 'antigravity' && session.nativeSessionId && historyCompletions.get(historyAgyKey(session.nativeSessionId));
+    const agyd = engine === 'antigravity-desktop' && session.nativeSessionId && historyCompletions.get(historyAgyDesktopKey(session.nativeSessionId));
+    return !!(native?.unread || agy?.unread || agyd?.unread || historyCompletions.get(historyRunKey(engine, session.id, session.rootDir))?.unread);
   }
 
   let histSidebar = null, histSidebarVisible = false;
@@ -6264,7 +6334,8 @@ const AiPanel = (() => {
   }
 
   function historyStatusIcon(running, unread) {
-    return '<span class="ai-hist-indicator" aria-hidden="true">' +
+    const tip = running ? ' title="运行中"' : unread ? ' title="已完成 · 未查看"' : '';
+    return '<span class="ai-hist-indicator" aria-hidden="true"' + tip + '>' +
       (running ? '<span class="ai-hist-run"></span>' : unread ? '<span class="ai-hist-unread"></span>' : '') + '</span>';
   }
 
@@ -6421,7 +6492,7 @@ const AiPanel = (() => {
         const state = isRunning ? '运行中' : unread ? '未读回复' : '';
         const time = session.ts ? relTime(session.ts) : '';
         const hint = session.unknownRoot ? '工作区未经确认' : session.localOnly && dsh ? 'MyIDE 本地记录' : '';
-        groupHtml += '<div class="ai-hist-row' + (selected ? ' cur' : '') + (isRunning ? ' running' : '') + '" data-id="' + esc(session.id) + '" data-root="' + esc(session.rootDir || '') + '"' +
+        groupHtml += '<div class="ai-hist-row' + (selected ? ' cur' : '') + (isRunning ? ' running' : '') + (!isRunning && unread ? ' unread' : '') + '" data-id="' + esc(session.id) + '" data-root="' + esc(session.rootDir || '') + '"' +
           (selected ? ' aria-current="true"' : '') + (picked ? ' data-batch-selected' : '') + (pinRanks.has(session.hostId) ? ' data-pinned' : '') +
           (codex && !narrow && !activity ? codexSortAttributes(codexSessionScope, codexSessionId(session)) : '') +
           '><button type="button" class="ai-hist-open"' + (session.unknownRoot ? ' disabled' : ' aria-haspopup="menu"') +
@@ -8895,13 +8966,20 @@ const AiPanel = (() => {
       return;
     }
     if (event.type === 'backgroundCompleted') {
+      if (event.nativeSessionId) {
+        agyObservedRunning.delete(event.nativeSessionId);
+        const viewing = !backgroundView && getConfig().engine === 'antigravity' && event.nativeSessionId === dshSessionAccess?.hostId && canSeeHistoryReply();
+        saveHistoryCompletion(historyAgyKey(event.nativeSessionId), 'bg:' + Date.now(), !viewing);
+      }
       if (agyBgActivity?.nativeSessionId === event.nativeSessionId) {
         agyBgActivity = null;
         renderAgyDetachedRunState(null, true);
       }
+      refreshHistInPlace();
       return;
     }
     if (event.type === 'detachedUpdate') {
+      if (event.nativeSessionId) agyObservedRunning.add(event.nativeSessionId);
       if (!backgroundView && getConfig().engine === 'antigravity' && event.nativeSessionId &&
           (event.nativeSessionId === dshSessionAccess?.hostId || agyDetachedRun?.nativeSessionId === event.nativeSessionId)) {
         const recentlyCompleted = !agyDetachedRun && (Date.now() - (agyDetachedCompletedAt.get(event.nativeSessionId) || 0)) < 2000;
@@ -8919,8 +8997,11 @@ const AiPanel = (() => {
     if (event.type === 'detachedCompleted') {
       const matchesCurrent = !backgroundView && getConfig().engine === 'antigravity' && event.nativeSessionId && event.nativeSessionId === dshSessionAccess?.hostId;
       if (event.nativeSessionId) {
+        agyObservedRunning.delete(event.nativeSessionId);
         agyDetachedCompletedAt.set(event.nativeSessionId, Date.now());
         if (agyDetachedCompletedAt.size > 64) agyDetachedCompletedAt.delete(agyDetachedCompletedAt.keys().next().value);
+        const viewing = matchesCurrent && canSeeHistoryReply();
+        saveHistoryCompletion(historyAgyKey(event.nativeSessionId), 'det:' + Date.now(), !viewing);
       }
       dshOptionsTicket++;
       if (agyDetachedRun?.nativeSessionId === event.nativeSessionId) {
