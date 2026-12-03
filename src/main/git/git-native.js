@@ -541,6 +541,83 @@ async function addPaths(repo, files, force) {
   return { ok: true };
 }
 
+// 批量从 index 移除已删除的文件：单条 `git update-index --force-remove -z --stdin`
+// 替代 1700+ 次 isomorphic-git git.remove 非原子全量覆写 .git/index（防绿盾下 Invalid checksum 与 O(N²) 写盘）
+async function removePaths(repo, files) {
+  const list = [...new Set((files || []).filter(Boolean))];
+  if (!list.length) return { ok: true };
+  const input = Buffer.from(list.join('\0') + '\0', 'utf8');
+  const r = await runRetry(['update-index', '--force-remove', '-z', '--stdin'], { cwd: repo, timeout: 60000, env: NO_EDIT, input });
+  return r.ok ? { ok: true } : { ok: false, error: r.stderr.trim() || r.stdout.trim() || r.error };
+}
+
+// 批量把未勾选但已暂存的文件临时退回 HEAD（有 HEAD 用 reset HEAD -- chunk；无 HEAD 用 force-remove）
+async function resetIndexPaths(repo, files, hasHead) {
+  const list = [...new Set((files || []).filter(Boolean))];
+  if (!list.length) return { ok: true };
+  if (!hasHead) return removePaths(repo, list);
+  const chunks = [];
+  let cur = [], chars = 0;
+  for (const f of list) {
+    const len = String(f).length + 3;
+    if (cur.length >= 100 || (cur.length && chars + len > 12000)) {
+      chunks.push(cur);
+      cur = [];
+      chars = 0;
+    }
+    cur.push(f);
+    chars += len;
+  }
+  if (cur.length) chunks.push(cur);
+  for (const chunk of chunks) {
+    const r = await runRetry(['--literal-pathspecs', 'reset', '-q', 'HEAD', '--', ...chunk], { cwd: repo, timeout: 30000, env: NO_EDIT });
+    if (!r.ok) return { ok: false, error: r.stderr.trim() || r.stdout.trim() || r.error };
+  }
+  return { ok: true };
+}
+
+// 批量还原提交事务前记录的外部暂存条目（单条 `update-index -z --index-info` + 必要时 force-remove）
+async function restoreIndexEntries(repo, entries) {
+  const toRestore = [], toRemove = [];
+  for (const item of (entries || [])) {
+    if (!item || !item.path) continue;
+    if (item.oid) {
+      const modeOct = Number(item.mode || 33188).toString(8).padStart(6, '0');
+      toRestore.push(`${modeOct} ${item.oid}\t${item.path}`);
+    } else {
+      toRemove.push(item.path);
+    }
+  }
+  if (toRestore.length) {
+    const input = Buffer.from(toRestore.join('\0') + '\0', 'utf8');
+    const r = await runRetry(['update-index', '-z', '--index-info'], { cwd: repo, timeout: 60000, env: NO_EDIT, input });
+    if (!r.ok) return { ok: false, error: r.stderr.trim() || r.stdout.trim() || r.error };
+  }
+  if (toRemove.length) {
+    const r = await removePaths(repo, toRemove);
+    if (!r.ok) return r;
+  }
+  return { ok: true };
+}
+
+// 原生提交：使用 git 自己的原子 index.lock 与对象写入，彻底避免 isomorphic-git 读大索引校验异常
+async function commitNative(repo, { message, author, amend = false }) {
+  const env = Object.assign({}, NO_EDIT);
+  if (author && author.name) {
+    env.GIT_AUTHOR_NAME = String(author.name);
+    env.GIT_COMMITTER_NAME = String(author.name);
+  }
+  if (author && author.email) {
+    env.GIT_AUTHOR_EMAIL = String(author.email);
+    env.GIT_COMMITTER_EMAIL = String(author.email);
+  }
+  const args = ['commit', '--no-verify', '--allow-empty', '--cleanup=verbatim', '-F', '-'];
+  if (amend) args.splice(1, 0, '--amend');
+  const r = await run(args, { cwd: repo, timeout: 120000, env, input: Buffer.from(String(message ?? ''), 'utf8') });
+  if (!r.ok) return { ok: false, error: r.stderr.trim() || r.stdout.trim() || r.error };
+  return { ok: true };
+}
+
 // M4 收尾：安全强推。--force-with-lease 不带参数 = 以「本地记录的远程跟踪引用」为租约：
 // 上次 fetch 之后远程又被别人推过 → 推送被拒绝（比 --force 裸推安全）。
 async function pushForceWithLease(repo, remote, branch) {
@@ -712,6 +789,6 @@ module.exports = {
   checkout, branchCreate, branchRename, branchDelete,
   resolveCustom, readWorktreeText, pushForceWithLease, setUpstream, unsetUpstream, NO_EDIT,
   precommitRun, scanTodo, runShell,
-  // 行尾归一化闭环（文档 088）：从工作区收进 index 的那一步
-  addPath, addPaths,
+  // 行尾归一化闭环（文档 088）：从工作区收进 index 的那一步 + 原生批量提交事务
+  addPath, addPaths, removePaths, resetIndexPaths, restoreIndexEntries, commitNative,
 };

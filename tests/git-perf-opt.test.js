@@ -76,6 +76,51 @@ async function test(name, fn) {
       assert(st.changed.every((c) => c.inIndexOnly), '四个文件应全部进入暂存区');
     });
 
+    await test('批量提交 1200 个已删中文/空格文件 + 修改文件 + 保留外部暂存（防 GitIndex 校验损坏）', async () => {
+      const repo = path.join(tmpRoot, 'repo-mass-delete');
+      fs.mkdirSync(repo, { recursive: true });
+      await Git.initRepo(repo);
+      const delFiles = [];
+      for (let i = 0; i < 1200; i++) {
+        const sub = path.join(repo, '项目', '目录 ' + (i % 10));
+        fs.mkdirSync(sub, { recursive: true });
+        const rel = `项目/目录 ${i % 10}/文档_${i}.md`;
+        fs.writeFileSync(path.join(repo, rel), `content ${i}\n`);
+        delFiles.push(rel);
+      }
+      fs.writeFileSync(path.join(repo, 'mod.txt'), 'v1\n');
+      fs.writeFileSync(path.join(repo, 'ext.txt'), 'e1\n');
+      await GitNative.run(['add', '.'], { cwd: repo, env: GitNative.NO_EDIT });
+      await GitNative.commitNative(repo, { message: 'seed 1200', author: { name: 't', email: 't@t.com' } });
+
+      // 外部暂存 ext.txt（本次不勾选，必须原样保留在 index）
+      fs.writeFileSync(path.join(repo, 'ext.txt'), 'e2-staged\n');
+      await GitNative.run(['add', 'ext.txt'], { cwd: repo, env: GitNative.NO_EDIT });
+      // 修改 mod.txt + 删除全部 1200 个文件
+      fs.writeFileSync(path.join(repo, 'mod.txt'), 'v2\n');
+      for (const rel of delFiles) fs.unlinkSync(path.join(repo, rel));
+
+      const t0 = Date.now();
+      const res = await Git.commit(repo, {
+        message: '1',
+        files: [...delFiles, 'mod.txt'],
+        author: { name: 't', email: 't@t.com' },
+      });
+      const elapsed = Date.now() - t0;
+      assert.equal(res.ok, true, '1200 删除提交应成功: ' + res.error);
+      assert(res.oid && /^[a-f0-9]{40}$/i.test(res.oid), '应返回有效 commit oid');
+      assert.equal(res.restored, 1, '外部暂存的 ext.txt 应被还原');
+      const headMod = await GitNative.run(['show', 'HEAD:mod.txt'], { cwd: repo, env: GitNative.NO_EDIT });
+      assert.equal(headMod.stdout, 'v2\n');
+      const headExt = await GitNative.run(['show', 'HEAD:ext.txt'], { cwd: repo, env: GitNative.NO_EDIT });
+      assert.equal(headExt.stdout, 'e1\n', '未勾选的 ext.txt 不应进入 HEAD');
+      const idxExt = await GitNative.run(['show', ':ext.txt'], { cwd: repo, env: GitNative.NO_EDIT });
+      assert.equal(idxExt.stdout, 'e2-staged\n', '外部暂存的 ext.txt 应保留在 index');
+      const remaining = (await GitNative.run(['ls-files'], { cwd: repo, env: GitNative.NO_EDIT })).stdout.trim().split(/\r?\n/);
+      assert.deepEqual(remaining.sort(), ['ext.txt', 'mod.txt'], '1200 个已删文件应全部移出索引');
+      console.log(`    [bench] commit 1200 deleted + 1 modified + 1 staged-preserved: ${elapsed} ms`);
+    });
+
     await test('GitPanel 面板隐藏时延迟构建 DOM，切回 syncVisible(true) 立即渲染且目录折叠懒渲染', async () => {
       const dom = new JSDOM(fs.readFileSync(path.join(__dirname, '../renderer/index.html'), 'utf8'), {
         url: 'https://git-perf.test',

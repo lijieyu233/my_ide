@@ -560,16 +560,28 @@ async function commit(dir, { message, files, amend = false, author: authorOverri
   try { if (fs.existsSync(idxPath)) idxBytes = fs.readFileSync(idxPath); } catch {}
   const touched = [];   // 我们改过 index 条目的文件（提交后要还回去）
   let committed = false;
+  const N = await nativeAvailable();
+  const hasHead = Boolean(await git.resolveRef({ fs, dir: root, ref: 'HEAD' }).catch(() => null));
   try {
     if (files) {
       const sel = new Set(files.map((f) => posix(f)));
       // 直接复用完整 status 结果识别「已暂存但本次未勾选」的文件，取代 10s+ 的全仓 git.statusMatrix
+      const toReset = [];
       for (const c of (st.changed || [])) {
         const p = posix(c.file);
         if (sel.has(p)) continue;
         const hasStaged = c.xy ? (c.xy[0] !== '.' && c.xy[0] !== '?') : (String(c.status || '').startsWith('*') || !!c.inIndexOnly);
-        if (hasStaged) {
-          try { await git.resetIndex({ fs, dir: root, filepath: p }); touched.push(p); } catch {}
+        if (hasStaged) toReset.push(p);
+      }
+      if (toReset.length) {
+        if (N && typeof N.resetIndexPaths === 'function') {
+          const rr = await N.resetIndexPaths(root, toReset, hasHead);
+          if (!rr.ok) throw new Error('暂存区隔离失败：' + (rr.error || ''));
+          touched.push(...toReset);
+        } else {
+          for (const p of toReset) {
+            try { await git.resetIndex({ fs, dir: root, filepath: p }); touched.push(p); } catch {}
+          }
         }
       }
     }
@@ -583,19 +595,46 @@ async function commit(dir, { message, files, amend = false, author: authorOverri
         const r = await stageFiles(root, toAdd, { force: true });
         if (!r.ok) throw new Error('暂存失败：' + (r.error || ''));
       }
-      for (const rel of toRemove) {
-        await git.remove({ fs, dir: root, filepath: rel }); // 已删除的文件 → 暂存删除
+      if (toRemove.length) {
+        if (N && typeof N.removePaths === 'function') {
+          const r = await N.removePaths(root, toRemove);
+          if (!r.ok) throw new Error('暂存删除失败：' + (r.error || ''));
+        } else {
+          for (const rel of toRemove) {
+            await git.remove({ fs, dir: root, filepath: rel }); // 已删除的文件 → 暂存删除
+          }
+        }
       }
     }
-    const r = await git.commit({ fs, dir: root, message, author, amend });
+    let r;
+    if (N && typeof N.commitNative === 'function') {
+      const cr = await N.commitNative(root, { message, author, amend });
+      if (!cr.ok) throw new Error(cr.error || '提交失败');
+      r = await git.resolveRef({ fs, dir: root, ref: 'HEAD' }).catch(async () => {
+        const rev = await N.run(['rev-parse', 'HEAD'], { cwd: root, env: N.NO_EDIT });
+        return rev.ok ? rev.stdout.trim() : '';
+      });
+    } else {
+      r = await git.commit({ fs, dir: root, message, author, amend });
+    }
     committed = true;
     // ③ 把①里记下的 index 条目原样写回（含"暂存后又改过"的情形：写回的是当时的 oid，不是工作区内容）
-    for (const p of touched) {
-      const e = idxEntries.get(p);
-      try {
-        if (e) await git.updateIndex({ fs, dir: root, filepath: p, oid: e.oid, mode: e.mode });
-        else await git.updateIndex({ fs, dir: root, filepath: p, remove: true });
-      } catch {}
+    if (touched.length) {
+      if (N && typeof N.restoreIndexEntries === 'function') {
+        const rr = await N.restoreIndexEntries(root, touched.map((p) => {
+          const e = idxEntries.get(p);
+          return e ? { path: p, oid: e.oid, mode: e.mode } : { path: p };
+        }));
+        if (!rr.ok) throw new Error('暂存区恢复失败：' + (rr.error || ''));
+      } else {
+        for (const p of touched) {
+          const e = idxEntries.get(p);
+          try {
+            if (e) await git.updateIndex({ fs, dir: root, filepath: p, oid: e.oid, mode: e.mode });
+            else await git.updateIndex({ fs, dir: root, filepath: p, remove: true });
+          } catch {}
+        }
+      }
     }
     return { ok: true, oid: r, restored: touched.length };
   } catch (e) {
