@@ -1,6 +1,6 @@
 // 编辑组拥有标签归属，文档仍由Viewer管理；移动标签保留正文和撤销状态。
 window.EditorPanes = (() => {
-  const icons={horizontal:'<rect x="2" y="2.5" width="12" height="11" rx="1"/><path d="M8 2.5v11"/>',vertical:'<rect x="2" y="2.5" width="12" height="11" rx="1"/><path d="M2 8h12"/>',merge:'<rect x="2" y="2.5" width="12" height="11" rx="1"/><path d="M3.5 8h3m-1.5-1.5L6.5 8 5 9.5M12.5 8h-3M11 6.5 9.5 8l1.5 1.5"/>',close:'<path d="M4 4l8 8M12 4l-8 8"/>'};
+  const icons={horizontal:'<rect x="2" y="2.5" width="12" height="11" rx="1"/><path d="M8 2.5v11"/>',vertical:'<rect x="2" y="2.5" width="12" height="11" rx="1"/><path d="M2 8h12"/>',merge:'<rect x="2" y="2.5" width="12" height="11" rx="1"/><path d="M3.5 8h3m-1.5-1.5L6.5 8 5 9.5M12.5 8h-3M11 6.5 9.5 8l1.5 1.5"/>',close:'<path d="M4 4l8 8M12 4l-8 8"/>',fullscreen:'<path d="M6 2H2v4m8-4h4v4M2 10v4h4m8-4v4h-4"/>',fullscreenExit:'<path d="M2 6h4V2m8 4h-4V2M6 14v-4H2m8 4v-4h4"/>'};
   const icon=name=>'<svg class="ic" viewBox="0 0 16 16" aria-hidden="true">'+icons[name]+'</svg>';
   function create(primary,adapter){
     let host,divider,groups=[],orientation='horizontal',ratio=.5,controller;

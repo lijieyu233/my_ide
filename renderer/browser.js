@@ -1461,7 +1461,7 @@ const BrowserPanel = (() => {
   }
   async function setFullscreen(enabled){
     if(enabled&&!visible)return {error:'浏览器未打开'};fullscreenWanted=!!enabled;closeDd();
-    if(enabled)App.setEditorCollapsed(false);
+    if(enabled){if(window.App?.isEditorFullscreen?.())App.setEditorFullscreen(false,{skipNative:true});App.setEditorCollapsed(false);}
     else applyFullscreen(false);
     try{const b=B();if(!b?.fullscreen)throw Error('浏览器全屏接口不可用');const result=await b.fullscreen(!!enabled);if(result?.error)throw Error(result.error);if(fullscreenWanted===!!enabled&&(!enabled||visible))applyFullscreen(!!result.fullscreen);return result;}
     catch(error){if(fullscreenWanted===!!enabled){fullscreenWanted=false;applyFullscreen(false);MI.toast(error.message,'err');}return {error:error.message};}

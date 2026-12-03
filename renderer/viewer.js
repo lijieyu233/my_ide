@@ -150,15 +150,29 @@ const Viewer = (() => {
     for(let i=0;i<2;i++)renderPane(paneLayout.groups[i],ids[i]||null);
     focusPane(paneLayout.groups[state.active]);renderTabs();
   }
+  const FS_IC = {
+    enter: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2H2v4m8-4h4v4M2 10v4h4m8-4v4h-4"/></svg>',
+    exit: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6h4V2m8 4h-4V2M6 14v-4H2m8 4v-4h4"/></svg>',
+  };
   function renderPaneActions(tabActions){
-    if(!window.EditorPanes)return;
     const controls=document.createElement('div');controls.className='editor-pane-actions';
-    for(const [direction,title]of [['horizontal',paneLayout?.visible?'左右排列':'向右拆分'],['vertical',paneLayout?.visible?'上下排列':'向下拆分']]){
-      const button=document.createElement('button');button.className='vt-btn';button.title=title;button.setAttribute('aria-label',title);button.setAttribute('aria-pressed',String(paneLayout?.visible&&paneLayout.orientation===direction));button.innerHTML=EditorPanes.icon(direction);
-      button.dataset.shortcutAction='editor-split-'+direction;
-      button.onclick=()=>Shortcuts.execute(button.dataset.shortcutAction);controls.append(button);
+    if(window.EditorPanes){
+      for(const [direction,title]of [['horizontal',paneLayout?.visible?'左右排列':'向右拆分'],['vertical',paneLayout?.visible?'上下排列':'向下拆分']]){
+        const button=document.createElement('button');button.className='vt-btn';button.title=title;button.setAttribute('aria-label',title);button.setAttribute('aria-pressed',String(paneLayout?.visible&&paneLayout.orientation===direction));button.innerHTML=EditorPanes.icon(direction);
+        button.dataset.shortcutAction='editor-split-'+direction;
+        button.onclick=()=>Shortcuts.execute(button.dataset.shortcutAction);controls.append(button);
+      }
+      if(paneLayout?.visible){const button=document.createElement('button');button.className='vt-btn';button.title='合并编辑区';button.setAttribute('aria-label','合并编辑区');button.innerHTML=EditorPanes.icon('merge');button.dataset.shortcutAction='editor-unsplit';button.onclick=()=>Shortcuts.execute('editor-unsplit');controls.append(button);}
     }
-    if(paneLayout?.visible){const button=document.createElement('button');button.className='vt-btn';button.title='合并编辑区';button.setAttribute('aria-label','合并编辑区');button.innerHTML=EditorPanes.icon('merge');button.dataset.shortcutAction='editor-unsplit';button.onclick=()=>Shortcuts.execute('editor-unsplit');controls.append(button);}
+    const fsActive=!!window.App?.isEditorFullscreen?.();
+    const fsKeys=(window.Shortcuts?.effectiveKeys?.('editor-fullscreen')||['f11']).map(k=>k.split('+').map(p=>/^f\d+$/i.test(p)?p.toUpperCase():p[0].toUpperCase()+p.slice(1)).join('+')).join(' / ');
+    const fsTitle=(fsActive?'退出编辑区全屏':'编辑区全屏')+(fsKeys?' ('+fsKeys+')':'');
+    const fsBtn=document.createElement('button');fsBtn.type='button';fsBtn.className='vt-btn editor-fullscreen-btn'+(fsActive?' active':'');
+    fsBtn.title=fsTitle;fsBtn.setAttribute('aria-label',fsActive?'退出编辑区全屏':'编辑区全屏');fsBtn.setAttribute('aria-pressed',String(fsActive));
+    fsBtn.innerHTML=window.EditorPanes?EditorPanes.icon(fsActive?'fullscreenExit':'fullscreen'):(fsActive?FS_IC.exit:FS_IC.enter);
+    fsBtn.dataset.shortcutAction='editor-fullscreen';
+    fsBtn.onclick=()=>window.Shortcuts?Shortcuts.execute('editor-fullscreen'):window.App?.toggleEditorFullscreen?.();
+    controls.append(fsBtn);
     tabActions.append(controls);
   }
   function characterCount(text) {

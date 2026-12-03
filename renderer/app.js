@@ -493,6 +493,71 @@ const App = (() => {
     syncEditorLayout();
   }
 
+  // ---------- 编辑区全屏（统一编辑栏按钮 / 默认 F11）----------
+  // 临时隐藏顶栏、左右侧栏、工具条与状态栏，保留编辑区标签栏与「退出全屏」按钮；
+  // 不改动用户保存的侧栏/AI 展开状态，退出时原样恢复，并同步主进程原生全屏。
+  let editorFullscreen = false;
+  function formatShortcutKeys(id, fallback) {
+    const keys = window.Shortcuts?.effectiveKeys?.(id);
+    const list = keys && keys.length ? keys : (fallback || []);
+    return list.map((k) => k.split('+').map((p) => (/^f\d+$/i.test(p) ? p.toUpperCase() : p[0].toUpperCase() + p.slice(1))).join('+')).join(' / ');
+  }
+  function syncEditorFullscreenButtons() {
+    const label = editorFullscreen ? '退出编辑区全屏' : '编辑区全屏';
+    const keyHint = formatShortcutKeys('editor-fullscreen', []);
+    const title = label + (keyHint ? ' (' + keyHint + ')' : '');
+    const svg = window.EditorPanes?.icon?.(editorFullscreen ? 'fullscreenExit' : 'fullscreen') ||
+      (editorFullscreen
+        ? '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6h4V2m8 4h-4V2M6 14v-4H2m8 4v-4h4"/></svg>'
+        : '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2H2v4m8-4h4v4M2 10v4h4m8-4v4h-4"/></svg>');
+    for (const btn of document.querySelectorAll('.editor-fullscreen-btn')) {
+      btn.classList.toggle('active', editorFullscreen);
+      btn.setAttribute('aria-pressed', String(editorFullscreen));
+      btn.setAttribute('aria-label', label);
+      btn.title = title;
+      if (svg) btn.innerHTML = svg;
+    }
+  }
+  function setEditorFullscreen(enabled, opts = {}) {
+    const next = !!enabled;
+    if (next && !editorFullscreen) {
+      if (window.BrowserPanel?.fullscreen) window.BrowserPanel.setFullscreen(false);
+      setEditorCollapsed(false);
+      const independent = ['db', 'remote', 'clipboard', 'launch', 'log', 'quick-launch', 'bookshelf', 'browser'].includes(activeTool) ||
+        (activeTool === 'tasks' && window.Tasks?.view === 'dag');
+      if (independent) backToEditor();
+    }
+    const changed = editorFullscreen !== next;
+    editorFullscreen = next;
+    document.body.classList.toggle('editor-fullscreen', editorFullscreen);
+    syncEditorFullscreenButtons();
+    if (!opts.fromMain && !opts.skipNative && window.myIDE?.win?.setFullscreen) {
+      Promise.resolve(window.myIDE.win.setFullscreen(editorFullscreen)).then((res) => {
+        if (res?.error && editorFullscreen === next) {
+          editorFullscreen = false;
+          document.body.classList.remove('editor-fullscreen');
+          syncEditorFullscreenButtons();
+          window.MI?.toast?.('切换全屏失败：' + res.error, 'err');
+        }
+      }).catch(() => {});
+    }
+    if (changed) {
+      requestAnimationFrame(() => {
+        try { window.Viewer?.cm?.view?.requestMeasure?.(); } catch {}
+        try { window.dispatchEvent(new Event('resize')); } catch {}
+      });
+    }
+    return editorFullscreen;
+  }
+  function toggleEditorFullscreen() { return setEditorFullscreen(!editorFullscreen); }
+  function isEditorFullscreen() { return editorFullscreen; }
+  if (window.myIDE?.win?.onFullscreenChanged) {
+    window.myIDE.win.onFullscreenChanged((fs) => {
+      if (!fs && editorFullscreen) setEditorFullscreen(false, { fromMain: true });
+    });
+  }
+  if (window.Shortcuts?.onChanged) Shortcuts.onChanged(syncEditorFullscreenButtons);
+
   function getTool() { return activeTool; }
   // 独立工具主区会遮住编辑器；侧栏搜索/大纲仍属于项目工作区。
   function getPageContext() {
@@ -1637,7 +1702,7 @@ const App = (() => {
 
   return {
     init, openFolder, createProject, setRoot, openProject, removeProject, refreshAll, refreshGit, refreshOutline,
-    switchTool, showTool, hideSideTool, closeBrowser, getTool, getPageContext, setTool, backToEditor, setEditorCollapsed, updateStatusbar, getProjects, knownProjects, toggleSidebar, toggleRightSidebar, showAi, toggleAi, setAiOpen, renderToolStrip, showProjMenu, resetCtxMenu, openProject, LAYOUT, resizeColumn, saveColumnWidths,
+    switchTool, showTool, hideSideTool, closeBrowser, getTool, getPageContext, setTool, backToEditor, setEditorCollapsed, setEditorFullscreen, toggleEditorFullscreen, isEditorFullscreen, syncEditorFullscreenButtons, updateStatusbar, getProjects, knownProjects, toggleSidebar, toggleRightSidebar, showAi, toggleAi, setAiOpen, renderToolStrip, showProjMenu, resetCtxMenu, openProject, LAYOUT, resizeColumn, saveColumnWidths,
     get root() { return root; },
     fitName, ftIcon, dirIcon,
     get gitRefreshDelay() { return gitRefreshDelay; },

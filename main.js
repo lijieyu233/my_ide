@@ -431,7 +431,7 @@ function createWindow() {
     if (/^[a-z][a-z0-9+.-]*:/i.test(url)) shell.openExternal(url).catch(() => {});
     return { action: 'deny' };
   });
-  aiHost.on('did-start-navigation', (_e, _url, _inPlace, isMainFrame) => { if (isMainFrame) { resetAi();htmlPreview.clear(aiHostId);if(browserFullscreen.active)browserFullscreen.set(false); } });
+  aiHost.on('did-start-navigation', (_e, _url, _inPlace, isMainFrame) => { if (isMainFrame) { resetAi();htmlPreview.clear(aiHostId);if(browserFullscreen.active)browserFullscreen.set(false);if(editorFullscreen.active)editorFullscreen.set(false); } });
   aiHost.on('will-frame-navigate', event => {
     if(htmlPreview.isVisualization(aiHostId,event.initiator?.url)||htmlPreview.isVisualization(aiHostId,event.frame?.url)&&!htmlPreview.isVisualization(aiHostId,event.url))event.preventDefault();
   });
@@ -726,6 +726,38 @@ ipcMain.handle('win:toggleMaximize', () => {
 });
 ipcMain.handle('win:close', () => { if (mainWindow) mainWindow.close(); });
 ipcMain.handle('win:isMaximized', () => (mainWindow ? mainWindow.isMaximized() : false));
+const editorFullscreen = (() => {
+  let active = false, original = false, bound = null;
+  const push = () => { if (mainWindow && !mainWindow.isDestroyed()) try { mainWindow.webContents.send('ui:fullscreen', active); } catch {} };
+  const bind = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) throw Error('窗口不存在');
+    if (bound !== mainWindow) {
+      bound = mainWindow; active = false; original = false;
+      mainWindow.on('leave-full-screen', () => { if (active) { active = false; original = false; push(); } });
+      mainWindow.on('closed', () => { if (bound === mainWindow) { bound = null; active = false; original = false; } });
+    }
+    return mainWindow;
+  };
+  function set(enabled) {
+    if (typeof enabled !== 'boolean') throw Error('全屏参数必须是布尔值');
+    const win = bind();
+    if (enabled === active) return { ok: true, fullscreen: active };
+    const prev = active, prevOrig = original;
+    if (enabled) original = win.isFullScreen();
+    active = enabled;
+    try { if (!HIDDEN_WINDOW) win.setFullScreen(enabled || original); }
+    catch (error) { active = prev; original = prevOrig; throw error; }
+    push();
+    return { ok: true, fullscreen: active };
+  }
+  return { set, get active() { return active; } };
+})();
+ipcMain.handle('win:setFullscreen', (e, enabled) => {
+  try {
+    if (!mainWindow || e.sender !== mainWindow.webContents) throw Error('只能由 MyIDE 窗口操作全屏');
+    return editorFullscreen.set(!!enabled);
+  } catch (error) { return { error: error.message }; }
+});
 // 整窗缩放：dir 1=放大 -1=缩小 0=重置（渲染进程在非编辑区触发；编辑器内 Ctrl+± 为代码折叠）
 ipcMain.handle('win:zoom', (_e, dir) => {
   if (!mainWindow) return;

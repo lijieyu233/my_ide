@@ -1790,42 +1790,29 @@ function assert_(cond, msg) { if (!cond) throw new Error(msg || 'assertion faile
     await tick();
   });
 
-  await okAsync('主题切换：包含反重力深色并依次循环，浅色族带 theme-light-family', async () => {
+  await okAsync('主题切换：仅保留 Codex 与反重力深色并循环切换，旧主题名自动回退 Codex', async () => {
     const T = 'myide-theme';
     const cls = () => $(dom, 'body').className;
-    const isDark = () => !/theme-(codex|antigravity|light|pink|crimson|graphite|abyss|dune|neon|mist|sakura|paper)\b/.test(cls());
-    // 与 Theme.ORDER 同序：深色族先走完，再进浅色族。
-    // theme-light-family 是「浅色族」标记，原生控件配色 / AI 面板 / mermaid 图都靠它分支 ——
-    // 每套浅色都断言一次，避免以后加浅色主题时只加变量块、忘了进 LIGHT 名单。
-    const LIGHT = new Set(['light', 'mist', 'sakura', 'paper', 'pink']);
+    // 默认主题为 Codex
+    assert_($(dom, 'body').classList.contains('theme-codex'), '默认 Codex 主题: ' + cls());
+    assert_(g(dom, 'Theme.current()') === 'codex', '初始 current 为 codex');
+    assert_(JSON.stringify(g(dom, 'Theme.ORDER')) === JSON.stringify(['codex', 'antigravity']), 'ORDER 仅保留 codex 与 antigravity');
     const chain = [
-      ['toggle', 'codex', 'theme-codex'],
       ['toggle', 'antigravity', 'theme-antigravity'],
-      ['toggle', 'abyss', 'theme-abyss'],
-      ['toggle', 'dune', 'theme-dune'],
-      ['toggle', 'neon', 'theme-neon'],
-      ['toggle', 'crimson', 'theme-crimson'],
-      ['toggle', 'graphite', 'theme-graphite'],
-      ['toggle', 'light', 'theme-light'],
-      ['toggle', 'mist', 'theme-mist'],
-      ['key', 'sakura', 'theme-sakura'],
-      ['toggle', 'paper', 'theme-paper'],
-      ['toggle', 'pink', 'theme-pink'],
-      ['toggle', 'dark', null],
+      ['key', 'codex', 'theme-codex'],
     ];
-    // 初始态：Theme.init 只设 activeId，不会写 KEY（只有 set 才写）-> 允许 null
-    assert_(isDark(), '默认深色');
     for (const [how, id, klass] of chain) {
       if (how === 'key') key(dom, 'T', { ctrl: true, shift: true });
       else g(dom, 'Theme.toggle()');
       await tick();
-      const ok = klass ? $(dom, 'body').classList.contains(klass) : isDark();
-      assert_(ok, '切到 ' + id + ', got: ' + cls());
+      assert_($(dom, 'body').classList.contains(klass), '切到 ' + id + ', got: ' + cls());
       assert_(dom.window.localStorage.getItem(T) === id, 'localStorage = ' + id + ', got ' + dom.window.localStorage.getItem(T));
-      const family = $(dom, 'body').classList.contains('theme-light-family');
-      assert_(family === LIGHT.has(id), id + ' 的 theme-light-family 标记不对: ' + family);
-      assert_(g(dom, 'Theme.isLight()') === LIGHT.has(id), id + ' 的 Theme.isLight() 不对');
+      assert_(!$(dom, 'body').classList.contains('theme-light-family'), id + ' 不应带 theme-light-family');
+      assert_(g(dom, 'Theme.isLight()') === false, id + ' 的 Theme.isLight() 应为 false');
     }
+    // 历史已移除主题回退到默认 Codex
+    g(dom, 'Theme.set("light")');
+    assert_(g(dom, 'Theme.current()') === 'codex' && $(dom, 'body').classList.contains('theme-codex'), '旧主题 light 回退 codex');
   });
 
   await okAsync('diff hunk 折叠：点击切换展开/收起', async () => {
@@ -3536,13 +3523,13 @@ assert_(panel, 'CM6 搜索面板出现');
 
   await okAsync('工具栏主题下拉直接选择内置和自定义主题', async () => {
     const trigger = $(dom, '#btn-theme');
-    g(dom, 'Theme.set("dark")');
+    g(dom, 'Theme.set("codex")');
     const id = g(dom, 'Theme.addUserTheme("下拉测试主题")');
     click(trigger);
     const menu = $(dom, '#theme-menu');
     assert_(!menu.hidden && trigger.getAttribute('aria-expanded') === 'true', '点击打开下拉');
-    assert_(g(dom, 'Theme.current()') === 'dark', '打开下拉时主题未切换');
-    assert_(menu.querySelector('[aria-checked=true]').dataset.theme === 'dark', '显示当前主题');
+    assert_(g(dom, 'Theme.current()') === 'codex', '打开下拉时主题未切换');
+    assert_(menu.querySelector('[aria-checked=true]').dataset.theme === 'codex', '显示当前主题');
     const antigravity = menu.querySelector('[data-theme="antigravity"]');
     assert_(antigravity?.textContent === '反重力深色' && antigravity.querySelector('[data-theme-base="antigravity"]'), '反重力深色有独立主题色卡');
     click(antigravity);
@@ -3554,7 +3541,7 @@ assert_(panel, 'CM6 搜索面板出现');
     assert_(menu.querySelector('[aria-checked=true]').dataset.theme === 'user:' + id, '重新打开时同步选中');
     menu.querySelector('[aria-checked=true]').dispatchEvent(new dom.window.KeyboardEvent('keydown', {key:'Escape', bubbles:true, cancelable:true}));
     assert_(menu.hidden && dom.window.document.activeElement === trigger, 'Esc关闭并返回按钮');
-    g(dom, 'Theme.removeUserTheme(' + JSON.stringify(id) + '); Theme.set("dark")');
+    g(dom, 'Theme.removeUserTheme(' + JSON.stringify(id) + '); Theme.set("codex")');
   });
 
   await okAsync('设置页外观合并主题和其他外观设置 + 空状态最近项目', async () => {
@@ -3567,25 +3554,21 @@ assert_(panel, 'CM6 搜索面板出现');
     assert_(!$(dom, '.set-cat[data-cat=theme]') && $(dom, '#set-title').textContent === '外观', '外观为唯一侧栏入口');
     const fontSize = $(dom, '#font-size-range');
     assert_(fontSize && $(dom, '#bg-pick') && $(dom, '#pet-enable'), '同页包含字号、背景和玩偶');
-    // 第二批主题加了「深色加选 / 浅色加选」两个分组，深色仍在第一组，
-    // 所以这里按 data-th 定位当前项，别再用「取第一个 sel」的写法（顺序一变就误报）。
     const sel = $allIn(dom.window.document, '.theme-opt').find((b) => b.classList.contains('sel'));
-    assert_(sel && sel.dataset.th === 'dark', '当前主题高亮: ' + (sel && sel.dataset.th));
-    // 11 套主题都要有卡片（新增主题忘了加卡片时，这里会直接报数不对）
+    assert_(sel && sel.dataset.th === 'codex', '当前主题高亮: ' + (sel && sel.dataset.th));
+    // 仅保留 Codex 与反重力深色两张内置主题卡片
     const ids = $allIn(dom.window.document, '.theme-opt').filter((b) => b.dataset.th).map((b) => b.dataset.th);
-    for (const id of ['dark', 'light', 'pink', 'crimson', 'graphite', 'abyss', 'dune', 'neon', 'mist', 'sakura', 'paper']) {
-      assert_(ids.includes(id), '主题卡片缺失: ' + id + '，实有 ' + ids.join(','));
-    }
-    click($allIn(dom.window.document, '.theme-opt').find((b) => b.dataset.th === 'light'));
+    assert_(JSON.stringify(ids) === JSON.stringify(['codex', 'antigravity']), '内置主题应仅为 codex 与 antigravity，实有 ' + ids.join(','));
+    click($allIn(dom.window.document, '.theme-opt').find((b) => b.dataset.th === 'antigravity'));
     await tick();
-    assert_($(dom, 'body').classList.contains('theme-light'), '浅色即时生效');
+    assert_($(dom, 'body').classList.contains('theme-antigravity'), '反重力深色即时生效');
     assert_($(dom, '#font-size-range') === fontSize, '切换主题保持其余外观控件');
     click($(dom, '#set-appearance-links [data-target=background]'));
     assert_(dom.window.document.activeElement?.id === 'set-appearance-background', '分区导航到背景设置');
     click($(dom, '#set-x'));
     await tick();
-    // 恢复深色（避免影响后续）
-    g(dom, 'Theme.set("dark")');
+    // 恢复 Codex（避免影响后续）
+    g(dom, 'Theme.set("codex")');
     await tick();
     // 空状态最近项目（多项目测试已建 projects）
     await g(dom, 'App.setRoot("C:/proj2")');
@@ -4696,25 +4679,24 @@ assert_(panel, 'CM6 搜索面板出现');
     await tick();
   });
 
-  await okAsync('Bug 修复：浅色/粉红主题下调色立即生效（变量写入 body 覆盖 body.theme-*）', async () => {
-    // 此前 bug：覆盖层写 documentElement，被 body.theme-light 的变量定义覆盖 → 调色无效
-    await g(dom, 'Theme.set("light")');
+  await okAsync('Bug 修复：Codex / 反重力主题下调色立即生效（变量写入 body 覆盖 body.theme-*）', async () => {
+    await g(dom, 'Theme.set("codex")');
     await tick();
     await g(dom, 'Theme.pick("bg", "#221122")');
     await g(dom, 'Theme.pick("accent", "#00cc66")');
     await tick();
     const bs = dom.window.document.body.style;
-    assert_(bs.getPropertyValue('--bg') === '#221122', '浅色主题下背景调色写入 body inline');
-    assert_(bs.getPropertyValue('--accent') === '#00cc66', '浅色主题下强调色写入 body inline');
-    // 粉红主题同样生效
-    await g(dom, 'Theme.set("pink")');
+    assert_(bs.getPropertyValue('--bg') === '#221122', 'Codex 主题下背景调色写入 body inline');
+    assert_(bs.getPropertyValue('--accent') === '#00cc66', 'Codex 主题下强调色写入 body inline');
+    // 反重力主题同样生效
+    await g(dom, 'Theme.set("antigravity")');
     await tick();
     await g(dom, 'Theme.pick("text", "#abcdef")');
     await tick();
-    assert_(dom.window.document.body.style.getPropertyValue('--text') === '#abcdef', '粉红主题下调色生效');
+    assert_(dom.window.document.body.style.getPropertyValue('--text') === '#abcdef', '反重力主题下调色生效');
     // 恢复
     await g(dom, 'Theme.clearCustom()');
-    await g(dom, 'Theme.set("dark")');
+    await g(dom, 'Theme.set("codex")');
     await tick();
     assert_(dom.window.document.body.style.getPropertyValue('--bg') === '', '恢复后覆盖层清空');
   });
@@ -4733,7 +4715,7 @@ assert_(panel, 'CM6 搜索面板出现');
     assert_(st.getPropertyValue('--accent') === '#123456', '配色快照载入');
     assert_(st.getPropertyValue('--bg') === '#0a0a0a', '背景快照载入');
     // 切回内置 → 恢复其默认配色
-    await g(dom, 'Theme.set("dark")');
+    await g(dom, 'Theme.set("codex")');
     await tick();
     assert_(st.getPropertyValue('--accent') === '' && st.getPropertyValue('--bg') === '', '内置主题恢复默认配色');
     // 再切回用户主题 → 快照恢复
@@ -4743,7 +4725,7 @@ assert_(panel, 'CM6 搜索面板出现');
     // 删除当前用户主题 → 回退 base
     await g(dom, 'Theme.removeUserTheme("' + id + '")');
     await tick();
-    assert_(g(dom, 'Theme.current()') === 'dark', '删除当前主题回退 dark');
+    assert_(g(dom, 'Theme.current()') === 'codex', '删除当前主题回退 codex');
     assert_(st.getPropertyValue('--accent') === '', '配色恢复默认');
     assert_(JSON.parse(g(dom, 'JSON.stringify(Theme.getUserThemes())')).length === 0, '主题列表已清空');
   });
@@ -9511,6 +9493,37 @@ assert_(panel, 'CM6 搜索面板出现');
     await g(dom, 'Viewer.closeAll()');
     await tick();
     assert_(fileActions.childElementCount === 0, '关闭最后一个文件后不留旧地址');
+  });
+
+  await okAsync('编辑栏统一全屏按钮与默认 F11 快捷键：全文件类型可用、退出恢复侧栏状态', async () => {
+    FAKE_FS[P + '/fs-note.md'] = { content: '# 全屏测试\n' };
+    try {
+      await g(dom, 'Viewer.openFile("' + P + '/fs-note.md")');
+      await tick(); await tick();
+      const btn = $(dom, '#tab-common-actions .editor-fullscreen-btn');
+      assert_(btn, '编辑栏顶行存在统一全屏按钮');
+      assert_(btn.title.includes('F11') && btn.getAttribute('aria-pressed') === 'false', '默认绑定 F11 且初始未全屏: ' + btn.title);
+      const sidebarBefore = dom.window.document.body.classList.contains('sidebar-collapsed');
+      // F11 开启全屏
+      key(dom, 'F11');
+      await tick();
+      assert_(dom.window.document.body.classList.contains('editor-fullscreen'), '按 F11 进入编辑区全屏');
+      assert_(btn.classList.contains('active') && btn.getAttribute('aria-pressed') === 'true', '按钮进入激活态');
+      // 切到图片等其他文件类型，统一全屏按钮仍在且保持激活态
+      await g(dom, 'Viewer.openFile("' + P + '/pic.png")');
+      await tick(); await tick();
+      const btnOnImg = $(dom, '#tab-common-actions .editor-fullscreen-btn');
+      assert_(btnOnImg && btnOnImg.classList.contains('active') && btnOnImg.getAttribute('aria-pressed') === 'true', '切换图片文件仍保留统一全屏按钮与状态');
+      // 点击按钮退出全屏，恢复原有侧栏状态
+      click(btnOnImg);
+      await tick();
+      assert_(!dom.window.document.body.classList.contains('editor-fullscreen'), '点击按钮退出编辑区全屏');
+      assert_(btnOnImg.getAttribute('aria-pressed') === 'false', '按钮恢复未激活态');
+      assert_(dom.window.document.body.classList.contains('sidebar-collapsed') === sidebarBefore, '退出全屏不改动原有侧栏状态');
+    } finally {
+      await g(dom, 'App.setEditorFullscreen(false); Viewer.closeAll(); true');
+      delete FAKE_FS[P + '/fs-note.md'];
+    }
   });
 
   // ---------- 本地设置容错层（settings-store.js，2026-09-30 用户现场）----------
