@@ -2198,6 +2198,12 @@ async function blame(dir, file) {
   };
 }
 
+const { createIgnoreManager } = require('./git-ignore');
+const { ignoreOverview, ignoreSave, ignoreUntrack, ignoreSkipWorktree } = createIgnoreManager({
+  findRoot,
+  clearCache: () => ignoreCache.clear(),
+});
+
 module.exports = {
   findRoot, isRepo, status, log, logGraph, topoSortNewestFirst, commit, initRepo,
   branches, checkout, createBranch, discard, discardFiles, getUserConfig, setUserConfig,
@@ -2208,7 +2214,8 @@ module.exports = {
   listTags, createTag, revertCommit, cherryPick, listPushCommits,
   shelveCreate, shelveList, shelveApply, shelveDelete, logFile, blame,
   addToGitignore, removeFromGitignore, listIgnored,
+  ignoreOverview, ignoreSave, ignoreUntrack, ignoreSkipWorktree,
 };
 // 导出的写操作共用仓库队列；内部调用保留原流程，不递归获取同一把队列锁。
 const serializeGit=require('./git-queue').createQueue();
-for(const name of ['commit','checkout','createBranch','discard','discardFiles','stageHunk','unstageHunk','revertHunk','pullRemote','shelveCreate','shelveApply','revertCommit','cherryPick']){const original=module.exports[name];module.exports[name]=(dir,...args)=>serializeGit(dir,()=>original(dir,...args));}
+for(const name of ['commit','checkout','createBranch','discard','discardFiles','stageHunk','unstageHunk','revertHunk','pullRemote','shelveCreate','shelveApply','revertCommit','cherryPick','ignoreSave','ignoreUntrack','ignoreSkipWorktree']){const original=module.exports[name];module.exports[name]=(dir,...args)=>serializeGit(dir,()=>original(dir,...args));}

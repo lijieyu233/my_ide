@@ -923,6 +923,699 @@ const GitPanel = (() => {
     ignoredLoading = false;
   }
 
+  // ---------- 忽略设置弹窗（.gitignore / info/exclude / 全局忽略 + 动态预设 + 大文件筛查 + 已跟踪处理）----------
+  function igCompileRegex(pattern) {
+    let p = pattern;
+    const dirOnly = p.endsWith('/');
+    if (dirOnly) p = p.slice(0, -1);
+    const anchored = p.includes('/');
+    p = p.replace(/^\/+/, '');
+    let re = '';
+    for (let i = 0; i < p.length; i++) {
+      const c = p[i];
+      if (c === '*') {
+        if (p[i + 1] === '*') {
+          if (p[i + 2] === '/') { re += '(?:.*/)?'; i += 2; }
+          else { re += '.*'; i += 1; }
+        } else re += '[^/]*';
+      } else if (c === '?') re += '[^/]';
+      else if ('\\^$.|+()[]{}'.includes(c)) re += '\\' + c;
+      else re += c;
+    }
+    return { regex: new RegExp(anchored ? '^' + re + '$' : '(?:^|/)' + re + '$'), dirOnly };
+  }
+
+  function igEvaluate(relPath, fileMap) {
+    const clean = String(relPath || '').replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!clean) return null;
+    const isDirTarget = clean.endsWith('/');
+    const segs = clean.replace(/\/+$/, '').split('/').filter(Boolean);
+    const sources = [
+      ['global', '全局', fileMap.global],
+      ['gitignore', '.gitignore', fileMap.gitignore],
+      ['exclude', 'info/exclude', fileMap.exclude],
+    ];
+    const rules = [];
+    for (const [scope, label, txt] of sources) {
+      const lines = String(txt || '').split(/\r?\n/);
+      for (let i = 0; i < lines.length; i++) {
+        let line = lines[i].replace(/\s+$/, '');
+        if (!line || line.startsWith('#')) continue;
+        const raw = line;
+        let negate = false;
+        if (line.startsWith('!')) { negate = true; line = line.slice(1); }
+        if (!line) continue;
+        try {
+          const { regex, dirOnly } = igCompileRegex(line);
+          rules.push({ regex, dirOnly, negate, scope, file: label, line: i + 1, pattern: raw });
+        } catch {}
+      }
+    }
+    let hit = null;
+    for (let i = 0; i < segs.length; i++) {
+      const sub = segs.slice(0, i + 1).join('/');
+      const isDir = i < segs.length - 1 || isDirTarget;
+      for (const r of rules) {
+        if (r.dirOnly && !isDir) continue;
+        if (r.regex.test(sub)) hit = { ignored: !r.negate, scope: r.scope, file: r.file, line: r.line, pattern: r.pattern };
+      }
+      if (i < segs.length - 1 && hit && hit.ignored) return hit;
+    }
+    return hit;
+  }
+
+  async function openIgnoreDialog(initialTab = 'rules') {
+    if (!root) { MI.toast('请先打开一个文件夹', 'err'); return; }
+    const operationRoot = root, epoch = rootGeneration;
+    const valid = () => root === operationRoot && rootGeneration === epoch;
+    await loadPreCfg();
+    const initialMB = preCfg.largeFileMB || 50;
+    let ov;
+    try { ov = await gitSafe('ignoreOverview', operationRoot, { largeMB: initialMB }); }
+    catch (e) { if (valid()) MI.toast('读取忽略设置失败: ' + String((e && e.message) || e), 'err'); return; }
+    if (!valid()) return;
+    if (!ov || !ov.ok) { MI.toast((ov && ov.error) || '当前目录不是 Git 仓库', 'err'); return; }
+
+    const box = document.createElement('div');
+    box.id = 'ig-box';
+    box.className = 'git-ignore-dialog';
+    box.innerHTML = `
+      <header class="ig-head">
+        <div class="ig-head-left">
+          <span class="ig-title">忽略设置</span>
+          <span class="ig-repo" id="ig-repo"></span>
+        </div>
+        ${closeBtn('ig-x')}
+      </header>
+      <div class="ig-shell">
+        <nav class="ig-nav" id="ig-nav" aria-label="忽略设置分类">
+          <button type="button" class="ig-nav-item active" data-tab="rules">
+            <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10M3 8h7M3 12h9"/></svg>
+            <span>忽略规则</span><span class="ig-nav-cnt" id="ig-cnt-rules">0</span>
+          </button>
+          <button type="button" class="ig-nav-item" data-tab="large">
+            <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h5.5L12.5 5.5v8H4z"/><path d="M9.5 2.5v3h3"/></svg>
+            <span>大文件筛查</span><span class="ig-nav-cnt warn" id="ig-cnt-large" hidden>0</span>
+          </button>
+          <button type="button" class="ig-nav-item" data-tab="tracked">
+            ${IC.ignore}
+            <span>已跟踪文件</span><span class="ig-nav-cnt warn" id="ig-cnt-tracked" hidden>0</span>
+          </button>
+          <button type="button" class="ig-nav-item" data-tab="preview">
+            ${IC.eye}
+            <span>已忽略项</span><span class="ig-nav-cnt" id="ig-cnt-preview">0</span>
+          </button>
+        </nav>
+
+        <div class="ig-pane" data-pane="rules">
+          <div class="ig-pane-top">
+            <div class="ig-pill-tabs" id="ig-scope-tabs" role="tablist">
+              <button type="button" class="active" data-scope="gitignore" title="写入仓库 .gitignore，随提交共享">项目共享</button>
+              <button type="button" data-scope="exclude" title="写入 .git/info/exclude，仅本机此仓库生效">仅本机</button>
+              <button type="button" data-scope="global" title="写入 core.excludesFile，对本机所有仓库生效">全局忽略</button>
+            </div>
+            <button type="button" class="ig-btn ghost sm" id="ig-raw-btn" title="在结构化列表与原文编辑之间切换">
+              <svg class="ic" viewBox="0 0 16 16" aria-hidden="true" style="width:12px;height:12px"><path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5M9 3l-2 10"/></svg>
+              <span>原文</span>
+            </button>
+          </div>
+          <div class="ig-toolbar" id="ig-list-toolbar">
+            <div class="ig-input-wrap">
+              <svg class="ic" viewBox="0 0 16 16" aria-hidden="true" style="width:13px;height:13px;color:var(--text-dim)"><path d="M8 3.5v9M3.5 8h9"/></svg>
+              <input id="ig-inp-rule" type="text" placeholder="添加规则（如 dist/、*.log、!build/icon.png），回车确认" spellcheck="false" />
+              <button type="button" class="ig-btn ghost sm" id="ig-btn-add" hidden>添加</button>
+            </div>
+            <button type="button" class="ig-btn" id="ig-btn-tpl" aria-expanded="false" style="height:30px;padding:0 9px">
+              <svg class="ic" viewBox="0 0 16 16" aria-hidden="true" style="width:13px;height:13px"><path d="M8 2l1.1 3.1L12.2 6.2 9.1 7.3 8 10.4 6.9 7.3 3.8 6.2l3.1-1.1z"/></svg>
+              <span>智能预设</span>
+              <span class="ig-dot-count" id="ig-tpl-count" hidden>0</span>
+            </button>
+            <div class="ig-pop" id="ig-tpl-pop" hidden></div>
+          </div>
+          <div class="ig-card scroll" id="ig-rule-list"></div>
+          <textarea class="ig-raw" id="ig-raw-editor" hidden spellcheck="false"></textarea>
+          <div class="ig-probe" id="ig-probe-box" hidden>
+            <svg class="ic" viewBox="0 0 16 16" aria-hidden="true" style="width:13px;height:13px;color:var(--text-dim)"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+            <input id="ig-inp-probe" type="text" placeholder="输入仓库内相对路径检测命中的忽略规则" spellcheck="false" />
+            <div class="ig-probe-res" id="ig-probe-res"></div>
+          </div>
+        </div>
+
+        <div class="ig-pane" data-pane="large" hidden>
+          <div class="ig-pane-top">
+            <div class="ig-pill-tabs" id="ig-size-tabs">
+              <button type="button" data-mb="10">&gt; 10 MB</button>
+              <button type="button" data-mb="50">&gt; 50 MB</button>
+              <button type="button" data-mb="100">&gt; 100 MB</button>
+            </div>
+            <div class="ig-size-ctrl">
+              <span>自定义</span>
+              <input type="number" min="1" max="2048" id="ig-inp-mb" class="ig-size-input" aria-label="自定义阈值（MB）" />
+              <span>MB</span>
+              <button type="button" class="ig-btn sm" id="ig-btn-ignore-all-large">全部忽略</button>
+            </div>
+          </div>
+          <div class="ig-card scroll" id="ig-large-list"></div>
+          <div class="ig-card">
+            <div class="ig-switch-row">
+              <div class="ig-switch-copy">
+                <span class="ig-switch-title">提交前拦截超大文件</span>
+                <span class="ig-switch-desc" id="ig-guard-desc"></span>
+              </div>
+              <label class="ig-switch">
+                <input type="checkbox" id="ig-chk-guard" />
+                <span class="ig-switch-track"></span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="ig-pane" data-pane="tracked" hidden>
+          <div class="ig-stack">
+            <div class="ig-sec-head">
+              <span>已命中忽略规则但仍被跟踪</span>
+              <button type="button" class="ig-link-btn" id="ig-btn-untrack-all" hidden>全部移出跟踪</button>
+            </div>
+            <div class="ig-card" id="ig-conflict-list"></div>
+            <div class="ig-sec-head" style="margin-top:4px">
+              <span>本机暂忽改动（skip-worktree）</span>
+              <span>仅本机生效，适合临时改动的共享配置</span>
+            </div>
+            <div class="ig-toolbar">
+              <div class="ig-input-wrap" style="height:28px">
+                <input id="ig-inp-skip" type="text" placeholder="输入已跟踪文件路径（如 config/dev.json）" spellcheck="false" />
+                <button type="button" class="ig-btn ghost sm" id="ig-btn-add-skip">加入</button>
+              </div>
+            </div>
+            <div class="ig-card" id="ig-skip-list"></div>
+          </div>
+        </div>
+
+        <div class="ig-pane" data-pane="preview" hidden>
+          <div class="ig-toolbar">
+            <div class="ig-input-wrap">
+              <svg class="ic" viewBox="0 0 16 16" aria-hidden="true" style="width:13px;height:13px;color:var(--text-dim)"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+              <input id="ig-inp-filter" type="text" placeholder="筛选当前被忽略的文件或目录" spellcheck="false" />
+            </div>
+          </div>
+          <div class="ig-card scroll" id="ig-preview-list"></div>
+        </div>
+      </div>
+      <footer class="ig-foot">
+        <div class="ig-foot-left">
+          <span id="ig-stat"></span>
+          <span class="ig-foot-sep" aria-hidden="true"></span>
+          <button type="button" class="ig-btn ghost sm" id="ig-btn-probe">检测路径</button>
+          <button type="button" class="ig-btn ghost sm" id="ig-btn-open">打开文件</button>
+        </div>
+        <div class="ig-foot-right">
+          <button type="button" class="ig-btn ghost" id="ig-btn-revert" disabled>还原</button>
+          <button type="button" class="ig-btn primary" id="ig-btn-save" disabled>保存</button>
+        </div>
+      </footer>`;
+    Modal.show(box);
+
+    const q = (s) => box.querySelector(s);
+    const SCOPE_LABEL = { gitignore: '.gitignore', exclude: 'info/exclude', global: '全局忽略' };
+    let data = ov;
+    let tab = initialTab || 'rules';
+    let scope = 'gitignore';
+    let rawMode = false;
+    let sizeMB = initialMB;
+    let busy = false;
+    const files = {
+      gitignore: (ov.files && ov.files.gitignore && ov.files.gitignore.content) || '',
+      exclude: (ov.files && ov.files.exclude && ov.files.exclude.content) || '',
+      global: (ov.files && ov.files.global && ov.files.global.content) || '',
+    };
+    const saved = { ...files };
+
+    const isDirty = () => files.gitignore !== saved.gitignore || files.exclude !== saved.exclude || files.global !== saved.global;
+    const closePop = () => { q('#ig-tpl-pop').hidden = true; q('#ig-btn-tpl').setAttribute('aria-expanded', 'false'); };
+    const closeDialog = () => {
+      document.removeEventListener('click', onDocClick);
+      document.removeEventListener('keydown', onKey);
+      Modal.hide();
+    };
+    const onDocClick = (e) => {
+      const pop = q('#ig-tpl-pop'), btn = q('#ig-btn-tpl');
+      if (pop && !pop.hidden && !pop.contains(e.target) && !btn.contains(e.target)) closePop();
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        if (!q('#ig-tpl-pop').hidden) { closePop(); return; }
+        closeDialog();
+      }
+    };
+    document.addEventListener('click', onDocClick);
+    document.addEventListener('keydown', onKey);
+    q('#ig-x').onclick = closeDialog;
+
+    function parseLines(text) {
+      return String(text || '').replace(/\r\n/g, '\n').split('\n').map((raw, idx) => {
+        const t = raw.trim();
+        if (!t) return { idx, kind: 'blank', raw };
+        if (t.startsWith('#')) {
+          const bodyTxt = t.slice(1).trim();
+          const looksRule = bodyTxt && !/\s/.test(bodyTxt) && /[./*!]/.test(bodyTxt);
+          return { idx, kind: looksRule ? 'off' : 'group', raw, text: bodyTxt };
+        }
+        return { idx, kind: 'rule', raw, text: t };
+      });
+    }
+
+    function existingRuleSet() {
+      return new Set((files.gitignore + '\n' + files.exclude + '\n' + files.global).split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#')));
+    }
+
+    function appendRules(targetScope, groupTitle, items) {
+      const lines = files[targetScope].replace(/\r\n/g, '\n').split('\n');
+      const exist = new Set(lines.map((l) => l.trim()));
+      const toAdd = items.filter((x) => x && !exist.has(x));
+      if (!toAdd.length) return;
+      while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+      if (groupTitle) {
+        if (lines.length) lines.push('');
+        lines.push('# ' + groupTitle);
+      }
+      lines.push(...toAdd);
+      files[targetScope] = lines.join('\n') + '\n';
+      draw();
+    }
+
+    async function reloadOverview(nextMB) {
+      if (!valid()) return;
+      const keepDraft = isDirty() ? { ...files } : null;
+      const res = await gitSafe('ignoreOverview', operationRoot, { largeMB: nextMB || sizeMB });
+      if (!valid() || !box.isConnected || !res || !res.ok) return;
+      data = res;
+      for (const k of ['gitignore', 'exclude', 'global']) {
+        saved[k] = (res.files && res.files[k] && res.files[k].content) || '';
+        if (!keepDraft) files[k] = saved[k];
+      }
+      draw();
+    }
+
+    function drawProbe() {
+      const val = (q('#ig-inp-probe').value || '').trim();
+      const out = q('#ig-probe-res');
+      if (!val) { out.textContent = ''; out.className = 'ig-probe-res'; return; }
+      const hit = igEvaluate(val, files);
+      if (hit && hit.ignored) {
+        out.className = 'ig-probe-res hit';
+        out.textContent = '命中 ' + hit.file + ' · ' + hit.pattern;
+      } else if (hit && !hit.ignored) {
+        out.className = 'ig-probe-res miss';
+        out.textContent = '已放行 ' + hit.pattern;
+      } else {
+        out.className = 'ig-probe-res miss';
+        out.replaceChildren(document.createTextNode('未忽略 '));
+        const addBtn = document.createElement('button');
+        addBtn.type = 'button'; addBtn.className = 'ig-link-btn'; addBtn.textContent = '加入';
+        addBtn.onclick = () => appendRules(scope, null, [val]);
+        out.appendChild(addBtn);
+      }
+    }
+
+    function draw() {
+      q('#ig-repo').textContent = data.repoName || '';
+      const parsed = parseLines(files[scope]);
+      const activeCount = parsed.filter((x) => x.kind === 'rule').length;
+      const offCount = parsed.filter((x) => x.kind === 'off').length;
+
+      // 实时过滤已被草稿规则覆盖的大文件
+      const largeList = (data.largeFiles || []).filter((f) => !(igEvaluate(f.path, files)?.ignored));
+      const trackedList = data.trackedIgnored || [];
+      const skipList = data.skipWorktree || [];
+      const filterQ = (q('#ig-inp-filter').value || '').trim().toLowerCase();
+      const previewList = (data.ignoredItems || []).filter((x) => !filterQ || x.path.toLowerCase().includes(filterQ));
+
+      q('#ig-cnt-rules').textContent = String(activeCount);
+      const cntL = q('#ig-cnt-large'); cntL.hidden = largeList.length === 0; cntL.textContent = String(largeList.length);
+      const cntT = q('#ig-cnt-tracked'); cntT.hidden = trackedList.length === 0; cntT.textContent = String(trackedList.length);
+      q('#ig-cnt-preview').textContent = String(previewList.length);
+
+      box.querySelectorAll('.ig-pane').forEach((p) => { p.hidden = p.dataset.pane !== tab; });
+      box.querySelectorAll('#ig-nav .ig-nav-item').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+      box.querySelectorAll('#ig-scope-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.scope === scope));
+
+      const dirty = isDirty();
+      q('#ig-btn-save').disabled = !dirty || busy;
+      q('#ig-btn-revert').disabled = !dirty || busy;
+      q('#ig-stat').textContent = SCOPE_LABEL[scope] + ' · ' + activeCount + ' 条生效' + (offCount ? ' · ' + offCount + ' 条停用' : '');
+
+      // Tab 1: 列表 / 原文
+      q('#ig-list-toolbar').hidden = rawMode;
+      q('#ig-rule-list').hidden = rawMode;
+      const rawEl = q('#ig-raw-editor');
+      rawEl.hidden = !rawMode;
+      if (rawMode && rawEl.value !== files[scope]) rawEl.value = files[scope];
+      q('#ig-raw-btn').classList.toggle('active', rawMode);
+      q('#ig-raw-btn span').textContent = rawMode ? '列表' : '原文';
+
+      // 动态智能预设浮层
+      const exist = existingRuleSet();
+      const enrich = (list) => (list || []).map((t) => ({ ...t, missing: (t.items || []).filter((x) => !exist.has(x)) }));
+      const detected = enrich(data.presets && data.presets.detected);
+      const categories = enrich(data.presets && data.presets.categories);
+      const others = enrich(data.presets && data.presets.others);
+      const allRecMissing = [...new Set([...detected, ...categories].flatMap((d) => d.missing))];
+      const tplCnt = q('#ig-tpl-count');
+      tplCnt.hidden = allRecMissing.length === 0;
+      tplCnt.textContent = String(allRecMissing.length);
+
+      const pop = q('#ig-tpl-pop');
+      pop.replaceChildren();
+      const renderPopSec = (title, list, allowAll) => {
+        if (!list.length) return;
+        const head = document.createElement('div'); head.className = 'ig-pop-head';
+        const span = document.createElement('span'); span.textContent = title; head.appendChild(span);
+        if (allowAll && allRecMissing.length) {
+          const allB = document.createElement('button');
+          allB.type = 'button'; allB.className = 'ig-link-btn';
+          allB.textContent = '全部补齐 (' + allRecMissing.length + ')';
+          allB.onclick = () => { appendRules(scope, '项目推荐忽略项', allRecMissing); closePop(); };
+          head.appendChild(allB);
+        }
+        pop.appendChild(head);
+        for (const tpl of list) {
+          const b = document.createElement('button');
+          b.type = 'button'; b.className = 'ig-pop-item';
+          b.disabled = tpl.missing.length === 0;
+          const top = document.createElement('div'); top.className = 'ig-pop-row';
+          const nm = document.createElement('span'); nm.textContent = tpl.title;
+          const mt = document.createElement('span');
+          mt.className = 'ig-pop-meta ' + (tpl.missing.length === 0 ? 'done' : (tpl.kind === 'warn' ? 'warn' : 'accent'));
+          mt.textContent = tpl.missing.length === 0 ? '已覆盖' : '+' + tpl.missing.length;
+          top.append(nm, mt);
+          const pat = document.createElement('div'); pat.className = 'ig-pop-pat';
+          pat.textContent = (tpl.missing.length ? tpl.missing : tpl.items).join('  ');
+          b.append(top, pat);
+          b.onclick = () => { appendRules(scope, tpl.title, tpl.missing); closePop(); };
+          pop.appendChild(b);
+        }
+      };
+      renderPopSec('按当前项目动态推荐', detected, true);
+      if (categories.length) {
+        if (detected.length) { const s = document.createElement('div'); s.className = 'ig-pop-sep'; pop.appendChild(s); }
+        renderPopSec('仓库现存文件类型', categories, false);
+      }
+      if (others.length) {
+        if (detected.length || categories.length) { const s = document.createElement('div'); s.className = 'ig-pop-sep'; pop.appendChild(s); }
+        renderPopSec('其它通用预设', others, false);
+      }
+
+      // 规则卡片
+      const listEl = q('#ig-rule-list');
+      listEl.replaceChildren();
+      const visible = parsed.filter((x) => x.kind !== 'blank');
+      if (!visible.length) {
+        const em = document.createElement('div'); em.className = 'ig-empty'; em.textContent = '暂无忽略规则';
+        listEl.appendChild(em);
+      } else {
+        for (const item of visible) {
+          if (item.kind === 'group') {
+            const g = document.createElement('div'); g.className = 'ig-group-label'; g.textContent = item.text;
+            listEl.appendChild(g); continue;
+          }
+          const row = document.createElement('div');
+          row.className = 'ig-row' + (item.kind === 'off' ? ' is-off' : '');
+          const pat = document.createElement('span');
+          pat.className = 'ig-pat' + (item.text.startsWith('!') ? ' is-neg' : '');
+          pat.textContent = item.text; pat.title = item.text;
+          const ops = document.createElement('div'); ops.className = 'ig-ops';
+          const tog = document.createElement('button');
+          tog.type = 'button'; tog.className = 'ig-ic-btn'; tog.title = item.kind === 'off' ? '启用' : '停用';
+          tog.innerHTML = item.kind === 'off'
+            ? '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true" style="width:12px;height:12px"><path d="M3 8.5l3 3 7-7"/></svg>'
+            : '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true" style="width:12px;height:12px"><path d="M5.5 4v8M10.5 4v8"/></svg>';
+          tog.onclick = () => {
+            const lines = files[scope].replace(/\r\n/g, '\n').split('\n');
+            lines[item.idx] = item.kind === 'off' ? item.text : '# ' + item.text;
+            files[scope] = lines.join('\n');
+            draw();
+          };
+          const del = document.createElement('button');
+          del.type = 'button'; del.className = 'ig-ic-btn del'; del.title = '删除';
+          del.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true" style="width:12px;height:12px"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+          del.onclick = () => {
+            const lines = files[scope].replace(/\r\n/g, '\n').split('\n');
+            lines.splice(item.idx, 1);
+            files[scope] = lines.join('\n');
+            draw();
+          };
+          ops.append(tog, del);
+          row.append(pat, ops);
+          listEl.appendChild(row);
+        }
+      }
+
+      // Tab 2: 大文件筛查
+      q('#ig-inp-mb').value = String(sizeMB);
+      box.querySelectorAll('#ig-size-tabs button').forEach((b) => b.classList.toggle('active', Number(b.dataset.mb) === sizeMB));
+      q('#ig-chk-guard').checked = !!preCfg.largeFileGuard;
+      q('#ig-guard-desc').textContent = '提交时若暂存区含大于 ' + sizeMB + ' MB 的文件，触发提交前检查提醒（写入 .myide/precommit.json）';
+      q('#ig-btn-ignore-all-large').disabled = largeList.length === 0;
+      const largeEl = q('#ig-large-list');
+      largeEl.replaceChildren();
+      if (!largeList.length) {
+        const em = document.createElement('div'); em.className = 'ig-empty';
+        em.textContent = '未发现大于 ' + sizeMB + ' MB 且未被忽略的文件';
+        largeEl.appendChild(em);
+      } else {
+        for (const f of largeList) {
+          const row = document.createElement('div'); row.className = 'ig-row';
+          const pat = document.createElement('span'); pat.className = 'ig-pat'; pat.textContent = f.path; pat.title = f.path;
+          const sz = document.createElement('span'); sz.className = 'ig-sub warn'; sz.textContent = f.sizeMB + ' MB';
+          const ops = document.createElement('div'); ops.className = 'ig-ops always';
+          const b1 = document.createElement('button'); b1.type = 'button'; b1.className = 'ig-btn sm'; b1.textContent = '忽略此文件';
+          b1.onclick = () => appendRules('gitignore', null, [f.path]);
+          ops.appendChild(b1);
+          const dotIdx = f.path.lastIndexOf('.');
+          if (dotIdx > f.path.lastIndexOf('/')) {
+            const extPat = '*' + f.path.slice(dotIdx).toLowerCase();
+            const b2 = document.createElement('button'); b2.type = 'button'; b2.className = 'ig-btn ghost sm'; b2.textContent = '忽略 ' + extPat;
+            b2.onclick = () => appendRules('gitignore', null, [extPat]);
+            ops.appendChild(b2);
+          }
+          row.append(pat, sz, ops);
+          largeEl.appendChild(row);
+        }
+      }
+
+      // Tab 3: 已跟踪文件
+      q('#ig-btn-untrack-all').hidden = trackedList.length === 0;
+      const cfEl = q('#ig-conflict-list'); cfEl.replaceChildren();
+      if (!trackedList.length) {
+        const em = document.createElement('div'); em.className = 'ig-empty compact';
+        em.textContent = '没有「已命中忽略规则但仍被跟踪」的文件';
+        cfEl.appendChild(em);
+      } else {
+        for (const f of trackedList) {
+          const row = document.createElement('div'); row.className = 'ig-row';
+          const pat = document.createElement('span'); pat.className = 'ig-pat'; pat.textContent = f.path; pat.title = f.path;
+          const sub = document.createElement('span'); sub.className = 'ig-sub'; sub.textContent = '命中 ' + f.pattern;
+          const ops = document.createElement('div'); ops.className = 'ig-ops always';
+          const b = document.createElement('button'); b.type = 'button'; b.className = 'ig-btn sm';
+          b.textContent = '移出跟踪'; b.title = '执行 git rm --cached，移出 Git 跟踪并保留本地文件';
+          b.onclick = async () => {
+            if (busy) return; busy = true; draw();
+            const r = await gitSafe('ignoreUntrack', operationRoot, [f.path]);
+            busy = false;
+            if (!r || !r.ok) { MI.toast((r && r.error) || '移出跟踪失败', 'err'); draw(); return; }
+            invalidateIgnored(); refresh({ force: true });
+            await reloadOverview(sizeMB);
+          };
+          ops.appendChild(b);
+          row.append(pat, sub, ops);
+          cfEl.appendChild(row);
+        }
+      }
+
+      const skEl = q('#ig-skip-list'); skEl.replaceChildren();
+      if (!data.skipSupported && !skipList.length) {
+        const em = document.createElement('div'); em.className = 'ig-empty compact';
+        em.textContent = '需要本机 Git 才能使用 skip-worktree';
+        skEl.appendChild(em);
+      } else if (!skipList.length) {
+        const em = document.createElement('div'); em.className = 'ig-empty compact';
+        em.textContent = '暂无本机暂忽改动的文件';
+        skEl.appendChild(em);
+      } else {
+        for (const p of skipList) {
+          const row = document.createElement('div'); row.className = 'ig-row';
+          const pat = document.createElement('span'); pat.className = 'ig-pat'; pat.textContent = p; pat.title = p;
+          const ops = document.createElement('div'); ops.className = 'ig-ops always';
+          const b = document.createElement('button'); b.type = 'button'; b.className = 'ig-btn ghost sm';
+          b.textContent = '恢复跟踪';
+          b.onclick = async () => {
+            if (busy) return; busy = true; draw();
+            const r = await gitSafe('ignoreSkipWorktree', operationRoot, p, false);
+            busy = false;
+            if (!r || !r.ok) { MI.toast((r && r.error) || '恢复跟踪失败', 'err'); draw(); return; }
+            refresh({ force: true });
+            await reloadOverview(sizeMB);
+          };
+          ops.appendChild(b);
+          row.append(pat, ops);
+          skEl.appendChild(row);
+        }
+      }
+
+      // Tab 4: 已忽略项预览
+      const pvEl = q('#ig-preview-list'); pvEl.replaceChildren();
+      if (!previewList.length) {
+        const em = document.createElement('div'); em.className = 'ig-empty'; em.textContent = '当前没有匹配的被忽略项';
+        pvEl.appendChild(em);
+      } else {
+        for (const x of previewList) {
+          const row = document.createElement('div'); row.className = 'ig-row';
+          const pat = document.createElement('span'); pat.className = 'ig-pat'; pat.textContent = x.path; pat.title = x.path;
+          const sub = document.createElement('span'); sub.className = 'ig-sub';
+          sub.textContent = x.file + ' · ' + x.pattern;
+          sub.title = x.file + ' 第 ' + x.line + ' 行';
+          const ops = document.createElement('div'); ops.className = 'ig-ops';
+          const loc = document.createElement('button'); loc.type = 'button'; loc.className = 'ig-btn ghost sm'; loc.textContent = '定位规则';
+          loc.onclick = () => { tab = 'rules'; scope = x.scope || 'gitignore'; draw(); };
+          ops.appendChild(loc);
+          row.append(pat, sub, ops);
+          pvEl.appendChild(row);
+        }
+      }
+
+      drawProbe();
+    }
+
+    // 交互绑定
+    q('#ig-nav').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-tab]');
+      if (!b) return;
+      tab = b.dataset.tab;
+      draw();
+    });
+    q('#ig-scope-tabs').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-scope]');
+      if (!b) return;
+      scope = b.dataset.scope;
+      draw();
+    });
+    q('#ig-raw-btn').onclick = () => { rawMode = !rawMode; draw(); };
+    q('#ig-raw-editor').addEventListener('input', (e) => { files[scope] = e.target.value; draw(); });
+
+    const inpRule = q('#ig-inp-rule');
+    const addRule = () => {
+      const v = inpRule.value.trim();
+      if (!v) return;
+      appendRules(scope, null, [v]);
+      inpRule.value = '';
+      q('#ig-btn-add').hidden = true;
+    };
+    inpRule.addEventListener('input', () => { q('#ig-btn-add').hidden = !inpRule.value.trim(); });
+    inpRule.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addRule(); } });
+    q('#ig-btn-add').onclick = addRule;
+
+    q('#ig-btn-tpl').onclick = (e) => {
+      e.stopPropagation();
+      const pop = q('#ig-tpl-pop');
+      const open = pop.hidden;
+      pop.hidden = !open;
+      q('#ig-btn-tpl').setAttribute('aria-expanded', String(open));
+    };
+
+    q('#ig-size-tabs').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-mb]');
+      if (!b) return;
+      sizeMB = Number(b.dataset.mb) || 50;
+      if (preCfg.largeFileGuard) { preCfg = pcNormalize({ ...preCfg, largeFileMB: sizeMB }); savePreCfg(); }
+      draw();
+      reloadOverview(sizeMB);
+    });
+    let mbTimer = null;
+    q('#ig-inp-mb').addEventListener('input', (e) => {
+      const v = Math.max(1, Math.min(2048, Number(e.target.value) || 50));
+      sizeMB = v;
+      if (preCfg.largeFileGuard) { preCfg = pcNormalize({ ...preCfg, largeFileMB: sizeMB }); savePreCfg(); }
+      draw();
+      clearTimeout(mbTimer);
+      mbTimer = setTimeout(() => reloadOverview(sizeMB), 260);
+    });
+    q('#ig-chk-guard').addEventListener('change', (e) => {
+      preCfg = pcNormalize({ ...preCfg, largeFileGuard: e.target.checked, largeFileMB: sizeMB });
+      savePreCfg();
+      draw();
+    });
+    q('#ig-btn-ignore-all-large').onclick = () => {
+      const paths = (data.largeFiles || []).filter((f) => !(igEvaluate(f.path, files)?.ignored)).map((f) => f.path);
+      if (paths.length) appendRules('gitignore', '大文件忽略', paths);
+    };
+
+    q('#ig-btn-untrack-all').onclick = async () => {
+      if (busy) return;
+      const paths = (data.trackedIgnored || []).map((f) => f.path);
+      if (!paths.length) return;
+      busy = true; draw();
+      const r = await gitSafe('ignoreUntrack', operationRoot, paths);
+      busy = false;
+      if (!r || !r.ok) { MI.toast((r && r.error) || '批量移出跟踪失败', 'err'); draw(); return; }
+      invalidateIgnored(); refresh({ force: true });
+      await reloadOverview(sizeMB);
+    };
+    const addSkip = async () => {
+      if (busy) return;
+      const inp = q('#ig-inp-skip');
+      const v = inp.value.trim();
+      if (!v) return;
+      busy = true; draw();
+      const r = await gitSafe('ignoreSkipWorktree', operationRoot, v, true);
+      busy = false;
+      if (!r || !r.ok) { MI.toast((r && r.error) || '设置 skip-worktree 失败', 'err'); draw(); return; }
+      inp.value = '';
+      refresh({ force: true });
+      await reloadOverview(sizeMB);
+    };
+    q('#ig-btn-add-skip').onclick = addSkip;
+    q('#ig-inp-skip').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addSkip(); } });
+
+    q('#ig-inp-filter').addEventListener('input', draw);
+    q('#ig-btn-probe').onclick = () => {
+      tab = 'rules';
+      const pb = q('#ig-probe-box');
+      pb.hidden = !pb.hidden;
+      q('#ig-btn-probe').classList.toggle('active', !pb.hidden);
+      draw();
+      if (!pb.hidden) q('#ig-inp-probe').focus();
+    };
+    q('#ig-inp-probe').addEventListener('input', drawProbe);
+
+    q('#ig-btn-open').onclick = () => {
+      const fp = data.files && data.files[scope] && data.files[scope].path;
+      if (!fp) return;
+      if (window.Viewer && Viewer.openFile) { closeDialog(); Viewer.openFile(fp); }
+    };
+
+    q('#ig-btn-revert').onclick = () => {
+      files.gitignore = saved.gitignore;
+      files.exclude = saved.exclude;
+      files.global = saved.global;
+      draw();
+    };
+    q('#ig-btn-save').onclick = async () => {
+      if (busy || !isDirty()) return;
+      const diff = {};
+      for (const k of ['gitignore', 'exclude', 'global']) if (files[k] !== saved[k]) diff[k] = files[k];
+      busy = true; draw();
+      const r = await gitSafe('ignoreSave', operationRoot, { files: diff });
+      busy = false;
+      if (!r || !r.ok) { MI.toast((r && r.error) || '保存忽略规则失败', 'err'); draw(); return; }
+      for (const k of Object.keys(diff)) saved[k] = files[k];
+      invalidateIgnored();
+      refresh({ force: true });
+      await reloadOverview(sizeMB);
+    };
+
+    draw();
+  }
+
   // 显示选项：「忽略的文件」节点显示 / 隐藏（**真开关**——关掉即从列表里移除，不是折叠）。
   //   关掉时把已缓存的忽略清单一起作废：否则隐藏期间 `ignoredAll` 还挂着，
   //   计数会算进看不见的文件、勾过的忽略文件也会被悄悄带进提交。
@@ -1164,6 +1857,7 @@ const GitPanel = (() => {
     enabled: true, runHooks: true, checkTodo: true,
     todoKinds: ['TODO', 'FIXME', 'XXX', 'HACK'],
     messageRegex: '', maxSubject: 72, commands: [],
+    largeFileGuard: false, largeFileMB: 50,
   };
   function pcNormalize(raw) {
     const o = raw && typeof raw === 'object' ? raw : {};
@@ -1177,6 +1871,8 @@ const GitPanel = (() => {
       commands: (Array.isArray(o.commands) ? o.commands : [])
         .filter((c) => c && String(c.cmd || '').trim())
         .map((c) => ({ name: String(c.name || '').trim() || String(c.cmd).trim(), cmd: String(c.cmd).trim() })),
+      largeFileGuard: !!o.largeFileGuard,
+      largeFileMB: Number(o.largeFileMB) >= 1 ? Math.round(Number(o.largeFileMB)) : 50,
     };
   }
   let preCfg = pcNormalize(null);
@@ -1269,6 +1965,9 @@ const GitPanel = (() => {
           ? '当前显示「忽略的文件」节点（取消勾选 = 从列表里真正隐藏）'
           : '当前隐藏「忽略的文件」节点（勾选 = 显示并展开）',
         run: () => setShowIgnored(!showIgnored) },
+      { sep: true },
+      { label: '忽略设置…', title: '管理 .gitignore / 仅本机 / 全局忽略、大文件筛查与已跟踪文件',
+        run: () => openIgnoreDialog() },
     ]);
   }
 
@@ -1390,6 +2089,8 @@ const GitPanel = (() => {
         messageRegex: q('#pc-regex').value,   // ⚠ 不 trim：正则里的尾空格可能是规则的一部分
         maxSubject: Number(q('#pc-max').value) || 0,
         commands: readCmds(),
+        largeFileGuard: preCfg.largeFileGuard,
+        largeFileMB: preCfg.largeFileMB,
       });
       savePreCfg();
       Modal.hide();
@@ -1425,8 +2126,13 @@ const GitPanel = (() => {
         });
       } else if (r && r.error) warnings.push({ name: 'TODO 扫描', ok: false, out: r.error });
     }
-    if (cfg.runHooks || cfg.commands.length) {
-      const r = await gitSafe('precommitRun', root, { runHooks: cfg.runHooks, commands: cfg.commands });
+    if (cfg.runHooks || cfg.commands.length || (cfg.largeFileGuard && cfg.largeFileMB > 0)) {
+      const r = await gitSafe('precommitRun', root, {
+        runHooks: cfg.runHooks,
+        commands: cfg.commands,
+        largeFileMB: cfg.largeFileGuard ? cfg.largeFileMB : 0,
+        files,
+      });
       if (r && Array.isArray(r.results)) {
         for (const s of r.results) {
           const item = { name: s.name, ok: !!s.ok, skipped: !!s.skipped, out: s.out || '' };
@@ -1576,6 +2282,12 @@ const GitPanel = (() => {
       groups.forEach((g, idx) => {
         if (idx > 0) menuItems.push({ sep: true });
         for (const button of g) menuItems.push(toItem(button));
+      });
+      menuItems.push({
+        label: '忽略设置',
+        title: '管理 .gitignore / 仅本机 / 全局忽略规则、大文件筛查与已跟踪文件',
+        icon: IC.ignore,
+        run: () => { if (root === operationRoot && rootGeneration === epoch && bar.isConnected) openIgnoreDialog(); },
       });
       openFloatMenu(more, menuItems);
     };
@@ -1832,6 +2544,7 @@ const GitPanel = (() => {
     // 移到工具行：它们本来就是"仓库级操作"，和刷新/回滚/差异同层。
     shelve: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.6" y="3.4" width="10.8" height="3" rx="1"/><path d="M3.6 6.4v5.6a1 1 0 0 0 1 1h6.8a1 1 0 0 0 1-1V6.4M6.6 9h2.8"/></svg>',
     remote: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.4 9.6a2.6 2.6 0 0 0 3.9.3l1.9-1.9a2.6 2.6 0 0 0-3.7-3.7l-1.1 1.1"/><path d="M9.6 6.4a2.6 2.6 0 0 0-3.9-.3L3.8 8a2.6 2.6 0 0 0 3.7 3.7l1.1-1.1"/></svg>',
+    ignore: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M4.2 4.2l7.6 7.6"/></svg>',
     log: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="M8 4.8V8l2.2 1.4"/></svg>',
     // 分支图标：与状态栏 (#sb-branch) 用同一枚 SVG。⚠ 别用字符 '⎇' ——
     // Windows 默认字体没有这个字形，会 fallback 成 '⌥' 之类完全不相干的符号（状态栏踩过）。
@@ -3286,7 +3999,7 @@ const GitPanel = (() => {
     // M4：进行中的 Git 操作与冲突解决（给测试/自检用的读写口）
     openConflictDialog, doContinue, doSkip, doAbort, buildOpBar, closeFloatMenu,
     // M5：提交前检查 / Sign-off / 作者覆盖（给测试与自检用的读写口）
-    openPrecheckDialog, openAuthorDialog, runPreChecks, showPreCheckResult, appendSignoff,
+    openPrecheckDialog, openAuthorDialog, openIgnoreDialog, runPreChecks, showPreCheckResult, appendSignoff,
     // 分组方式切换（按目录 ↔ 平铺）：给测试与自检一个稳定入口，不用去猜工具行的索引
     toggleGroupByDir() { groupByDir = !groupByDir; saveUiPrefs(); render(); },
     get groupByDir() { return groupByDir; },

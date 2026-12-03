@@ -576,10 +576,29 @@ const clip = (s, n = 6000) => {
   return t.length > n ? '…（只保留末尾 ' + n + ' 字符）\n' + t.slice(-n) : t;
 };
 
-// 依次跑：hook → 用户命令。**失败即停**（PyCharm 行为：前一项没过就不必再跑后面的）
+// 依次跑：超大文件检查 → hook → 用户命令。**失败即停**（PyCharm 行为：前一项没过就不必再跑后面的）
 async function precommitRun(repo, opts = {}) {
   const results = [];
   const push = (r) => { results.push(r); return r.ok; };
+  if (Number(opts.largeFileMB) > 0 && Array.isArray(opts.files) && opts.files.length) {
+    const limitMB = Number(opts.largeFileMB);
+    const limitBytes = limitMB * 1024 * 1024;
+    const overs = [];
+    for (const f of opts.files) {
+      const abs = path.isAbsolute(f) ? f : path.join(repo, f);
+      try {
+        const st = fs.statSync(abs);
+        if (st.isFile() && st.size > limitBytes) {
+          overs.push(f + ' (' + (st.size / (1024 * 1024)).toFixed(1) + ' MB)');
+        }
+      } catch {}
+    }
+    if (overs.length) {
+      push({ name: '超大文件拦截 (> ' + limitMB + ' MB)', ok: false, out: '以下待提交文件超过上限，建议移入忽略设置：\n' + overs.join('\n') });
+      return { ok: false, results };
+    }
+    push({ name: '超大文件拦截 (> ' + limitMB + ' MB)', ok: true, out: '未超过上限' });
+  }
   if (opts.runHooks !== false) {
     const dot = await run(['rev-parse', '--git-dir'], { cwd: repo, timeout: 5000 });
     let hookFile = '';

@@ -7171,3 +7171,230 @@ body.theme-light-family #panel-search { color-scheme: light; }
   box-shadow: var(--scroll-shadow);
 }
 .ai-input-bar { border-radius: 0 0 var(--island-radius) var(--island-radius); }
+
+/* ======================== Git 忽略设置弹窗（Calm UI · 左窄导航 + Linear 分组卡片） ======================== */
+.modal-panel.git-ignore-dialog {
+  width: min(688px, 94vw);
+  height: min(540px, 82vh);
+  padding: 0;
+  border-radius: 12px;
+  border: 1px solid var(--ui-line);
+  background: var(--panel-strong);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  --ig-surface: color-mix(in srgb, var(--text) 2.6%, var(--bg));
+  --ig-line-soft: color-mix(in srgb, var(--text) 6%, transparent);
+}
+body.theme-light-family .modal-panel.git-ignore-dialog { --ig-surface: var(--bg); }
+.git-ignore-dialog .ig-head {
+  height: 44px; padding: 0 10px 0 16px;
+  background: var(--bg-panel); border-bottom: 1px solid var(--ui-line);
+  display: flex; align-items: center; justify-content: space-between; flex-shrink: 0;
+}
+.git-ignore-dialog .ig-head-left { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.git-ignore-dialog .ig-title { font-size: 13px; font-weight: 600; color: var(--text-bright); }
+.git-ignore-dialog .ig-repo { font-size: 11.5px; color: var(--text-dim); font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git-ignore-dialog .ig-shell { flex: 1; min-height: 0; display: flex; }
+.git-ignore-dialog .ig-nav {
+  width: 154px; flex-shrink: 0;
+  background: var(--bg-panel); border-right: 1px solid var(--ui-line);
+  padding: 10px 8px; display: flex; flex-direction: column; gap: 2px; user-select: none;
+}
+.git-ignore-dialog .ig-nav-item {
+  border: none; background: transparent; color: var(--text-dim);
+  height: 32px; padding: 0 9px; border-radius: 7px;
+  font-size: 12px; font-family: inherit; cursor: pointer;
+  display: flex; align-items: center; gap: 8px;
+  transition: background .12s, color .12s;
+}
+.git-ignore-dialog .ig-nav-item:hover { background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text-bright); }
+.git-ignore-dialog .ig-nav-item.active { background: var(--bg-selected); color: var(--text-bright); font-weight: 500; }
+body.theme-light-family .git-ignore-dialog .ig-nav-item.active { color: var(--accent); }
+.git-ignore-dialog .ig-nav-cnt { margin-left: auto; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--text-dim); }
+.git-ignore-dialog .ig-nav-cnt.warn { color: var(--yellow); font-weight: 500; }
+
+.git-ignore-dialog .ig-pane {
+  flex: 1; min-width: 0; min-height: 0;
+  padding: 14px 16px; display: flex; flex-direction: column; gap: 11px; overflow: hidden;
+}
+.git-ignore-dialog .ig-pane[hidden] { display: none; }
+.git-ignore-dialog .ig-pane-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0; }
+.git-ignore-dialog .ig-pill-tabs {
+  display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 7px;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+.git-ignore-dialog .ig-pill-tabs button {
+  border: none; background: transparent; color: var(--text-dim);
+  height: 24px; padding: 0 9px; border-radius: 5px; font-size: 11.5px; font-family: inherit;
+  cursor: pointer; transition: background .12s, color .12s; white-space: nowrap;
+}
+.git-ignore-dialog .ig-pill-tabs button:hover { color: var(--text-bright); }
+.git-ignore-dialog .ig-pill-tabs button.active {
+  background: var(--ig-surface); color: var(--text-bright); font-weight: 500;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .18);
+}
+
+.git-ignore-dialog .ig-btn {
+  height: 28px; padding: 0 10px; border-radius: 6px;
+  border: 1px solid var(--btn-border); background: var(--btn-bg); color: var(--text);
+  font-size: 12px; font-family: inherit; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  transition: background .12s, border-color .12s, color .12s; white-space: nowrap;
+}
+.git-ignore-dialog .ig-btn:hover:not(:disabled) { background: var(--btn-hover); color: var(--text-bright); }
+.git-ignore-dialog .ig-btn.ghost { background: transparent; border-color: transparent; color: var(--text-dim); }
+.git-ignore-dialog .ig-btn.ghost:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 7%, transparent); color: var(--text-bright); }
+.git-ignore-dialog .ig-btn.ghost.active { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.git-ignore-dialog .ig-btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 500; }
+.git-ignore-dialog .ig-btn.primary:hover:not(:disabled) { filter: brightness(1.06); }
+.git-ignore-dialog .ig-btn.sm { height: 24px; padding: 0 8px; font-size: 11.5px; }
+.git-ignore-dialog .ig-btn:disabled { opacity: .38; cursor: default; }
+.git-ignore-dialog .ig-ic-btn {
+  width: 22px; height: 22px; border: none; border-radius: 4px;
+  background: transparent; color: var(--text-dim);
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.git-ignore-dialog .ig-ic-btn:hover { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text-bright); }
+.git-ignore-dialog .ig-ic-btn.del:hover { color: var(--red); background: color-mix(in srgb, var(--red) 12%, transparent); }
+
+.git-ignore-dialog .ig-toolbar { display: flex; align-items: center; gap: 6px; position: relative; flex-shrink: 0; }
+.git-ignore-dialog .ig-input-wrap {
+  flex: 1; min-width: 0; height: 30px; padding: 0 4px 0 9px;
+  display: flex; align-items: center; gap: 6px;
+  border-radius: 7px; background: var(--bg-input); border: 1px solid var(--btn-border);
+  transition: border-color .12s;
+}
+.git-ignore-dialog .ig-input-wrap:focus-within { border-color: var(--accent); }
+.git-ignore-dialog .ig-input-wrap input {
+  flex: 1; min-width: 0; border: none; background: transparent;
+  color: var(--text-bright); font-family: var(--font-mono); font-size: 12px;
+}
+.git-ignore-dialog .ig-input-wrap input::placeholder { color: var(--text-dim); font-family: inherit; }
+.git-ignore-dialog .ig-dot-count {
+  font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums;
+  color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent);
+  padding: 0 5px; border-radius: 999px; line-height: 16px;
+}
+
+.git-ignore-dialog .ig-pop {
+  position: absolute; top: 35px; right: 0; z-index: 30;
+  width: 336px; max-height: 340px; overflow-y: auto;
+  padding: 6px; border-radius: 10px;
+  background: var(--bg-panel); border: 1px solid var(--ui-line);
+  box-shadow: 0 14px 38px rgba(0, 0, 0, .44);
+  display: flex; flex-direction: column; gap: 2px;
+}
+body.theme-light-family .git-ignore-dialog .ig-pop { background: var(--bg); box-shadow: 0 12px 32px rgba(15, 23, 42, .14); }
+.git-ignore-dialog .ig-pop[hidden] { display: none; }
+.git-ignore-dialog .ig-pop-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 5px 8px 3px; font-size: 11px; color: var(--text-dim);
+}
+.git-ignore-dialog .ig-link-btn {
+  border: none; background: transparent; color: var(--accent);
+  font-size: 11px; font-family: inherit; cursor: pointer; padding: 1px 5px; border-radius: 4px;
+}
+.git-ignore-dialog .ig-link-btn:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.git-ignore-dialog .ig-pop-sep { height: 1px; background: var(--ui-line); margin: 4px; }
+.git-ignore-dialog .ig-pop-item {
+  border: none; background: transparent; width: 100%; text-align: left;
+  padding: 6px 8px; border-radius: 6px; cursor: pointer;
+  display: flex; flex-direction: column; gap: 2px; font-family: inherit;
+}
+.git-ignore-dialog .ig-pop-item:hover:not(:disabled) { background: color-mix(in srgb, var(--text) 6%, transparent); }
+.git-ignore-dialog .ig-pop-item:disabled { opacity: .44; cursor: default; }
+.git-ignore-dialog .ig-pop-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text-bright); }
+.git-ignore-dialog .ig-pop-meta { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--text-dim); }
+.git-ignore-dialog .ig-pop-meta.accent { color: var(--accent); }
+.git-ignore-dialog .ig-pop-meta.warn { color: var(--yellow); }
+.git-ignore-dialog .ig-pop-meta.done { color: var(--green); }
+.git-ignore-dialog .ig-pop-pat {
+  font-family: var(--font-mono); font-size: 11px; color: var(--text-dim);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+.git-ignore-dialog .ig-card {
+  border-radius: 10px; background: var(--ig-surface);
+  border: 1px solid var(--ui-line); box-shadow: var(--set-card-shadow, none); overflow: hidden;
+}
+.git-ignore-dialog .ig-card.scroll { flex: 1; min-height: 0; overflow-y: auto; }
+.git-ignore-dialog .ig-group-label {
+  padding: 7px 12px 3px; font-size: 11px; font-weight: 500; color: var(--text-dim); user-select: none;
+}
+.git-ignore-dialog .ig-row + .ig-group-label { border-top: 1px solid var(--ui-line); margin-top: 2px; padding-top: 9px; }
+.git-ignore-dialog .ig-row {
+  display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 5px 10px 5px 12px;
+  border-top: 1px solid var(--ig-line-soft); transition: background .1s;
+}
+.git-ignore-dialog .ig-row:first-child,
+.git-ignore-dialog .ig-group-label + .ig-row { border-top: none; }
+.git-ignore-dialog .ig-row:hover { background: color-mix(in srgb, var(--text) 4.5%, transparent); }
+.git-ignore-dialog .ig-row.is-off .ig-pat { color: var(--text-dim); text-decoration: line-through; }
+.git-ignore-dialog .ig-pat {
+  flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 12px; color: var(--text-bright);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.git-ignore-dialog .ig-pat.is-neg { color: var(--green); }
+.git-ignore-dialog .ig-sub { font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0; }
+.git-ignore-dialog .ig-sub.warn { color: var(--yellow); }
+.git-ignore-dialog .ig-ops { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; opacity: 0; transition: opacity .12s; }
+.git-ignore-dialog .ig-row:hover .ig-ops,
+.git-ignore-dialog .ig-row:focus-within .ig-ops,
+.git-ignore-dialog .ig-ops.always { opacity: 1; }
+
+.git-ignore-dialog .ig-raw {
+  flex: 1; min-height: 0; width: 100%; resize: none;
+  padding: 10px 12px; border-radius: 10px;
+  background: var(--bg-input); border: 1px solid var(--ui-line);
+  color: var(--text-bright); font-family: var(--font-mono); font-size: 12px; line-height: 1.65;
+}
+.git-ignore-dialog .ig-raw:focus { border-color: var(--accent); }
+.git-ignore-dialog .ig-probe {
+  display: flex; align-items: center; gap: 8px; flex-shrink: 0;
+  padding: 6px 9px; border-radius: 8px; background: var(--ig-surface); border: 1px solid var(--ui-line);
+}
+.git-ignore-dialog .ig-probe[hidden] { display: none; }
+.git-ignore-dialog .ig-probe input {
+  flex: 1; min-width: 0; border: none; background: transparent;
+  color: var(--text-bright); font-family: var(--font-mono); font-size: 12px;
+}
+.git-ignore-dialog .ig-probe-res { font-size: 11.5px; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+.git-ignore-dialog .ig-probe-res.hit { color: var(--yellow); }
+.git-ignore-dialog .ig-probe-res.miss { color: var(--green); }
+
+.git-ignore-dialog .ig-size-ctrl { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--text-dim); }
+.git-ignore-dialog .ig-size-input {
+  width: 56px; height: 24px; padding: 0 6px; border-radius: 5px;
+  border: 1px solid var(--btn-border); background: var(--bg-input);
+  color: var(--text-bright); font-size: 11.5px; font-variant-numeric: tabular-nums; text-align: right;
+}
+.git-ignore-dialog .ig-size-input:focus { border-color: var(--accent); }
+.git-ignore-dialog .ig-switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 12px; }
+.git-ignore-dialog .ig-switch-copy { display: flex; flex-direction: column; gap: 1px; }
+.git-ignore-dialog .ig-switch-title { font-size: 12px; color: var(--text-bright); }
+.git-ignore-dialog .ig-switch-desc { font-size: 11px; color: var(--text-dim); }
+.git-ignore-dialog .ig-switch { position: relative; width: 32px; height: 18px; flex-shrink: 0; }
+.git-ignore-dialog .ig-switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+.git-ignore-dialog .ig-switch-track {
+  position: absolute; inset: 0; border-radius: 999px; cursor: pointer;
+  background: color-mix(in srgb, var(--text) 18%, transparent); transition: background .15s;
+}
+.git-ignore-dialog .ig-switch-track::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px;
+  border-radius: 50%; background: var(--text-bright); transition: transform .15s;
+}
+.git-ignore-dialog .ig-switch input:checked + .ig-switch-track { background: var(--accent); }
+.git-ignore-dialog .ig-switch input:checked + .ig-switch-track::after { transform: translateX(14px); background: var(--on-accent); }
+
+.git-ignore-dialog .ig-stack { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+.git-ignore-dialog .ig-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 2px; font-size: 11.5px; color: var(--text-dim); }
+.git-ignore-dialog .ig-foot {
+  height: 46px; padding: 0 14px; background: var(--bg-panel); border-top: 1px solid var(--ui-line);
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-shrink: 0;
+}
+.git-ignore-dialog .ig-foot-left { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.git-ignore-dialog .ig-foot-sep { width: 1px; height: 12px; background: var(--ui-line); margin: 0 3px; }
+.git-ignore-dialog .ig-foot-right { display: inline-flex; align-items: center; gap: 6px; }
+.git-ignore-dialog .ig-empty { padding: 34px 14px; text-align: center; font-size: 12px; color: var(--text-dim); }
+.git-ignore-dialog .ig-empty.compact { padding: 18px 14px; }

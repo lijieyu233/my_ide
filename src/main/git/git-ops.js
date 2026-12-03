@@ -91,6 +91,11 @@ module.exports = [
   { ch: 'addToGitignore', op: 'addToGitignore' },
   { ch: 'removeFromGitignore', op: 'removeFromGitignore' },
   { ch: 'listIgnored', op: 'listIgnored' },
+  // 忽略规则管理（.gitignore / info/exclude / 全局忽略 + 动态预设 + 大文件筛查 + 已跟踪处理）
+  { ch: 'ignoreOverview', op: 'ignoreOverview' },
+  { ch: 'ignoreSave', writes: true, op: 'ignoreSave' },
+  { ch: 'ignoreUntrack', writes: true, op: 'ignoreUntrack' },
+  { ch: 'ignoreSkipWorktree', writes: true, op: 'ignoreSkipWorktree' },
   // 原生后端：能力探测 / 可执行文件路径（只读两项 + 一项落盘到 ~/.myide/git-native.json）
   { ch: 'backendInfo', native: 'info' },
   { ch: 'testGitExe', native: 'testExe' },

@@ -221,6 +221,10 @@ contextBridge.exposeInMainWorld('myIDE', {
     addToGitignore: (d, file) => ipcRenderer.invoke('git:addToGitignore', d, file),
     removeFromGitignore: (d, file) => ipcRenderer.invoke('git:removeFromGitignore', d, file),
     listIgnored: (d) => ipcRenderer.invoke('git:listIgnored', d),
+    ignoreOverview: (d, opts) => ipcRenderer.invoke('git:ignoreOverview', d, opts),
+    ignoreSave: (d, payload) => ipcRenderer.invoke('git:ignoreSave', d, payload),
+    ignoreUntrack: (d, files) => ipcRenderer.invoke('git:ignoreUntrack', d, files),
+    ignoreSkipWorktree: (d, file, enable) => ipcRenderer.invoke('git:ignoreSkipWorktree', d, file, enable),
     // 原生 git 后端（M2）：能力探测 / 测试候选路径（只读）/ 保存路径（写 ~/.myide/git-native.json）
     backendInfo: (force) => ipcRenderer.invoke('git:backendInfo', force),
     testGitExe: (cand) => ipcRenderer.invoke('git:testGitExe', cand),

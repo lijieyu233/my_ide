@@ -521,6 +521,27 @@ function makeDom() {
       removeFromGitignore: async (d, f) => { calls.gitignore.push('rm:' + f); return { ok: true, removed: 1 }; },
       listIgnored: async () => { calls.listIgnored.push(1); return { isRepo: true, root: P, truncated: false,
         files: [{ file: 'node_modules', dir: true }, { file: 'debug.log', dir: false }] }; },
+      ignoreOverview: async (d, opts) => FAKE_GIT.ignoreOverview ? (typeof FAKE_GIT.ignoreOverview === 'function' ? FAKE_GIT.ignoreOverview(d, opts) : FAKE_GIT.ignoreOverview) : {
+        ok: true, isRepo: true, root: P, repoName: 'proj',
+        files: {
+          gitignore: { path: P + '/.gitignore', exists: true, content: 'node_modules/\n*.log\n' },
+          exclude: { path: P + '/.git/info/exclude', exists: false, content: '' },
+          global: { path: 'C:/home/.gitignore_global', exists: false, content: '', configured: false },
+        },
+        presets: {
+          detected: [{ id: 'node', title: 'Node / 前端', items: ['node_modules/', 'dist/'], missing: ['dist/'] }],
+          categories: [{ id: 'cat-media', title: '音视频素材', items: ['*.mp4'], missing: ['*.mp4'] }],
+          others: [{ id: 'os', title: '系统与编辑器', items: ['.DS_Store'], missing: ['.DS_Store'] }],
+        },
+        largeFiles: [{ path: 'demo.mp4', sizeBytes: 64 * 1024 * 1024, sizeMB: 64 }],
+        trackedIgnored: [{ path: '.env.local', scope: 'gitignore', file: '.gitignore', line: 1, pattern: '.env.local' }],
+        skipWorktree: ['config/dev.json'],
+        skipSupported: true,
+        ignoredItems: [{ path: 'node_modules/', dir: true, scope: 'gitignore', file: '.gitignore', line: 1, pattern: 'node_modules/' }],
+      },
+      ignoreSave: async (d, payload) => { calls.ignoreSave = (calls.ignoreSave || []).concat(payload); return { ok: true, saved: Object.keys((payload && payload.files) || payload || {}) }; },
+      ignoreUntrack: async (d, files) => { calls.ignoreUntrack = (calls.ignoreUntrack || []).concat(files); return { ok: true, files }; },
+      ignoreSkipWorktree: async (d, file, enable) => { calls.ignoreSkip = (calls.ignoreSkip || []).concat({ file, enable }); return { ok: true, file, enabled: !!enable }; },
     },
     appInfo: async () => ({ version: '0.2.0', commit: 'test123' }),
     // 本地设置容错层（settings-store.js）：镜像桩。测试可以改 FAKE_SETTINGS 控制行为
@@ -4136,6 +4157,57 @@ assert_(panel, 'CM6 搜索面板出现');
     await tick(); await tick();
     await g(dom, 'GitPanel.closeDialog()');
     await tick();
+  });
+
+  await okAsync('Git 忽略设置弹窗：动态预设 / 大文件筛查与提交拦截 / 已跟踪处理 / 保存联动', async () => {
+    calls.ignoreSave = []; calls.ignoreUntrack = []; calls.ignoreSkip = [];
+    await g(dom, 'App.showTool("git")');
+    await tick();
+    const barBtns = $$(dom, '#cd-toolbar-host .git-cp-bar > .vt-btn');
+    assert_(barBtns.length === 9, '工具行仍保持 9 个按钮: ' + barBtns.length);
+    click($(dom, '#cd-tools-more'));
+    await tick();
+    const moreItem = $$(dom, '#git-float-menu .ctx-item').find((el) => el.textContent.includes('忽略设置'));
+    assert_(!!moreItem, '「⋯ 更多」菜单包含「忽略设置」入口');
+    click(moreItem);
+    await tick(); await tick();
+    const dlg = $(dom, '#ig-box.git-ignore-dialog');
+    assert_(!!dlg, '打开忽略设置弹窗');
+    assert_($allIn(dlg, '#ig-nav .ig-nav-item').length === 4, '左侧 4 项分类导航就位');
+    assert_(!$(dom, '#ig-tpl-count').hidden, '有缺失推荐项时显示数字微标');
+    click($(dom, '#ig-btn-tpl'));
+    await tick();
+    const allBtn = $(dom, '#ig-tpl-pop .ig-link-btn');
+    assert_(!!allBtn, '浮层包含「全部补齐」按钮');
+    click(allBtn);
+    await tick();
+    assert_(!$(dom, '#ig-btn-save').disabled, '修改规则后保存按钮启用');
+    click($(dom, '#ig-btn-save'));
+    await tick(); await tick();
+    assert_(calls.ignoreSave.length === 1, '点击保存调用 ignoreSave');
+    click($allIn(dlg, '#ig-nav .ig-nav-item').find((b) => b.dataset.tab === 'large'));
+    await tick();
+    assert_($(dom, '#ig-large-list').textContent.includes('demo.mp4'), '大文件列表展示未忽略大文件');
+    const chk = $(dom, '#ig-chk-guard');
+    chk.checked = true;
+    chk.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    await tick();
+    assert_(g(dom, 'GitPanel.preCfg.largeFileGuard === true'), '开启大文件拦截写入 preCfg');
+    click($allIn(dlg, '#ig-nav .ig-nav-item').find((b) => b.dataset.tab === 'tracked'));
+    await tick();
+    const untrackBtn = $allIn($(dom, '#ig-conflict-list'), 'button').find((b) => b.textContent === '移出跟踪');
+    assert_(!!untrackBtn, '冲突已跟踪列表提供「移出跟踪」按钮');
+    click(untrackBtn);
+    await tick(); await tick();
+    assert_(calls.ignoreUntrack.includes('.env.local'), '调用 ignoreUntrack 移出跟踪');
+    const restoreSkipBtn = $allIn($(dom, '#ig-skip-list'), 'button').find((b) => b.textContent === '恢复跟踪');
+    assert_(!!restoreSkipBtn, 'skip-worktree 列表提供「恢复跟踪」按钮');
+    click(restoreSkipBtn);
+    await tick(); await tick();
+    assert_(calls.ignoreSkip.some((x) => x.file === 'config/dev.json' && x.enable === false), '调用 ignoreSkipWorktree 恢复跟踪');
+    click($(dom, '#ig-x'));
+    await tick();
+    assert_(!$(dom, '#ig-box'), '关闭忽略设置弹窗');
   });
 
   await okAsync('M4：Git 操作进行中条 + 冲突解决窗口（三方对比 + 选一侧）', async () => {
