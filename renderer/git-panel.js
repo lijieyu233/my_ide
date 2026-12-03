@@ -621,22 +621,26 @@ const GitPanel = (() => {
     openFloatMenu(anchor, PULL_STRATEGIES.map((s) => ({ label: s.label, title: s.title, run: () => doPull(s.key) })));
   }
   async function doPush(silent, opts) {
-    if (!root || syncing) return false;
+    if (!root) return false;
+    if (syncing) {
+      if (opts && opts.afterCommit) MI.toast('已提交，但当前已有同步任务在进行中，请稍后手动推送', 'err');
+      return false;
+    }
     if (!silent) {
       // Push 预览（PyCharm 式）：推送前列出待推送提交，确认后才真正推送
       return openPushPreview();
     }
-    const operationRoot=root,generation=rootGeneration;
-    syncing = true;showSyncNotice({kind:'busy',text:'正在推送已提交内容…'});
+    const operationRoot=root,generation=rootGeneration,afterCommit=!!(opts&&opts.afterCommit);
+    syncing = true;showSyncNotice({kind:'busy',text:afterCommit?'已提交，正在推送…':'正在推送已提交内容…'});
     let r;
     try {
     if (opts && opts.lease) {
       // M4 收尾：安全强推 —— --force-with-lease 以「本地记录的远程跟踪引用」为租约，
       // 上次 fetch 之后远程又被别人推过 → 推送被拒绝。裸 --force 会悄悄覆盖别人的提交。
-      r = await window.myIDE.git.pushForceWithLease(root, (opts && opts.remote) || 'origin', state.branch);
+      r = await window.myIDE.git.pushForceWithLease(operationRoot, (opts && opts.remote) || 'origin', state?.branch);
       if (r && r.ok) r = { ok: true, remote: (opts && opts.remote) || 'origin', lease: true };
     } else {
-      r = await window.myIDE.git.push(root, {
+      r = await window.myIDE.git.push(operationRoot, {
         auth: getGitAuthMap(),
         remote: opts && opts.remote,
         force: !!(opts && opts.force),
@@ -653,9 +657,14 @@ const GitPanel = (() => {
     const error = r.code === 'AUTH'
       ? '远程拒绝推送。请核对认证或分支写入权限。'
       : safeSyncText(r.error);
-    showSyncNotice({kind:r.ok?'ok':'push-error',code:r.code,remote,target,detail,text:r.ok?'已推送提交。':'推送失败：'+error});
+    showSyncNotice({
+      kind: r.ok ? 'ok' : 'push-error',
+      code: r.code, remote, target, detail,
+      text: r.ok ? (afterCommit ? '已提交并推送。' : '已推送提交。') : ((afterCommit ? '已提交，但推送失败：' : '推送失败：') + error),
+    });
     if (r.ok) {
-      refresh();
+      refresh().catch(() => {});
+      if (window.GitLog && GitLog.isOpen()) GitLog.refresh();
       return true;
     }
     return false;
@@ -2963,8 +2972,9 @@ const GitPanel = (() => {
   }
 
   // ---------- 提交 ----------
+  let committing = false;
   async function doCommit(pushAfter, pushOpts, opts) {
-    if (!root || !allowMutation()) return;
+    if (!root || committing || !allowMutation()) return;
     const operationRoot=root,epoch=rootGeneration;
     const files = [...checked];
     if (!files.length) { MI.toast('请至少勾选一个文件', 'err'); return; }
@@ -2985,26 +2995,52 @@ const GitPanel = (() => {
     const finalMsg = signoff ? await appendSignoff(text) : text;
     if(root!==operationRoot||rootGeneration!==epoch||!allowMutation())return;
     const btn = document.getElementById('cm-ok');
-    if (btn) { btn.disabled = true; btn.textContent = '提交中…'; }
-    const r = await window.myIDE.git.commit(operationRoot, {
-      message: finalMsg, files, amend, author: authorOverride || undefined,
-    });
-    if(root!==operationRoot||rootGeneration!==epoch)return;
-    if (btn) { btn.disabled = !checked.size||!statusComplete(); btn.textContent = '提交'; }
-    if (r.ok) {
-      pushMsgHistory(text);            // 提交消息进历史（🕘 下拉）
-      commitMsg = '';
-      lastDraft = '';
-      amendBackup = null;
-      saveDraft('');                   // 草稿随提交一起清掉
-      checked.clear();
-      if (msgEl) msgEl.value = '';
-      if (amendEl) amendEl.checked = false;
-      await refresh();
-      if (window.GitLog && GitLog.isOpen()) GitLog.refresh();
-      if (pushAfter) await doPush(true, pushOpts); // 提交并推送：提交成功后直接推，不再二次确认
-    } else {
-      MI.toast('提交失败: ' + r.error, 'err');
+    const btnp = document.getElementById('cm-ok-push');
+    const btnm = document.getElementById('cm-ok-push-menu');
+    committing = true;
+    if (btn) { btn.disabled = true; if (!pushAfter) btn.textContent = '提交中…'; }
+    if (btnp) { btnp.disabled = true; if (pushAfter) btnp.textContent = '提交中…'; }
+    if (btnm) btnm.disabled = true;
+    try {
+      let r;
+      try {
+        r = await window.myIDE.git.commit(operationRoot, {
+          message: finalMsg, files, amend, author: authorOverride || undefined,
+        });
+      } catch (e) {
+        r = { ok: false, error: String(e && e.message || e) };
+      }
+      if(root!==operationRoot||rootGeneration!==epoch)return;
+      if (r && r.ok) {
+        pushMsgHistory(text);            // 提交消息进历史（🕘 下拉）
+        commitMsg = '';
+        lastDraft = '';
+        amendBackup = null;
+        saveDraft('');                   // 草稿随提交一起清掉
+        checked.clear();
+        if (msgEl) msgEl.value = '';
+        if (amendEl) amendEl.checked = false;
+        if (pushAfter) {
+          // ⚠ 绝不在推送前 await refresh()：大仓提交后文件监听会触发尾随全仓扫描，
+          //   先等 refresh 既会卡住推送数秒甚至被异常中断，还会抢占单 Git worker 导致「只提交不推送」。
+          if (btnp) btnp.textContent = '推送中…';
+          const pushed = await doPush(true, { ...(pushOpts || {}), afterCommit: true });
+          if (!pushed && root === operationRoot && rootGeneration === epoch) {
+            refresh().catch(() => {});
+            if (window.GitLog && GitLog.isOpen()) GitLog.refresh();
+          }
+        } else {
+          await refresh().catch(() => {});
+          if (window.GitLog && GitLog.isOpen()) GitLog.refresh();
+        }
+      } else {
+        MI.toast('提交失败: ' + (r?.error || '未知错误'), 'err');
+      }
+    } finally {
+      committing = false;
+      if (btn) btn.textContent = '提交';
+      if (btnp) btnp.textContent = '提交并推送';
+      updateCheckUI(true);
     }
   }
 
@@ -3039,11 +3075,11 @@ const GitPanel = (() => {
     }
     const has = checked.size > 0;
     const btn = document.getElementById('cm-ok');
-    if (btn) btn.disabled = !has||!statusComplete();
+    if (btn) btn.disabled = committing||!has||!statusComplete();
     const btnp = document.getElementById('cm-ok-push');
-    if (btnp) btnp.disabled = !has||!statusComplete();
+    if (btnp) btnp.disabled = committing||!has||!statusComplete();
     const btnm = document.getElementById('cm-ok-push-menu');
-    if (btnm) btnm.disabled = !has||!statusComplete();
+    if (btnm) btnm.disabled = committing||!has||!statusComplete();
     if (barBtns) {
       // ⚠ 工具行里已经没有「提交」了（与底部 footer 重复，已删）——别再引用 barBtns.com
       barBtns.roll.disabled = !has||!statusComplete();

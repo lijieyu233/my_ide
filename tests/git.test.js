@@ -843,6 +843,19 @@ fs.mkdirSync(repo);
       };
       assert((await G.pushRemote(repo, { auth })).ok);
       assert.equal(called, 1);
+
+      // 配置了异名上游远程与分支时，未显式传 remote 应推送到上游目标而不是硬编码 origin/main
+      await G.addRemote(repo, { name: 'upstream', url: 'https://git.example.test/team/upstream.git' });
+      await iso.setConfig({ fs, dir: repo, path: 'branch.main.remote', value: 'upstream' });
+      await iso.setConfig({ fs, dir: repo, path: 'branch.main.merge', value: 'refs/heads/release' });
+      native.run = async (args) => {
+        called++;
+        assert.deepEqual(args.slice(-2), ['upstream', 'refs/heads/main:refs/heads/release']);
+        return { ok: true, stdout: '', stderr: '' };
+      };
+      const upRes = await G.pushRemote(repo);
+      assert(upRes.ok && upRes.remote === 'upstream' && upRes.branch === 'release', '应按分支上游推送: ' + JSON.stringify(upRes));
+      assert.equal(called, 2);
     } finally {
       native.run = run;
       native.info = info;

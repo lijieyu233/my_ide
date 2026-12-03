@@ -1682,23 +1682,29 @@ async function pullRemote(dir, { auth, strategy, expectedTarget } = {}) {
   return { ok: true, strategy: strat, out: r.out };
 }
 
-// push：当前分支 → 主远程同名分支
+// push：当前分支 → 上游分支（未配上游时回退主远程同名分支）
 async function pushRemote(dir, { auth, remote, force } = {}) {
   const { yes, root } = await isRepo(dir);
   if (!yes) return { ok: false, error: '不是 Git 仓库' };
   const branch = await currentBranch(root);
   if (!branch || branch === '(无提交)') return { ok: false, error: '当前无可推送的提交' };
+  const upstreamRemote = await git.getConfig({ fs, dir: root, path: 'branch.' + branch + '.remote' }).catch(() => null);
+  const upstreamMerge = await git.getConfig({ fs, dir: root, path: 'branch.' + branch + '.merge' }).catch(() => null);
   let pr = null;
-  if (remote) {
+  const targetRemote = remote || (upstreamRemote && upstreamRemote !== '.' ? upstreamRemote : null);
+  if (targetRemote) {
     const list = await git.listRemotes({ fs, dir: root }).catch(() => []);
-    const hit = list.find((r) => r.remote === remote);
-    if (!hit) return { ok: false, code: 'REMOTE_MISSING', remote, error: '未配置远程仓库「' + remote + '」，请检查推送目标。' };
-    pr = { name: hit.remote, url: hit.url };
+    const hit = list.find((r) => r.remote === targetRemote);
+    if (hit) pr = { name: hit.remote, url: hit.url };
+    else if (remote) return { ok: false, code: 'REMOTE_MISSING', remote, error: '未配置远程仓库「' + remote + '」，请检查推送目标。' };
   }
   if (!pr) pr = await primaryRemote(root);
   if (!pr?.url) return { ok: false, code: 'REMOTE_MISSING', error: '未配置远程仓库' };
-  const success = { ok: true, remote: pr.name, branch, force: !!force };
   const ref = 'refs/heads/' + branch;
+  const useUpstreamMerge = (!remote || remote === upstreamRemote) && typeof upstreamMerge === 'string' && upstreamMerge.startsWith('refs/heads/');
+  const remoteRef = useUpstreamMerge ? upstreamMerge : ref;
+  const remoteBranch = remoteRef.slice('refs/heads/'.length);
+  const success = { ok: true, remote: pr.name, branch: remoteBranch, force: !!force };
   const configuredPushUrl = await git.getConfig({ fs, dir: root, path: 'remote.' + pr.name + '.pushurl' });
   const pushUrl = configuredPushUrl || pr.url;
   const host = hostOf(pushUrl);
@@ -1714,18 +1720,18 @@ async function pushRemote(dir, { auth, remote, force } = {}) {
     } else if (/fetch first|\bbehind\b|non[- ]fast[- ]forward|not[- ]fast[- ]forward/i.test(detail)) {
       code = 'PUSH_BEHIND'; error = '远程有新提交，请先拉取再推送。';
     } else if (/pre-receive hook declined|protected branch/i.test(detail)) {
-      code = 'PUSH_REJECTED'; error = '服务端拒绝推送 ' + branch + '，请检查分支保护或提交规则。';
+      code = 'PUSH_REJECTED'; error = '服务端拒绝推送 ' + remoteBranch + '，请检查分支保护或提交规则。';
     } else if (/authentication failed|could not read (?:username|password)|permission denied|(?:HTTP Error:|returned error:)\s*40[13]/i.test(detail)) {
       code = 'AUTH'; error = friendlyNetError({message: detail}, {url: pushUrl});
     }
-    return { ok: false, code, error, detail, remote: pr.name, branch };
+    return { ok: false, code, error, detail, remote: pr.name, branch: remoteBranch };
   }
   const native = nativeOnly || (!hasAppCredential && (await nativeGit.info(false).catch(() => null))?.git?.available);
   if (native) {
     // 系统凭证走与命令行相同的打包、上传、代理和凭证助手。
     const args = [
       '-c', 'http.lowSpeedLimit=1', '-c', 'http.lowSpeedTime=120',
-      'push', '--no-mirror', '--no-follow-tags', '--recurse-submodules=no', ...(force ? ['--force'] : []), '--', pr.name, ref + ':' + ref,
+      'push', '--no-mirror', '--no-follow-tags', '--recurse-submodules=no', ...(force ? ['--force'] : []), '--', pr.name, ref + ':' + remoteRef,
     ];
     const env = { ...nativeGit.NO_EDIT, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
     const r = await nativeGit.run(args, { cwd: root, timeout: 600000, env });
@@ -1736,7 +1742,7 @@ async function pushRemote(dir, { auth, remote, force } = {}) {
     const onAuth = onAuthOf(auth, url, root);
     const client = await httpFor(root, url);
     await git.push({
-      fs, dir: root, remote: pr.name, ref, remoteRef: ref, url,
+      fs, dir: root, remote: pr.name, ref, remoteRef, url,
       http: { request: request => {
         phase = request.method === 'POST' ? 'upload' : 'connect';
         const timeout = phase === 'upload' ? 120000 : 20000;
