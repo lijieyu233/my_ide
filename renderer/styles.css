@@ -1780,12 +1780,16 @@ body.theme-light-family #panel-git { color-scheme: light; }
    按钮挂在 @@ 行右侧、hover 才提亮 —— 不另起一行，避免多块文件时刷成按钮墙。 */
 .diff-hunk-gap .hunk-actions { margin-left: auto; display: inline-flex; gap: 4px; }
 .diff-hunk-gap .hunk-act {
-  border: 1px solid var(--border); background: transparent; border-radius: 3px;
-  padding: 0 6px; height: 18px; font-size: 11px; color: var(--text-dim); cursor: pointer;
+  border: 1px solid color-mix(in srgb, var(--text) 12%, transparent);
+  background: color-mix(in srgb, var(--bg) 65%, transparent); border-radius: 5px;
+  padding: 0 7px; height: 21px; font-size: 11px; color: var(--text); cursor: pointer;
+  display: inline-flex; align-items: center; gap: 3px;
 }
 .diff-hunk-gap .hunk-act:hover { background: var(--bg-hover); color: var(--text-bright); }
 .diff-hunk-gap .hunk-act.danger:hover { color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, transparent); }
-.diff-hunk-gap td { display: flex; align-items: center; gap: 8px; }
+/* ⚠ 禁止在 .diff-hunk-gap td 上写 display:flex：在 table-layout:fixed 下会破坏 colspan=4，
+   导致整条 hunk 块头塌成第 1 列半宽。flex 布局统一放在内层 .diff-hunk-inner。 */
+.diff-hunk-gap td { padding: 0; }
 /* 双区并排时，文件标题后标出这一块属于哪一侧（同一个文件两块会重名） */
 .diff-file-title .side-tag {
   margin-left: 6px; font-size: 11px; padding: 0 5px; border-radius: 3px;
@@ -2368,38 +2372,204 @@ body.gl-ew-resizing #gl-splitter { background: var(--accent); opacity: .5; }
 .gl-cmp-sec .gl-dfile:hover { background: var(--bg-hover); }
 .gl-cmp-sec .gl-dfile.sel { background: var(--bg-selected); border-left-color: var(--accent); }
 
-/* ---------- Diff 视图 ---------- */
-.diff-wrap { height: 100%; display: flex; flex-direction: column; }
-.diff-head {
-  display: flex; align-items: center; gap: 8px; padding: 6px 10px;
-  border-bottom: 1px solid var(--border); background: var(--bg-panel); flex-shrink: 0;
+/* ---------- Diff 视图（文字整洁版：配对行 + 智能行内高亮 + Markdown 符号降噪 + 并排/统一） ---------- */
+/* 主区展示 Git Diff 时自动隐藏活动标签的文件操作行，避免无关文档路径与 Markdown 按钮串台 */
+#content:has(#viewer > .diff-wrap) #tab-actions { display: none; }
+.diff-wrap {
+  height: 100%; display: flex; flex-direction: column;
+  --diff-add-bar: color-mix(in srgb, var(--green) 76%, transparent);
+  --diff-del-bar: color-mix(in srgb, var(--red) 76%, transparent);
+  --diff-add-word: color-mix(in srgb, var(--green) 28%, transparent);
+  --diff-del-word: color-mix(in srgb, var(--red) 28%, transparent);
+  --diff-hatch: color-mix(in srgb, var(--text) 4.5%, transparent);
+  --diff-row-sep: color-mix(in srgb, var(--text) 4%, transparent);
+  --diff-ctx-muted: color-mix(in srgb, var(--editor-text) 64%, var(--bg));
+  --diff-md-punct: color-mix(in srgb, var(--text-dim) 55%, transparent);
+  --diff-hunk-bg: color-mix(in srgb, var(--accent) 6%, var(--bg-panel));
 }
-.diff-head .df-path { color: var(--text-bright); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.diff-head .df-meta { color: var(--text-dim); font-size: 11px; }
-.diff-body { flex: 1; overflow: auto; }
-.diff-file { border-bottom: 1px solid var(--border); }
+body.theme-light-family .diff-wrap {
+  --diff-add-word: color-mix(in srgb, var(--green) 22%, transparent);
+  --diff-del-word: color-mix(in srgb, var(--red) 22%, transparent);
+  --diff-hatch: rgba(0, 0, 0, .04);
+  --diff-row-sep: rgba(0, 0, 0, .045);
+  --diff-ctx-muted: color-mix(in srgb, var(--editor-text) 58%, var(--bg));
+  --diff-hunk-bg: color-mix(in srgb, var(--accent) 7%, var(--panel-strong));
+}
+.diff-head {
+  display: flex; align-items: center; gap: 8px;
+  min-height: 38px; padding: 5px 12px;
+  border-bottom: 1px solid var(--scroll-line);
+  background: color-mix(in srgb, var(--bg-panel) 55%, var(--bg));
+  flex-shrink: 0;
+}
+.diff-head .df-path {
+  display: inline-flex; align-items: baseline; min-width: 0; flex: 0 1 auto;
+  overflow: hidden; white-space: nowrap;
+}
+.diff-head .df-path-dir {
+  color: var(--text-dim); font-size: 12px;
+  overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+.diff-head .df-path-name { color: var(--text-bright); font-size: 12.5px; font-weight: 600; flex-shrink: 0; }
+.diff-head .df-meta {
+  display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0;
+  color: var(--text-dim); font-size: 11.5px; white-space: nowrap;
+}
+.diff-head .df-label {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 5px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text-dim); font-size: 11px;
+}
+.diff-head .df-stats {
+  display: inline-flex; align-items: center; gap: 3px;
+  font-family: var(--font-mono); font-size: 11.5px; font-variant-numeric: tabular-nums;
+}
+.diff-head .df-stat-add { color: var(--green); font-weight: 600; }
+.diff-head .df-stat-del { color: var(--red); font-weight: 600; }
+.diff-head .df-stat-sep { opacity: .45; }
+.diff-head .df-stat-bar { display: inline-flex; gap: 1.5px; align-items: center; margin-left: 4px; }
+.diff-head .df-stat-bar i { display: block; width: 4.5px; height: 6px; border-radius: 1.5px; }
+.diff-head .df-stat-bar i.a { background: var(--green); }
+.diff-head .df-stat-bar i.d { background: var(--red); }
+.diff-head .df-controls {
+  margin-left: auto; display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;
+}
+.diff-head .df-seg {
+  display: inline-flex; align-items: center; gap: 1px; padding: 2px; border-radius: 6px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.diff-head .df-seg button {
+  height: 20px; padding: 0 7px; border: 0; border-radius: 4.5px;
+  background: transparent; color: var(--text-dim); font: inherit; font-size: 11px; cursor: pointer;
+  transition: background-color .12s, color .12s;
+}
+.diff-head .df-seg button:hover { color: var(--text-bright); }
+.diff-head .df-seg button.active {
+  background: var(--bg); color: var(--text-bright); font-weight: 500;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .18), inset 0 0 0 1px color-mix(in srgb, var(--text) 8%, transparent);
+}
+.diff-head .df-nav {
+  margin-left: 0; padding: 2px; border-radius: 6px; gap: 1px;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+.diff-head .df-nav .vt-btn { border: 0; background: transparent; height: 20px; min-width: 22px; padding: 0 4px; border-radius: 4px; }
+.diff-head .df-nav .vt-btn:hover { background: var(--bg-hover); }
+.diff-head .df-nav-label { font-variant-numeric: tabular-nums; min-width: 30px; }
+.diff-head > .vt-btn { border-color: transparent; background: transparent; height: 24px; border-radius: 5px; }
+.diff-head > .vt-btn:hover { background: var(--bg-hover); color: var(--text-bright); }
+
+.diff-body { flex: 1; overflow: auto; background: var(--bg); }
+.diff-body.is-unified .diff-file { max-width: 1080px; margin: 0 auto; }
+.diff-file { border-bottom: 1px solid var(--scroll-line); }
+.diff-file:last-child { border-bottom: 0; }
 .diff-file-title {
-  padding: 6px 10px; background: var(--panel-strong); font-size: 12px; color: var(--text-dim);
+  padding: 6px 12px; background: color-mix(in srgb, var(--bg-panel) 65%, var(--bg));
+  font-size: 12px; color: var(--text-dim); border-bottom: 1px solid var(--scroll-line);
   display: flex; align-items: center; gap: 8px; position: sticky; left: 0;
 }
-.diff-file-title .b { color: var(--text-bright); }
-table.diff-table { border-collapse: collapse; width: 100%; table-layout: fixed; font-family: var(--font-mono); font-size: 12.5px; }
-.diff-table td { padding: 0 4px; vertical-align: top; }
-/* PyCharm 式左右分栏：[旧内容|旧行号 ‖ 新行号|新内容]
-   fixed 布局列宽只认第一行/colgroup——首行是 colspan=4 的 hunk 行，
-   必须用 colgroup 定列宽，否则四列均分、行号列撑成 1/4 窗口宽（大片空白根因） */
+.diff-file-title .b { color: var(--text-bright); font-weight: 600; }
+
+table.diff-table {
+  border-collapse: separate; border-spacing: 0; width: 100%; table-layout: fixed;
+  font-family: "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
+  font-size: 12.5px; line-height: 1.62; font-variant-numeric: tabular-nums;
+}
+table.diff-table.diff-font-prose {
+  font-family: "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  font-size: 13px; line-height: 1.72; letter-spacing: .01em;
+}
+.diff-table td { padding: 4px 12px; vertical-align: top; border-bottom: 1px solid var(--diff-row-sep); }
+.diff-table tr.diff-blank-row td { padding-top: 1px; padding-bottom: 1px; height: 14px; border-bottom-color: transparent; }
+.diff-table tr.diff-in-fence td.old,
+.diff-table tr.diff-in-fence td.new {
+  font-family: "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
+  font-size: 12.2px; letter-spacing: 0;
+}
+/* 左右分栏：[旧内容|旧行号 ‖ 新行号|新内容]；colgroup 定列宽防止首行 colspan 撑乱行号列 */
 .diff-table .c-ln, .diff-table .c-num { width: 44px; }
 .diff-table .c-old, .diff-table .c-new { width: calc(50% - 44px); }
-.diff-table .ln { text-align: right; color: var(--text-dim); background: var(--bg-panel); padding: 0 5px; user-select: none; font-size: 11px; }
-.diff-table .num { text-align: left; color: var(--num-dim); background: var(--bg-panel); padding: 0 5px; user-select: none; border-left: 2px solid var(--border-mid); font-size: 11px; }
-.diff-table .old, .diff-table .new { white-space: pre-wrap; word-break: break-all; overflow-wrap: anywhere; }
-.diff-table td.ctx { background: var(--bg); color: var(--editor-text); }
-.diff-table td.del { background: var(--del-bg); color: var(--del-text); }
-.diff-table td.add { background: var(--add-bg); color: var(--add-text); }
-.diff-table td.empty { background: var(--bg); }
-.diff-hunk-gap { background: var(--panel-strong); color: var(--text-dim); font-size: 11px; text-align: center; padding: 2px 0; user-select: none; cursor: pointer; }
-.diff-hunk-gap:hover { color: var(--accent); }
-.diff-hunk-gap .hint { color: var(--text-dim); margin-left: 10px; }
+.diff-table.diff-table-unified .c-unified { width: auto; }
+.diff-table .ln {
+  text-align: right; color: var(--num-dim);
+  background: color-mix(in srgb, var(--bg-panel) 48%, var(--bg));
+  padding: 4px 7px 4px 4px; user-select: none; font-size: 11px;
+  font-family: var(--font-mono);
+}
+.diff-table .num {
+  text-align: left; color: var(--num-dim);
+  background: color-mix(in srgb, var(--bg-panel) 48%, var(--bg));
+  padding: 4px 4px 4px 7px; user-select: none; font-size: 11px;
+  font-family: var(--font-mono);
+  border-left: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
+}
+.diff-table.diff-table-unified .num {
+  text-align: right; padding: 4px 8px 4px 4px; border-left: 0;
+  border-right: 1px solid color-mix(in srgb, var(--text) 8%, transparent);
+}
+.diff-table td.ln.del { background: color-mix(in srgb, var(--red) 11%, var(--bg-panel)); color: color-mix(in srgb, var(--red) 75%, var(--text-dim)); }
+.diff-table td.num.add { background: color-mix(in srgb, var(--green) 11%, var(--bg-panel)); color: color-mix(in srgb, var(--green) 75%, var(--text-dim)); }
+/* 不再用 word-break:break-all 拦腰劈碎英文单词与域名 */
+.diff-table .old, .diff-table .new {
+  white-space: pre-wrap; word-break: normal; overflow-wrap: break-word;
+  user-select: text;
+}
+.diff-table td.ctx { background: var(--bg); color: var(--diff-ctx-muted); }
+.diff-table tr:hover td.ctx { background: color-mix(in srgb, var(--text) 2.5%, var(--bg)); color: var(--editor-text); }
+.diff-table td.old.del {
+  background: var(--del-bg); color: var(--del-text);
+  box-shadow: inset 2.5px 0 0 var(--diff-del-bar);
+  padding-left: 14px;
+}
+.diff-table td.new.add {
+  background: var(--add-bg); color: var(--add-text);
+  box-shadow: inset 2.5px 0 0 var(--diff-add-bar);
+  padding-left: 14px;
+}
+.diff-table td.empty {
+  background: repeating-linear-gradient(
+    -45deg, transparent 0, transparent 5px, var(--diff-hatch) 5px, var(--diff-hatch) 6.5px
+  );
+}
+/* Markdown 符号降噪与智能行内高亮 */
+.diff-md-pipe { color: var(--diff-md-punct); padding: 0 3px; font-family: var(--font-mono); }
+.diff-md-mark { color: var(--diff-md-punct); font-family: var(--font-mono); font-size: .88em; }
+.diff-md-code {
+  font-family: var(--font-mono); font-size: .88em; padding: 0.5px 3px; border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: color-mix(in srgb, var(--accent) 55%, var(--text));
+}
+.diff-md-bold { font-weight: 600; color: var(--text-bright); }
+.diff-md-h { font-weight: 700; color: var(--text-bright); }
+.diff-md-url { font-family: var(--font-mono); font-size: .88em; color: color-mix(in srgb, var(--accent) 68%, var(--text-dim)); }
+.diff-w-del { background: var(--diff-del-word); border-radius: 3px; padding: 0.5px 1.5px; color: var(--text-bright); }
+.diff-w-add { background: var(--diff-add-word); border-radius: 3px; padding: 0.5px 1.5px; color: var(--text-bright); }
+
+/* Hunk 通栏分隔带 */
+.diff-hunk-gap {
+  background: var(--diff-hunk-bg); color: var(--text-dim);
+  font-size: 11.5px; user-select: none; cursor: pointer;
+}
+.diff-hunk-gap td {
+  border-top: 1px solid color-mix(in srgb, var(--text) 7%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--text) 6%, transparent);
+}
+.diff-hunk-gap.has-gap td {
+  border-top: 8px solid color-mix(in srgb, var(--bg-panel) 50%, var(--bg));
+}
+.diff-hunk-inner {
+  display: flex; align-items: center; gap: 8px; padding: 5px 12px;
+  font-family: "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+}
+.diff-hunk-caret { display: inline-flex; font-size: 11px; opacity: .7; transition: transform .14s ease; }
+.diff-hunk-gap[data-open=""] .diff-hunk-caret { transform: rotate(-90deg); }
+.diff-hunk-range { font-family: var(--font-mono); font-size: 11.5px; color: color-mix(in srgb, var(--accent) 82%, var(--text)); font-weight: 500; }
+.diff-hunk-stat { display: inline-flex; gap: 5px; font-family: var(--font-mono); font-size: 11px; }
+.diff-hunk-stat .a { color: var(--green); }
+.diff-hunk-stat .d { color: var(--red); }
+.diff-hunk-gap:hover .diff-hunk-inner { color: var(--text-bright); }
+.diff-hunk-gap.nav-target td { background: color-mix(in srgb, var(--accent) 13%, var(--bg-panel)); }
+.diff-hunk-gap .hint { color: var(--text-dim); margin-left: 4px; opacity: .8; }
+.diff-hunk-more td { padding: 6px 12px; text-align: center; background: var(--bg-panel); }
 .diff-msg { padding: 30px; text-align: center; color: var(--text-dim); }
 
 /* ---------- 弹窗 ---------- */

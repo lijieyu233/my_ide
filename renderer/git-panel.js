@@ -3616,6 +3616,115 @@ const GitPanel = (() => {
     return wrap;
   }
 
+  const DIFF_PROSE_RE = /\.(md|markdown|mdx|txt)$/i;
+  const isDiffProseFile = (file) => DIFF_PROSE_RE.test(String(file || ''));
+  function splitDiffPath(file) {
+    const raw = String(file || '');
+    const idx = Math.max(raw.lastIndexOf('/'), raw.lastIndexOf('\\'));
+    if (idx < 0) return { dir: '', name: raw };
+    return { dir: raw.slice(0, idx + 1), name: raw.slice(idx + 1) };
+  }
+  // Markdown 符号降噪着色：只弱化 | ** ` ## 等标记、不增删任何原文字符，复制与 textContent 完全无损
+  function styleDiffMdSegment(raw, enabled, inFence) {
+    const s = raw == null ? '' : String(raw);
+    if (!enabled || inFence || !s) return esc(s);
+    if (/^#{1,6}\s/.test(s)) {
+      const m = s.match(/^(#{1,6}\s)(.*)$/);
+      return `<span class="diff-md-mark">${esc(m[1])}</span><span class="diff-md-h">${esc(m[2])}</span>`;
+    }
+    let out = esc(s);
+    out = out.replace(/`([^`]+)`/g, (_, inner) => `<span class="diff-md-mark">\`</span><span class="diff-md-code">${inner}</span><span class="diff-md-mark">\`</span>`);
+    out = out.replace(/\*\*([^*]+)\*\*/g, (_, inner) => `<span class="diff-md-mark">**</span><span class="diff-md-bold">${inner}</span><span class="diff-md-mark">**</span>`);
+    out = out.replace(/\|/g, '<span class="diff-md-pipe">|</span>');
+    out = out.replace(/(^|\s)(https?:\/\/[^\s|<]+)/g, '$1<span class="diff-md-url">$2</span>');
+    return out;
+  }
+  function diffTokens(s) {
+    // 末尾兜底匹配任意单字符，确保 diffTokens(s).join('') === s 绝不丢任何标点/符号
+    return String(s ?? '').match(/[A-Za-z0-9_.:\/-]+|[\u4e00-\u9fff]|\s+|[\s\S]/g) || [];
+  }
+  // 智能行内高亮（公共前后缀整段标注 + 整句重写超过 75% 自动退化，避免碎斑“花脸”）
+  function buildInlineDiffHtml(aStr, bStr, mdSoft, inFence) {
+    const aRaw = aStr == null ? '' : String(aStr);
+    const bRaw = bStr == null ? '' : String(bStr);
+    if (aRaw === bRaw) return [styleDiffMdSegment(aRaw, mdSoft, inFence), styleDiffMdSegment(bRaw, mdSoft, inFence)];
+    const a = diffTokens(aRaw), b = diffTokens(bRaw);
+    let pref = 0;
+    while (pref < a.length && pref < b.length && a[pref] === b[pref]) pref++;
+    let suf = 0;
+    while (suf < a.length - pref && suf < b.length - pref && a[a.length - 1 - suf] === b[b.length - 1 - suf]) suf++;
+    const pStr = a.slice(0, pref).join('');
+    const sStr = suf ? a.slice(a.length - suf).join('') : '';
+    const aMid = a.slice(pref, a.length - suf).join('');
+    const bMid = b.slice(pref, b.length - suf).join('');
+    const maxLen = Math.max(aRaw.length, bRaw.length) || 1;
+    if ((pStr.length + sStr.length) / maxLen < 0.25) {
+      return [styleDiffMdSegment(aRaw, mdSoft, inFence), styleDiffMdSegment(bRaw, mdSoft, inFence)];
+    }
+    return [
+      styleDiffMdSegment(pStr, mdSoft, inFence) + (aMid ? `<span class="diff-w-del">${styleDiffMdSegment(aMid, mdSoft, inFence)}</span>` : '') + styleDiffMdSegment(sStr, mdSoft, inFence),
+      styleDiffMdSegment(pStr, mdSoft, inFence) + (bMid ? `<span class="diff-w-add">${styleDiffMdSegment(bMid, mdSoft, inFence)}</span>` : '') + styleDiffMdSegment(sStr, mdSoft, inFence)
+    ];
+  }
+  // 把相邻 del + add 块逐行配对，消除修改行的上下错位阶梯；同时追踪 Markdown 代码围栏
+  function prepareDiffRows(rawRows, viewMode) {
+    const out = [];
+    let inFence = false;
+    const isFenceLine = (txt) => /^\s*(?:```|~~~)/.test(String(txt || ''));
+    const nextFenceState = (txt) => {
+      const hit = isFenceLine(txt);
+      const cur = inFence || hit;
+      if (hit) inFence = !inFence;
+      return cur;
+    };
+    for (let i = 0; i < rawRows.length; ) {
+      const r = rawRows[i];
+      if (r.type !== 'del') {
+        const fence = nextFenceState(r.type === 'add' ? r.bText : r.aText);
+        out.push({ ...r, fence });
+        i++;
+        continue;
+      }
+      const dels = [], adds = [];
+      while (i < rawRows.length && rawRows[i].type === 'del') dels.push(rawRows[i++]);
+      while (i < rawRows.length && rawRows[i].type === 'add') adds.push(rawRows[i++]);
+      const max = Math.max(dels.length, adds.length);
+      if (viewMode === 'unified') {
+        for (let k = 0; k < dels.length; k++) {
+          const d = dels[k], pair = adds[k];
+          const fence = inFence || isFenceLine(d.aText);
+          out.push({ ...d, pairText: pair ? pair.bText : null, fence });
+        }
+        for (let k = 0; k < adds.length; k++) {
+          const a = adds[k], pair = dels[k];
+          const fence = nextFenceState(a.bText);
+          out.push({ ...a, pairText: pair ? pair.aText : null, fence });
+        }
+      } else {
+        for (let k = 0; k < max; k++) {
+          const d = dels[k], a = adds[k];
+          if (d && a) {
+            const fence = nextFenceState(a.bText);
+            out.push({
+              type: 'mod',
+              aNum: d.aNum, bNum: a.bNum,
+              aText: d.aText, bText: a.bText,
+              aNoNewline: d.aNoNewline, bNoNewline: a.bNoNewline,
+              fence,
+            });
+          } else if (d) {
+            const fence = inFence || isFenceLine(d.aText);
+            out.push({ ...d, fence });
+          } else {
+            const fence = nextFenceState(a.bText);
+            out.push({ ...a, fence });
+          }
+        }
+      }
+    }
+    return out;
+  }
+
   // 构建 diff 表格（hunk 折叠逻辑），供提交窗口 / 日志窗口共用
   // act（M3）：可选。给了就在每个 hunk 头挂上该模式下允许的操作按钮。
   //   side='unstaged'（index→工作区）→「暂存此块」「回退此块」
@@ -3624,6 +3733,9 @@ const GitPanel = (() => {
   // opts.hideTitle：调用方（renderDiffView）**只有一个文件**时已经在顶部显示过路径 + 侧别，
   //   表格再画一次就是同一行文字出现两遍（用户截图指出过）。多文件堆叠时每块仍然需要自己的标题。
   function buildDiffTable(r, act, opts) {
+    const viewMode = opts && opts.viewMode === 'unified' ? 'unified' : 'split';
+    const isProse = opts && opts.fontMode ? opts.fontMode === 'prose' : isDiffProseFile(r.file);
+    const mdSoft = isDiffProseFile(r.file);
     const fileBox = document.createElement('div');
     fileBox.className = 'diff-file';
     if(r.loading||r.message){const msg=document.createElement('div');msg.className='diff-msg';msg.textContent=r.loading?'正在加载差异…':r.message;fileBox.appendChild(msg);return fileBox;}
@@ -3660,23 +3772,32 @@ const GitPanel = (() => {
       return fileBox;
     }
     const table = document.createElement('table');
-    table.className = 'diff-table';
+    table.className = 'diff-table' + (viewMode === 'unified' ? ' diff-table-unified' : '') + (isProse ? ' diff-font-prose' : ' diff-font-mono');
+    const colCount = viewMode === 'unified' ? 3 : 4;
     const scope={projectRoot:root,repoRoot:r.snapshot?.root||root,generation:rootGeneration,seq:diffSeq,table};let hunkBusy=false;
-    // table-layout:fixed 的列宽只看第一行/colgroup；首行是 colspan=4 的 hunk 行，
-    // 不加 colgroup 会四列均分 → 行号列撑成 1/4 窗口宽（大片空白根因）
+    // table-layout:fixed 的列宽只看第一行/colgroup；首行是 colspan 的 hunk 行，
+    // 不加 colgroup 会列宽均分 → 行号列撑成 1/4 窗口宽（大片空白根因）
     const cg = document.createElement('colgroup');
-    cg.innerHTML = '<col class="c-old"><col class="c-ln"><col class="c-num"><col class="c-new">';
+    cg.innerHTML = viewMode === 'unified'
+      ? '<col class="c-ln"><col class="c-num"><col class="c-unified">'
+      : '<col class="c-old"><col class="c-ln"><col class="c-num"><col class="c-new">';
     table.appendChild(cg);
     r.hunks.forEach((h, hIdx) => {
       const sep = document.createElement('tr');
-      sep.className = 'diff-hunk-gap';
-      sep.innerHTML = `<td colspan="4">@@ -${h.oldStart},${h.oldLines} +${h.newStart},${h.newLines} @@<span class="hint"></span></td>`;
-      if(h.incomplete){const notice=document.createElement('span');notice.className='diff-limit-note';notice.textContent=' · 未精确对齐，不计入增删';notice.title=h.reason||restricted||'';sep.querySelector('td').appendChild(notice);}
+      sep.className = 'diff-hunk-gap' + (hIdx > 0 ? ' has-gap' : '');
+      const hAdds = h.incomplete ? 0 : h.rows.filter((x) => x.type === 'add').length;
+      const hDels = h.incomplete ? 0 : h.rows.filter((x) => x.type === 'del').length;
+      const statHtml = (hAdds || hDels)
+        ? `<span class="diff-hunk-stat">${hAdds ? `<span class="a">+${hAdds}</span>` : ''}${hDels ? `<span class="d">-${hDels}</span>` : ''}</span>`
+        : '';
+      // 用内层 .diff-hunk-inner 承接 flex，避免直接在 td 上写 display:flex 破坏 colspan 通栏宽度
+      sep.innerHTML = `<td colspan="${colCount}"><div class="diff-hunk-inner"><span class="diff-hunk-caret" aria-hidden="true">▾</span><span class="diff-hunk-range">@@ -${h.oldStart},${h.oldLines} +${h.newStart},${h.newLines} @@</span>${statHtml}<span class="hint"></span></div></td>`;
+      const inner = sep.querySelector('.diff-hunk-inner');
+      if(h.incomplete){const notice=document.createElement('span');notice.className='diff-limit-note';notice.textContent=' · 未精确对齐，不计入增删';notice.title=h.reason||restricted||'';inner.appendChild(notice);}
       if (act && act.onHunk && !restricted && !h.incomplete && !h.eofChanged) {
         // 多文件视图里每个文件的侧可能不同（有的已暂存、有的没有）→ 先用结果自带的 side，
         // 没有再按文件解析（同一个文件「已暂存 + 未暂存」两块并排时，只能靠 r.side 区分）
         const side = r.side || (act.sideOf ? act.sideOf(r.file) : act.side);
-        const td = sep.querySelector('td');
         const box = document.createElement('span');
         box.className = 'hunk-actions';
         const mk = (iconSvg, label, kind, title, danger) => {
@@ -3696,32 +3817,82 @@ const GitPanel = (() => {
         } else if (side === 'staged') {
           mk(IC.minus, '取消暂存此块', 'unstage', '把这一块从暂存区撤出来，改动仍留在工作区');
         }
-        td.appendChild(box);
+        inner.appendChild(box);
       }
       table.appendChild(sep);
+      const displayRows = prepareDiffRows(h.rows, viewMode);
       const rows = [], batchSize = 200;
       const anchor = document.createElement('tr');anchor.className='diff-hunk-more';anchor.hidden=true;
-      const moreCell=document.createElement('td');moreCell.colSpan=4;
+      const moreCell=document.createElement('td');moreCell.colSpan=colCount;
       const more=document.createElement('button');more.className='vt-btn';moreCell.appendChild(more);anchor.appendChild(moreCell);table.appendChild(anchor);
       let rendered=0;
       const appendBatch=()=>{
-        const fragment=document.createDocumentFragment(),end=Math.min(rendered+batchSize,h.rows.length);
+        const fragment=document.createDocumentFragment(),end=Math.min(rendered+batchSize,displayRows.length);
         for(;rendered<end;rendered++){
-          const row=h.rows[rendered],tr=document.createElement('tr');
-          const oldCls=row.type==='add'?'empty':row.type,newCls=row.type==='del'?'empty':row.type;
-          for(const [cls,text,noEof]of [['old '+oldCls,row.aText,row.aNoNewline],['ln',row.aNum||''],['num',row.bNum||''],['new '+newCls,row.bText,row.bNoNewline]]){const td=document.createElement('td');td.className=cls;td.textContent=text??'';if(noEof){const note=document.createElement('span');note.className='diff-eof-note';note.textContent=' ⏎ 无末尾换行';td.appendChild(note);}tr.appendChild(td);}
-           if(row.type==='unresolved'){tr.className='diff-unresolved-row';tr.title='此区域未能精确对齐，两侧原文不代表逐行相等';}
+          const row=displayRows[rendered],tr=document.createElement('tr');
+          const rowCls = [];
+          if(row.type==='unresolved')rowCls.push('diff-unresolved-row');
+          if(row.fence)rowCls.push('diff-in-fence');
+          if(!row.aText&&!row.bText)rowCls.push('diff-blank-row');
+          if(rowCls.length)tr.className=rowCls.join(' ');
+          if(row.type==='unresolved')tr.title='此区域未能精确对齐，两侧原文不代表逐行相等';
+
+          if (viewMode === 'unified') {
+            const isDel = row.type === 'del', isAdd = row.type === 'add';
+            const cls = isDel ? 'del' : isAdd ? 'add' : row.type === 'unresolved' ? 'unresolved' : 'ctx';
+            const rawText = isAdd ? row.bText : row.aText;
+            const noEof = isAdd ? row.bNoNewline : row.aNoNewline;
+            const lnTd = document.createElement('td'); lnTd.className = 'ln ' + cls; lnTd.textContent = row.aNum || '';
+            const numTd = document.createElement('td'); numTd.className = 'num ' + cls; numTd.textContent = row.bNum || '';
+            const codeTd = document.createElement('td'); codeTd.className = (isAdd ? 'new ' : 'old ') + 'unified-code ' + cls;
+            if (row.type === 'unresolved') {
+              codeTd.textContent = rawText ?? '';
+            } else if ((isDel || isAdd) && row.pairText != null) {
+              const [aH, bH] = isDel
+                ? buildInlineDiffHtml(row.aText, row.pairText, mdSoft, row.fence)
+                : buildInlineDiffHtml(row.pairText, row.bText, mdSoft, row.fence);
+              codeTd.innerHTML = isDel ? aH : bH;
+            } else {
+              codeTd.innerHTML = styleDiffMdSegment(rawText, mdSoft, row.fence);
+            }
+            if (noEof) { const note = document.createElement('span'); note.className = 'diff-eof-note'; note.textContent = ' ⏎ 无末尾换行'; codeTd.appendChild(note); }
+            tr.append(lnTd, numTd, codeTd);
+          } else {
+            const oldCls = row.type === 'mod' ? 'del' : row.type === 'add' ? 'empty' : row.type;
+            const newCls = row.type === 'mod' ? 'add' : row.type === 'del' ? 'empty' : row.type;
+            let aHtml = null, bHtml = null;
+            if (row.type === 'mod') {
+              [aHtml, bHtml] = buildInlineDiffHtml(row.aText, row.bText, mdSoft, row.fence);
+            } else if (row.type !== 'unresolved') {
+              aHtml = oldCls === 'empty' ? '' : styleDiffMdSegment(row.aText, mdSoft, row.fence);
+              bHtml = newCls === 'empty' ? '' : styleDiffMdSegment(row.bText, mdSoft, row.fence);
+            }
+            const specs = [
+              ['old ' + oldCls, row.aText, row.aNoNewline, aHtml],
+              ['ln ' + oldCls, row.aNum || '', false, null],
+              ['num ' + newCls, row.bNum || '', false, null],
+              ['new ' + newCls, row.bText, row.bNoNewline, bHtml],
+            ];
+            for (const [cls, text, noEof, html] of specs) {
+              const td = document.createElement('td');
+              td.className = cls;
+              if (html != null) td.innerHTML = html;
+              else td.textContent = text ?? '';
+              if (noEof) { const note = document.createElement('span'); note.className = 'diff-eof-note'; note.textContent = ' ⏎ 无末尾换行'; td.appendChild(note); }
+              tr.appendChild(td);
+            }
+          }
           rows.push(tr);fragment.appendChild(tr);
         }
-        table.insertBefore(fragment,anchor);anchor.hidden=rendered>=h.rows.length;
-        more.textContent='继续显示 '+Math.min(batchSize,h.rows.length-rendered)+' 行（已显示 '+rendered+' / '+h.rows.length+'）';
+        table.insertBefore(fragment,anchor);anchor.hidden=rendered>=displayRows.length;
+        more.textContent='继续显示 '+Math.min(batchSize,displayRows.length-rendered)+' 行（已显示 '+rendered+' / '+displayRows.length+'）';
       };
       // 折叠必须避免创建隐藏DOM；即使展开整文件变更，一次也只绘制200行，保留完整行号与hunk身份。
       const setOpen=open=>{
         sep.dataset.open=open?'1':'';
         sep.querySelector('.hint').textContent=open?'':'（点击展开 '+h.rows.length+' 行）';
         if(open&&!rendered)appendBatch();
-        rows.forEach(tr=>{tr.style.display=open?'':'none';});anchor.hidden=!open||rendered>=h.rows.length;
+        rows.forEach(tr=>{tr.style.display=open?'':'none';});anchor.hidden=!open||rendered>=displayRows.length;
       };
       more.onclick=event=>{event.stopPropagation();appendBatch();};
       sep.onclick=()=>setOpen(!sep.dataset.open);
@@ -3748,12 +3919,80 @@ const GitPanel = (() => {
 
     const adds = list.reduce((n, r) => n + countAdd(r.hunks), 0);
     const dels = list.reduce((n, r) => n + countDel(r.hunks), 0);
+    const totalChg = adds + dels;
+    const pipAdds = totalChg ? Math.round((adds / totalChg) * 5) : 0;
+    const pipDels = totalChg ? 5 - pipAdds : 0;
+    const pipHtml = totalChg
+      ? `<span class="df-stat-bar" aria-hidden="true">${'<i class="a"></i>'.repeat(pipAdds)}${'<i class="d"></i>'.repeat(pipDels)}</span>`
+      : '';
     const limited=list.some(r=>r.completeness==='incomplete'||r.hunks?.some(h=>h.incomplete));
     const head = document.createElement('div');
     head.className = 'diff-head';
-    head.innerHTML = `<span class="df-path">${esc(list.length === 1 ? list[0].file : list.length + ' 个文件')}</span>` +
-      `<span class="df-meta">${esc(label || '')} · ${limited?'已确认 ':''}+${adds} / -${dels}${limited?' · 另有未决区域':''}</span>`;
-    head.appendChild(makeHunkNav());
+    const pathEl = document.createElement('span');
+    pathEl.className = 'df-path';
+    if (list.length === 1) {
+      const { dir, name } = splitDiffPath(list[0].file);
+      pathEl.title = String(list[0].file || '');
+      pathEl.innerHTML = (dir ? `<span class="df-path-dir">${esc(dir)}</span>` : '') + `<span class="df-path-name">${esc(name)}</span>`;
+    } else {
+      pathEl.innerHTML = `<span class="df-path-name">${esc(list.length + ' 个文件')}</span>`;
+    }
+    const metaEl = document.createElement('span');
+    metaEl.className = 'df-meta';
+    metaEl.innerHTML = (label ? `<span class="df-label">${esc(label)}</span>` : '') +
+      `<span class="df-stats">${limited ? '<span class="df-limited">已确认 </span>' : ''}<span class="df-stat-add">+${adds}</span><span class="df-stat-sep">/</span><span class="df-stat-del">-${dels}</span>${pipHtml}${limited ? '<span class="df-limited"> · 另有未决区域</span>' : ''}</span>`;
+    head.append(pathEl, metaEl);
+
+    let viewMode = 'split';
+    let fontMode = list.length && list.every((r) => isDiffProseFile(r.file)) ? 'prose' : 'mono';
+    const bodyEl = document.createElement('div');
+    bodyEl.className = 'diff-body';
+    const nav = makeHunkNav();
+    const renderTables = () => {
+      bodyEl.innerHTML = '';
+      bodyEl.classList.toggle('is-unified', viewMode === 'unified');
+      // 只有一个文件时顶部已经写了路径 + 侧别 → 表格里不再重复一遍
+      for (const r of list) bodyEl.appendChild(buildDiffTable(r, act, { hideTitle: list.length === 1, viewMode, fontMode }));
+      hunkNavIdx = 0;
+      const gaps = bodyEl.querySelectorAll('.diff-hunk-gap');
+      const navLabel = nav.querySelector('.df-nav-label');
+      if (navLabel) navLabel.textContent = gaps.length ? '1/' + gaps.length : '';
+    };
+
+    const controls = document.createElement('span');
+    controls.className = 'df-controls';
+    const mkSeg = (items, getCur, onPick, ariaLabel) => {
+      const seg = document.createElement('span');
+      seg.className = 'df-seg';
+      seg.setAttribute('role', 'group');
+      seg.setAttribute('aria-label', ariaLabel);
+      const btns = items.map(([val, text, tip]) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = text;
+        b.title = tip;
+        b.classList.toggle('active', getCur() === val);
+        b.onclick = () => {
+          if (getCur() === val) return;
+          onPick(val);
+          btns.forEach((x, idx) => x.classList.toggle('active', items[idx][0] === val));
+          renderTables();
+        };
+        seg.appendChild(b);
+        return b;
+      });
+      return seg;
+    };
+    controls.appendChild(mkSeg(
+      [['split', '并排', '左右分栏并排对照'], ['unified', '统一', '全宽单栏阅读（长中文文档更整洁）']],
+      () => viewMode, (v) => { viewMode = v; }, '对比视图模式'
+    ));
+    controls.appendChild(mkSeg(
+      [['prose', '文档', '清爽无衬线文档排版（代码块保持等宽）'], ['mono', '等宽', '等宽代码字体']],
+      () => fontMode, (v) => { fontMode = v; }, '差异字体'
+    ));
+    head.appendChild(controls);
+    head.appendChild(nav);
     if(act?.onHunk){const operationRoot=root,epoch=rootGeneration,seq=diffSeq;const reload=document.createElement('button');reload.className='vt-btn diff-refresh';reload.textContent='刷新差异';reload.onclick=async()=>{if(root!==operationRoot||rootGeneration!==epoch||diffSeq!==seq)return;reload.disabled=true;await refresh();if(root!==operationRoot||rootGeneration!==epoch||diffSeq!==seq)return;if(new Set(list.map(r=>r.file)).size>1){await diffChecked(new Set(list.map(r=>r.file)));return;}const c=state?.changed?.find(c=>c.file===list[0].file);if(c)await showFileDiff(c);else closeDiffView();};head.appendChild(reload);}
     // 关闭对比视图：回到编辑器（PyCharm 式，不再用「返回」）
     const close = document.createElement('button');
@@ -3766,10 +4005,7 @@ const GitPanel = (() => {
     head.appendChild(close);
     wrap.appendChild(head);
 
-    const bodyEl = document.createElement('div');
-    bodyEl.className = 'diff-body';
-    // 只有一个文件时顶部已经写了路径 + 侧别 → 表格里不再重复一遍
-    for (const r of list) bodyEl.appendChild(buildDiffTable(r, act, { hideTitle: list.length === 1 }));
+    renderTables();
     wrap.appendChild(bodyEl);
     view.appendChild(wrap);
     // Esc 关闭

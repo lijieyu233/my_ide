@@ -15,5 +15,13 @@ const large={file:'large.json',snapshot:{snapshotId:'original'},hunks:[{hunkId:'
  headers[0].querySelector('.hunk-act').click();await new Promise(r=>setTimeout(r));assert.equal(action[0],'large.json');assert.equal(action[1],'stage');assert.equal(action[2].hunkId,'large');assert.equal(action[2].snapshotId,'original');assert.equal(headers[0].dataset.open,'1');
  const short=w.GitPanel.buildDiffTable({file:'small',hunks:[{oldStart:1,oldLines:0,newStart:1,newLines:1,rows:[rows[0]]}]});assert.equal(short.querySelectorAll('td.num').length,1);short.querySelector('.diff-hunk-gap').click();assert.equal(short.querySelector('td.num').parentElement.style.display,'none');
  const unresolved={oldStart:1,oldLines:1,newStart:1,newLines:1,incomplete:true,coarse:true,readOnlyReason:'资源预算不足，未决区域只读',reason:'不可假称逐行相等',rows:[{type:'unresolved',aText:'<old>',bText:'<new>',aNum:1,bNum:1}]};const limited=w.GitPanel.buildDiffTable({file:'limited',hunks:[unresolved]},{side:'unstaged',onHunk:()=>{throw Error('Unresolved rows must never authorize actions');}});assert(limited.textContent.includes('不计入增删'));assert.equal(limited.querySelectorAll('.hunk-act').length,0);assert.equal(limited.querySelectorAll('.diff-unresolved-row').length,1);assert.equal(limited.querySelectorAll('img').length,0);assert.equal(w.GitPanel.countAdd([unresolved]),0);assert.equal(w.GitPanel.countDel([unresolved]),0);const eof=w.GitPanel.buildDiffTable({file:'eof',hunks:[{oldStart:1,oldLines:1,newStart:1,newLines:1,eofChanged:true,readOnlyReason:'末尾换行只读',rows:[{type:'del',aText:'old',bText:'',aNum:1,bNum:0,aNoNewline:true}]}]},{side:'unstaged',onHunk:()=>{throw Error('EOF changes are read-only');}});assert(eof.textContent.includes('无末尾换行'));assert.equal(eof.querySelectorAll('.hunk-act').length,0);
- console.log('差异按需渲染：折叠零大块DOM、200行分批、无遗漏行号、多块顺序、重复折叠、转义、原hunk操作 7组通过');
+ const mdA='| App 独立公网入口 | `https://mh-app.slradio.cn/` | **待配置**，域名无 DNS 解析 |';
+ const mdB='| App 独立公网入口 | `https://mh-app.slradio.cn/` | **已部署**；公网 DNS、证书待配置 |';
+ const mdTable=w.GitPanel.buildDiffTable({file:'doc/deploy.md',hunks:[{oldStart:20,oldLines:1,newStart:20,newLines:1,rows:[{type:'del',aText:mdA,bText:'',aNum:20,bNum:0},{type:'add',aText:'',bText:mdB,aNum:0,bNum:20}]}]});
+ assert(mdTable.querySelector('table.diff-table.diff-font-prose'),'Markdown 差异默认采用文档字体');
+ assert(mdTable.querySelector('.diff-hunk-gap td .diff-hunk-inner'),'hunk 块头用内层 flex 保持 colspan 通栏');
+ assert.equal(mdTable.querySelector('td.old.del').textContent,mdA,'配对修改行完整保留 | ` * 、等符号不丢失');
+ assert.equal(mdTable.querySelector('td.new.add').textContent,mdB,'配对新增行完整保留 | ` * 、等符号不丢失');
+ assert(mdTable.querySelector('.diff-w-del')&&mdTable.querySelector('.diff-w-add'),'配对修改行输出智能行内高亮');
+ console.log('差异按需渲染：折叠零大块DOM、200行分批、无遗漏行号、多块顺序、重复折叠、转义、原hunk操作、文字整洁配对无损 8组通过');
 }finally{w.close();}})().catch(error=>{console.error(error);process.exitCode=1;});
