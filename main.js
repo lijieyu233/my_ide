@@ -496,7 +496,17 @@ ipcMain.handle('browser:open-default', async e=>{
     const view=bwView,wc=view?.webContents;
     // 导航提交前 getURL() 仍可能返回空值或上一页。
     const url=wc&&!wc.isDestroyed()?(bwPendingUrls.get(view)??bwFailedUrls.get(view)??wc.getURL()):'';
-    if(!url||!['http:','https:'].includes(new URL(url).protocol))throw Error('当前没有可用的网页地址');
+    const parsed=url?new URL(url):null;
+    if(!parsed||!['http:','https:','file:'].includes(parsed.protocol))throw Error('当前没有可用的网页地址');
+    if(parsed.protocol==='file:'){
+      const {fileURLToPath}=require('url');
+      const cleanUrl=new URL(parsed.href);cleanUrl.search='';cleanUrl.hash='';
+      const localPath=fileURLToPath(cleanUrl);
+      if(!fs.existsSync(localPath))throw Error('本地文件不存在');
+      const openErr=await shell.openPath(localPath);
+      if(openErr)throw Error(openErr);
+      return {ok:true,url};
+    }
     await shell.openExternal(url);return {ok:true,url};
   }catch(error){return {ok:false,error:error.message};}
 });

@@ -1244,7 +1244,7 @@ const BrowserPanel = (() => {
     favBtn.classList.toggle('faved', !!faved);
     favBtn.title = faved ? '取消收藏：' + (currentTitle || currentUrl) : '收藏当前页';
   }
-  function renderDefaultButton(){const button=document.getElementById('bw-open-default');if(button)button.disabled=defaultOpening||!/^https?:\/\//i.test(currentUrl);}
+  function renderDefaultButton(){const button=document.getElementById('bw-open-default');if(button)button.disabled=defaultOpening||!/^(?:https?|file):\/\//i.test(currentUrl);}
   async function openDefault(){
     if(defaultOpening)return;defaultOpening=true;renderDefaultButton();
     try{const b=B();if(!b?.openDefault)throw Error('默认浏览器接口不可用');const result=await b.openDefault();if(!result?.ok)throw Error(result?.error||'打开默认浏览器失败');return result;}
