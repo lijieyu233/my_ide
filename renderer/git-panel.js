@@ -4,6 +4,8 @@ const GitPanel = (() => {
   let root = null;
   let rootGeneration=0;
   let state = null; // {isRepo, branch, changed, unborn}
+  let lastTracked = null, lastTrackedVersion = null, lastTrackedRoot = null;
+  let panelDirty = false;
   const checked = new Set(); // 勾选的待提交文件（跨刷新保留）
   let knownFiles = new Set(); // 只对首次出现的已跟踪改动使用默认选择，手动选择跨刷新保留
   let commitMsg = ''; // 刷新时保留未发出的提交信息
@@ -46,10 +48,19 @@ const GitPanel = (() => {
     return refreshOnce(job).then(async value=>{await finish();return value;},async error=>{await finish();throw error;});
   }
   async function refreshOnce({operationRoot,seq,options}) {
-    const [statusResult,opR,cfR]=await Promise.all([Promise.resolve().then(()=>window.myIDE.git.status(operationRoot,options)).catch(e=>({error:String(e.message||e),completeness:'error'})),gitSafe('opState',operationRoot),gitSafe('conflicts',operationRoot)]);
+    const canReuseTracked = !options?.force && lastTrackedRoot === operationRoot && lastTrackedVersion && Array.isArray(lastTracked);
+    const statusOpts = canReuseTracked ? { ...options, trackedVersion: lastTrackedVersion } : options;
+    const [statusResult,opR,cfR]=await Promise.all([Promise.resolve().then(()=>window.myIDE.git.status(operationRoot,statusOpts)).catch(e=>({error:String(e.message||e),completeness:'error'})),gitSafe('opState',operationRoot),gitSafe('conflicts',operationRoot)]);
     let st=statusResult;
     if (seq !== refreshSeq||root!==operationRoot) return; // 期间又发起了新刷新：本响应已过期
     st=st||{error:'状态服务未返回结果',completeness:'error'};
+    if (st.trackedUnchanged && lastTrackedRoot === operationRoot && Array.isArray(lastTracked)) {
+      st = { ...st, tracked: lastTracked };
+    } else if (Array.isArray(st.tracked)) {
+      lastTracked = st.tracked;
+      lastTrackedVersion = st.trackedVersion || null;
+      lastTrackedRoot = operationRoot;
+    }
     const incomplete=st.completeness&& !['complete','not-repo'].includes(st.completeness)||st.error&&st.isRepo!==false;
     if (incomplete && (options.force || state?.error !== st.error) && window.App?.getTool?.() === 'git') {
       MI.toast('读取 Git 状态失败：' + (st.error || '返回结果不完整'), 'err');
@@ -89,6 +100,7 @@ const GitPanel = (() => {
       isRepo: !!state.isRepo,
       root: repoRoot,
       tracked: state.tracked,
+      trackedVersion: state.trackedVersion,
       completeness:state.completeness,
     });
   }
@@ -740,10 +752,30 @@ const GitPanel = (() => {
 
   // ---------- 渲染（面板内容） ----------
   let renderedSignature=null;
-  function render() {
+  function isPanelHidden() {
+    if (window.App && typeof window.App.getTool === 'function') {
+      return window.App.getTool() !== 'git';
+    }
+    const p = document.getElementById('panel-git');
+    return !!p && p.classList.contains('hidden');
+  }
+  function syncVisible(visible) {
+    if (visible && panelDirty) {
+      panelDirty = false;
+      render(true);
+    }
+  }
+  function render(forceVisible = false) {
     if (!filesEl) return;
     const panelEl = document.getElementById('panel-git');
     if (panelEl) panelEl.classList.toggle('git-not-repo', !state || !state.isRepo);
+    // ⚡ 面板隐藏时跳过构建数万个文件行 DOM，仅标脏位，切回 Git 面板时再一次性渲染
+    if (!forceVisible && isPanelHidden()) {
+      panelDirty = true;
+      syncCleanClass();
+      return;
+    }
+    panelDirty = false;
     // 快照ID每次扫描都变，但相同列表无需重建；保留行、展开状态、滚动与焦点。
     const signature=JSON.stringify([root,rootGeneration,state?.isRepo,state?.root,state?.branch,state?.completeness,state?.error,state?.changed,op,conflictFiles,cls,groupByDir,showIgnored,secCollapsed,dirCollapsed,dirAllCollapsed]);
     if(signature===renderedSignature&&filesEl.childElementCount){updateCheckUI();return;}
@@ -793,6 +825,7 @@ const GitPanel = (() => {
 
     const list = document.createElement('div');
     list.id = 'commit-list';
+    bindFileListEvents(list);
     filesEl.appendChild(list);
     if (!state.changed.length && statusComplete()) {
       const d = document.createElement('div');
@@ -2371,36 +2404,44 @@ const GitPanel = (() => {
 
     const body = document.createElement('div');
     body.className = 'git-sec-body';
+    let populated = false;
+    const populate = () => {
+      if (populated) return;
+      populated = true;
+      body.appendChild(groupByDir
+        ? renderDirTree(buildDirTree(sec.items), 1, sec.key, !!sec.readonly)
+        : buildFlatList(sec.items, !!sec.readonly));
+    };
 
     const toggle = () => {
       const now = body.style.display === 'none';
+      if (now && !populated) {
+        populate();
+        updateCheckUI();
+      }
       body.style.display = now ? '' : 'none';
       caret.innerHTML = caretHtml(!now);
       secCollapsed[sec.key] = !now;
       saveSecCollapse(secCollapsed);
+      if (now && !groupByDir) applyFlatNameCol(body);
     };
     head.onclick = (e) => { if (e.target.type === 'checkbox') return; toggle(); };
-    if (secCollapsed[sec.key]) body.style.display = 'none';
-    body.appendChild(groupByDir
-      ? renderDirTree(buildDirTree(sec.items), 1, sec.key, !!sec.readonly)
-      : buildFlatList(sec.items, !!sec.readonly));
+    if (secCollapsed[sec.key]) {
+      body.style.display = 'none';
+    } else {
+      populate();
+    }
     wrap.appendChild(head);
     wrap.appendChild(body);
     return wrap;
   }
 
-  // 平铺视图（PyCharm「Group by Directory」关掉后）：一行一个文件，父目录弱化显示在文件名后。
-  // ⚠⚠ 平铺的缩进（用户 2026-09-27 三轮才说清，原话：「你把这个当文件夹就行了，
-  //   选中就是相当于选择了下面所有的文件」「像我框选的位置缩进不就行了」）：
-  //   - 分节标题行（「更改 3 个文件」/「忽略的文件 300 个文件」）= **文件夹行**，在基准层；
-  //   - 它下面的**所有文件行统一缩进一级**（+20px），跟层级深浅无关（不用路径段数缩进！）；
-  //   - 所以平铺 = 标题(文件夹) + 一排同级文件，呼应的就是「选中标题 = 选中下面所有文件」。
-  //   走过的弯路：按路径段数缩进（文件起点随深度漂移 → "缩进错乱"）；一刀切 depth 0
-  //   （文件跟标题挤在同一层 → 看着还是"没缩进"）。
   function buildFlatList(items, ro = false) {
     const box = document.createElement('div');
     box.className = 'git-group-body';
-    for (const c of items.slice().sort((a, b) => a.file.localeCompare(b.file))) box.appendChild(fileRow(c, 1, true, ro));
+    const frag = document.createDocumentFragment();
+    for (const c of items.slice().sort((a, b) => a.file.localeCompare(b.file))) frag.appendChild(fileRow(c, 1, true, ro));
+    box.appendChild(frag);
     return box;
   }
 
@@ -2597,13 +2638,16 @@ const GitPanel = (() => {
   }
 
   // 递归渲染目录树：目录行（三态复选框 + 名称 + 计数）+ 文件行，按深度缩进
+  // ⚡ 收起状态的目录不预建子节点 DOM，首次展开时再懒构建
   function renderDirTree(node, depth, secKey, ro = false) {
     const box = document.createElement('div');
     box.className = 'git-group-body';
+    const frag = document.createDocumentFragment();
     const names = [...node.dirs.keys()].sort((a, b) => a.localeCompare(b));
     for (const name of names) {
       const child = node.dirs.get(name);
-      const count = treeCount(child);
+      const files = collectFiles(child);
+      const count = files.length;
       const pathKey = secKey + '/' + depth + '/' + name;
       const gTitle = document.createElement('div');
       gTitle.className = 'git-group';
@@ -2629,16 +2673,21 @@ const GitPanel = (() => {
         cb.type = 'checkbox';
         gTitle.appendChild(cb);
       }
-      // ⚠ 目录行**不留徽章空位**：名称紧跟复选框（PyCharm 同款）。
-      //   以前这里放了个 16px 空占位，为的是让"同层目录名与文件名对齐" —— 但用户直接圈着那块空白问
-      //   "这里空一大片是干什么的"：目录没有状态徽章，留空纯属浪费；那一列只有文件行需要（M/?/A）。
-      //   层级靠**复选框阶梯**（每级 20px）表达，不靠把目录名推到徽章列。
       gTitle.appendChild(nm);
       gTitle.appendChild(ct);
       gTitle.title = '点击收起 / 展开 ' + name;
 
-      const gBody = renderDirTree(child, depth + 1, secKey, ro);
-      const files = collectFiles(child);
+      const collapsed = dirCollapsed[pathKey] !== undefined ? !!dirCollapsed[pathKey] : dirAllCollapsed;
+      let gBody = null;
+      let bodyBuilt = false;
+      if (collapsed) {
+        gBody = document.createElement('div');
+        gBody.className = 'git-group-body';
+        gBody.style.display = 'none';
+      } else {
+        gBody = renderDirTree(child, depth + 1, secKey, ro);
+        bodyBuilt = true;
+      }
       if (cb) {
         registerCheckNode(cb, files);
         cb.title = '勾选 / 取消 ' + name + ' 下的全部文件（' + files.length + '）';
@@ -2646,23 +2695,28 @@ const GitPanel = (() => {
         cb.onchange = () => setCheckedFiles(files, cb.checked);
       }
 
-      const collapsed = dirCollapsed[pathKey] !== undefined ? !!dirCollapsed[pathKey] : dirAllCollapsed;
       caret.innerHTML = caretHtml(collapsed);
-      if (collapsed) gBody.style.display = 'none';
       gTitle.onclick = (e) => {
         if (cb && e.target === cb) return;
         const col = gBody.style.display === 'none';
+        if (col && !bodyBuilt) {
+          bodyBuilt = true;
+          const built = renderDirTree(child, depth + 1, secKey, ro);
+          while (built.firstChild) gBody.appendChild(built.firstChild);
+          updateCheckUI();
+        }
         gBody.style.display = col ? '' : 'none';
         caret.innerHTML = caretHtml(!col);
         dirCollapsed[pathKey] = !col;
         saveUiPrefs();
       };
-      box.appendChild(gTitle);
-      box.appendChild(gBody);
+      frag.appendChild(gTitle);
+      frag.appendChild(gBody);
     }
     for (const c of node.files.sort((a, b) => a.file.localeCompare(b.file))) {
-      box.appendChild(fileRow(c, depth, false, ro));
+      frag.appendChild(fileRow(c, depth, false, ro));
     }
+    box.appendChild(frag);
     return box;
   }
 
@@ -2698,39 +2752,46 @@ const GitPanel = (() => {
   const TREE_INDENT = 20;
 
   // 平铺视图的名字列宽 = **这一列表里最长名字的自然宽度**（封顶行宽的 46%）。
-  //   ⚠ 固定 46% 在名字都很短时会留出"一大片空白"（用户圈着截图问"这里空一大片"）；
-  //     而让名字列各自自适应又会让路径起点随行漂移（v3 的老毛病）。取"最长名字"两头都占：
-  //     列起点固定（所有名字/路径都对齐）+ 名字与路径之间不留空。
-  //   ⚠ 必须在**挂到 DOM 之后**量（Range 量文字要有布局）→ 由 render() 末尾调用，不是 buildFlatList。
+  // ⚡ 先用纯字符估算挑出最宽的前 8 个候选，再仅对这 8 个做 Range 实测，避免 3500+ 次强制重排。
   function applyFlatNameCol(scopeEl) {
     const nms = [...(scopeEl || document).querySelectorAll('.git-file.flat .nm')];
     if (!nms.length) return;
     const host = nms[0].closest('.git-group-body') || scopeEl;
     const avail = ((host && host.getBoundingClientRect().width) || 320) * 0.46;
     const cap = Math.max(80, avail);
-    let w = 0;
+    const estWidth = (str) => {
+      let tw = 0;
+      for (const ch of String(str)) tw += /[\u3000-\u9fff\uff00-\uffef]/.test(ch) ? 12 : 6.6;
+      return tw;
+    };
+    const candidates = [];
     for (const el of nms) {
       const tn = [...el.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
       if (!tn) { el.style.flexBasis = ''; continue; }
-      // ⚠ jsdom 的 Range **没有** getBoundingClientRect（会直接抛 "is not a function"，
-      //   连累一大片无关用例）→ 量不到就退回按字符估宽（CJK 12px / 拉丁 6.6px @ .92em）。
+      const est = estWidth(tn.textContent);
+      candidates.push({ el, tn, est });
+    }
+    if (!candidates.length) return;
+    candidates.sort((a, b) => b.est - a.est);
+    let w = 0;
+    const sample = candidates.slice(0, 8);
+    for (const item of sample) {
       let tw = 0;
       try {
         const r = document.createRange();
-        r.setStart(tn, 0);
-        r.setEnd(tn, tn.textContent.length);
+        r.setStart(item.tn, 0);
+        r.setEnd(item.tn, item.tn.textContent.length);
         if (typeof r.getBoundingClientRect === 'function') {
           const rect = r.getBoundingClientRect();
           tw = (rect && rect.width) || 0;
         }
       } catch { tw = 0; }
-      if (!tw) {
-        for (const ch of String(tn.textContent)) tw += /[\u3000-\u9fff\uff00-\uffef]/.test(ch) ? 12 : 6.6;
-      }
+      if (!tw) tw = item.est;
       w = Math.max(w, tw);
     }
     const px = Math.min(Math.ceil(w) + 2, cap);
-    for (const el of nms) el.style.flexBasis = px + 'px';
+    const basis = px + 'px';
+    for (const item of candidates) item.el.style.flexBasis = basis;
   }
 
   // 平铺视图是否保留「父目录列」：只看**整份变更列表**里有没有带目录的文件
@@ -2747,10 +2808,116 @@ const GitPanel = (() => {
   //   这样"同层的目录名与文件名对齐、子级正好比父级多一级"。
   //   以前文件行少一个 caret 占位、又没有徽章占位，结果**子文件的复选框和父目录的复选框在同一列**，
   //   层级完全看不出来（用户截图："文件和文件夹缩进一样"）。
+  // ⚡ 文件列表统一事件委托：3500+ 变更文件不再每行分配 5 个事件闭包
+  function showFileCtxMenu(e, f, meta) {
+    const { c, ro, isIgnoredRow, isUntracked, operationRoot, epoch } = meta;
+    const valid = () => root === operationRoot && rootGeneration === epoch && f.isConnected && allowMutation();
+    e.preventDefault();
+    e.stopPropagation();
+    const menu = document.getElementById('ctx-menu');
+    menu.innerHTML = '';
+    const mk = (label, fn, danger) => {
+      const d = document.createElement('div');
+      d.className = 'ctx-item' + (danger ? ' danger' : '');
+      d.textContent = label;
+      d.onclick = () => { menu.classList.add('hidden'); fn(); };
+      menu.appendChild(d);
+    };
+    mk('🔍 查看差异', () => {
+      if (filesEl) filesEl.querySelectorAll('.git-file.sel').forEach((x) => x.classList.remove('sel'));
+      f.classList.add('sel');
+      showFileDiff(c);
+    });
+    if (c.status !== 'deleted' && c.status !== '*deleted') mk('📂 打开文件', () => {
+      cancelDiff();
+      if (root) Viewer.openFile(root + (root.includes('\\') ? '\\' : '/') + c.file);
+    });
+    mk('📋 复制完整路径', () => {
+      if (root) MI.copyText(root + (root.includes('\\') ? '\\' : '/') + c.file);
+    });
+    mk('🕘 显示历史', () => { if (window.GitLog && GitLog.showFileHistory) GitLog.showFileHistory(root + (root.includes('\\') ? '\\' : '/') + c.file); });
+    if (!isIgnoredRow && !ro) mk('📁 移入变更列表…（当前：' + clNameOf(clListOf(c.file)) + '）', () => openChangelistDialog(c.file));
+    if (isIgnoredRow) {
+      mk('✅ 不再忽略（从 .gitignore 移除）', async () => {
+        const r = await gitSafe('removeFromGitignore', root, c.file);
+        if (r.ok) { invalidateIgnored(); refresh(); }
+        else MI.toast('移除失败: ' + r.error, 'err');
+      });
+    } else if (!ro) {
+      mk('🚫 添加到 .gitignore', async () => {
+        const r = await gitSafe('addToGitignore', root, c.file);
+        if (r.ok) { invalidateIgnored(); refresh(); }
+        else MI.toast('添加失败: ' + r.error, 'err');
+      });
+    }
+    if (!isIgnoredRow && !ro) mk('🗄 搁置此更改（Shelve）', () => openShelveDialog(c.file));
+    if (!isIgnoredRow && !ro) mk(isUntracked ? '🗑 删除文件' : '↺ 回滚（放弃修改）', async () => {
+      const tip = isUntracked ? `确定删除未版本控制文件「${c.file}」吗？` : `确定放弃「${c.file}」的所有修改吗？此操作不可恢复。`;
+      const yes = await Modal.confirm(isUntracked ? '删除文件' : '放弃修改', tip);
+      if (!yes || !valid()) return;
+      const r = await window.myIDE.git.discard(operationRoot, c.file);
+      if (r.ok) refresh();
+      else MI.toast('操作失败: ' + r.error, 'err');
+    }, true);
+    menu.classList.remove('hidden');
+    const mw = menu.offsetWidth, mh = menu.offsetHeight;
+    menu.style.left = Math.min(e.clientX, window.innerWidth - mw - 8) + 'px';
+    menu.style.top = Math.min(e.clientY, window.innerHeight - mh - 8) + 'px';
+  }
+
+  function bindFileListEvents(list) {
+    list.addEventListener('contextmenu', (e) => {
+      const f = e.target.closest?.('.git-file');
+      if (f && f._gitMeta) showFileCtxMenu(e, f, f._gitMeta);
+    });
+    list.addEventListener('click', async (e) => {
+      const f = e.target.closest?.('.git-file');
+      if (!f || !f._gitMeta) return;
+      const meta = f._gitMeta;
+      const revBtn = e.target.closest?.('.git-revert');
+      if (revBtn) {
+        e.stopPropagation();
+        const { c, isUntracked, operationRoot, epoch } = meta;
+        const valid = () => root === operationRoot && rootGeneration === epoch && f.isConnected && allowMutation();
+        const tip = isUntracked ? `确定删除未版本控制文件「${c.file}」吗？` : `确定放弃「${c.file}」的所有修改吗？此操作不可恢复。`;
+        const yes = await Modal.confirm(isUntracked ? '删除文件' : '放弃修改', tip);
+        if (!yes || !valid()) return;
+        const r = await window.myIDE.git.discard(operationRoot, c.file);
+        if (r.ok) refresh();
+        else MI.toast('操作失败: ' + r.error, 'err');
+        return;
+      }
+      if (e.target.type === 'checkbox') return;
+      if (filesEl) filesEl.querySelectorAll('.git-file.sel').forEach((x) => x.classList.remove('sel'));
+      f.classList.add('sel');
+      showFileDiff(meta.c);
+    });
+    list.addEventListener('dblclick', (e) => {
+      const f = e.target.closest?.('.git-file');
+      if (!f || !f._gitMeta) return;
+      if (e.target.type === 'checkbox' || e.target.closest?.('.git-revert')) return;
+      const { c } = f._gitMeta;
+      if (c.status === 'deleted' || c.status === '*deleted') {
+        showFileDiff(c);
+        return;
+      }
+      cancelDiff();
+      if (root) Viewer.openFile(root + (root.includes('\\') ? '\\' : '/') + c.file);
+    });
+    list.addEventListener('change', (e) => {
+      if (!e.target?.classList?.contains('cf-check')) return;
+      const f = e.target.closest?.('.git-file');
+      const file = f?._gitMeta?.c?.file || e.target.dataset.file;
+      if (!file) return;
+      if (e.target.checked) checked.add(file);
+      else checked.delete(file);
+      updateCheckUI(true);
+    });
+  }
+
   function fileRow(c, depth = 0, flat = false, ro = false) {
     ro=ro||!statusComplete();
     const operationRoot=root,epoch=rootGeneration;
-    const valid=()=>root===operationRoot&&rootGeneration===epoch&&f.isConnected&&allowMutation();
     const f = document.createElement('div');
     f.className = 'git-file' + (ro ? ' ro' : '');
     f.dataset.file = c.file;
@@ -2765,20 +2932,8 @@ const GitPanel = (() => {
     const letter = isIgnoredRow ? '?' : (isUntracked ? '?' : (LETTER[c.status] || 'M'));
     const isStaged = !isIgnoredRow && c.status.charAt(0) === '*';
     const shown = isIgnoredRow && c.status === 'ignoredDir' ? base + '/' : base;
-    // caret 占位：平铺视图也要（否则同一层级的目录名与文件名差一个 caret 列宽，看着就是没对齐）
-    // ⚠⚠ 平铺视图 = **名字在前、路径在后**（第六版定论：照 PyCharm 抄，用户给过截图）。
-    //   行结构： [缩进][勾选][徽章] **名字（固定宽，超出末尾省略）** 路径（灰色，吃剩余宽度，末尾省略）
-    //   v1 路径在前、宽度自适应       → 文件名参差（"换个视角更离谱"）
-    //   v2 路径在前、固定 72px        → 名字齐了，路径被截成 `项目/心理健...`（"缩进还是错的"）
-    //   v3 名字在前、但名字列自适应    → **路径起点随名字长短漂移**（实测 120~161px）
-    //   v4/v5 路径在前、固定 46%（右对齐 → 左对齐）→ 还是不对：顺序反了，名字被挤到右边
-    //   🔴 根因：v3 的错不在"名字在前"，在**名字列宽度自适应**。PyCharm 的名字列是**固定宽**的，
-    //      所以两列的起点都固定：名字对齐、路径也对齐（各自末尾省略）。
     const showDir = flat && flatNeedsDirCol();
-    // ⚠ 只有平铺行用固定宽名字列（.flat）—— 树形行的名字要吃满剩余宽度，不能被截成 46%
     if (flat) f.classList.add('flat');
-    // ⚠ 行内顺序（用户 2026-09-24 定稿）：**徽章在名字前面** —— `☑ [M] 名字 路径`。
-    //   层级靠**缩进**表达：树形 = 每级 20px；平铺 = 分节标题(文件夹)下一级，所有文件行同为一级。
     f.innerHTML = '<span class="caret-spacer" aria-hidden="true"></span>' +
       (ro ? '<span class="cf-lock" aria-hidden="true" title="已在 Git 暂存区：只展示，不做增删"></span>'
                       : `<input type="checkbox" class="cf-check" data-file="${esc(c.file)}"${checked.has(c.file) ? ' checked' : ''}>`) +
@@ -2790,95 +2945,7 @@ const GitPanel = (() => {
       ? c.label + ' · 已在 Git 暂存区（index）：本次提交不会带走它，也不会把它 unstage'
       : c.label + ' · 点击在编辑区查看差异' +
         ' · 双击' + (c.status === 'deleted' || c.status === '*deleted' ? '查看被删内容' : '打开文件') + ' · 右键更多操作';
-    // 右键菜单（PyCharm 提交窗口式：差异 / 回滚 / 打开 / 复制路径）
-    f.oncontextmenu = (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const menu = document.getElementById('ctx-menu');
-      menu.innerHTML = '';
-      const mk = (label, fn, danger) => {
-        const d = document.createElement('div');
-        d.className = 'ctx-item' + (danger ? ' danger' : '');
-        d.textContent = label;
-        d.onclick = () => { menu.classList.add('hidden'); fn(); };
-        menu.appendChild(d);
-      };
-      mk('🔍 查看差异', () => {
-        if (filesEl) filesEl.querySelectorAll('.git-file.sel').forEach((x) => x.classList.remove('sel'));
-        f.classList.add('sel');
-        showFileDiff(c);
-      });
-      if (c.status !== 'deleted' && c.status !== '*deleted') mk('📂 打开文件', () => {
-        cancelDiff();
-        if (root) Viewer.openFile(root + (root.includes('\\') ? '\\' : '/') + c.file);
-      });
-      mk('📋 复制完整路径', () => {
-        if (root) MI.copyText(root + (root.includes('\\') ? '\\' : '/') + c.file);
-      });
-      mk('🕘 显示历史', () => { if (window.GitLog && GitLog.showFileHistory) GitLog.showFileHistory(root + (root.includes('\\') ? '\\' : '/') + c.file); });
-      if (!isIgnoredRow && !ro) mk('📁 移入变更列表…（当前：' + clNameOf(clListOf(c.file)) + '）', () => openChangelistDialog(c.file));
-      if (isIgnoredRow) {
-        mk('✅ 不再忽略（从 .gitignore 移除）', async () => {
-          const r = await gitSafe('removeFromGitignore', root, c.file);
-          if (r.ok) { invalidateIgnored(); refresh(); }
-          else MI.toast('移除失败: ' + r.error, 'err');
-        });
-      } else if (!ro) {
-        mk('🚫 添加到 .gitignore', async () => {
-          const r = await gitSafe('addToGitignore', root, c.file);
-          if (r.ok) { invalidateIgnored(); refresh(); }
-          else MI.toast('添加失败: ' + r.error, 'err');
-        });
-      }
-      // ⚠ 只读分节（已暂存 / 非活动列表）不提供会改动 index 或工作区的操作：
-      //    M1 不替用户处理暂存区，回滚/搁置/忽略放在这里会和 index 状态打架。
-      if (!isIgnoredRow && !ro) mk('🗄 搁置此更改（Shelve）', () => openShelveDialog(c.file));
-      if (!isIgnoredRow && !ro) mk(isUntracked ? '🗑 删除文件' : '↺ 回滚（放弃修改）', async () => {
-        const tip = isUntracked ? `确定删除未版本控制文件「${c.file}」吗？` : `确定放弃「${c.file}」的所有修改吗？此操作不可恢复。`;
-        const yes = await Modal.confirm(isUntracked ? '删除文件' : '放弃修改', tip);
-        if (!yes||!valid()) return;
-        const r = await window.myIDE.git.discard(operationRoot, c.file);
-        if (r.ok) refresh();
-        else MI.toast('操作失败: ' + r.error, 'err');
-      }, true);
-      menu.classList.remove('hidden');
-      const mw = menu.offsetWidth, mh = menu.offsetHeight;
-      menu.style.left = Math.min(e.clientX, window.innerWidth - mw - 8) + 'px';
-      menu.style.top = Math.min(e.clientY, window.innerHeight - mh - 8) + 'px';
-    };
-    f.onclick = (e) => {
-      if (e.target.type === 'checkbox' || e.target.closest('.git-revert')) return;
-      // 选中态 + diff：统一在编辑区打开（PyCharm 默认行为）
-      if (filesEl) filesEl.querySelectorAll('.git-file.sel').forEach((x) => x.classList.remove('sel'));
-      f.classList.add('sel');
-      showFileDiff(c);
-    };
-    f.ondblclick = (e) => {
-      if (e.target.type === 'checkbox' || e.target.closest('.git-revert')) return;
-      // 已删除文件磁盘上已不存在，编辑器打不开 → 双击直接看 diff（PyCharm 行为：显示被删内容）
-      if (c.status === 'deleted' || c.status === '*deleted') {
-        showFileDiff(c);
-        return;
-      }
-      cancelDiff(); // 取消在途 diff，防止晚到的渲染覆盖刚打开的文件
-      if (root) Viewer.openFile(root + (root.includes('\\') ? '\\' : '/') + c.file);
-    };
-    const cbEl = f.querySelector('.cf-check');   // 只读行没有勾选框
-    if (cbEl) cbEl.onchange = (e) => {
-      if (e.target.checked) checked.add(c.file);
-      else checked.delete(c.file);
-      updateCheckUI();
-    };
-    const revBtn = f.querySelector('.git-revert'); // 忽略的行没有回滚按钮
-    if (revBtn) revBtn.onclick = async (e) => {
-      e.stopPropagation();
-      const tip = isUntracked ? `确定删除未版本控制文件「${c.file}」吗？` : `确定放弃「${c.file}」的所有修改吗？此操作不可恢复。`;
-      const yes = await Modal.confirm(isUntracked ? '删除文件' : '放弃修改', tip);
-      if (!yes||!valid()) return;
-      const r = await window.myIDE.git.discard(operationRoot, c.file);
-      if (r.ok) refresh();
-      else MI.toast('操作失败: ' + r.error, 'err');
-    };
+    f._gitMeta = { c, ro, isIgnoredRow, isUntracked, operationRoot, epoch };
     return f;
   }
 
@@ -2946,8 +3013,10 @@ const GitPanel = (() => {
   }
 
   // 节点三态 / 提交按钮 / 计数联动（旧的「全选」单选框已被节点三态复选框取代）
-  function updateCheckUI() {
-    if(filesEl)for(const input of filesEl.querySelectorAll('.cf-check'))input.checked=checked.has(input.dataset.file);
+  function updateCheckUI(skipInputs = false) {
+    if (!skipInputs && filesEl) {
+      for (const input of filesEl.querySelectorAll('.cf-check')) input.checked = checked.has(input.dataset.file);
+    }
     // 总数含「忽略的文件」（它们也能勾选 → 强制加入提交）
     const total = (state && state.changed ? state.changed.length : 0) + ignoredAll.size;
     for (const n of checkNodes) {
@@ -3007,23 +3076,39 @@ const GitPanel = (() => {
     const button = document.getElementById('cd-diff');
     if (button) { button.disabled = true; button.setAttribute('aria-busy', 'true'); button.querySelector('span').textContent = '读取差异…'; }
     const results = [], errors = [];
+    const byFile = new Map(((state && state.changed) || []).map(x => [x.file, x]));
     try {
-      for (const f of files) {
-        const c = state && state.changed ? state.changed.find(x => x.file === f) : null;
-        try {
-          const r = c && c.inIndexOnly
-            ? await window.myIDE.git.diffStaged(operationRoot, f)
-            : await window.myIDE.git.diffUnstaged(operationRoot, f);
-          if (root !== operationRoot || seq !== diffSeq) return;
-          if (r && r.error) errors.push(f + '：' + safeSyncText(r.error));
-          else if (r && !r.unchanged) results.push(r);
-        } catch (error) { errors.push(f + '：' + safeSyncText(error.message)); }
-        if (root !== operationRoot || seq !== diffSeq) return;
+      const slots = new Array(files.length);
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < files.length) {
+          const idx = cursor++;
+          const f = files[idx];
+          const c = byFile.get(f) || null;
+          try {
+            const r = c && c.inIndexOnly
+              ? await window.myIDE.git.diffStaged(operationRoot, f)
+              : await window.myIDE.git.diffUnstaged(operationRoot, f);
+            if (root !== operationRoot || seq !== diffSeq) return;
+            slots[idx] = { r };
+          } catch (error) {
+            slots[idx] = { error };
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(4, files.length) }, worker));
+      if (root !== operationRoot || seq !== diffSeq) return;
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i], slot = slots[i];
+        if (!slot) continue;
+        if (slot.error) errors.push(f + '：' + safeSyncText(slot.error.message));
+        else if (slot.r && slot.r.error) errors.push(f + '：' + safeSyncText(slot.r.error));
+        else if (slot.r && !slot.r.unchanged) results.push(slot.r);
       }
       if (errors.length) MI.toast('差异读取失败（' + errors.length + ' 个）：' + errors[0], 'err');
       if (!results.length) { if (!errors.length) MI.toast('勾选的文件没有可显示的差异', 'err'); return; }
       renderDiffView(results, '选中 ' + results.length + ' 个文件 · 未暂存 / 已暂存',
-        { sideOf: f => diffSideOf(state && state.changed ? state.changed.find(x => x.file === f) : null), onHunk: hunkAction });
+        { sideOf: f => diffSideOf(byFile.get(f) || null), onHunk: hunkAction });
     } finally {
       if (button && button.isConnected && root === operationRoot && seq === diffSeq) {
         button.removeAttribute('aria-busy'); button.querySelector('span').textContent = '查看差异'; button.disabled = !checked.size;
@@ -3038,7 +3123,7 @@ const GitPanel = (() => {
     const operationRoot=root,epoch=rootGeneration;
     const valid=()=>root===operationRoot&&rootGeneration===epoch&&allowMutation();
     // 需要当前改动列表（搁置区）
-    const st = await window.myIDE.git.status(operationRoot,{force:true});
+    const st = await window.myIDE.git.status(operationRoot);
     if(!valid())return;
     if(!st||st.error||st.completeness&&st.completeness!=='complete'){MI.toast('Git状态未完成，请刷新后再搁置','err');return;}
     const changed = (st && st.changed) || [];
@@ -3962,7 +4047,7 @@ const GitPanel = (() => {
   }
 
   return {
-    refresh, openCommit, closeDialog, isOpen, openBranchDialog, openRemoteDialog, cancelDiff,
+    refresh, openCommit, closeDialog, isOpen, syncVisible, openBranchDialog, openRemoteDialog, cancelDiff,
     buildDiffTable, makeHunkNav, renderDiffView, closeDiffView, esc, fmtDate, countAdd, countDel,
     doPull, doPush, updateAheadBehind,
     doCommit, focusMessage, setAllCollapsed, openCommitMoreMenu, openViewOptionsMenu, closeFloatMenu,
@@ -3970,6 +4055,7 @@ const GitPanel = (() => {
     set rootDir(v) {
       if (v !== root) {
         state=null;checked.clear();knownFiles.clear();op=null;conflictFiles=[];
+        lastTracked=null;lastTrackedVersion=null;lastTrackedRoot=null;panelDirty=false;
         // 切项目：输入框里若还是上一个项目的草稿（用户没改过），换成新项目的草稿
         const msgEl = document.getElementById('commit-msg');
         if (msgEl && msgEl.value === lastDraft) {
@@ -4015,11 +4101,11 @@ const GitPanel = (() => {
     set authorOverride(v) { authorOverride = v || null; updateAuthorBtn(); },
     loadPreCfg,
     get op() { return op ? Object.assign({}, op) : null; },
-    set op(v) { op = v; render(); },
+    set op(v) { op = v; render(true); },
     get conflicts() { return conflictFiles.slice(); },
-    set conflicts(v) { conflictFiles = Array.isArray(v) ? v : []; render(); },
+    set conflicts(v) { conflictFiles = Array.isArray(v) ? v : []; render(true); },
     get changelists() { return JSON.parse(JSON.stringify(cls)); },
-    set changelists(v) { cls = clNormalize(v); saveCls(); render(); },
+    set changelists(v) { cls = clNormalize(v); saveCls(); render(true); },
     get activeChangelist() { return cls.active; },
     reloadChangelists: () => loadCls(),
   };

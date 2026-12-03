@@ -7,6 +7,12 @@ const Git = require('../src/main/git/git-service');
 const gitNative = require('../src/main/git/git-native');
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'myide-git-ignore-test-'));
+const savedEnv = {};
+for (const k of ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'XDG_CONFIG_HOME']) savedEnv[k] = process.env[k];
+process.env.GIT_CONFIG_GLOBAL = path.join(tmpRoot, 'gitconfig-empty');
+process.env.GIT_CONFIG_NOSYSTEM = '1';
+process.env.XDG_CONFIG_HOME = path.join(tmpRoot, 'xdg-empty');
+fs.writeFileSync(process.env.GIT_CONFIG_GLOBAL, '');
 let passed = 0;
 
 async function test(name, fn) {
@@ -103,6 +109,10 @@ function write(file, data) {
 
     console.log('Git 忽略管理：' + passed + ' 通过 / 0 失败');
   } finally {
+    for (const [k, v] of Object.entries(savedEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
     try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
   }
 })();

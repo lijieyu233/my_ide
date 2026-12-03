@@ -307,6 +307,28 @@ function ignoredDir(rel, rules) { return isIgnoredPath(rel + '/\u0001', rules); 
 async function listIgnored(dir, { limit = 800, maxDepth = 8 } = {}) {
   const { yes, root } = await isRepo(dir);
   if (!yes) return { isRepo: false, error: '不是 Git 仓库', files: [] };
+  // ⚡ 原生快路径：`git ls-files --others --ignored --exclude-standard --directory -z`
+  // 取代全仓 `git.statusMatrix`（3500 文件仓从 ~10.9s 降到 ~320ms）
+  const N = await nativeAvailable();
+  if (N) {
+    const r = await N.run(
+      ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'],
+      { cwd: root, timeout: 15000, env: N.NO_EDIT }
+    );
+    if (r.ok) {
+      const items = [];
+      for (const rec of String(r.stdout || '').split('\0')) {
+        if (!rec) continue;
+        const isDir = rec.endsWith('/');
+        const rel = isDir ? rec.slice(0, -1) : rec;
+        if (!rel) continue;
+        items.push({ file: native(rel), dir: isDir });
+      }
+      items.sort((a, b) => a.file.localeCompare(b.file));
+      const truncated = items.length > limit;
+      return { isRepo: true, root, files: truncated ? items.slice(0, limit) : items, truncated };
+    }
+  }
   ignoreCache.clear();
   const tracked = new Set();
   try {
@@ -471,11 +493,44 @@ async function stageFile(root, relPosix, { force = true } = {}) {
   catch (e) { return { ok: false, error: String(e.message || e) }; }
 }
 
+// 批量暂存工作区文件（原生走分块 `git add`，避免 N 个文件启 2N 个 git.exe 进程）
+async function stageFiles(root, relPosixList, { force = true } = {}) {
+  const list = [...new Set((relPosixList || []).filter(Boolean))];
+  if (!list.length) return { ok: true };
+  const N = await nativeAvailable();
+  if (N && typeof N.addPaths === 'function') {
+    const r = await N.addPaths(root, list, force);
+    if (r.ok) return { ok: true, via: 'native' };
+    return { ok: false, error: r.error || '暂存失败' };
+  }
+  const previousMap = await readIndexEntries(root);
+  for (const relPosix of list) {
+    try {
+      const file = path.join(root, native(relPosix));
+      const stat = fs.lstatSync(file);
+      const previous = previousMap.get(relPosix);
+      const bytes = stat.isSymbolicLink() ? Buffer.from(fs.readlinkSync(file)) : fs.readFileSync(file);
+      const oid = await git.writeBlob({ fs, dir: root, blob: bytes });
+      await git.updateIndex({ fs, dir: root, filepath: relPosix, oid, mode: stat.isSymbolicLink() ? 40960 : previous?.mode || 33188, add: true, cache: {} });
+    } catch (e) {
+      return { ok: false, error: '暂存失败 ' + relPosix + '：' + String(e.message || e) };
+    }
+  }
+  return { ok: true, via: 'iso' };
+}
+
 // 读 index 里每个条目的 {oid, mode}（提交事务要在改 index 之前留好"原件"）
-// ⚠ walker 给的是**带异步方法的条目对象**（`await e.type()` / `await e.oid()` / `await e.mode()`），
-//   不是普通对象；而且 `map` 返回 null 会把整棵子树剪掉（实测只吐根目录一条）→ 目录必须返回真值。
+// 优先内存解析 v2/v3 索引（~2ms），v4/split 等扩展格式再回退 isomorphic walker。
 async function readIndexEntries(root) {
   const map = new Map();
+  try {
+    const idxPath = path.join(resolveGitDir(root), 'index');
+    if (fs.existsSync(idxPath)) {
+      const rows = require('./git-index').parseIndex(fs.readFileSync(idxPath));
+      for (const r of rows) if (r.stage === 0) map.set(posix(r.file), { oid: r.oid, mode: r.mode });
+      return map;
+    }
+  } catch {}
   try {
     await git.walk({
       fs, dir: root, cache: {},
@@ -496,18 +551,9 @@ async function commit(dir, { message, files, amend = false, author: authorOverri
   const { yes, root } = await isRepo(dir);
   if (!yes) return { ok: false, error: '不是 Git 仓库' };
   const author = authorOverride || await getAuthor(root);
-  try{requireCompleteStatus(await status(root,{force:true}));}catch(e){return {ok:false,error:String(e.message||e),errorCode:e.code};}
+  let st;
+  try{st=await status(root);requireCompleteStatus(st);}catch(e){return {ok:false,error:String(e.message||e),errorCode:e.code};}
   // ---------- 提交事务：勾选集合决定"这次提交带走什么"，但**不许动用户的暂存区** ----------
-  // 背景：`git.commit()` 提交的是"当前 index 那一棵树"，而 index 是全仓库一份（.git/index）。
-  // 所以"只提交勾选的文件"必然要先临时把 index 改成"只有勾选内容"的样子 —— 老实现只做了这一步，
-  // 提交完就不管了，于是"用户在终端 git add 过、这次没勾"的内容会被顺手 unstage（真实的数据损失）。
-  //
-  // 事务三步：
-  //   ① 改 index 之前，把 index 里每个条目的 {oid, mode} 留一份（readIndexEntries）
-  //   ② 临时把未勾选文件的 index 条目退回 HEAD（resetIndex）→ 只暂存勾选内容 → commit
-  //   ③ 用 updateIndex 把①里记下的条目**原样写回**（其余文件的暂存状态一点不变）
-  // 例：HEAD A=a0 B=b0，用户终端 `git add A`（index A=a1），工作区 A=a1 B=b1；IDE 只勾 B。
-  //     → 提交后 HEAD A=a0 B=b1，index 仍是 A=a1（仍 staged）+ B=b1（与新 HEAD 一致，干净）。
   const idxEntries = await readIndexEntries(root);
   const idxPath = path.join(resolveGitDir(root), 'index');
   let idxBytes = null;
@@ -517,28 +563,28 @@ async function commit(dir, { message, files, amend = false, author: authorOverri
   try {
     if (files) {
       const sel = new Set(files.map((f) => posix(f)));
-      let matrix = [];
-      try { matrix = await git.statusMatrix({ fs, dir: root }); } catch {}
-      for (const row of matrix) {
-        const p = posix(row[0]);
+      // 直接复用完整 status 结果识别「已暂存但本次未勾选」的文件，取代 10s+ 的全仓 git.statusMatrix
+      for (const c of (st.changed || [])) {
+        const p = posix(c.file);
         if (sel.has(p)) continue;
-        const [, h, , s] = row;
-        // s > 0 && s !== h → index 与 HEAD 不一致（有暂存内容）→ 先把暂存内容挪开，保证不混进本次提交
-        if (s > 0 && s !== h) {
+        const hasStaged = c.xy ? (c.xy[0] !== '.' && c.xy[0] !== '?') : (String(c.status || '').startsWith('*') || !!c.inIndexOnly);
+        if (hasStaged) {
           try { await git.resetIndex({ fs, dir: root, filepath: p }); touched.push(p); } catch {}
         }
       }
     }
     if (files && files.length) {
+      const toAdd = [], toRemove = [];
       for (const f of files) {
-        if (fs.existsSync(path.join(root, f))) {
-          // force：勾选的是被 .gitignore 忽略的文件时也要能暂存（PyCharm 勾选忽略文件即强制加入）
-          // ⚠ 走 stageFile（原生优先）而不是裸 git.add —— 见该函数上方关于 autocrlf 的说明
-          const r = await stageFile(root, posix(f), { force: true });
-          if (!r.ok) throw new Error('暂存失败 ' + f + '：' + (r.error || ''));
-        } else {
-          await git.remove({ fs, dir: root, filepath: posix(f) }); // 已删除的文件 → 暂存删除
-        }
+        if (fs.existsSync(path.join(root, f))) toAdd.push(posix(f));
+        else toRemove.push(posix(f));
+      }
+      if (toAdd.length) {
+        const r = await stageFiles(root, toAdd, { force: true });
+        if (!r.ok) throw new Error('暂存失败：' + (r.error || ''));
+      }
+      for (const rel of toRemove) {
+        await git.remove({ fs, dir: root, filepath: rel }); // 已删除的文件 → 暂存删除
       }
     }
     const r = await git.commit({ fs, dir: root, message, author, amend });
@@ -550,15 +596,6 @@ async function commit(dir, { message, files, amend = false, author: authorOverri
         if (e) await git.updateIndex({ fs, dir: root, filepath: p, oid: e.oid, mode: e.mode });
         else await git.updateIndex({ fs, dir: root, filepath: p, remove: true });
       } catch {}
-    }
-    // 本次提交带走的文件：index 拉回与新 HEAD 一致（否则会显示成"暂存了回退内容"）
-    if (files && files.length) {
-      for (const f of files) {
-        try {
-          if (fs.existsSync(path.join(root, f))) await stageFile(root, posix(f), { force: true });
-          else await git.remove({ fs, dir: root, filepath: posix(f) });
-        } catch {}
-      }
     }
     return { ok: true, oid: r, restored: touched.length };
   } catch (e) {
@@ -623,6 +660,35 @@ function topoSortNewestFirst(commitMap) {
   return out;
 }
 
+// 解析原生 `git log --format=%H%x1f%P%x1f%at%x1f%an%x1f%ae%x1f%B%x1e` 输出
+function parseNativeLogRecords(stdout) {
+  const out = [];
+  for (const raw of String(stdout || '').split('\x1e')) {
+    const rec = raw.replace(/^\r?\n/, '');
+    if (!rec) continue;
+    const parts = rec.split('\x1f');
+    if (parts.length < 6) continue;
+    const oid = parts[0].trim();
+    if (!/^[a-f0-9]{40,64}$/i.test(oid)) continue;
+    const parents = parts[1].trim() ? parts[1].trim().split(/\s+/) : [];
+    const ts = Number(parts[2]) || 0;
+    const author = parts[3] || '';
+    const email = parts[4] || '';
+    const fullMessage = parts.slice(5).join('\x1f').replace(/\r\n/g, '\n');
+    out.push({
+      oid,
+      short: oid.slice(0, 7),
+      message: fullMessage.split('\n')[0],
+      fullMessage,
+      author,
+      email,
+      timestamp: ts * 1000,
+      parents,
+    });
+  }
+  return out;
+}
+
 // logGraph：ref=null 所有分支头 / 'HEAD' / 分支名。
 // 从头按时间新→旧收集 limit 个提交，再拓扑排序；branchHeads 供图上分支徽章用。
 async function logGraph(dir, limit = 500, ref = null) {
@@ -637,6 +703,26 @@ async function logGraph(dir, limit = 500, ref = null) {
         const oid = await git.resolveRef({ fs, dir: root, ref: b });
         (branchHeads[oid] = branchHeads[oid] || []).push(b);
       } catch {}
+    }
+    const headOid = (await git.resolveRef({ fs, dir: root, ref: 'HEAD' }).catch(() => null)) || null;
+    if (!ref && !Object.keys(branchHeads).length && !headOid) {
+      return { isRepo: true, root, branch: current || await currentBranch(root), commits: [], unborn: true, branchHeads: {}, headOid: null, truncated: false };
+    }
+    // ⚡ 原生快路径：单条 `git log --topo-order` 取代 500 次串行 `git.readCommit`（40s → ~320ms）
+    const N = await nativeAvailable();
+    const safeRef = !ref || (typeof ref === 'string' && !ref.startsWith('-'));
+    if (N && safeRef) {
+      const targetArgs = ref ? [ref === 'HEAD' ? 'HEAD' : ref] : ['--branches'];
+      const r = await N.run(
+        ['log', '--topo-order', '-n', String(limit + 1), '--format=%H%x1f%P%x1f%at%x1f%an%x1f%ae%x1f%B%x1e', ...targetArgs],
+        { cwd: root, timeout: 30000, env: N.NO_EDIT }
+      );
+      if (r.ok) {
+        const parsed = parseNativeLogRecords(r.stdout);
+        const truncated = parsed.length > limit;
+        const commits = truncated ? parsed.slice(0, limit) : parsed;
+        return { isRepo: true, root, branch: current, commits, branchHeads, headOid, truncated };
+      }
     }
     let headOids = [];
     if (ref) {
@@ -711,7 +797,7 @@ async function logGraph(dir, limit = 500, ref = null) {
     }));
     return {
       isRepo: true, root, branch: current, commits, branchHeads,
-      headOid: (await git.resolveRef({ fs, dir: root, ref: 'HEAD' }).catch(() => null)) || null,
+      headOid,
       truncated: collected.size >= limit && frontier.length > 0,
     };
   } catch (e) {
@@ -738,23 +824,14 @@ async function branches(dir) {
         for (const b of bs) remotes.push(rm.remote + '/' + b);
       }
     } catch {}
+    // ⚡ 优先直接从 .git/config 读 branch.<name>.remote/merge（~1ms，零子进程）；
+    //   只有仓库未配置时才不必启动 1~3 个 git.exe（每次 ~220ms）
     let upstream = '';
-    try {
-      const N = require('./git-native');
-      const u = await N.run(['rev-parse', '--abbrev-ref', 'HEAD@{upstream}'], { cwd: root, timeout: 5000, env: N.NO_EDIT });
-      if (u.ok) upstream = u.stdout.trim();
-    } catch {}
-    // ⚠ 兜底：`HEAD@{upstream}` 依赖 refs/remotes，本机 git 写不进 → 解析失败（实测还会原样返回
-    //   "@{upstream}"）。但 config 里的 branch.<name>.remote/merge 是**真的写进去了**的 → 直接读它，
-    //   这才是 upstream 的权威来源（git 自己也是这么存的）。
-    if ((!upstream || upstream === '@{upstream}') && current) {
+    if (current) {
       try {
-        const N = require('./git-native');
-        const rn = await N.run(['config', '--get', 'branch.' + current + '.remote'], { cwd: root, timeout: 5000, env: N.NO_EDIT });
-        const mg = await N.run(['config', '--get', 'branch.' + current + '.merge'], { cwd: root, timeout: 5000, env: N.NO_EDIT });
-        const r0 = rn.ok ? rn.stdout.trim() : '';
-        const m0 = mg.ok ? mg.stdout.trim() : '';
-        if (r0 && m0) upstream = r0 + '/' + String(m0).replace(/^refs\/heads\//, '');
+        const r0 = (await git.getConfig({ fs, dir: root, path: 'branch.' + current + '.remote' })) || '';
+        const m0 = (await git.getConfig({ fs, dir: root, path: 'branch.' + current + '.merge' })) || '';
+        if (r0 && m0) upstream = String(r0).trim() + '/' + String(m0).trim().replace(/^refs\/heads\//, '');
       } catch {}
     }
     return { isRepo: true, branches: list.sort(), current, remotes, upstream };
@@ -1803,6 +1880,32 @@ async function listTags(dir) {
   const { yes, root } = await isRepo(dir);
   if (!yes) return { isRepo: false, error: '不是 Git 仓库', tags: [] };
   try {
+    // ⚡ 原生快路径：单条 `for-each-ref` 替代 N 次串行 `readCommit`
+    const N = await nativeAvailable();
+    if (N) {
+      const r = await N.run(
+        ['for-each-ref', '--sort=-creatordate', '--format=%(refname:short)%00%(objectname)%00%(*objectname)%00%(subject)%00%(creatordate:unix)%0a', 'refs/tags'],
+        { cwd: root, timeout: 15000, env: N.NO_EDIT }
+      );
+      if (r.ok) {
+        const tags = [];
+        for (const line of String(r.stdout || '').split('\n')) {
+          if (!line) continue;
+          const [name, objOid, derefOid, subject, ts] = line.split('\0');
+          if (!name) continue;
+          const oid = (derefOid || objOid || '').trim();
+          tags.push({
+            name,
+            oid,
+            short: oid.slice(0, 7),
+            message: subject || '',
+            timestamp: (Number(ts) || 0) * 1000,
+          });
+        }
+        tags.sort((a, b) => b.timestamp - a.timestamp);
+        return { isRepo: true, tags };
+      }
+    }
     const names = await git.listTags({ fs, dir: root });
     const tags = [];
     for (const name of names) {
@@ -1855,7 +1958,7 @@ async function revertCommit(dir, oid) {
       else if (oldTree[f] !== newTree[f]) changed.push({ file: f, status: 'modified' });
     }
     // 涉及文件必须工作区干净（git revert 同样要求）
-    const st = await status(dir,{force:true});requireCompleteStatus(st);
+    const st = await status(dir);requireCompleteStatus(st);
     if (st.changed && st.changed.length) {
       const conflict = st.changed.filter((x) => changed.some((y) => posix(y.file) === posix(x.file)));
       if (conflict.length) return { ok: false, error: '以下文件有未提交的本地修改，请先提交或回滚：\n' + conflict.map((x) => x.file).join('\n') };
@@ -1902,7 +2005,7 @@ async function cherryPick(dir, oid) {
     }
     if (!changed.length) return { ok: false, error: '该提交没有变更可摘取' };
     // 涉及文件必须工作区干净（避免摘取内容与本地改动混淆丢失）
-    const st = await status(dir,{force:true});requireCompleteStatus(st);
+    const st = await status(dir);requireCompleteStatus(st);
     if (st.changed && st.changed.length) {
       const conflict = st.changed.filter((x) => changed.some((y) => posix(y.file) === posix(x.file)));
       if (conflict.length) return { ok: false, error: '以下文件有未提交的本地修改，请先提交或回滚：\n' + conflict.map((x) => x.file).join('\n') };
@@ -1940,7 +2043,7 @@ async function shelveCreate(dir, { name, files } = {}) {
   const { yes, root } = await isRepo(dir);
   if (!yes) return { ok: false, error: '不是 Git 仓库' };
   try {
-    const st = await status(dir,{force:true});requireCompleteStatus(st);
+    const st = await status(dir);requireCompleteStatus(st);
     let targets = st.changed;
     if (files && files.length) {
       const set = new Set(files.map((f) => posix(f)));
@@ -2083,6 +2186,24 @@ async function logFile(dir, file, limit = 500) {
   if (!inputs.length) return { isRepo: true, root, file: '', commits: [] };
   const rel = inputs[0];
   try {
+    // ⚡ 原生快路径：单条 `git log -- <paths>` 替代 500×K 次串行 `readBlob`
+    const N = await nativeAvailable();
+    if (N) {
+      const r = await N.run(
+        ['--literal-pathspecs', 'log', '-n', String(limit), '--format=%H%x1f%P%x1f%at%x1f%an%x1f%ae%x1f%B%x1e', '--', ...inputs],
+        { cwd: root, timeout: 30000, env: N.NO_EDIT }
+      );
+      if (r.ok) {
+        const commits = parseNativeLogRecords(r.stdout).map((c) => ({
+          oid: c.oid, short: c.short, message: c.message,
+          author: c.author, email: c.email, timestamp: c.timestamp, parents: c.parents,
+        }));
+        return { isRepo: true, root, file: native(rel), files: inputs.map(native), commits };
+      }
+      if (/does not have any commits yet|unknown revision|bad default revision/i.test(r.stderr || '')) {
+        return { isRepo: true, commits: [], unborn: true, file: native(rel) };
+      }
+    }
     const entries = await git.log({ fs, dir: root, depth: limit });
     const oidCache = new Map(); // commitOid -> blobOid|null（按文件区分）
     const blobOidAt = async (commitOid, path) => {
@@ -2136,6 +2257,51 @@ async function blame(dir, file) {
   if (!yes) return { error: '不是 Git 仓库' };
   const rel = posix(String(file).replace(/^[\\/]+/, ''));
   const abs = path.isAbsolute(file) ? file : path.join(root, native(file));
+  // ⚡ 原生快路径：`git blame --line-porcelain` 替代全历史逐提交 diffLines 重放（数十秒 → ~300ms）
+  const N = await nativeAvailable();
+  if (N) {
+    const r = await N.run(
+      ['--literal-pathspecs', 'blame', '--line-porcelain', '--', rel],
+      { cwd: root, timeout: 30000, env: N.NO_EDIT }
+    );
+    if (r.ok) {
+      const lines = [];
+      let cur = null;
+      for (const rawLine of String(r.stdout || '').split('\n')) {
+        if (!cur) {
+          const m = rawLine.match(/^([a-f0-9]{40,64})\s+\d+\s+\d+/i);
+          if (m) cur = { oid: m[1], author: '', timestamp: 0 };
+          continue;
+        }
+        if (rawLine.startsWith('\t')) {
+          const text = rawLine.slice(1).replace(/\r$/, '');
+          const uncommitted = /^0+$/.test(cur.oid);
+          lines.push({
+            text,
+            oid: uncommitted ? undefined : cur.oid,
+            short: uncommitted ? undefined : cur.oid.slice(0, 7),
+            author: uncommitted ? undefined : cur.author,
+            timestamp: uncommitted ? undefined : cur.timestamp,
+            uncommitted,
+          });
+          cur = null;
+        } else if (rawLine.startsWith('author ')) {
+          cur.author = rawLine.slice(7);
+        } else if (rawLine.startsWith('author-time ')) {
+          cur.timestamp = (Number(rawLine.slice(12)) || 0) * 1000;
+        }
+      }
+      return { file: native(rel), lines };
+    }
+    if (/no such path|does not exist|fatal: file .* has only/i.test(r.stderr || '')) {
+      let text = '';
+      try { text = fs.readFileSync(abs, 'utf8'); } catch { return { error: '文件不存在' }; }
+      return {
+        file: native(rel), untracked: true,
+        lines: linesOf(text).map((t) => ({ text: t, commit: null, uncommitted: true })),
+      };
+    }
+  }
   const hist = await logFile(dir, rel, 300);
   if (hist.error) return { error: hist.error };
   if (!hist.commits.length) {

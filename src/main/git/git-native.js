@@ -494,6 +494,53 @@ async function addPath(repo, file, force) {
   return r.ok ? { ok: true } : { ok: false, error: r.stderr.trim() || r.stdout.trim() || r.error };
 }
 
+// 批量暂存工作区文件：按命令长度分块执行 ls-files + add，替代逐文件 2×N 次子进程启动
+async function addPaths(repo, files, force) {
+  const list = [...new Set((files || []).filter(Boolean))];
+  if (!list.length) return { ok: true };
+  // 按参数数量与总字节长度分块，避免 Windows 命令行长度超限（32KB）
+  const chunks = [];
+  let cur = [], chars = 0;
+  for (const f of list) {
+    const len = String(f).length + 3;
+    if (cur.length >= 100 || (cur.length && chars + len > 12000)) {
+      chunks.push(cur);
+      cur = [];
+      chars = 0;
+    }
+    cur.push(f);
+    chars += len;
+  }
+  if (cur.length) chunks.push(cur);
+
+  for (const chunk of chunks) {
+    const lookup = await runRetry(['--literal-pathspecs', 'ls-files', '--cached', '-z', '--', ...chunk], { cwd: repo, env: NO_EDIT });
+    if (!lookup.ok) return { ok: false, error: lookup.stderr.trim() || lookup.error };
+    const cachedSet = new Set(String(lookup.stdout || '').split('\0').filter(Boolean));
+    const tracked = [], untracked = [];
+    for (const f of chunk) {
+      if (cachedSet.has(f)) tracked.push(f);
+      else untracked.push(f);
+    }
+    // isomorphic 写过的同尺寸 stat 可能被 git add 信任；已跟踪文件必须重新 clean/hash。
+    if (tracked.length) {
+      const args = ['--literal-pathspecs', 'add', '--renormalize'];
+      if (force !== false) args.push('--force');
+      args.push('--', ...tracked);
+      const r = await runRetry(args, { cwd: repo, timeout: 30000, env: NO_EDIT });
+      if (!r.ok) return { ok: false, error: r.stderr.trim() || r.stdout.trim() || r.error };
+    }
+    if (untracked.length) {
+      const args = ['--literal-pathspecs', 'add'];
+      if (force !== false) args.push('--force');
+      args.push('--', ...untracked);
+      const r = await runRetry(args, { cwd: repo, timeout: 30000, env: NO_EDIT });
+      if (!r.ok) return { ok: false, error: r.stderr.trim() || r.stdout.trim() || r.error };
+    }
+  }
+  return { ok: true };
+}
+
 // M4 收尾：安全强推。--force-with-lease 不带参数 = 以「本地记录的远程跟踪引用」为租约：
 // 上次 fetch 之后远程又被别人推过 → 推送被拒绝（比 --force 裸推安全）。
 async function pushForceWithLease(repo, remote, branch) {
@@ -666,5 +713,5 @@ module.exports = {
   resolveCustom, readWorktreeText, pushForceWithLease, setUpstream, unsetUpstream, NO_EDIT,
   precommitRun, scanTodo, runShell,
   // 行尾归一化闭环（文档 088）：从工作区收进 index 的那一步
-  addPath,
+  addPath, addPaths,
 };

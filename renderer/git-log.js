@@ -51,14 +51,14 @@ const GitLog = (() => {
 
   const esc = (s) => GitPanel.esc(s);
   const fmtDate = (ts) => GitPanel.fmtDate(ts);
-  const laneColor = (lane) => { const p = themePalette(); return p[lane % p.length]; };
+  const laneColor = (lane, palette) => { const p = palette || themePalette(); return p[lane % p.length]; };
   // 分支 → 颜色：当前分支走 CSS 的 .cur（强调色），其余按名字散列到调色板。
   // 用户反馈"分支树这里好像没能很好区分不同分支"——同一行挂两个分支时，光看名字不够快。
-  const branchColor = (name) => {
+  const branchColor = (name, palette) => {
     if (!name || name === currentBranch) return null;
     let h = 0;
     for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
-    const p = themePalette();
+    const p = palette || themePalette();
     return p[h % p.length];
   };
   // 当前分支（HEAD）可达的提交集合：不在集合里的行整体压暗 —— 一眼分得清"我这条线"和"别的分支的历史"
@@ -133,7 +133,8 @@ const GitLog = (() => {
   }
 
   // ---------- 提交图 SVG ----------
-  function buildGraphSvg() {
+  function buildGraphSvg(palette) {
+    const pal = palette || themePalette();
     const NS = 'http://www.w3.org/2000/svg';
     const W = graph.maxLanes * LW + 10;
     const H = graph.rows.length * RH;
@@ -141,6 +142,7 @@ const GitLog = (() => {
     svg.setAttribute('class', 'gl-svg');
     svg.setAttribute('width', W);
     svg.setAttribute('height', Math.max(H, 1));
+    const frag = document.createDocumentFragment();
     const el = (tag, attrs) => {
       const e = document.createElementNS(NS, tag);
       for (const k in attrs) e.setAttribute(k, attrs[k]);
@@ -157,8 +159,8 @@ const GitLog = (() => {
       const before = i > 0 ? graph.rows[i - 1].lanesAfter : null;
       const actAfter = (j) => j < after.length && after[j] != null;
       const actBefore = (j) => !!(before && j < before.length && before[j] != null);
-      const vline = (j, ya, yb) => svg.appendChild(el('line', {
-        x1: laneX(j), x2: laneX(j), y1: ya, y2: yb, stroke: laneColor(j), 'stroke-width': 1.5,
+      const vline = (j, ya, yb) => frag.appendChild(el('line', {
+        x1: laneX(j), x2: laneX(j), y1: ya, y2: yb, stroke: laneColor(j, pal), 'stroke-width': 1.5,
       }));
       // 1. 穿越线：上边界存在且下边界仍活跃的车道
       for (let j = 0; j < after.length; j++) {
@@ -172,35 +174,77 @@ const GitLog = (() => {
       // 3. 收拢：重复等待本提交的车道 → 曲线并入
       for (const w of row.dupWaiters) {
         const p = curve(laneX(w), y0, laneX(L), cy);
-        p.setAttribute('stroke', laneColor(w));
+        p.setAttribute('stroke', laneColor(w, pal));
         p.setAttribute('stroke-width', 1.5);
-        svg.appendChild(p);
+        frag.appendChild(p);
       }
       // 4. merge 父 / collapse：从提交点曲线到目标车道底部
       for (const to of [...row.mergeOut, ...(row.collapseTo != null ? [row.collapseTo] : [])]) {
         const p = curve(laneX(L), cy, laneX(to), y1);
-        p.setAttribute('stroke', laneColor(to));
+        p.setAttribute('stroke', laneColor(to, pal));
         p.setAttribute('stroke-width', 1.5);
-        svg.appendChild(p);
+        frag.appendChild(p);
       }
       // 5. 提交点（合并提交：空心；HEAD：外圈）
       const isMerge = row.c.parents.length > 1;
       const isHead = row.c.oid === headOid;
       if (isMerge) {
-        const dot = el('circle', { cx: laneX(L), cy, r: DOT, stroke: laneColor(L), 'stroke-width': 2 });
+        const dot = el('circle', { cx: laneX(L), cy, r: DOT, stroke: laneColor(L, pal), 'stroke-width': 2 });
         // CSS 变量在 SVG 表现属性里不生效（Chromium），空心圆的填充必须走 style
         dot.style.fill = 'var(--bg-panel)';
-        svg.appendChild(dot);
+        frag.appendChild(dot);
       } else {
-        svg.appendChild(el('circle', { cx: laneX(L), cy, r: DOT, fill: laneColor(L) }));
+        frag.appendChild(el('circle', { cx: laneX(L), cy, r: DOT, fill: laneColor(L, pal) }));
       }
       if (isHead) {
-        svg.appendChild(el('circle', {
-          cx: laneX(L), cy, r: DOT + 2.5, fill: 'none', stroke: laneColor(L), 'stroke-width': 1,
+        frag.appendChild(el('circle', {
+          cx: laneX(L), cy, r: DOT + 2.5, fill: 'none', stroke: laneColor(L, pal), 'stroke-width': 1,
         }));
       }
     });
+    svg.appendChild(frag);
     return svg;
+  }
+
+  function showCommitCtxMenu(e, c) {
+    e.preventDefault();
+    e.stopPropagation();
+    const menu = document.getElementById('ctx-menu');
+    window.App?.resetCtxMenu?.();
+    menu.innerHTML = '';
+    const mk = (label, fn, danger) => {
+      const d = document.createElement('div');
+      d.className = 'ctx-item' + (danger ? ' danger' : '');
+      d.textContent = label;
+      d.onclick = () => { menu.classList.add('hidden'); fn(); };
+      menu.appendChild(d);
+    };
+    mk('↩ 还原此提交（Revert）', async () => {
+      const yes = await Modal.confirm('还原提交', `将生成一个反向提交，撤销「${c.message}」的更改。继续吗？`);
+      if (!yes) return;
+      const r = await window.myIDE.git.revert(root, c.oid);
+      if (r.ok) { refresh(); if (window.GitPanel) GitPanel.refresh(); }
+      else MI.toast('还原失败: ' + r.error, 'err');
+    }, true);
+    mk('🍒 摘取此提交（Cherry-pick）', async () => {
+      const yes = await Modal.confirm('摘取提交', `将「${c.message}」的变更重放到当前分支并生成新提交。继续吗？`);
+      if (!yes) return;
+      const r = await window.myIDE.git.cherryPick(root, c.oid);
+      if (r.ok) { refresh(); if (window.GitPanel) GitPanel.refresh(); }
+      else MI.toast('摘取失败: ' + r.error, 'err');
+    }, true);
+    mk('🏷 在此提交上新建标签', async () => {
+      const name = await Modal.prompt('新建标签', '标签名（指向提交 ' + c.short + '）', '');
+      if (!name) return;
+      const r = await window.myIDE.git.createTag(root, { name: name.trim(), oid: c.oid });
+      if (!r.ok) MI.toast('创建失败: ' + r.error, 'err');
+    });
+    mk('📋 复制完整哈希', () => { MI.copyText(c.oid); });
+    mk('📋 复制提交消息', () => { MI.copyText(c.message); });
+    menu.classList.remove('hidden');
+    const mw = menu.offsetWidth, mh = menu.offsetHeight;
+    menu.style.left = Math.min(e.clientX, window.innerWidth - mw - 8) + 'px';
+    menu.style.top = Math.min(e.clientY, window.innerHeight - mh - 8) + 'px';
   }
 
   // ---------- 列表渲染 ----------
@@ -240,15 +284,20 @@ const GitLog = (() => {
       listEl.appendChild(d);
       return;
     }
+    // ⚡ 单次渲染只读一次主题调色板，消除 2000+ 次 getComputedStyle 样式重算
+    const pal = themePalette();
     // 图（绝对定位在列表左列，行文本右移让位）
     const graphW = graph.maxLanes * LW + 10;
-    listEl.appendChild(buildGraphSvg());
+    listEl.appendChild(buildGraphSvg(pal));
     const rows = document.createElement('div');
     rows.className = 'gl-rows';
     rows.style.paddingLeft = graphW + 'px';
     const reach = reachableFromHead();
-    graph.rows.forEach((row, i) => {
+    const byOid = new Map();
+    const frag = document.createDocumentFragment();
+    graph.rows.forEach((row) => {
       const c = row.c;
+      byOid.set(c.oid, c);
       const el = document.createElement('div');
       const off = headOid && !reach.has(c.oid);
       el.className = 'gl-row' + (c.oid === selOid ? ' sel' : '') + (off ? ' off-branch' : '');
@@ -256,7 +305,7 @@ const GitLog = (() => {
       el.dataset.oid = c.oid;
       const names = branchHeads[c.oid] || [];
       const badges = names.map((b) => {
-        const bc = branchColor(b);
+        const bc = branchColor(b, pal);
         return `<span class="gl-branch${b === currentBranch ? ' cur' : ''}"`
           + (bc ? ` style="--bc:${bc}"` : '') + `>${esc(b)}</span>`;
       }).join('');
@@ -264,50 +313,18 @@ const GitLog = (() => {
       el.innerHTML = `<div class="gl-l1"><span class="gl-msg">${esc(c.message)}</span>${badges}${headBadge}</div>` +
         `<div class="gl-l2"><span class="gl-hash">${c.short}</span><span class="gl-author">${esc(c.author)}</span><span class="gl-date">${fmtDate(c.timestamp)}</span></div>`;
       el.style.top = '0';
-      el.onclick = () => select(c.oid);
-      // 右键：还原此提交 / 新建标签 / 复制哈希（PyCharm 日志右键）
-      el.oncontextmenu = (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const menu = document.getElementById('ctx-menu');
-        window.App?.resetCtxMenu?.();
-        menu.innerHTML = '';
-        const mk = (label, fn, danger) => {
-          const d = document.createElement('div');
-          d.className = 'ctx-item' + (danger ? ' danger' : '');
-          d.textContent = label;
-          d.onclick = () => { menu.classList.add('hidden'); fn(); };
-          menu.appendChild(d);
-        };
-        mk('↩ 还原此提交（Revert）', async () => {
-          const yes = await Modal.confirm('还原提交', `将生成一个反向提交，撤销「${c.message}」的更改。继续吗？`);
-          if (!yes) return;
-          const r = await window.myIDE.git.revert(root, c.oid);
-          if (r.ok) { refresh(); if (window.GitPanel) GitPanel.refresh(); }
-          else MI.toast('还原失败: ' + r.error, 'err');
-        }, true);
-        mk('🍒 摘取此提交（Cherry-pick）', async () => {
-          const yes = await Modal.confirm('摘取提交', `将「${c.message}」的变更重放到当前分支并生成新提交。继续吗？`);
-          if (!yes) return;
-          const r = await window.myIDE.git.cherryPick(root, c.oid);
-          if (r.ok) { refresh(); if (window.GitPanel) GitPanel.refresh(); }
-          else MI.toast('摘取失败: ' + r.error, 'err');
-        }, true);
-        mk('🏷 在此提交上新建标签', async () => {
-          const name = await Modal.prompt('新建标签', '标签名（指向提交 ' + c.short + '）', '');
-          if (!name) return;
-          const r = await window.myIDE.git.createTag(root, { name: name.trim(), oid: c.oid });
-          if (!r.ok) MI.toast('创建失败: ' + r.error, 'err');
-        });
-        mk('📋 复制完整哈希', () => { MI.copyText(c.oid); });
-        mk('📋 复制提交消息', () => { MI.copyText(c.message); });
-        menu.classList.remove('hidden');
-        const mw = menu.offsetWidth, mh = menu.offsetHeight;
-        menu.style.left = Math.min(e.clientX, window.innerWidth - mw - 8) + 'px';
-        menu.style.top = Math.min(e.clientY, window.innerHeight - mh - 8) + 'px';
-      };
-      rows.appendChild(el);
+      frag.appendChild(el);
     });
+    rows.appendChild(frag);
+    rows.onclick = (e) => {
+      const r = e.target.closest?.('.gl-row');
+      if (r && r.dataset.oid) select(r.dataset.oid);
+    };
+    rows.oncontextmenu = (e) => {
+      const r = e.target.closest?.('.gl-row');
+      const c = r && byOid.get(r.dataset.oid);
+      if (c) showCommitCtxMenu(e, c);
+    };
     listEl.appendChild(rows);
     // 加载更多
     if (truncated) {

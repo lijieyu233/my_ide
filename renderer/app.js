@@ -359,6 +359,7 @@ const App = (() => {
     lastProjectPanelVisible = projectPanelVisible;
     window.AiPanel?.syncSessionSidebar?.(!sideCollapsed && sidePanel === 'sessions' && !document.body.classList.contains('sidebar-collapsed'));
     window.Search?.syncVisible(!sideCollapsed && sidePanel==='search' && !document.body.classList.contains('sidebar-collapsed'));
+    window.GitPanel?.syncVisible?.(!sideCollapsed && sidePanel==='git' && !document.body.classList.contains('sidebar-collapsed'));
     // 数据库工具是「侧栏 + 右侧数据区」双区联动：激活时右侧显示数据/SQL，切换走则隐藏
     const dbContent = document.getElementById('db-panel');
     if (dbContent) dbContent.classList.toggle('hidden', activeTool !== 'db');

@@ -1,5 +1,5 @@
 const fs=require('fs'),path=require('path'),os=require('os'),crypto=require('crypto');
-const FileWrite=require('../files/file-write'),NativeGit=require('./git-native');
+const FileWrite=require('../files/file-write'),NativeGit=require('./git-native'),Index=require('./git-index');
 const hash=b=>crypto.createHash('sha256').update(b).digest('hex'),fingerprint=v=>hash(JSON.stringify(v));
 const key=p=>process.platform==='win32'?path.resolve(p).toLowerCase():path.resolve(p);
 const fail=(code,message)=>Object.assign(Error(message),{code});
@@ -41,10 +41,20 @@ function createHunks({git,findRoot,resolveGitDir,hunkify,applyHunkToText}){
  }
  const serial=s=>({headOid:s.headOid,headVersion:s.headVersion,indexVersion:s.indexVersion,worktreeVersion:s.worktreeVersion,workMetadata:s.workMetadata&&{hash:s.workMetadata.hash,stamp:s.workMetadata.stamp,attributes:s.workMetadata.attributes,security:s.workMetadata.security},attributesVersion:s.attributesVersion});
  async function entries(c){const out=new Map();await git.walk({fs,dir:c.root,cache:{},trees:[git.STAGE()],map:async(file,[entry])=>{if(!entry)return true;const type=await entry.type();if(type==='blob')out.set(file,{oid:await entry.oid(),mode:await entry.mode()});return true;}});return out;}
+ async function findIndexEntry(c,indexBytes){
+  if(indexBytes){
+   try{
+    const rows=Index.parseIndex(indexBytes);
+    for(const row of rows)if(row.stage===0&&row.file===c.rel)return {oid:row.oid,mode:row.mode};
+    return undefined;
+   }catch{}
+  }
+  return (await entries(c)).get(c.rel);
+ }
  async function blob(c,oid,file){if(!oid)return null;try{return Buffer.from((await git.readBlob({fs,dir:c.root,oid,filepath:file})).blob);}catch(e){if(e.code==='NotFoundError')return null;throw e;}}
  function text(bytes){if(bytes==null)return '';const value=bytes.toString('utf8');if(value.includes('\0')||!Buffer.from(value,'utf8').equals(bytes))throw fail('BINARY_DIFF','二进制或不可逆显示编码不能按文本块操作');return value;}
  async function diff(dir,file,side){try{
-  const c=await context(dir,file),before=await state(c),indexEntries=await entries(c),entry=indexEntries.get(c.rel),indexBytes=entry?await blob(c,entry.oid):null,headBytes=side==='staged'?await blob(c,before.headOid,c.rel):null;
+  const c=await context(dir,file),before=await state(c),entry=await findIndexEntry(c,before.indexBytes),indexBytes=entry?await blob(c,entry.oid):null,headBytes=side==='staged'?await blob(c,before.headOid,c.rel):null;
   const a=side==='staged'?headBytes:indexBytes,b=side==='staged'?indexBytes:before.workBytes,h=hunkify(text(a),text(b));
   // 旧排版去掉 CR 后可能没有块；原始行尾变更仍须可读，但不能把展示符号当正文写回。
   if(!h.hunks.length&&a&&b&&!a.equals(b)&&text(a).replace(/\r\n/g,'\n')===text(b).replace(/\r\n/g,'\n')){

@@ -36,7 +36,15 @@ function createStatus({findRoot,resolveGitDir,jsStatus}){
    // diff 也可能刷新 stat，即使 OPTIONAL_LOCKS=0；所有原生扫描都重定向到私有副本。
    temporary=path.join(gitdir,'.myide-status-'+crypto.randomUUID());const fd=fs.openSync(temporary,'wx',0o600);try{if(before.bytes&&process.platform==='win32')require('../files/file-replace-win').prepareTemporary(temporary,index);const empty=Buffer.alloc(12);empty.write('DIRC');empty.writeUInt32BE(2,4);fs.writeFileSync(fd,before.bytes||Buffer.concat([empty,crypto.createHash('sha1').update(empty).digest()]));}finally{fs.closeSync(fd);}env.GIT_INDEX_FILE=temporary;
    if(force){
-    await run(['-c','core.splitIndex=false','update-index','--index-version=2']);fs.writeFileSync(temporary,Index.invalidateStats(fs.readFileSync(temporary)));
+    // 常规 v2/v3 非 split 索引可直接内存失效 stat，省去一次 `git update-index --index-version=2` 启动（~220ms）
+    let raw=fs.readFileSync(temporary),invalidated=null;
+    try{invalidated=Index.invalidateStats(raw);}catch(e){
+     if(e.code==='INDEX_UNSUPPORTED'&&!/skip-worktree/.test(e.message)){
+      await run(['-c','core.splitIndex=false','update-index','--index-version=2']);
+      invalidated=Index.invalidateStats(fs.readFileSync(temporary));
+     }else throw e;
+    }
+    fs.writeFileSync(temporary,invalidated);
    }
    // ⚡ tracked 全集走版本缓存：index 没变就不用再起一个 git 进程。
    //   命中时只发 status(+并行 rev-parse)；未命中才补 ls-files，语义与原来完全一致。
@@ -53,17 +61,21 @@ function createStatus({findRoot,resolveGitDir,jsStatus}){
     const parsed=parsePorcelain(output);parsed.tracked=[...new Set([...(hit?cached.list:nulRecords(lsOutput).map(checkPath)),...parsed.tracked])].sort();
    if(!hit)rememberTracked(root,key,parsed.tracked);
    // status 的 stat 快径会把 LF→CRLF 的尺寸变化列为 M，即使 clean 后 blob 相同。
-   // 用原生 diff 的属性语义核实这些候选；不能全局删 CR，也不能覆盖用户 index 来刷新 stat。
-   // ⚠ 这条 ~550ms（10k 文件仓库）的 diff 只能等 status 解析完才知道要不要跑，属串行尾巴；
-   //   试过 diff-files 替代，补上同样的 --ignore-submodules 后并不更快，还会丢
-   //   --no-textconv 与属性语义，不值得换。
-   const needsDiff=parsed.changed.some(c=>c.xy?.[1]==='M');
-   if(needsDiff){const actual=new Set(nulRecords(await run(['-c','core.splitIndex=false','-c','core.safecrlf=false','diff','--name-only','-z','--no-ext-diff','--no-textconv','--ignore-submodules=none'])).map(checkPath));parsed.changed=parsed.changed.flatMap(c=>{if(c.xy?.[1]!=='M'||c.originalFile||c.renameTarget||c.status==='conflict'||actual.has(c.file.split(path.sep).join('/')))return [c];const xy=c.xy[0]+'.';if(xy==='..'&&c.submodule==='N...')return [];return [{...c,...classify(xy,c.submodule),xy}];});}
+   // 用原生 diff 的属性语义核实这些候选；候选路径较少时只核实目标路径，避免全工作区重扫（1086ms → 234ms）。
+   const mCandidates=parsed.changed.filter(c=>c.xy?.[1]==='M'&&!c.originalFile&&!c.renameTarget&&c.status!=='conflict').map(c=>c.file.split(path.sep).join('/'));
+   if(mCandidates.length){
+    const totalChars=mCandidates.reduce((n,p)=>n+p.length+3,0);
+    const diffArgs=mCandidates.length<=200&&totalChars<12000
+     ?['--literal-pathspecs','-c','core.splitIndex=false','-c','core.safecrlf=false','diff','--name-only','-z','--no-ext-diff','--no-textconv','--ignore-submodules=none','--', ...mCandidates]
+     :['-c','core.splitIndex=false','-c','core.safecrlf=false','diff','--name-only','-z','--no-ext-diff','--no-textconv','--ignore-submodules=none'];
+    const actual=new Set(nulRecords(await run(diffArgs)).map(checkPath));
+    parsed.changed=parsed.changed.flatMap(c=>{if(c.xy?.[1]!=='M'||c.originalFile||c.renameTarget||c.status==='conflict'||actual.has(c.file.split(path.sep).join('/')))return [c];const xy=c.xy[0]+'.';if(xy==='..'&&c.submodule==='N...')return [];return [{...c,...classify(xy,c.submodule),xy}];});
+   }
    if(actualHead.ok?actualHead.stdout.trim()!==parsed.headOid:parsed.headOid!==null||!/Needed a single revision|unknown revision/.test(actualHead.stderr))throw fail('STATUS_CHANGED','状态扫描期间HEAD变化或读取失败');
-   if(JSON.stringify(before.version)!==JSON.stringify(version(index).version))throw fail('STATUS_CHANGED','状态扫描期间index已变化');return {...parsed,backend:force?'native-full':'native',completeness:'complete'};
+   if(JSON.stringify(before.version)!==JSON.stringify(version(index).version))throw fail('STATUS_CHANGED','状态扫描期间index已变化');return {...parsed,trackedVersion:key,backend:force?'native-full':'native',completeness:'complete'};
   }finally{if(temporary){for(const file of [temporary,temporary+'.lock']){if(path.dirname(file)!==path.resolve(gitdir)||!path.basename(file).startsWith('.myide-status-'))throw Error('Unsafe status cleanup');try{fs.unlinkSync(file);}catch(e){if(e.code!=='ENOENT')throw Object.assign(fail('STATUS_CLEANUP_FAILED','状态暂存未清理：'+file),{temporaryPath:file});}}}}
  }
- async function status(dir,opts={}){let root;const errors=[];try{root=await findRoot(dir);if(!root)return {isRepo:false,completeness:'not-repo',error:'不是Git仓库'};const info=await Native.info(false);for(let attempt=0;attempt<2;attempt++){try{const result=info.git?.available&&!opts.js?await nativeScan(root,info.git.exe,!!opts.force||!!opts.legacy):await jsStatus(root,{force:!!opts.force||!!opts.legacy});const complete={...result,isRepo:true,root,snapshotId:crypto.randomUUID(),completeness:'complete',errors};good.delete(root);good.set(root,structuredClone(complete));while(good.size>8)good.delete(good.keys().next().value);return complete;}catch(e){errors.push({code:e.code||'STATUS_FAILED',message:String(e.message||e),temporaryPath:e.temporaryPath});if(attempt===0)await new Promise(r=>setTimeout(r,90));}}}catch(e){errors.push({code:e.code||'STATUS_FAILED',message:String(e.message||e)});}
+ async function status(dir,opts={}){let root;const errors=[];try{root=await findRoot(dir);if(!root)return {isRepo:false,completeness:'not-repo',error:'不是Git仓库'};const info=await Native.info(false);for(let attempt=0;attempt<2;attempt++){try{const result=info.git?.available&&!opts.js?await nativeScan(root,info.git.exe,!!opts.force||!!opts.legacy):await jsStatus(root,{force:!!opts.force||!!opts.legacy});const complete={...result,isRepo:true,root,snapshotId:crypto.randomUUID(),completeness:'complete',errors};good.delete(root);good.set(root,structuredClone(complete));while(good.size>8)good.delete(good.keys().next().value);if(opts.trackedVersion&&complete.trackedVersion&&opts.trackedVersion===complete.trackedVersion){const {tracked:_omit,...slim}=complete;return {...slim,trackedUnchanged:true};}return complete;}catch(e){errors.push({code:e.code||'STATUS_FAILED',message:String(e.message||e),temporaryPath:e.temporaryPath});if(attempt===0)await new Promise(r=>setTimeout(r,90));}}}catch(e){errors.push({code:e.code||'STATUS_FAILED',message:String(e.message||e)});}
   const previous=root&&good.get(root);return {...(previous?structuredClone(previous):{}),isRepo:!!root,root,backend:'unavailable',completeness:previous?'partial':'error',staleSnapshotId:previous?.snapshotId,snapshotId:crypto.randomUUID(),errors,error:errors.at(-1)?.message||'Git状态不可用'};
  }
  return {status};

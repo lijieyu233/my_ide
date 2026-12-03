@@ -1846,9 +1846,10 @@ ipcMain.handle('fs:watch', (_e, rootPath) => {
   if (!rootPath || !fs.existsSync(rootPath)) return false;
   try {
     // Windows/macOS 支持递归监听；事件防抖聚合后通知渲染进程
+    const WATCH_IGNORE = new Set(['.git', 'node_modules', '.obsidian', '.next', '.nuxt', '.cache', '.pytest_cache', '__pycache__', '.turbo']);
     dirWatcher = fs.watch(rootPath, { recursive: true }, (_evt, filename) => {
       const segs = String(filename || '').replace(/\\/g, '/').split('/');
-      if (segs.some((s) => s === '.git' || s === 'node_modules')) return; // git 内部噪声不刷树
+      if (segs.some((s) => WATCH_IGNORE.has(s))) return; // git / 缓存 / 编辑器内部噪声不刷树和 Git
       clearTimeout(dirWatchTimer);
       dirWatchTimer = setTimeout(() => {
         if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('fs:changed', { root: rootPath });

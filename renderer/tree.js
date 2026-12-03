@@ -125,6 +125,8 @@ const Tree = (() => {
   let gitTrackedKnown = false;  // 跟踪清单是否真的拿到了（status 报错时是 false —— **未知 ≠ 空**：
                                 // 未知却按"空"过滤 = 整棵树凭空消失，比不过滤更糟）
   let gitSig = '';              // 跟踪集合签名（变了才重建缓存，避免每次 git 刷新都重画整棵树）
+  let gitTrackedVersion = null; // 后端索引版本号（相同版本 O(1) 跳过重建）
+  let pendingTracked = null;    // 非 git 视图下暂存原始清单，切到「只看 Git 文件」时再懒构建
   let gitTracked = new Set();   // 规范路径 → 被跟踪的文件
   let gitTrackedDirs = new Set(); // 含被跟踪文件的目录（含各级祖先）
   // 数据齐了才敢过滤
@@ -151,14 +153,18 @@ const Tree = (() => {
     return '';
   }
   // 「只看 Git 文件」用：把 repo 相对路径清单转成两套绝对路径集合（文件 + 目录祖先）
-  function setTracked(relList, repoRoot) {
-    const list = Array.isArray(relList) ? relList : [];
+  function setTracked(relList, repoRoot, version) {
     const base = norm(repoRoot || rootPath).replace(/\/+$/, '');
+    if (version && gitTrackedVersion && version === gitTrackedVersion && gitSig.startsWith(base + '\u0000')) {
+      return false;
+    }
+    const list = Array.isArray(relList) ? relList : [];
     const abs = list.map((rel) => norm(base + '/' + String(rel).replace(/\\/g, '/')));
     // 签名带上 base：两个项目的跟踪清单恰好相同时，也不能沿用上一个项目的索引
-    const sig = base + '\u0000' + abs.slice().sort().join('|');
+    const sig = version ? (base + '\u0000v:' + version) : (base + '\u0000' + abs.slice().sort().join('|'));
     if (sig === gitSig) return false;
     gitSig = sig;
+    gitTrackedVersion = version || null;
     gitTracked = new Set(abs);
     gitTrackedDirs = new Set();
     for (const p of abs) {
@@ -172,10 +178,17 @@ const Tree = (() => {
     }
     return true;
   }
+  function flushPendingTracked() {
+    if (!pendingTracked) return false;
+    const p = pendingTracked;
+    pendingTracked = null;
+    return setTracked(p.list, p.root, p.version);
+  }
   function setFileView(next) {
     if (next === fileView) return;
     const wasOpen = isOpenView();
     fileView = next;
+    if (next === 'git') flushPendingTracked();
     if (!isOpenView()) {
       try { localStorage.setItem('myide-tree-git-only', next === 'git' ? '1' : '0'); } catch {}
     }
@@ -238,7 +251,13 @@ const Tree = (() => {
     gitIsRepo = st.isRepo !== false;
     // 清单缺失（status 报错 / 老调用方）→ 标为"未知"，宁可不生效也不清空整棵树
     gitTrackedKnown = Array.isArray(st.tracked);
-    const trackedChanged = setTracked(gitTrackedKnown ? st.tracked : [], st.root || rootPath);
+    let trackedChanged = false;
+    if (fileView === 'git') {
+      pendingTracked = null;
+      trackedChanged = setTracked(gitTrackedKnown ? st.tracked : [], st.root || rootPath, st.trackedVersion);
+    } else {
+      pendingTracked = gitTrackedKnown ? { list: st.tracked, root: st.root || rootPath, version: st.trackedVersion } : null;
+    }
     applyGitViewStatus();
     // 过滤生效时，清单或仓库状态一变就得重画（否则列表还是旧的）—— render 里自带重新着色。
     // 缓存是全量的（过滤在视图层）→ 只需重画，不必失效重读
@@ -273,6 +292,8 @@ const Tree = (() => {
     // 否则新项目会先拿旧清单过滤一下 → 用户看到闪一下空树）。新状态到达后自然生效
     gitIsRepo = null;
     gitTrackedKnown = false;
+    gitTrackedVersion = null;
+    pendingTracked = null;
     applyGitViewStatus();
     // 主进程递归监听目录变化（外部增删改 → 自动刷新树）
     if (p && window.myIDE && window.myIDE.fs.watch) {
