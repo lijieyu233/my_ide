@@ -4,23 +4,18 @@ const Theme = (() => {
   const A_KEY = 'myide-accent';        // 旧版单独强调色键（首次加载迁移后删除）
   const C_KEY = 'myide-custom-theme';  // 当前覆盖层颜色 JSON（用户主题激活时含其配色）
   const UT_KEY = 'myide-user-themes';  // 用户自定义主题列表 [{id, name, base, colors}]
-  // toggle 循环顺序：先走完深色族，再进入浅色族
-  // （light/mist/sakura/paper/pink）。这么排是让「再按一次」在观感上是连续的一段，
-  // 不是深-浅-深-浅地来回跳。
-  const ORDER = ['dark', 'codex', 'antigravity', 'abyss', 'dune', 'neon', 'crimson', 'graphite', 'light', 'mist', 'sakura', 'paper', 'pink'];
+  // 仅保留 Codex 与反重力两套内置深色主题；历史已移除主题自动回退到默认 Codex
+  const DEFAULT = 'codex';
+  const ORDER = ['codex', 'antigravity'];
   const NAMES = {
-    dark: '深色', codex: 'Codex', antigravity: '反重力深色', abyss: '夜航', dune: '暖砂', neon: '霓虹', crimson: '深红', graphite: '石墨',
-    light: '浅色', mist: '雾白', sakura: '樱雾', paper: '纸墨', pink: '粉红',
+    codex: 'Codex',
+    antigravity: '反重力深色',
   };
   const CLS = {
-    codex: 'theme-codex', antigravity: 'theme-antigravity', light: 'theme-light', pink: 'theme-pink', crimson: 'theme-crimson', graphite: 'theme-graphite',
-    abyss: 'theme-abyss', dune: 'theme-dune', neon: 'theme-neon',
-    mist: 'theme-mist', sakura: 'theme-sakura', paper: 'theme-paper',
+    codex: 'theme-codex',
+    antigravity: 'theme-antigravity',
   };
-  // 浅色族：底色是浅的，需要把原生控件（color-scheme）、AI 面板配色、mermaid 图主题
-  // 整体切到浅色那一套。写一个名单而不是每处都列选择器 —— 上次加主题漏改一处，
-  // 表现是「浅色主题下滚动条/下拉框还是黑的」，很难查。
-  const LIGHT = ['light', 'mist', 'sakura', 'paper', 'pink'];
+  const LIGHT = [];
   const isLightBase = (b) => LIGHT.includes(b);
 
   // UI 可动态调整的变量（字段名 → CSS 变量 + 分组）
@@ -49,7 +44,7 @@ const Theme = (() => {
     btnBorder:  { css: '--btn-border',  label: '按钮边框',                 group: '边框 / 控件' },
   };
 
-  let activeId = 'dark'; // 'dark' | 'light' | ... | 'user:<id>'
+  let activeId = DEFAULT; // 'codex' | 'antigravity' | 'user:<id>'
   const isUserId = (t) => typeof t === 'string' && t.indexOf('user:') === 0;
 
   // ---------- 用户自定义主题存储 ----------
@@ -63,15 +58,17 @@ const Theme = (() => {
     return userThemes().find((t) => t && t.id === id) || null;
   }
   function baseOf(t) {
-    if (!isUserId(t)) return ORDER.includes(t) ? t : 'dark';
+    if (!isUserId(t)) return ORDER.includes(t) ? t : DEFAULT;
     const ut = findUser(t.slice(5));
-    return ut && ORDER.includes(ut.base) ? ut.base : 'dark';
+    return ut && ORDER.includes(ut.base) ? ut.base : DEFAULT;
   }
   function applyBase(b) {
-    for (const k in CLS) document.body.classList.toggle(CLS[k], b === k);
-    // 浅色族标记：CSS 里凡是「浅色主题要反向」的地方（原生控件配色、AI 面板文字、
-    // 快捷打开选中行）统一挂这一个类，新增浅色主题时不用再去补 5 个选择器。
-    document.body.classList.toggle('theme-light-family', isLightBase(b));
+    const resolved = ORDER.includes(b) ? b : DEFAULT;
+    for (const c of [...document.body.classList]) {
+      if (c.startsWith('theme-')) document.body.classList.remove(c);
+    }
+    if (CLS[resolved]) document.body.classList.add(CLS[resolved]);
+    document.body.classList.toggle('theme-light-family', isLightBase(resolved));
   }
 
   // ---------- 覆盖层（当前生效的自定义颜色） ----------
@@ -129,15 +126,15 @@ const Theme = (() => {
       const ut = findUser(t.slice(5));
       if (ut) {
         activeId = 'user:' + ut.id;
-        applyBase(ut && ORDER.includes(ut.base) ? ut.base : 'dark');
+        applyBase(ut && ORDER.includes(ut.base) ? ut.base : DEFAULT);
         saveCustom(ut.colors || {});
         try { localStorage.setItem(KEY, activeId); } catch {}
         applyCustom();
         return activeId;
       }
-      t = 'dark'; // 主题已被删除 → 回退深色
+      t = DEFAULT; // 主题已被删除 → 回退默认主题
     }
-    const b = ORDER.includes(t) ? t : 'dark';
+    const b = ORDER.includes(t) ? t : DEFAULT;
     activeId = b;
     applyBase(b);
     saveCustom({});
@@ -173,7 +170,7 @@ const Theme = (() => {
     const ut = findUser(id);
     saveUserThemes(userThemes().filter((t) => t && t.id !== id));
     // 删的是当前主题 → 回退到它的 base
-    if (activeId === 'user:' + id) set(ut && ORDER.includes(ut.base) ? ut.base : 'dark');
+    if (activeId === 'user:' + id) set(ut && ORDER.includes(ut.base) ? ut.base : DEFAULT);
   }
   function getUserThemes() { return userThemes().filter((t) => t && t.id); }
 
@@ -182,7 +179,7 @@ const Theme = (() => {
       ...ORDER.map(id => ({ id, name: name(id), base: id })),
       ...getUserThemes().map(theme => ({
         id: 'user:' + theme.id, name: theme.name || '自定义主题',
-        base: ORDER.includes(theme.base) ? theme.base : 'dark',
+        base: ORDER.includes(theme.base) ? theme.base : DEFAULT,
         userId: theme.id, colors: theme.colors,
       })),
     ];
@@ -270,7 +267,7 @@ const Theme = (() => {
       activeId = t;
       applyBase(baseOf(t));
     } else {
-      activeId = ORDER.includes(t) ? t : 'dark';
+      activeId = ORDER.includes(t) ? t : DEFAULT;
       applyBase(activeId);
     }
     applyCustom();
