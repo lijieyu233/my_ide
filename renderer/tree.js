@@ -684,9 +684,11 @@ const Tree = (() => {
     rowEl.addEventListener('click', async (e) => {
       // 悬停出现的「复制路径」：多选时复制整组（与右键菜单一致），
       // 否则选 10 个文件点它只得到 1 行，用户还得再走右键。
-      if (e.target === cp) {
-        if (isSelected(item.path) && selectedPaths.size > 1) await copyPath(getSelection().join('\n'));
-        else await copyPath(item.path);
+      if (e.target.closest?.('.path-copy') === cp) {
+        e.stopPropagation();
+        const isMulti = isSelected(item.path) && selectedPaths.size > 1;
+        const ok = isMulti ? await copyPath(getSelection().join('\n')) : await copyPath(item.path);
+        if (ok) flashPathCopied(cp, isMulti ? selectedPaths.size : 1);
         return;
       }
       rowEl.focus(); // 焦点进树行：Delete 删文件 / 方向键导航（否则焦点永远停在右侧编辑器）
@@ -708,7 +710,7 @@ const Tree = (() => {
       Viewer.openFile(item.path,{intent:e.detail>=2?'regular':'browse'}).then(()=>setTimeout(()=>{if(norm(rootPath)!==norm(openedRoot)||norm(Viewer.activeTab?.path)!==norm(item.path)||Modal.stack.length)return;rowElOf(item.path)?.focus();},0));
       select(item.path, item.type);
     });
-    rowEl.addEventListener('dblclick',e=>{if(item.type==='file'&&e.target!==cp&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey)Viewer.openFile(item.path,{intent:'regular'});});
+    rowEl.addEventListener('dblclick',e=>{if(item.type==='file'&&e.target.closest?.('.path-copy')!==cp&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey)Viewer.openFile(item.path,{intent:'regular'});});
 
     rowEl.addEventListener('contextmenu', (e) => {
       e.preventDefault();
@@ -919,11 +921,29 @@ const Tree = (() => {
     });
   }
 
+  const pathCopyTimers = new WeakMap();
+  function flashPathCopied(cp, count = 1) {
+    if (!cp || !cp.isConnected) return;
+    const prev = pathCopyTimers.get(cp);
+    if (prev) clearTimeout(prev);
+    cp.classList.add('copied');
+    const label = count > 1 ? '已复制 ' + count + ' 项' : '已复制';
+    cp.innerHTML = '<svg class="path-copy-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8.5l3.1 3.1 6.5-6.8"/></svg><span>' + label + '</span>';
+    pathCopyTimers.set(cp, setTimeout(() => {
+      pathCopyTimers.delete(cp);
+      if (!cp.isConnected) return;
+      cp.classList.remove('copied');
+      cp.textContent = '复制路径';
+    }, 1300));
+  }
+
   async function copyPath(p) {
     try {
       await MI.copyText(p);
+      return true;
     } catch (e) {
       MI.toast('复制失败: ' + String(e), 'err');
+      return false;
     }
   }
 
@@ -1488,9 +1508,9 @@ const Tree = (() => {
     sepOpen = true;
 
     sep();   // ③ 文件操作 ｜ 定位与打开
-    mk('复制完整路径' + cnt, () => {
-      if (multi) copyPath(getSelection().join('\n'));
-      else copyPath(item.path);
+    mk('复制完整路径' + cnt, async () => {
+      const ok = multi ? await copyPath(getSelection().join('\n')) : await copyPath(item.path);
+      if (ok) flashPathCopied(rowElOf(item.path)?.querySelector('.path-copy'), multi ? selectedPaths.size : 1);
     }, false, 'path');
     mk('在资源管理器中显示' + cnt, () => {
       if (!multi) { window.myIDE.shell.showInFolder(item.path); return; }

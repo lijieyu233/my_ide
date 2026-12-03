@@ -668,6 +668,13 @@ function assert_(cond, msg) { if (!cond) throw new Error(msg || 'assertion faile
     await tick(); await tick(); await tick();
     assert_(calls.copy.length === before, '单击不再自动复制路径');
     assert_($(dom, '.tab.active .tname'), '标签已打开');
+    // 点击行尾「复制路径」：写入剪贴板并展示内联「已复制」绿色反馈
+    const cpBtn = row.querySelector('.path-copy');
+    assert_(cpBtn && cpBtn.textContent === '复制路径', '文件行存在复制路径按钮');
+    click(cpBtn);
+    await tick(); await tick();
+    assert_(calls.copy.length === before + 1 && calls.copy.at(-1) === P + '/README.md', '点击复制路径写入完整路径');
+    assert_(cpBtn.classList.contains('copied') && cpBtn.textContent.includes('已复制'), '点击后展示已复制视觉反馈: ' + cpBtn.textContent);
   });
 
   await okAsync('切换文件不重建整棵树（只换高亮，不闪）', async () => {

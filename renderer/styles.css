@@ -521,9 +521,31 @@ body.rsb-collapsed #ai-panel { display: none !important; }
 .tree-row:hover .nm-dir { color: var(--sidebar-tree-branch-hover); }
 .tree-row .nm { overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; white-space: nowrap; }
 
-.tree-row .path-copy { visibility: hidden; font-size: .85em; color: var(--text-dim); cursor: pointer; }
-.tree-row:hover .path-copy { visibility: visible; }
-.tree-row .path-copy:hover { color: var(--accent); }
+.tree-row .path-copy {
+  visibility: hidden; flex-shrink: 0;
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 1px 6px; border-radius: 4px;
+  font-size: 11px; line-height: 1.4;
+  color: var(--text-dim); cursor: pointer;
+  transition: color .12s ease, background .12s ease, transform .08s ease;
+}
+.tree-row:hover .path-copy,
+.tree-row .path-copy.copied { visibility: visible; }
+.tree-row .path-copy:hover {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.tree-row .path-copy:active { transform: scale(.95); }
+.tree-row .path-copy.copied,
+.tree-row .path-copy.copied:hover {
+  color: var(--green);
+  background: color-mix(in srgb, var(--green) 14%, transparent);
+}
+.tree-row .path-copy .path-copy-ic {
+  width: 11px; height: 11px; flex-shrink: 0;
+  fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round;
+}
 .tree-children { margin-left: 14px; }
 .tree-root .tree-row { font-weight: 600; color: var(--text-bright); }
 /* Git 状态着色（PyCharm 式：新增绿 / 修改蓝 / 删除红 / 冲突橙）
