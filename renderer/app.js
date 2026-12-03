@@ -30,18 +30,69 @@ const App = (() => {
       // 拥有键盘/焦点资源的面板也可能被外部关闭；由面板释放，避免遗留监听。
       top?.onModalHide?.();
     },
-    confirm(title, text) {
+    confirm(title, text, opts = {}) {
       return new Promise((resolve) => {
+        const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const IC = {
+          close: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
+          trash: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.8 4.4h10.4M6 4.4V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.4M4.4 4.4l.7 8.4a1 1 0 0 0 1 .9h3.8a1 1 0 0 0 1-.9l.7-8.4"/></svg>',
+          warn: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.4 1.8 13.2h12.4z"/><path d="M8 6.4v3.4"/><circle cx="8" cy="11.6" r=".6" fill="currentColor" stroke="none"/></svg>',
+          info: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="M8 7.3v3.5"/><circle cx="8" cy="5.1" r=".6" fill="currentColor" stroke="none"/></svg>',
+          file: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.4h5.2L12.6 5.8v7.8H4z"/><path d="M9.2 2.4v3.4h3.4"/></svg>',
+          folder: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.4 4.2h4l1.3 1.4h5.9v6.6a1 1 0 0 1-1 1h-9.2a1 1 0 0 1-1-1z"/></svg>',
+          undo: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 7.5a4.2 4.2 0 1 1 1.2 3"/><path d="M4 4.2v3.3h3.3"/></svg>',
+        };
+        const titleStr = String(title ?? '');
+        const o = (opts && typeof opts === 'object') ? opts : {};
+        const inferredTone = /删除|清空|回滚|丢弃|移除|强推|放弃|销毁|重置|清除|终止/.test(titleStr)
+          ? 'danger'
+          : (/覆盖|回收站|未保存|冲突|预算/.test(titleStr) ? 'warn' : 'info');
+        const tone = o.tone || inferredTone;
+        const iconKey = o.icon || (/删除|回收站|清空|清理|移除/.test(titleStr) ? 'trash' : (tone === 'warn' || tone === 'danger' ? 'warn' : 'info'));
+        const isDanger = o.danger != null ? !!o.danger : tone === 'danger';
+        const okText = o.okText || '确定';
+        const cancelText = o.cancelText || '取消';
+        const parts = [];
+        if (Array.isArray(o.targets) && o.targets.length) {
+          const shown = o.targets.slice(0, 5);
+          const extra = Math.max(0, Number.isFinite(o.moreCount) ? o.moreCount : (o.targets.length - shown.length));
+          const rows = shown.map((t) => {
+            const item = typeof t === 'string' ? { name: t, title: t, isDir: /\/$/.test(t) } : (t || {});
+            const nm = String(item.name ?? '');
+            const tip = String(item.title ?? nm);
+            const ic = item.isDir ? IC.folder : IC.file;
+            return `<div class="nm-target-row">${ic}<span class="nm-target-name" title="${esc(tip)}">${esc(nm)}</span></div>`;
+          }).join('');
+          const moreHtml = extra > 0 ? `<div class="nm-target-more">及另外 ${extra} 项</div>` : '';
+          parts.push(`<div class="nm-targets">${rows}${moreHtml}</div>`);
+        }
+        if (text != null && text !== '') {
+          parts.push(`<div class="nm-text">${text}</div>`);
+        }
+        if (o.warn) {
+          parts.push(`<div class="nm-warn-banner">${IC.warn}<span>${esc(o.warn)}</span></div>`);
+        }
+        if (o.hint) {
+          const hintHtml = esc(o.hint).replace(/Ctrl\+Z/g, '<kbd>Ctrl+Z</kbd>');
+          parts.push(`<div class="nm-hint">${IC.undo}<span>${hintHtml}</span></div>`);
+        }
         const box = document.createElement('div');
-        box.classList.add('modal-compact');
+        box.classList.add('modal-compact', 'modal-confirm');
         box.setAttribute('role', 'dialog');
         box.setAttribute('aria-modal', 'true');
         box.innerHTML = `
-          <div class="m-head">${title} <button type="button" class="x" id="cf-x" aria-label="关闭"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
-          <div class="m-body"><div style="white-space:pre-wrap;line-height:1.6">${text}</div></div>
-          <div class="m-foot">
-            <button class="tb-btn m-cancel" id="cf-no">取消</button>
-            <button class="tb-btn m-ok" id="cf-yes">确定</button>
+          <div class="m-head nm-top">
+            <span class="nm-icon ${esc(tone)}">${IC[iconKey] || IC.info}</span>
+            <div class="nm-head-tx">
+              <div class="nm-title">${titleStr}</div>
+              ${o.subtitle ? `<div class="nm-sub">${esc(o.subtitle)}</div>` : ''}
+            </div>
+            <button type="button" class="x nm-close" id="cf-x" aria-label="关闭" title="关闭 (Esc)">${IC.close}</button>
+          </div>
+          ${parts.length ? `<div class="m-body nm-body">${parts.join('')}</div>` : ''}
+          <div class="m-foot nm-foot">
+            <button type="button" class="tb-btn m-cancel nm-btn ghost" id="cf-no">${esc(cancelText)}</button>
+            <button type="button" class="tb-btn m-ok nm-btn ${isDanger ? 'danger m-danger' : 'primary'}" id="cf-yes">${esc(okText)}</button>
           </div>`;
         Modal.show(box);
         box.dataset.selfEsc = '1'; // 自管键盘 Esc（shortcuts.js 全局 Esc 会跳过此面板）

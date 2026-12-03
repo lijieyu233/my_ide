@@ -11421,6 +11421,40 @@ assert_(panel, 'CM6 搜索面板出现');
     // 浮层永不拦截点击（只是反馈）—— 必须用 window.getComputedStyle：Node 侧没有这个全局
     assert_(dom.window.getComputedStyle(box).pointerEvents==='none','不拦截点击');
   });
+  await okAsync('删除确认弹窗：单文件语义文案、危险主按钮与弹出前自动收起进度胶囊', async () => {
+    const f = makeDom();
+    try {
+      await loadApp(f);
+      await g(f, 'App.setRoot(' + JSON.stringify(P) + ')');
+      const box = $(f, '#sb-progress');
+      f.window.myIDE.fs.deletePrepare = async (_root, paths) => {
+        f.window.PathProgress.show({ label: '删除', phase: 'backup', done: 1, total: 1 });
+        return { ok: true, operationId: 'op-ui-check', targets: paths };
+      };
+      f.window.myIDE.fs.copyClear = async () => ({ ok: true });
+      const pending = f.window.Tree.removeItems([P + '/notes.txt']);
+      await tick(); await tick();
+      const dlg = $(f, '.modal-panel.modal-confirm');
+      assert_(!!dlg, '渲染新版确认弹窗');
+      assert_(box.classList.contains('hidden'), '弹窗出现前立即收起准备阶段进度条，不残留 1 / 1');
+      assert_($(f, '.nm-title').textContent === '删除此文件？', '单文件标题不使用「等 1 项」');
+      assert_(!dlg.textContent.includes('等 1 项') && !dlg.textContent.includes('原字节'), '去掉机械复数与工程黑话');
+      assert_($(f, '.nm-target-name').textContent === 'notes.txt', '目标文件以胶囊 chip 展示');
+      assert_(!!dlg.querySelector('.nm-hint kbd'), '可撤回提示高亮 Ctrl+Z 快捷键');
+      const okBtn = $(f, '#cf-yes');
+      assert_(okBtn.textContent === '删除' && okBtn.classList.contains('m-danger'), '确认按钮带明确危险动词与红色样式');
+      click($(f, '#cf-no'));
+      await pending;
+      // 兼容旧 2 参数调用：危险标题自动推导红色语义
+      const p2 = f.window.Modal.confirm('清空历史', '确定清空全部记录？');
+      await tick();
+      assert_(!!$(f, '.nm-icon.danger') && $(f, '#cf-yes').classList.contains('m-danger'), '两参危险标题自动推导危险语义');
+      click($(f, '#cf-no'));
+      await p2;
+    } finally {
+      f.window.close();
+    }
+  });
   await okAsync('绿盾右键：仅单个本地文件显示，目录、多选、远程文件不出现',async()=>{
     const f=makeDom();try{await loadApp(f);await g(f,'App.setRoot('+JSON.stringify(P)+')');f.window.myIDE.fs.decryptShield=async()=>({ok:false,code:'CANCELLED'});const item={path:P+'/notes.txt',name:'notes.txt',type:'file'};
       f.window.Tree.__testCtx(10,10,item);assert_($$(f,'.ctx-label').some(el=>el.textContent==='绿盾解密'),'单文件有入口');assert_($$(f,'.ctx-item').find(el=>el.textContent==='绿盾解密').querySelector('svg.ic'),'复用线性图标');

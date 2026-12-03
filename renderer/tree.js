@@ -972,8 +972,19 @@ const Tree = (() => {
       if(!prepared?.ok)return prepared;
       let overwrite=false;
       if(prepared.conflicts.length){
-        const show=prepared.conflicts.slice(0,5).join('、')+(prepared.conflicts.length>5?' 等 '+prepared.conflicts.length+' 项':'');
-        overwrite=await Modal.confirm('覆盖同名文件','目标目录已存在同名项：\n'+show+'\n\n覆盖前原字节已保留；目录合并保留未选内容。可从「恢复文件操作」撤销或导出。是否继续？');
+        window.PathProgress?.hide?.(0);
+        const n=prepared.conflicts.length;
+        const targets=prepared.conflicts.slice(0,5).map((name)=>({name,title:name}));
+        overwrite=await Modal.confirm('覆盖同名文件？','',{
+          tone:'warn',
+          icon:'info',
+          subtitle:n===1?'目标目录已存在同名项，继续将覆盖该文件或合并同名目录':`目标目录已存在 ${n} 个同名项，继续将合并目录并覆盖同名文件`,
+          targets,
+          moreCount:Math.max(0,n-targets.length),
+          hint:'覆盖前已自动备份，可在「恢复文件操作」中随时撤回',
+          okText:'确定覆盖',
+          danger:false,
+        });
         if(!overwrite){
           // 用户取消覆盖确认时清理未执行的 prepared 备份，避免残留长期占用恢复预算
           if(rootPath===operationRoot&&prepared.operationId)await window.myIDE.fs.copyClear?.(operationRoot,prepared.operationId).catch(()=>{});
@@ -1666,7 +1677,15 @@ const Tree = (() => {
         if(!stillHere())return {error:'项目已切换，删除未执行；恢复记录已保留',errorCode:'PROJECT_CHANGED'};
         if(settled(prepared))return {...prepared,kind:'delete',targets:[],changedPaths:prepared.changedPaths||paths};
         if(!prepared?.ok){
-          if(!await Modal.confirm('删除未执行',(prepared?.error||'原字节备份未成功')+'\n\n当前内容仍保留。可以改用系统回收站，之后从系统回收站恢复，本应用Ctrl+Z不能撤销该方式。是否改用？'))return prepared;
+          window.PathProgress?.hide?.(0);
+          if(!await Modal.confirm('备份未成功，是否改用回收站？','',{
+            tone:'warn',
+            icon:'warn',
+            subtitle:prepared?.error||'未能创建应用内恢复备份，原文件仍安全保留',
+            warn:'改用系统回收站后无法通过本应用 Ctrl+Z 撤销，需前往系统回收站手动还原。',
+            okText:'改用回收站',
+            danger:true,
+          }))return prepared;
           systemTrash=true;
         }
       }
@@ -1675,14 +1694,58 @@ const Tree = (() => {
       if(settled(prepared))return {...prepared,kind:systemTrash?'trash':'delete',targets:[],changedPaths:prepared.changedPaths||paths};
       if(!prepared?.ok)return prepared;
       if(!stillHere())return {error:'项目已切换，删除未执行',errorCode:'PROJECT_CHANGED'};
-      const show=prepared.targets.slice(0,5).map(p=>p.split(/[\\/]/).pop()).join('、');
-      const recovery=systemTrash?'之后从系统回收站恢复，本应用Ctrl+Z不能撤销此方式。':'原字节已保全。Ctrl+Z或「恢复文件操作」可恢复目录、二进制及文本。';
+      const isDirPath=(p)=>{
+        const np=norm(p);
+        const row=visibleRows.find((r)=>norm(r.item.path)===np);
+        if(row)return row.item.type==='dir';
+        const parent=p.replace(/[\\/][^\\/]+$/,'');
+        const list=nodeCache[parent];
+        if(Array.isArray(list)){
+          const hit=list.find((it)=>norm(it.path)===np);
+          if(hit)return hit.type==='dir';
+        }
+        return false;
+      };
+      const total=prepared.targets.length;
+      const targetChips=prepared.targets.slice(0,5).map((p)=>{
+        const base=p.split(/[\\/]/).pop();
+        const isDir=isDirPath(p);
+        return {name:isDir?base+'/':base,title:p,isDir};
+      });
+      const singleDir=total===1&&targetChips[0]?.isDir;
       const hasDirty=dirty.length||window.Viewer?.openTabs?.some(t=>t.dirty&&paths.some(p=>DocumentPaths.contains(p,t.path)));
-      const input=hasDirty?'\n\n有未保存的输入：只删除磁盘内容，输入仍留在编辑器，请另存副本；恢复后需比较磁盘再保存。':'';
-      if(!approved&&!await Modal.confirm(systemTrash?'移到系统回收站':'删除',`确定${systemTrash?'移走':'删除'}「${show}」等 ${prepared.targets.length} 项吗？\n\n${recovery}${input}`)){
-        // 取消删除确认时清掉未执行的 prepared 备份，避免白占恢复预算
-        if(!systemTrash&&stillHere()&&prepared?.operationId)await window.myIDE.fs.copyClear?.(operationRoot,prepared.operationId).catch(()=>{});
-        return {cancelled:true};
+      const confirmTitle=systemTrash
+        ?(total===1?'移到系统回收站？':`将 ${total} 个项目移到回收站？`)
+        :(total===1?(singleDir?'删除此目录？':'删除此文件？'):`删除 ${total} 个项目？`);
+      const confirmSub=systemTrash
+        ?'跳过应用内备份，直接移入系统回收站'
+        :(total===1?(singleDir?'目录及其内容将从项目移除':'文件将从项目目录移除'):'以下文件与目录将从工作区移除');
+      const warnParts=[];
+      if(hasDirty)warnParts.push('所选文件在编辑器中仍有未保存的修改；删除仅移除磁盘文件，当前编辑内容会留在标签页，建议先另存副本。');
+      if(systemTrash)warnParts.push('移入系统回收站后无法通过本应用 Ctrl+Z 撤销，需前往系统回收站手动还原。');
+      const confirmHint=systemTrash
+        ?''
+        :(hasDirty?'磁盘原文件已自动备份，可按 Ctrl+Z 撤回':'已自动备份，可按 Ctrl+Z 或在「恢复文件操作」中撤回');
+      const okText=systemTrash
+        ?'移到回收站'
+        :(hasDirty?'仍然删除':(total===1?'删除':`删除 ${total} 项`));
+      if(!approved){
+        window.PathProgress?.hide?.(0);
+        if(!await Modal.confirm(confirmTitle,'',{
+          tone:systemTrash?'warn':'danger',
+          icon:'trash',
+          subtitle:confirmSub,
+          targets:targetChips,
+          moreCount:Math.max(0,total-targetChips.length),
+          warn:warnParts.join(' '),
+          hint:confirmHint,
+          okText,
+          danger:true,
+        })){
+          // 取消删除确认时清掉未执行的 prepared 备份，避免白占恢复预算
+          if(!systemTrash&&stillHere()&&prepared?.operationId)await window.myIDE.fs.copyClear?.(operationRoot,prepared.operationId).catch(()=>{});
+          return {cancelled:true};
+        }
       }
       if(!stillHere())return {error:'项目已切换，删除未执行',errorCode:'PROJECT_CHANGED'};
       const result=systemTrash?await window.myIDE.fs.trashCommit(operationRoot,prepared):await window.myIDE.fs.deleteCommit(operationRoot,prepared.operationId);

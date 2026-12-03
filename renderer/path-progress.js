@@ -11,14 +11,14 @@
 //   · 没有总数时（还在统计/扫描）走不确定态动画，不假装知道百分比。
 const PathProgress = (() => {
   const PHASES = {
-    scanning: '统计项目',
-    backup: '备份原字节',
+    scanning: '统计目录项',
+    backup: '准备恢复备份',
     delete: '删除',
     trash: '移到回收站',
     copy: '复制',
     restore: '恢复',
     // 重命名/移动走快速路径时也会遍历目录做 stat 清单（大目录秒级以上）。
-    // 复用 scanning 的文案会显示成「统计项目」，与用户看到的「改个名字」对不上，所以单列。
+    // 复用 scanning 的文案会显示成「统计目录项」，与用户看到的「改个名字」对不上，所以单列。
     moving: '核对目录项',
   };
   let box, labelEl, countEl, barEl, hintEl;
@@ -72,10 +72,10 @@ const PathProgress = (() => {
     const r = ratio(info.done, info.total);
     box.classList.toggle('indeterminate', r == null);
     if (r != null) barEl.style.width = (r * 100).toFixed(1) + '%';
-    // 提示只在真正开始处理时说清楚「为什么这么慢」，避免每帧重排
-    hintEl.textContent = info.phase === 'backup' ? '先把原字节备份进恢复目录，之后可用「恢复文件操作」找回'
-      : info.phase === 'scanning' ? '正在统计项数与体积，大目录需要几秒'
-      : info.phase === 'moving' ? '正在核对目录项，文件多时需要几秒'
+    // 提示只在真正开始处理时用一句短语说明原因，避免大段工程术语与高频重排
+    hintEl.textContent = info.phase === 'backup' ? '正在备份，完成后可按 Ctrl+Z 撤回'
+      : info.phase === 'scanning' ? '正在统计目录项与体积'
+      : info.phase === 'moving' ? '正在核对目录项'
       : '';
   }
 
@@ -91,11 +91,14 @@ const PathProgress = (() => {
   function hide(delay) {
     clearTimeout(hideTimer);
     if (!ensure()) return;
-    hideTimer = setTimeout(() => {
+    const doHide = () => {
       box.classList.add('hidden');
       barEl.style.width = '0';
       startedAt = 0; last = null;
-    }, delay == null ? 0 : delay);
+    };
+    const ms = delay == null ? 0 : Number(delay);
+    if (!(ms > 0)) { doHide(); return; }
+    hideTimer = setTimeout(doHide, ms);
   }
 
   let subscribed = false;
