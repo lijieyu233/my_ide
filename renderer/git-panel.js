@@ -241,7 +241,7 @@ const GitPanel = (() => {
   }
   const httpRemote = url => /^https?:\/\//i.test(url);
 
-  async function openRemoteDialog({ remote, target, authenticate = false } = {}) {
+  async function openRemoteDialog({ remote, target, authenticate = false, runDiagnose = false } = {}) {
     if (!root) { MI.toast('请先打开一个文件夹', 'err'); return; }
     const operationRoot = root, epoch = rootGeneration;
     const valid = () => root === operationRoot && rootGeneration === epoch;
@@ -256,16 +256,51 @@ const GitPanel = (() => {
     const primary = (r.remotes || []).find(x => x.name === 'origin') || (r.remotes || [])[0];
     let activeRemote = (r.remotes || []).find(x => x.name === remote) || (!remote ? primary : null);
     let activeHost = activeRemote && httpRemote(activeRemote.url) ? hostOfUrl(activeRemote.url) || '' : '';
-    let editingRemote = null, testing = false;
+    let editingRemote = null, testing = false, diagnosing = false;
+    const connResults = new Map(); // remoteName -> { state: 'busy'|'ok'|'err', text }
     // 主机草稿与已保存配置分开，切换时保留尚未保存的输入。
     const drafts = new Map();
     const credential = h => drafts.get(h) || getGitAuthMap()[h] || {};
     const attr = value => esc(value).replace(/"/g, '&quot;');
+    const RM_IC = {
+      cloud: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.6 12.2h7a2.6 2.6 0 0 0 .3-5.2A3.7 3.7 0 0 0 4.8 6a2.8 2.8 0 0 0-.2 6.2z"/></svg>',
+      pulse: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.8 8.2h2.7l1.6-4 2.4 7.6 1.7-3.6h4"/></svg>',
+      key: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="5.5" cy="8" r="2.7"/><path d="M8.2 8h5.2M11.6 8v2.2M13.4 8v1.6"/></svg>',
+      more: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.1" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1.1" fill="currentColor" stroke="none"/><circle cx="12.5" cy="8" r="1.1" fill="currentColor" stroke="none"/></svg>',
+      shield: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l5 1.8v3.8c0 3.1-2.1 5.3-5 6.4-2.9-1.1-5-3.3-5-6.4V3.8z"/><path d="M6 8l1.4 1.4 2.8-3"/></svg>',
+      ok: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.8"/><path d="M5.4 8.2l1.8 1.8 3.5-3.8"/></svg>',
+      err: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.8"/><path d="M6 6l4 4M10 6l-4 4"/></svg>',
+      copy: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="7.8" height="7.8" rx="1.4"/><path d="M3.2 10.5V3.9A1.2 1.2 0 0 1 4.4 2.7h6.6"/></svg>',
+    };
+    const protoLabel = (url) => {
+      if (/^https:\/\//i.test(url)) return 'HTTPS';
+      if (/^http:\/\//i.test(url)) return 'HTTP';
+      if (/^ssh:\/\//i.test(url) || /^[^/]+@[^:]+:/.test(url)) return 'SSH';
+      return 'GIT';
+    };
+    const dirtyEl = document.getElementById('cd-dirty');
+    const aheadN = Number(dirtyEl?.dataset.ahead || 0) || 0;
+    const behindN = Number(dirtyEl?.dataset.behind || 0) || 0;
+    const deltaHtml = (aheadN || behindN)
+      ? `<span class="rm-delta">${aheadN ? '↑' + aheadN : ''}${aheadN && behindN ? ' ' : ''}${behindN ? '↓' + behindN : ''}</span>`
+      : '';
     box.innerHTML = `
-      <div class="m-head">远程仓库 ${closeBtn('rm-x')}</div>
+      <div class="m-head rm-head-calm">
+        <span class="rm-head-ic">${RM_IC.cloud}</span>
+        <div class="rm-head-tx">
+          <div class="rm-head-row">
+            <span class="rm-title">远程仓库与连接诊断</span>
+            <span class="rm-track-pill" id="rm-track-pill" hidden></span>
+          </div>
+          <p class="rm-cap" id="rm-target"></p>
+        </div>
+        <div class="rm-head-acts">
+          <button type="button" class="tb-btn" id="rm-toggle-add" aria-expanded="false">${IC.plus} 添加仓库</button>
+          ${closeBtn('rm-x')}
+        </div>
+      </div>
       <div class="m-body">
         <section class="rm-section">
-          <div class="rm-section-head"><div><h3>连接的仓库</h3><p class="rm-cap" id="rm-target"></p></div><button class="tb-btn" id="rm-toggle-add" aria-expanded="false">添加仓库</button></div>
           <div id="rm-list"></div>
           <form id="rm-add-form" class="rm-form" hidden>
             <div class="rm-add-fields"><label>远程名称<input id="rm-name" value="origin" spellcheck="false" required></label><label>克隆地址<input id="rm-url" placeholder="从仓库页面复制克隆地址" spellcheck="false" required></label></div>
@@ -282,8 +317,23 @@ const GitPanel = (() => {
             <div id="rm-check-result" class="rm-note" role="status" hidden></div>
           </form>
         </details>
+        <section class="rm-diag-card" id="rm-diag-card">
+          <div class="rm-diag-head">
+            <span class="rm-diag-title">${RM_IC.shield}<span>环境与一键连接体检</span></span>
+            <button type="button" class="tb-btn primary" id="rm-run-diag">${RM_IC.pulse} 一键连接体检</button>
+          </div>
+          <div class="rm-diag-env" id="rm-diag-env"></div>
+          <div class="rm-diag-steps" id="rm-diag-steps" hidden></div>
+        </section>
       </div>`;
     const q = selector => box.querySelector(selector);
+    const closeMoreMenus = (except = null) => {
+      for (const m of box.querySelectorAll('.rm-more-menu')) {
+        if (m !== except) m.hidden = true;
+      }
+    };
+    const onBoxClick = () => closeMoreMenus();
+    box.addEventListener('click', onBoxClick);
     const showAuthNote = h => {
       const saved = getGitAuthMap();
       const embedded = activeRemote && h === hostOfUrl(activeRemote.url) && splitRemote(activeRemote.url).hasCred;
@@ -355,6 +405,15 @@ const GitPanel = (() => {
         const status = row.querySelector('.rm-cred');
         status.textContent = !httpRemote(rm.url) ? '系统 Git' : saved[hostOfUrl(rm.url)] ? '已保存凭证' :
           splitRemote(rm.url).hasCred ? '地址已带凭证' : '自动认证';
+        const badge = row.querySelector('.rm-conn-badge');
+        const cr = connResults.get(rm.name);
+        if (badge) {
+          badge.hidden = !cr;
+          if (cr) {
+            badge.className = 'rm-conn-badge ' + cr.state;
+            badge.textContent = cr.text;
+          }
+        }
       }
     }
     function openAuth(rm, row, failed = false) {
@@ -367,6 +426,66 @@ const GitPanel = (() => {
       if (failed) showCredentialFields(true);
       q(q('#rm-credentials').hidden ? '#rm-edit-auth' : '#rm-user').focus();
     }
+    async function migrateEmbeddedCred(rm) {
+      if (!valid() || !box.isConnected || !rm || !httpRemote(rm.url)) return;
+      let parsed;
+      try { parsed = new URL(rm.url); } catch { return; }
+      const host = parsed.host;
+      const cleanUrl = maskRemote(rm.url);
+      if (!host || cleanUrl === rm.url) return;
+      const user = decodeURIComponent(parsed.username || '');
+      const pass = decodeURIComponent(parsed.password || '');
+      try {
+        if (user) {
+          const saved = getGitAuthMap();
+          if (!saved[host]?.username) saveGitAuthMap(host, { username: user, password: pass });
+        }
+        const ar = await window.myIDE.git.addRemote(operationRoot, { name: rm.name, url: cleanUrl, previousUrl: rm.url });
+        if (!valid() || !box.isConnected) return;
+        if (!ar?.ok) { MI.toast('迁出凭证失败：' + safeSyncText(ar?.error || '未知错误'), 'err'); return; }
+        const rr = await window.myIDE.git.listRemotes(operationRoot);
+        if (valid() && box.isConnected && !rr?.error) {
+          r.remotes = rr.remotes || [];
+          activeRemote = r.remotes.find(item => item.name === rm.name) || activeRemote;
+          renderList(r.remotes);
+          loadDiagEnv(false);
+        }
+        MI.toast('已将内嵌凭证迁出到 MyIDE 安全凭证并清理仓库地址', 'ok');
+      } catch (e) {
+        if (valid() && box.isConnected) MI.toast('迁出凭证失败：' + safeSyncText(e.message || e), 'err');
+      }
+    }
+    async function quickTestRemote(rm, row) {
+      if (!valid() || testing || !rm || !httpRemote(rm.url)) return;
+      const started = Date.now();
+      testing = true;
+      activeRemote = rm;
+      connResults.set(rm.name, { state: 'busy', text: '测试中…' });
+      renderAuthStatuses();
+      try {
+        const receipt = await window.myIDE.git.checkRemote(operationRoot, { name: rm.name, auth: getGitAuthMap() });
+        if (!valid() || !box.isConnected) return;
+        const ms = Math.max(1, Date.now() - started);
+        if (receipt?.ok) {
+          connResults.set(rm.name, { state: 'ok', text: `已连通 · ${ms}ms` });
+          MI.toast(`已连通 ${rm.name} 推送服务（${ms}ms）`, 'ok');
+        } else {
+          const err = safeSyncText(receipt?.error || '连接失败');
+          const isAuthErr = /40[13]|拒绝访问|认证|令牌|用户名|permission|auth/i.test(err);
+          connResults.set(rm.name, { state: 'err', text: isAuthErr ? '认证失败' : '连接异常' });
+          MI.toast(err, 'err');
+          if (isAuthErr && row?.isConnected) { testing = false; openAuth(rm, row, true); }
+        }
+      } catch (e) {
+        if (valid() && box.isConnected) {
+          connResults.set(rm.name, { state: 'err', text: '连接异常' });
+          MI.toast('测试连接失败：' + safeSyncText(e.message || e), 'err');
+        }
+      } finally {
+        testing = false;
+        if (box.isConnected) { renderAuthStatuses(); showAuthNote(activeHost); }
+      }
+    }
     const renderList = remotes => {
       const list = q('#rm-list');
       if (list.contains(authSection)) list.after(authSection);
@@ -374,6 +493,17 @@ const GitPanel = (() => {
       authSection.open = false;
       authSection.hidden = true;
       const preferred = remotes.find(x => x.name === 'origin') || remotes[0];
+      const trackPill = q('#rm-track-pill');
+      const targetStr = target && remotes.some(item => item.name === remote) ? target
+        : (preferred && state?.branch && state.branch !== '(无提交)' ? preferred.name + '/' + state.branch : '');
+      if (trackPill) {
+        if (targetStr && state?.branch && state.branch !== '(无提交)') {
+          trackPill.hidden = false;
+          trackPill.innerHTML = `${IC.branch}<span>${esc(state.branch)} → ${esc(targetStr)}</span>${deltaHtml}`;
+        } else {
+          trackPill.hidden = true;
+        }
+      }
       q('#rm-target').textContent = target && remotes.some(item => item.name === remote) ? '操作目标 ' + target :
         preferred && state?.branch && state.branch !== '(无提交)'
         ? '默认推送到 ' + preferred.name + '/' + state.branch
@@ -383,16 +513,94 @@ const GitPanel = (() => {
       for (const rm of remotes) {
         const sp = splitRemote(rm.url), row = document.createElement('article'); row.className = 'rm-item';
         row.dataset.remote = rm.name;
-        row.innerHTML = '<div class="rm-item-head"><span class="rm-name"></span><span class="rm-cred"></span><span class="rm-acts"><button class="rm-edit">编辑地址</button><button class="rm-config tb-btn">配置认证</button><button class="rm-del rm-remove" title="移除本机的远程连接">移除</button></span></div><div class="rm-item-url"><span class="rm-host"></span><span class="rm-path"></span></div><details class="rm-branch-list"><summary>远程分支</summary><div class="rm-branches"></div></details>';
+        const isHttp = httpRemote(rm.url);
+        const migrateBanner = isHttp && sp.hasCred
+          ? `<div class="rm-migrate">${IC.warn}<span>仓库地址内嵌了账号密码，改密码后容易 401 或与新凭证打架。</span><button type="button" class="tb-btn rm-migrate-btn">一键迁出到安全凭证</button></div>`
+          : '';
+        row.innerHTML = `
+          <div class="rm-item-head">
+            <span class="rm-name"></span>
+            <span class="rm-cred"></span>
+            <span class="rm-conn-badge" hidden></span>
+            <span class="rm-acts">
+              <button type="button" class="tb-btn rm-test-btn" ${isHttp ? '' : 'hidden'}>${RM_IC.pulse} 测试连接</button>
+              <button type="button" class="rm-config tb-btn">${RM_IC.key} 配置认证</button>
+              <button type="button" class="tb-btn rm-more-btn" aria-label="更多操作" title="更多操作">${RM_IC.more}</button>
+              <div class="rm-more-menu" hidden>
+                <button type="button" class="rm-more-item rm-fetch">${IC.refresh} 立即抓取</button>
+                <button type="button" class="rm-more-item rm-edit">编辑地址</button>
+                <button type="button" class="rm-more-item rm-copy-url">${RM_IC.copy} 复制干净地址</button>
+                <div class="rm-more-sep"></div>
+                <button type="button" class="rm-more-item rm-del rm-remove" title="移除本机的远程连接">${IC.trash} 移除</button>
+              </div>
+            </span>
+          </div>
+          <div class="rm-item-url">
+            <span class="rm-proto">${esc(protoLabel(rm.url))}</span>
+            <span class="rm-host"></span><span class="rm-path"></span>
+          </div>
+          ${migrateBanner}
+          <details class="rm-branch-list"><summary>远程分支</summary><div class="rm-branches"></div></details>`;
         row.querySelector('.rm-name').textContent = rm.name;
         row.querySelector('.rm-host').textContent = sp.host || '';
         row.querySelector('.rm-path').textContent = sp.path ? ' / ' + sp.path : '';
         row.querySelector('.rm-item-url').title = '完整地址（凭证已打码）：' + maskRemote(rm.url);
         const config = row.querySelector('.rm-config');
-        config.hidden = !httpRemote(rm.url);
-        config.onclick = () => { if (valid()) openAuth(rm, row); };
-        row.querySelector('.rm-edit').onclick = () => { if (valid() && !testing && !q('#rm-add').disabled) toggleAdd(true, rm); };
+        config.hidden = !isHttp;
+        config.onclick = () => { if (valid()) { closeMoreMenus(); openAuth(rm, row); } };
+        const testBtn = row.querySelector('.rm-test-btn');
+        if (testBtn) testBtn.onclick = () => { closeMoreMenus(); quickTestRemote(rm, row); };
+        const moreBtn = row.querySelector('.rm-more-btn');
+        const moreMenu = row.querySelector('.rm-more-menu');
+        if (moreBtn && moreMenu) {
+          moreBtn.onclick = (e) => {
+            e.stopPropagation();
+            const willOpen = moreMenu.hidden;
+            closeMoreMenus(moreMenu);
+            moreMenu.hidden = !willOpen;
+          };
+          moreMenu.onclick = (e) => e.stopPropagation();
+        }
+        const fetchBtn = row.querySelector('.rm-fetch');
+        if (fetchBtn) fetchBtn.onclick = async () => {
+          closeMoreMenus();
+          if (!valid() || testing) return;
+          connResults.set(rm.name, { state: 'busy', text: '抓取中…' });
+          renderAuthStatuses();
+          try {
+            const fr = await window.myIDE.git.fetch(operationRoot, { auth: getGitAuthMap() });
+            if (!valid() || !box.isConnected) return;
+            if (fr?.ok) {
+              connResults.set(rm.name, { state: 'ok', text: '已抓取最新' });
+              const rr = await window.myIDE.git.listRemotes(operationRoot);
+              if (valid() && box.isConnected && !rr?.error) { r.remotes = rr.remotes || []; renderList(r.remotes); }
+              MI.toast('已抓取远程分支更新', 'ok');
+              updateAheadBehind();
+            } else {
+              connResults.set(rm.name, { state: 'err', text: '抓取失败' });
+              renderAuthStatuses();
+              MI.toast('抓取失败：' + safeSyncText(fr?.error || '未知错误'), 'err');
+            }
+          } catch (e) {
+            if (valid() && box.isConnected) {
+              connResults.set(rm.name, { state: 'err', text: '抓取失败' });
+              renderAuthStatuses();
+              MI.toast('抓取失败：' + safeSyncText(e.message || e), 'err');
+            }
+          }
+        };
+        const copyBtn = row.querySelector('.rm-copy-url');
+        if (copyBtn) copyBtn.onclick = () => {
+          closeMoreMenus();
+          const clean = isHttp ? maskRemote(rm.url) : rm.url;
+          MI.copyText?.(clean);
+          MI.toast('已复制不含凭证的仓库地址', 'ok');
+        };
+        const migBtn = row.querySelector('.rm-migrate-btn');
+        if (migBtn) migBtn.onclick = () => migrateEmbeddedCred(rm);
+        row.querySelector('.rm-edit').onclick = () => { closeMoreMenus(); if (valid() && !testing && !q('#rm-add').disabled) toggleAdd(true, rm); };
         row.querySelector('.rm-remove').onclick = async () => {
+          closeMoreMenus();
           const button = row.querySelector('.rm-remove');
           if (!valid() || testing || button.disabled) return;
           button.disabled = true;
@@ -403,7 +611,7 @@ const GitPanel = (() => {
             if (!valid() || !box.isConnected) return;
             if (dr.ok) {
               const rr = await window.myIDE.git.listRemotes(operationRoot);
-            if (valid() && box.isConnected) {
+              if (valid() && box.isConnected) {
                 if (rr.error) MI.toast('远程仓库读取失败: ' + safeSyncText(rr.error), 'err');
                 else {
                   r.remotes = rr.remotes || [];
@@ -425,7 +633,7 @@ const GitPanel = (() => {
         }
         if (!(rm.branches || []).length) branches.innerHTML = '<div class="rm-br-empty">拉取后显示远程分支</div>';
         row.querySelector('.rm-branch-list > summary').textContent = '远程分支' + (rm.branches?.length ? ' · ' + rm.branches.length : '');
-        if (httpRemote(rm.url) && rm.name === activeRemote?.name) {
+        if (isHttp && rm.name === activeRemote?.name) {
           row.appendChild(authSection);
           authSection.hidden = false;
         }
@@ -433,7 +641,124 @@ const GitPanel = (() => {
       }
       renderAuthStatuses();
     };
+    const renderDiagEnv = (env) => {
+      const wrap = q('#rm-diag-env');
+      if (!wrap || !env) return;
+      const userChip = env.userName && env.userEmail
+        ? `${esc(env.userName)} &lt;${esc(env.userEmail)}&gt;`
+        : '<span class="rm-env-warn">未配置</span>';
+      const proxyChip = env.proxy ? esc(safeSyncText(env.proxy)) : '直连';
+      const repoChip = env.indexLock?.exists
+        ? '<span class="rm-env-err">存在 index.lock</span>'
+        : (env.opState && env.opState !== 'NORMAL' ? `<span class="rm-env-warn">进行中: ${esc(env.opState)}</span>` : '正常');
+      wrap.innerHTML = `
+        <span class="rm-env-chip"><b>提交身份</b> ${userChip}</span>
+        <span class="rm-env-chip"><b>网络代理</b> ${proxyChip}</span>
+        <span class="rm-env-chip"><b>仓库状态</b> ${repoChip}</span>`;
+    };
+    const renderDiagSteps = (diag) => {
+      const stepsEl = q('#rm-diag-steps');
+      if (!stepsEl) return;
+      const steps = diag?.steps || [];
+      stepsEl.hidden = !steps.length;
+      stepsEl.replaceChildren();
+      for (const s of steps) {
+        const el = document.createElement('div');
+        el.className = 'rm-diag-step ' + (s.state || 'ok');
+        const ic = s.state === 'ok' ? RM_IC.ok : s.state === 'err' ? RM_IC.err : IC.warn;
+        el.innerHTML = `<span class="rm-step-ic ${esc(s.state || 'ok')}">${ic}</span><div class="rm-step-body"><div class="rm-step-title"></div><div class="rm-step-desc"></div></div>`;
+        el.querySelector('.rm-step-title').textContent = s.title || '';
+        el.querySelector('.rm-step-desc').textContent = s.desc || '';
+        const addFix = (label, primaryBtn, fn) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'tb-btn rm-step-fix' + (primaryBtn ? ' primary' : '');
+          b.textContent = label;
+          b.onclick = () => { if (valid() && box.isConnected) fn(); };
+          el.appendChild(b);
+        };
+        if (s.code === 'INDEX_LOCK') {
+          addFix('一键清理锁文件', true, async () => {
+            const cr = await window.myIDE.git.clearIndexLock?.(operationRoot);
+            if (!valid() || !box.isConnected) return;
+            if (cr?.ok) { MI.toast('已清理残留的 .git/index.lock', 'ok'); loadDiagEnv(true); }
+            else MI.toast(safeSyncText(cr?.error || '清理失败'), 'err');
+          });
+        } else if (s.code === 'PROXY_UNREACHABLE' && diag?.env?.origin) {
+          addFix('为此主机设为直连', true, async () => {
+            const sr = await window.myIDE.git.setHostDirectProxy?.(operationRoot, { url: diag.env.origin });
+            if (!valid() || !box.isConnected) return;
+            if (sr?.ok) { MI.toast(`已为 ${diag.env.host} 配置直连绕过代理`, 'ok'); loadDiagEnv(true); }
+            else MI.toast(safeSyncText(sr?.error || '写入配置失败'), 'err');
+          });
+        } else if (s.code === 'AUTH') {
+          addFix('填写新凭证', true, () => {
+            const rm = activeRemote || (r.remotes || [])[0];
+            const row = rm && [...q('#rm-list').children].find(item => item.dataset.remote === rm.name);
+            if (rm && row) openAuth(rm, row, true);
+          });
+        } else if (s.code === 'EMBEDDED_CRED') {
+          addFix('一键迁出', false, () => {
+            const rm = activeRemote || (r.remotes || []).find(x => httpRemote(x.url) && splitRemote(x.url).hasCred);
+            if (rm) migrateEmbeddedCred(rm);
+          });
+        } else if (s.code === 'MISSING_USER') {
+          addFix('配置姓名邮箱', false, () => {
+            Modal.hide();
+            if (window.Settings?.open) window.Settings.open('git');
+            else openAuthorDialog();
+          });
+        } else if (s.code === 'UNFINISHED') {
+          addFix('去处理冲突', true, () => {
+            Modal.hide();
+            window.App?.showTool?.('git');
+            document.getElementById('cd-op-bar')?.scrollIntoView?.({ block: 'nearest' });
+          });
+        } else if (s.code === 'REMOTE_MISSING') {
+          addFix('添加仓库', true, () => toggleAdd(true));
+        }
+        stepsEl.appendChild(el);
+      }
+    };
+    async function loadDiagEnv(probe = false) {
+      if (!window.myIDE?.git?.diagnoseRemote || diagnosing) return;
+      const btn = q('#rm-run-diag');
+      if (probe) {
+        diagnosing = true;
+        if (btn) { btn.disabled = true; btn.textContent = '体检中…'; }
+      }
+      try {
+        const res = await window.myIDE.git.diagnoseRemote(operationRoot, {
+          name: activeRemote?.name,
+          auth: getGitAuthMap(),
+          probe,
+        });
+        if (!valid() || !box.isConnected) return;
+        if (res?.ok) {
+          renderDiagEnv(res.env);
+          if (probe) {
+            renderDiagSteps(res);
+            if (activeRemote && res.steps?.length) {
+              const hs = res.steps.find(x => x.id === 'handshake');
+              if (hs?.state === 'ok') connResults.set(activeRemote.name, { state: 'ok', text: '体检通过' });
+              else if (hs?.code === 'AUTH') connResults.set(activeRemote.name, { state: 'err', text: '认证失败' });
+              else if (res.steps.some(x => x.state === 'err')) connResults.set(activeRemote.name, { state: 'err', text: '体检发现问题' });
+              renderAuthStatuses();
+            }
+          }
+        }
+      } catch (e) {
+        if (probe && valid() && box.isConnected) MI.toast('连接体检失败：' + safeSyncText(e.message || e), 'err');
+      } finally {
+        if (probe) {
+          diagnosing = false;
+          if (btn && box.isConnected) { btn.disabled = false; btn.innerHTML = `${RM_IC.pulse} 重新体检`; }
+        }
+      }
+    }
+    q('#rm-run-diag').onclick = () => loadDiagEnv(true);
     renderList(r.remotes || []);
+    loadDiagEnv(!!runDiagnose);
     if (authenticate && activeRemote && httpRemote(activeRemote.url)) {
       const row = [...q('#rm-list').children].find(item => item.dataset.remote === activeRemote.name);
       if (row) openAuth(activeRemote, row, true);
@@ -529,6 +854,71 @@ const GitPanel = (() => {
   let syncing = false;
   let syncNoticeTimer = null;
   const safeSyncText = value => String(value || '').replace(/(https?:\/\/)[^\s/@]+(?::[^\s/@]*)?@/gi, '$1***@');
+  function guideForNotice(notice) {
+    const code = notice.code || '';
+    const isPush = notice.kind === 'push-error';
+    const raw = String(notice.text || '') + '\n' + String(notice.detail || '');
+    const resolved = code
+      || (/index\.lock|Another git process/i.test(raw) ? 'INDEX_LOCK'
+      : /Author identity unknown|Please tell me who you are|user\.name|user\.email/i.test(raw) ? 'MISSING_USER'
+      : /已分叉|fast-forward|diverg/i.test(raw) ? 'DIVERGED'
+      : /would be overwritten|local changes|本地修改挡住|本地有未提交/i.test(raw) ? 'LOCAL_CHANGES'
+      : /MERGE_HEAD|unmerged|上一次合并或变基/i.test(raw) ? 'UNFINISHED'
+      : /40[13]|认证|令牌|Permission denied|Authentication failed/i.test(raw) ? 'AUTH'
+      : /超时|timed? out|ECONNREFUSED|ECONNRESET|TLS|SSL|代理|无法连接/i.test(raw) ? 'NETWORK'
+      : '');
+    const map = {
+      DIVERGED: {
+        badge: 'DIVERGED',
+        tip: '双方都有新提交，不能直接快进：保留合并记录选「拉取并合并」，保持线性历史选「拉取并变基」。',
+      },
+      LOCAL_CHANGES: {
+        badge: 'LOCAL_CHANGES',
+        tip: '远端更新会覆盖本地未提交修改（仅暂存不能避免）：可先「搁置改动」或提交后再拉取。',
+      },
+      AUTH: {
+        badge: 'AUTH',
+        tip: '账号或访问令牌失效、或缺少该分支写入权限；若地址内嵌旧密码建议先迁出到安全凭证。',
+      },
+      PUSH_BEHIND: {
+        badge: 'PUSH_BEHIND',
+        tip: '远端有新提交：常规协作请先拉取合并后再推送；若确认要覆盖远端可改用「安全强推」。',
+      },
+      PUSH_REJECTED: {
+        badge: 'PUSH_REJECTED',
+        tip: '远端拒绝写入该分支（常见为分支保护或服务端钩子），可新建分支推送或展开原始输出查看原因。',
+      },
+      NETWORK: {
+        badge: 'NETWORK',
+        tip: '网络不可达、代理拦截或证书校验失败（内网/自建服务高频）。点「一键连接体检」自动排查代理与端口。',
+      },
+      PUSH_TIMEOUT: {
+        badge: 'TIMEOUT',
+        tip: '推送等待超时，可先「一键连接体检」确认网络与代理状态，再重试普通推送。',
+      },
+      INDEX_LOCK: {
+        badge: 'INDEX_LOCK',
+        tip: '仓库存在残留锁文件 .git/index.lock（常由异常中断留下），确认无其他 Git 进程后可一键清理。',
+      },
+      UNFINISHED: {
+        badge: 'UNFINISHED',
+        tip: '上一次合并/变基尚未收尾，请先处理提交面板中的冲突文件，或直接终止当前操作。',
+      },
+      MISSING_USER: {
+        badge: 'USER_CONFIG',
+        tip: 'Git 尚未配置提交者姓名和邮箱（user.name / user.email），配置后即可正常提交。',
+      },
+      REMOTE_MISSING: {
+        badge: 'NO_REMOTE',
+        tip: '当前仓库尚未绑定远程仓库地址，点「远程设置」添加后即可拉取和推送。',
+      },
+      PULL_TARGET_CHANGED: {
+        badge: 'UPSTREAM',
+        tip: '当前分支的上游拉取目标与推送目标不一致，请在远程设置中核对仓库与分支映射。',
+      },
+    };
+    return { code: resolved, isPush, ...(map[resolved] || {}) };
+  }
   function showSyncNotice(notice) {
     if (syncNoticeTimer) { clearTimeout(syncNoticeTimer); syncNoticeTimer = null; }
     const box = document.getElementById('cd-sync-status');
@@ -540,38 +930,136 @@ const GitPanel = (() => {
     box.replaceChildren();box.hidden=!notice;
     if (!notice) return;
     box.dataset.kind=notice.kind;
-    const summary=document.createElement('div');summary.textContent=notice.text;box.appendChild(summary);
-    if(notice.target){const target=document.createElement('div');target.className='git-sync-target';target.textContent='目标：'+safeSyncText(notice.target);box.appendChild(target);}
-    if (notice.kind === 'error' || notice.kind === 'push-error') {
+    const isErr = notice.kind === 'error' || notice.kind === 'push-error';
+    const guide = isErr ? guideForNotice(notice) : null;
+    const head = document.createElement('div');
+    head.className = 'git-sync-head';
+    const summary=document.createElement('div');
+    summary.className = 'git-sync-summary';
+    summary.textContent=notice.text;
+    head.appendChild(summary);
+    if (guide?.badge) {
+      const badge = document.createElement('span');
+      badge.className = 'git-sync-code';
+      badge.textContent = guide.badge;
+      head.appendChild(badge);
+    }
+    box.appendChild(head);
+    if(notice.target || notice.proxy){
+      const meta=document.createElement('div');
+      meta.className='git-sync-target';
+      const parts = [];
+      if (notice.target) parts.push('目标：'+safeSyncText(notice.target));
+      if (notice.proxy) parts.push('生效代理：'+safeSyncText(notice.proxy));
+      meta.textContent=parts.join(' · ');
+      box.appendChild(meta);
+    }
+    if (guide?.tip) {
+      const tip = document.createElement('div');
+      tip.className = 'git-sync-guide';
+      tip.textContent = '建议：' + guide.tip;
+      box.appendChild(tip);
+    }
+    if (isErr) {
       const operationRoot = root, epoch = rootGeneration;
       const actions=document.createElement('div');actions.className='git-sync-actions';
-      const configure = ['配置认证', () => openRemoteDialog({ remote: notice.remote, target: notice.target, authenticate: true })];
-      const settings = ['远程设置', () => openRemoteDialog({ remote: notice.remote, target: notice.target })];
-      const retryPull = ['重试拉取', () => doPull(notice.strategy)];
+      const configure = ['配置认证', () => openRemoteDialog({ remote: notice.remote, target: notice.target, authenticate: true }), true];
+      const settings = ['远程设置', () => openRemoteDialog({ remote: notice.remote, target: notice.target }), false];
+      const diagnose = ['一键连接体检', () => openRemoteDialog({ remote: notice.remote, target: notice.target, runDiagnose: true }), true];
+      const retryPull = ['重试拉取', () => doPull(notice.strategy), false];
+      const retryPush = ['重试推送', () => openPushPreview(notice.remote), false];
+      const retryCur = notice.kind === 'push-error' ? retryPush : retryPull;
+      const code = guide?.code || notice.code || '';
       let choices;
-      if (notice.code === 'PULL_TARGET_CHANGED') {
-        choices = [settings];
+      if (code === 'PULL_TARGET_CHANGED') {
+        choices = [[settings[0], settings[1], true]];
+      } else if (code === 'REMOTE_MISSING') {
+        choices = [[settings[0], settings[1], true]];
+      } else if (code === 'INDEX_LOCK') {
+        choices = [
+          ['一键清理锁文件', async () => {
+            const cr = await window.myIDE.git.clearIndexLock?.(operationRoot);
+            if (root !== operationRoot || rootGeneration !== epoch) return;
+            if (cr?.ok) { MI.toast('已清理残留的 .git/index.lock，请重试操作', 'ok'); showSyncNotice(null); }
+            else MI.toast(safeSyncText(cr?.error || '清理失败'), 'err');
+          }, true],
+          retryCur,
+        ];
+      } else if (code === 'MISSING_USER') {
+        choices = [
+          ['配置姓名邮箱', () => { if (window.Settings?.open) window.Settings.open('git'); else openAuthorDialog(); }, true],
+        ];
+      } else if (code === 'DIVERGED') {
+        choices = [
+          ['拉取并合并', () => doPull('merge', notice.target), true],
+          ['拉取并变基', () => doPull('rebase', notice.target), false],
+          retryPull,
+        ];
+      } else if (code === 'LOCAL_CHANGES') {
+        choices = [
+          ['搁置改动', () => openShelveDialog(), true],
+          ['去提交', () => { window.App?.showTool?.('git'); focusMessage(); }, false],
+          retryPull,
+        ];
+      } else if (code === 'UNFINISHED') {
+        choices = [
+          ['定位冲突', () => { window.App?.showTool?.('git'); document.getElementById('cd-op-bar')?.scrollIntoView?.({ block: 'nearest' }); }, true],
+          ['终止当前操作', () => doAbort(), false],
+          retryPull,
+        ];
+      } else if (code === 'AUTH') {
+        choices = [configure, ['连接体检', diagnose[1], false], retryCur];
+      } else if (code === 'NETWORK' || code === 'PUSH_TIMEOUT') {
+        choices = [diagnose, retryCur];
       } else if (notice.kind === 'error') {
-        choices = [notice.code === 'AUTH' ? configure : settings, retryPull];
-      } else if (notice.code === 'REMOTE_MISSING') {
-        choices = [settings];
+        choices = [settings, retryPull];
+      } else if (code === 'PUSH_BEHIND') {
+        choices = [
+          ['先拉取', () => doPull('ff', notice.target), true],
+          ['拉取并合并', () => doPull('merge', notice.target), false],
+          ['安全强推', async () => {
+            const yes = await Modal.confirm('安全强推（--force-with-lease）', '以当前本地记录的远程提交为租约强推，若远端又被他人更新将被自动拒绝。确认继续？');
+            if (yes && root === operationRoot && rootGeneration === epoch) doPush(true, { remote: notice.remote, lease: true });
+          }, false],
+          retryPush,
+        ];
+      } else if (code === 'PUSH_REJECTED') {
+        choices = [
+          ['切换/新建分支', () => openBranchDialog(), true],
+          settings,
+          retryPush,
+        ];
       } else {
-        const retryPush = ['重试推送', () => openPushPreview(notice.remote)];
-        const primary = notice.code === 'PUSH_BEHIND'
-          ? ['先拉取', () => doPull('ff', notice.target)]
-          : notice.code === 'AUTH' ? configure : settings;
-        choices = [primary, retryPush];
+        choices = [settings, retryPush];
       }
-      for (const [label, act] of choices) {
+      for (const [label, act, isPrimary] of choices) {
         const button = document.createElement('button');
         button.type = 'button';
-        button.className = 'tb-btn';
+        button.className = 'tb-btn' + (isPrimary ? ' primary' : '');
         button.textContent = label;
         button.onclick = () => {
           if (root === operationRoot && rootGeneration === epoch && box.contains(button)) return act();
         };
         actions.append(button);
       }
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'tb-btn git-sync-copy';
+      copyBtn.textContent = '复制诊断';
+      copyBtn.title = '复制脱敏后的报错与环境信息';
+      copyBtn.onclick = () => {
+        const report = [
+          '操作: ' + (notice.kind === 'push-error' ? 'Git 推送' : 'Git 拉取/操作'),
+          code ? '错误码: ' + code : '',
+          notice.target ? '目标: ' + safeSyncText(notice.target) : '',
+          notice.proxy ? '生效代理: ' + safeSyncText(notice.proxy) : '',
+          '说明: ' + safeSyncText(notice.text),
+          notice.detail ? '原始输出:\n' + safeSyncText(notice.detail) : '',
+        ].filter(Boolean).join('\n');
+        MI.copyText?.(report);
+        MI.toast('已复制 Git 诊断信息', 'ok');
+      };
+      actions.append(copyBtn);
       box.append(actions);
     }
     if(notice.detail){const details=document.createElement('details'),label=document.createElement('summary'),pre=document.createElement('pre');label.textContent='查看详细信息';pre.textContent=safeSyncText(notice.detail);details.append(label,pre);box.append(details);}
@@ -611,7 +1099,7 @@ const GitPanel = (() => {
     finally {syncing=false;}
     if(root!==operationRoot||rootGeneration!==generation){showSyncNotice(null);return;}
     r=r||{ok:false,error:'Git未返回拉取结果，请重试。'};
-    if (!r.ok) { showSyncNotice({kind:'error',code:r.code,text:safeSyncText(r.error),detail:r.detail,target:r.target,remote:r.remote,strategy:strategy||'ff'}); await refresh(); return; }
+    if (!r.ok) { showSyncNotice({kind:'error',code:r.code,text:safeSyncText(r.error),detail:r.detail,target:r.target,remote:r.remote,proxy:r.proxy,strategy:strategy||'ff'}); await refresh(); return; }
     await refresh();
     if(root!==operationRoot||rootGeneration!==generation)return;
     showSyncNotice({kind:r.conflict?'error':'ok',text:r.conflict?'更新遇到冲突，请在下方「解决冲突」中处理。':r.upToDate?'已经是最新代码，无需更新。':'最新代码已拉取。',target:r.target,strategy:strategy||'ff'});
@@ -659,7 +1147,7 @@ const GitPanel = (() => {
       : safeSyncText(r.error);
     showSyncNotice({
       kind: r.ok ? 'ok' : 'push-error',
-      code: r.code, remote, target, detail,
+      code: r.code, remote, target, detail, proxy: r.proxy,
       text: r.ok ? (afterCommit ? '已提交并推送。' : '已推送提交。') : ((afterCommit ? '已提交，但推送失败：' : '推送失败：') + error),
     });
     if (r.ok) {
@@ -3034,7 +3522,12 @@ const GitPanel = (() => {
           if (window.GitLog && GitLog.isOpen()) GitLog.refresh();
         }
       } else {
-        MI.toast('提交失败: ' + (r?.error || '未知错误'), 'err');
+        const err = safeSyncText(r?.error || '未知错误');
+        MI.toast('提交失败: ' + err, 'err');
+        const code = /index\.lock|Another git process/i.test(err) ? 'INDEX_LOCK'
+          : /Author identity unknown|Please tell me who you are|user\.name|user\.email/i.test(err) ? 'MISSING_USER'
+          : /MERGE_HEAD|unmerged|冲突/i.test(err) ? 'UNFINISHED' : undefined;
+        showSyncNotice({ kind: 'error', code, text: '提交失败：' + err, detail: r?.detail || err });
       }
     } finally {
       committing = false;

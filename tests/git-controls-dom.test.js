@@ -135,5 +135,41 @@ async function test(name, run) {
     assert.equal(writes, 1);
     await w.GitPanel.refresh();
   });
+  await test('远程仓库支持一键迁出 URL 内嵌凭证与 4 步连接体检一键修复', async ({ w, q }) => {
+    let remotes = [{ name: 'origin', url: 'http://reed:pass123@134.175.67.86:3000/reed/work-docs.git', branches: [] }];
+    let migrated = null, proxyFixed = null, lockCleared = 0;
+    w.myIDE.git.listRemotes = async () => ({ remotes });
+    w.myIDE.git.addRemote = async (_root, cfg) => {
+      migrated = cfg;
+      remotes = [{ name: cfg.name, url: cfg.url, branches: [] }];
+      return { ok: true };
+    };
+    w.myIDE.git.clearIndexLock = async () => { lockCleared++; return { ok: true, removed: true }; };
+    w.myIDE.git.setHostDirectProxy = async (_root, cfg) => { proxyFixed = cfg; return { ok: true, origin: cfg.url }; };
+    w.myIDE.git.diagnoseRemote = async (_root, opts) => ({
+      ok: true,
+      env: { branch: 'main', upstream: 'origin/main', host: '134.175.67.86:3000', origin: 'http://134.175.67.86:3000', userName: 'reed', userEmail: 'reed@test', proxy: 'http://127.0.0.1:7890', indexLock: { exists: true, ageMs: 60000 }, opState: 'NORMAL' },
+      steps: opts?.probe ? [
+        { id: 'repo', state: 'err', code: 'INDEX_LOCK', title: '1. 发现残留锁文件', desc: '阻塞提交' },
+        { id: 'network', state: 'err', code: 'PROXY_UNREACHABLE', title: '2. 代理不可达', desc: '无法连接代理' },
+      ] : [],
+    });
+    await w.GitPanel.openRemoteDialog();
+    await tick();
+    const migBtn = q('.rm-migrate-btn');
+    assert(migBtn, '地址内嵌凭证时展示一键迁出按钮');
+    await migBtn.onclick();
+    await tick();
+    assert.equal(migrated.url, 'http://134.175.67.86:3000/reed/work-docs.git', '迁出后清理地址内明文凭证');
+    assert.equal(JSON.parse(w.localStorage.getItem('myide-git-auth-map'))['134.175.67.86:3000'].username, 'reed', '同时保存到 MyIDE 安全凭证');
+    await q('#rm-run-diag').onclick();
+    await tick();
+    const fixes = [...w.document.querySelectorAll('.rm-step-fix')];
+    assert.equal(fixes.length, 2, '体检渲染每步对应的修复按钮');
+    await fixes[0].onclick();
+    assert.equal(lockCleared, 1, '点击清理锁文件调用 clearIndexLock');
+    await fixes[1].onclick();
+    assert.equal(proxyFixed.url, 'http://134.175.67.86:3000', '点击设为直连调用 setHostDirectProxy');
+  });
   console.log('Git操作入口 ' + passed + ' 通过 / 0 失败');
 })().catch(error => { console.error(error.stack); process.exitCode = 1; });

@@ -1504,6 +1504,253 @@ async function checkRemote(dir, { name, auth } = {}) {
   }
 }
 
+function tcpProbe(hostname, port, timeoutMs = 4500) {
+  return new Promise((resolve) => {
+    const net = require('net');
+    const started = Date.now();
+    let settled = false;
+    const sock = net.createConnection({ host: hostname, port });
+    const done = (res) => {
+      if (settled) return;
+      settled = true;
+      try { sock.destroy(); } catch {}
+      resolve({ ...res, ms: Date.now() - started });
+    };
+    sock.setTimeout(timeoutMs, () => done({ ok: false, error: '连接超时（' + Math.round(timeoutMs / 1000) + 's）' }));
+    sock.on('connect', () => done({ ok: true }));
+    sock.on('error', (err) => done({ ok: false, error: err.code || err.message || '连接失败' }));
+  });
+}
+
+// 一键连接体检：分 4 步检查「仓库状态 → 网络/代理 → 身份与认证 → 推送握手」。
+// probe=false 时只返回本地环境摘要（弹窗打开瞬时加载，不发网络包）。
+async function diagnoseRemote(dir, { name, auth, probe = true } = {}) {
+  const { yes, root } = await isRepo(dir);
+  if (!yes) return { ok: false, error: '不是 Git 仓库' };
+  const branch = await currentBranch(root).catch(() => null);
+  const remotes = await git.listRemotes({ fs, dir: root }).catch(() => []);
+  const target = (name && remotes.find((r) => r.remote === name))
+    || remotes.find((r) => r.remote === 'origin')
+    || remotes[0]
+    || null;
+  const url = target?.url || '';
+  const isHttp = /^https?:\/\//i.test(url);
+  let endpoint = null;
+  if (isHttp) { try { endpoint = new URL(url); } catch {} }
+  const upstreamRemote = branch && branch !== '(无提交)'
+    ? await git.getConfig({ fs, dir: root, path: 'branch.' + branch + '.remote' }).catch(() => null)
+    : null;
+  const upstreamMerge = branch && branch !== '(无提交)'
+    ? await git.getConfig({ fs, dir: root, path: 'branch.' + branch + '.merge' }).catch(() => null)
+    : null;
+  const upstream = upstreamRemote && upstreamMerge
+    ? upstreamRemote + '/' + String(upstreamMerge).replace(/^refs\/heads\//, '')
+    : (target && branch && branch !== '(无提交)' ? target.remote + '/' + branch : null);
+  const userCfg = await getUserConfig(root).catch(() => ({ name: '', email: '' }));
+  const op = await nativeGit.opState(root).catch(() => ({ state: 'NORMAL' }));
+  const lockPath = path.join(root, '.git', 'index.lock');
+  let indexLock = { exists: false, ageMs: 0 };
+  try {
+    const st = fs.lstatSync(lockPath);
+    if (st.isFile()) indexLock = { exists: true, ageMs: Math.max(0, Date.now() - st.mtimeMs) };
+  } catch {}
+  const proxy = isHttp ? await gitConfigProxy(root, url).catch(() => null) : null;
+  const host = endpoint?.host || '';
+  const hasEmbeddedCred = !!(endpoint && (endpoint.username || endpoint.password));
+  const hasSavedAuth = !!(host && auth?.[host]?.username);
+  const env = {
+    branch: branch || '',
+    upstream,
+    remote: target?.remote || null,
+    host,
+    origin: endpoint ? endpoint.protocol + '//' + endpoint.host : '',
+    isHttp,
+    hasEmbeddedCred,
+    hasSavedAuth,
+    userName: userCfg.name || '',
+    userEmail: userCfg.email || '',
+    proxy: proxy || null,
+    indexLock,
+    opState: op?.state || 'NORMAL',
+  };
+  if (!probe) return { ok: true, env, steps: [] };
+
+  const steps = [];
+  // Step 1: 仓库状态与锁文件
+  if (indexLock.exists) {
+    const mins = Math.max(1, Math.round(indexLock.ageMs / 60000));
+    steps.push({
+      id: 'repo', state: 'err', code: 'INDEX_LOCK',
+      title: '1. 发现残留锁文件 .git/index.lock',
+      desc: `锁文件已存在约 ${mins} 分钟，会阻塞所有提交、拉取与切分支操作。若确认没有其他 Git 进程在运行，可一键清理。`,
+    });
+  } else if (env.opState !== 'NORMAL') {
+    steps.push({
+      id: 'repo', state: 'err', code: 'UNFINISHED',
+      title: `1. 存在未完成的 ${env.opState} 操作`,
+      desc: '上一次合并/变基尚未收尾，会阻塞拉取和切换分支。请先处理面板中的冲突或终止该操作。',
+    });
+  } else {
+    steps.push({
+      id: 'repo', state: 'ok', code: 'OK',
+      title: '1. 仓库状态正常',
+      desc: `无残留锁文件，当前分支 ${env.branch || '(无提交)'}，工作状态正常`,
+    });
+  }
+
+  // Step 2: 网络与代理
+  let netOk = true;
+  if (!target) {
+    netOk = false;
+    steps.push({
+      id: 'network', state: 'err', code: 'REMOTE_MISSING',
+      title: '2. 尚未配置远程仓库',
+      desc: '当前仓库没有远程连接，请先点击上方「添加仓库」。',
+    });
+  } else if (isHttp && endpoint) {
+    const cleanHost = endpoint.hostname;
+    const cleanPort = Number(endpoint.port) || (endpoint.protocol === 'https:' ? 443 : 80);
+    if (proxy) {
+      let pu = null;
+      try { pu = new URL(proxy); } catch {}
+      const pHost = pu?.hostname || '';
+      const pPort = Number(pu?.port) || (pu?.protocol === 'https:' ? 443 : 80);
+      const pr = pHost ? await tcpProbe(pHost, pPort, 4000) : { ok: false, error: '代理地址格式无效' };
+      if (!pr.ok) {
+        netOk = false;
+        steps.push({
+          id: 'network', state: 'err', code: 'PROXY_UNREACHABLE',
+          title: '2. 代理配置不可达导致连不上远程',
+          desc: `Git 生效代理为 ${proxy}，但连接失败（${pr.error}）。如果是内网/自建服务 ${host}，建议为该主机设为直连。`,
+        });
+      } else {
+        steps.push({
+          id: 'network', state: 'ok', code: 'OK',
+          title: `2. 代理连通（${pr.ms} ms）`,
+          desc: `当前通过代理 ${proxy} 访问 ${host}`,
+        });
+      }
+    } else {
+      const tr = await tcpProbe(cleanHost, cleanPort, 4500);
+      if (!tr.ok) {
+        netOk = false;
+        steps.push({
+          id: 'network', state: 'err', code: 'NETWORK_UNREACHABLE',
+          title: `2. 无法连接 ${host}`,
+          desc: `直连 ${cleanHost}:${cleanPort} 失败（${tr.error}）。请检查网络、VPN/内网连通性、端口或 Git 代理配置。`,
+        });
+      } else {
+        steps.push({
+          id: 'network', state: 'ok', code: 'OK',
+          title: `2. 网络直连正常（${tr.ms} ms）`,
+          desc: `直连 ${cleanHost}:${cleanPort} 成功，无代理拦截`,
+        });
+      }
+    }
+  } else {
+    steps.push({
+      id: 'network', state: 'ok', code: 'SSH_NATIVE',
+      title: '2. 使用系统 Git / SSH 通道',
+      desc: '非 HTTP(S) 远程将由本机 Git 负责网络与密钥连接',
+    });
+  }
+
+  // Step 3: 提交身份与认证来源
+  if (!env.userName || !env.userEmail) {
+    steps.push({
+      id: 'auth', state: 'warn', code: 'MISSING_USER',
+      title: '3. 未配置 Git 提交者姓名或邮箱',
+      desc: '提交代码时 Git 会要求 user.name 和 user.email。',
+    });
+  } else if (isHttp && hasEmbeddedCred && !hasSavedAuth) {
+    steps.push({
+      id: 'auth', state: 'warn', code: 'EMBEDDED_CRED',
+      title: '3. 身份已配置（建议迁出 URL 内嵌凭证）',
+      desc: `提交者 ${env.userName} <${env.userEmail}>；仓库地址里直接写了密码/令牌，改密码后容易引发 401 或与新凭证冲突。`,
+    });
+  } else {
+    const src = !isHttp ? '系统 SSH / Git 凭证' : hasSavedAuth ? 'MyIDE 安全凭证' : '系统 Git 凭证或匿名';
+    steps.push({
+      id: 'auth', state: 'ok', code: 'OK',
+      title: '3. 提交身份与凭证来源正常',
+      desc: `提交者 ${env.userName} <${env.userEmail}> · 认证源：${src}`,
+    });
+  }
+
+  // Step 4: 推送服务握手验证
+  if (!target || !netOk) {
+    steps.push({
+      id: 'handshake', state: 'warn', code: 'SKIPPED',
+      title: '4. 推送服务握手（已跳过）',
+      desc: '请先修复前面的网络或远程配置问题后再验证。',
+    });
+  } else if (isHttp) {
+    const ck = await checkRemote(root, { name: target.remote, auth });
+    if (ck.ok) {
+      const srcMap = { myide: 'MyIDE 安全凭证', url: '地址内嵌凭证', system: '系统 Git 凭证', legacy: '旧版凭证', anonymous: '匿名访问' };
+      steps.push({
+        id: 'handshake', state: 'ok', code: 'OK',
+        title: '4. 推送服务握手通过',
+        desc: `已连通 ${target.remote}（使用${srcMap[ck.authSource] || '默认认证'}），分支写权限以实际推送为准`,
+      });
+    } else {
+      const isAuthErr = /40[13]|拒绝访问|认证|令牌|用户名|permission|auth/i.test(ck.error || '');
+      steps.push({
+        id: 'handshake', state: 'err', code: isAuthErr ? 'AUTH' : 'NETWORK',
+        title: isAuthErr ? '4. 认证被拒绝（401 / 403）' : '4. 推送服务握手失败',
+        desc: ck.error || '未能完成推送服务握手，请检查凭证、权限或网络代理。',
+      });
+    }
+  } else {
+    const N = require('./git-native');
+    const lr = await N.run(['ls-remote', '--heads', target.remote], { cwd: root, timeout: 12000, env: { ...N.NO_EDIT, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' } });
+    if (lr.ok) {
+      steps.push({ id: 'handshake', state: 'ok', code: 'OK', title: '4. 远程连接握手通过', desc: `已通过本机 Git 连通 ${target.remote}` });
+    } else {
+      const raw = String(lr.stderr || lr.error || '');
+      const isAuthErr = /permission denied|publickey|authentication|40[13]/i.test(raw);
+      steps.push({
+        id: 'handshake', state: 'err', code: isAuthErr ? 'AUTH' : 'NETWORK',
+        title: isAuthErr ? '4. SSH / 远程认证失败' : '4. 无法连通远程仓库',
+        desc: raw.trim().split('\n')[0] || '请检查本机 SSH 密钥或网络连接',
+      });
+    }
+  }
+
+  return { ok: true, env, steps };
+}
+
+async function clearIndexLock(dir) {
+  const { yes, root } = await isRepo(dir);
+  if (!yes) return { ok: false, error: '不是 Git 仓库' };
+  const lockPath = path.join(root, '.git', 'index.lock');
+  try {
+    const st = fs.lstatSync(lockPath);
+    if (!st.isFile()) return { ok: false, error: '目标不是常规锁文件，已拒绝删除' };
+    fs.unlinkSync(lockPath);
+    return { ok: true, removed: true };
+  } catch (e) {
+    if (e && e.code === 'ENOENT') return { ok: true, removed: false };
+    return { ok: false, error: '清理锁文件失败：' + String(e.message || e) };
+  }
+}
+
+async function setHostDirectProxy(dir, { url } = {}) {
+  const { yes, root } = await isRepo(dir);
+  if (!yes) return { ok: false, error: '不是 Git 仓库' };
+  let parsed;
+  try { parsed = new URL(String(url || '').trim()); } catch { return { ok: false, error: '无效的 HTTP(S) 仓库地址' }; }
+  if (!/^https?:$/i.test(parsed.protocol) || !parsed.host) return { ok: false, error: '仅支持为 HTTP(S) 主机配置直连' };
+  const origin = parsed.protocol + '//' + parsed.host;
+  try {
+    await git.setConfig({ fs, dir: root, path: 'http.' + origin + '.proxy', value: '' });
+    nativeGit.clearProxyCache?.(root);
+    return { ok: true, origin };
+  } catch (e) {
+    return { ok: false, error: '写入直连配置失败：' + String(e.message || e) };
+  }
+}
+
 async function removeRemote(dir, name) {
   const { yes, root } = await isRepo(dir);
   if (!yes) return { ok: false, error: '不是 Git 仓库' };
@@ -1588,32 +1835,33 @@ async function pullRemote(dir, { auth, strategy, expectedTarget } = {}) {
     const mismatch = targetMismatch(target);
     if (mismatch) return mismatch;
     const env = {...nativeGit.NO_EDIT, GCM_INTERACTIVE:'never', GIT_TERMINAL_PROMPT:'0'};
-    const fail = (result, phase) => {
+    const fail = async (result, phase) => {
       const detail = String(result.stderr?.trim() || result.stdout?.trim() || result.error || 'Git未返回结果')
         .replace(/(https?:\/\/)[^\s/@]+(?::[^\s/@]*)?@/gi, '$1***@');
-      let code='GIT_FAILED', error='拉取未完成，请查看详细信息后重试';
-      if (/would be overwritten|local changes|Please commit.*stash/i.test(detail)) {code='LOCAL_CHANGES';error='本地修改挡住了更新。请先提交，或用「搁置改动」保留后再拉取；仅加入Git暂存区不能解决。';}
+      let code='GIT_FAILED', error='拉取未完成，请查看详细信息后重试', proxy=null;
+      if (/index\.lock|Another git process seems to be running/i.test(detail)) {code='INDEX_LOCK';error='仓库存在残留锁文件 .git/index.lock，阻塞了本次拉取。';}
+      else if (/would be overwritten|local changes|Please commit.*stash/i.test(detail)) {code='LOCAL_CHANGES';error='本地修改挡住了更新。请先提交，或用「搁置改动」保留后再拉取；仅加入Git暂存区不能解决。';}
       else if (/not possible to fast-forward|not a fast-forward|diverg/i.test(detail)) {code='DIVERGED';error='本地与远程提交已分叉，双方都有新提交，不能直接更新。请在「拉取方式」中选择合并或变基。';}
       else if (/Authentication failed|could not read Username|could not read Password|401|403|Permission denied/i.test(detail)) {code='AUTH';error='远程登录失败。请打开「远程设置」检查账号或访问令牌。';}
-      else if (/resolve host|connect|TLS|SSL|timed out|timeout|network/i.test(detail)) {code='NETWORK';error='无法连接远程仓库。请检查网络或Git代理，然后重试。';}
+      else if (/resolve host|connect|ECONNREFUSED|ECONNRESET|ETIMEDOUT|TLS|SSL|timed? out|timeout|network/i.test(detail)) {code='NETWORK';proxy=await gitConfigProxy(root, pr.url).catch(()=>null);error='无法连接远程仓库。请检查网络或Git代理，然后重试。';}
       else if (/MERGE_HEAD|unmerged|resolve your current index|rebase.*progress/i.test(detail)) {code='UNFINISHED';error='上一次合并或变基尚未完成，请先处理面板中的冲突。';}
-      return {ok:false, strategy:strat, code, error, detail, target, phase, remote};
+      return {ok:false, strategy:strat, code, error, detail, target, phase, remote, ...(proxy ? { proxy } : {})};
     };
     const before = await nativeGit.run(['rev-parse','HEAD'], {cwd:root,env});
     // 明确只取当前分支的上游，不把抓取所有分支后的任意FETCH_HEAD当作更新目标。
     const fetched = await nativeGit.run(['fetch','--no-tags','--',remote,ref], {cwd:root,timeout:120000,env});
-    if (!fetched.ok) return fail(fetched,'fetch');
+    if (!fetched.ok) return await fail(fetched,'fetch');
     const fetchedHead = await nativeGit.run(['rev-parse','--verify','FETCH_HEAD^{commit}'], {cwd:root,env});
-    if (!fetchedHead.ok) return fail(fetchedHead,'fetch');
+    if (!fetchedHead.ok) return await fail(fetchedHead,'fetch');
     const head = fetchedHead.stdout.trim();
     if (!/^[a-f0-9]{40,64}$/i.test(head)) return {ok:false,error:'远程提交标识无效，未更新本地文件',target};
     if (strat==='ff' || strat==='ff-only') {
       const merged = await nativeGit.run(['merge','--ff-only',head], {cwd:root,timeout:30000,env});
-      if (!merged.ok) return fail(merged,'merge');
+      if (!merged.ok) return await fail(merged,'merge');
       return {ok:true,strategy:strat,target,oid:head,upToDate:before.ok&&before.stdout.trim()===head};
     }
     const merged = strat==='rebase' ? await nativeGit.rebase(root,head) : await nativeGit.merge(root,head);
-    if (!merged.ok) return fail({error:merged.error},strat);
+    if (!merged.ok) return await fail({error:merged.error},strat);
     return {...merged,ok:true,strategy:strat,target};
   }
   const mismatch = targetMismatch(pr.name + '/' + branch);
@@ -1640,40 +1888,68 @@ async function pullRemote(dir, { auth, strategy, expectedTarget } = {}) {
         const m = await nativeGit.merge(root, head, { ffOnly: true });
         if (!m.ok) {
           const why = String(m.error || '');
-          if (/not possible to fast-forward|not a fast-forward/i.test(why)) {
-            return { ok: false, strategy: strat, error: '本地与远程已分叉：请换「拉取并合并 / 拉取并变基」，或先处理本地更改' };
+          const tgt = pr.name + '/' + branch;
+          if (/index\.lock|Another git process seems to be running/i.test(why)) {
+            return { ok: false, code: 'INDEX_LOCK', remote: pr.name, target: tgt, strategy: strat, error: '仓库存在残留锁文件 .git/index.lock，阻塞了本次拉取。', detail: why };
+          }
+          if (/not possible to fast-forward|not a fast-forward|diverg/i.test(why)) {
+            return { ok: false, code: 'DIVERGED', remote: pr.name, target: tgt, strategy: strat, error: '本地与远程已分叉：请换「拉取并合并 / 拉取并变基」，或先处理本地更改', detail: why };
           }
           // 真有未提交改动时原生 git 会拒绝并**保持工作区与 refs 原样**（这正是要的行为）
-          if (/would be overwritten|local changes/i.test(why)) {
-            return { ok: false, strategy: strat, error: '本地有未提交的改动，会被远程更新覆盖：先提交或暂存后再拉取' };
+          if (/would be overwritten|local changes|Please commit.*stash/i.test(why)) {
+            return { ok: false, code: 'LOCAL_CHANGES', remote: pr.name, target: tgt, strategy: strat, error: '本地有未提交的改动，会被远程更新覆盖：先提交或暂存后再拉取', detail: why };
           }
-          return { ok: false, strategy: strat, error: why };
+          if (/MERGE_HEAD|unmerged|resolve your current index|rebase.*progress/i.test(why)) {
+            return { ok: false, code: 'UNFINISHED', remote: pr.name, target: tgt, strategy: strat, error: '上一次合并或变基尚未完成，请先处理面板中的冲突。', detail: why };
+          }
+          return { ok: false, strategy: strat, remote: pr.name, target: tgt, error: why, detail: why };
         }
         return { ok: true, oid: head, strategy: strat };
       });
     } catch (e) {
       const msg = String(e.message || e);
-      if (/HTTP Error: 40[13]/.test(msg)) return { ok: false, code: 'AUTH', remote: pr.name, target: pr.name + '/' + branch, error: friendlyNetError(e, pr) };
-      if (msg.includes('fast-forward') || msg.includes('Not a fast-forward')) {
-        return { ok: false, error: '本地与远程已分叉：请换「拉取并合并 / 拉取并变基」，或先处理本地更改' };
+      const tgt = pr.name + '/' + branch;
+      if (/HTTP Error: 40[13]/i.test(msg)) return { ok: false, code: 'AUTH', remote: pr.name, target: tgt, error: friendlyNetError(e, pr), detail: msg };
+      if (/fast-forward|Not a fast-forward|diverg/i.test(msg)) {
+        return { ok: false, code: 'DIVERGED', remote: pr.name, target: tgt, error: '本地与远程已分叉：请换「拉取并合并 / 拉取并变基」，或先处理本地更改', detail: msg };
       }
-      return { ok: false, error: msg };
+      if (/ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|TLS|SSL|timed? out|timeout|network|代理/i.test(msg)) {
+        const proxy = await gitConfigProxy(root, pr.url).catch(() => null);
+        return { ok: false, code: 'NETWORK', remote: pr.name, target: tgt, error: friendlyNetError(e, pr), detail: msg, ...(proxy ? { proxy } : {}) };
+      }
+      return { ok: false, remote: pr.name, target: tgt, error: msg, detail: msg };
     }
   }
   // ---- 以下策略走原生 git ----
   const N = require('./git-native');
   const f = await N.run(['fetch', '--prune', pr.name], { cwd: root, timeout: 120000, env: N.NO_EDIT });
-  if (!f.ok) return { ok: false, error: '拉取失败：' + (f.stderr.trim() || f.error) };
+  if (!f.ok) {
+    const raw = String(f.stderr.trim() || f.error || '');
+    const tgt = pr.name + '/' + branch;
+    let code = 'GIT_FAILED';
+    if (/index\.lock|Another git process/i.test(raw)) code = 'INDEX_LOCK';
+    else if (/Authentication failed|could not read (?:username|password)|401|403|Permission denied/i.test(raw)) code = 'AUTH';
+    else if (/resolve host|connect|TLS|SSL|timed? out|timeout|network/i.test(raw)) code = 'NETWORK';
+    const proxy = code === 'NETWORK' ? await gitConfigProxy(root, pr.url).catch(() => null) : null;
+    return { ok: false, code, remote: pr.name, target: tgt, error: '拉取失败：' + raw, detail: raw, ...(proxy ? { proxy } : {}) };
+  }
   // ⚠ ff 与 ff-only 都是"只快进"：以前 ff 只在 isomorphic 分支成立，落到原生后会被当成 merge
   //   （分叉时静默建合并提交）——本地路径远程现在也走原生，这里必须补上，否则语义不一致。
   if (strat === 'ff-only' || strat === 'ff') {
     const m = await N.run(['merge', '--ff-only', 'FETCH_HEAD'], { cwd: root, timeout: 30000, env: N.NO_EDIT });
     if (m.ok) return { ok: true, strategy: strat };
     const why = m.stderr.trim() || m.stdout.trim() || m.error;
+    const tgt = pr.name + '/' + branch;
+    const isLocal = /would be overwritten|local changes|Please commit.*stash/i.test(why);
+    const isLock = /index\.lock|Another git process/i.test(why);
     return {
-      ok: false, strategy: strat,
-      error: strat === 'ff-only' ? '不是快进（本地与远程已分叉）：' + why
+      ok: false, strategy: strat, remote: pr.name, target: tgt,
+      code: isLock ? 'INDEX_LOCK' : isLocal ? 'LOCAL_CHANGES' : 'DIVERGED',
+      error: isLock ? '仓库存在残留锁文件 .git/index.lock，阻塞了本次拉取。'
+        : isLocal ? '本地修改挡住了更新。请先提交，或用「搁置改动」保留后再拉取。'
+        : strat === 'ff-only' ? '不是快进（本地与远程已分叉）：' + why
         : '本地与远程已分叉：请换「拉取并合并 / 拉取并变基」，或先处理本地更改',
+      detail: why,
     };
   }
   const r = strat === 'rebase' ? await N.rebase(root, 'FETCH_HEAD') : await N.merge(root, 'FETCH_HEAD');
@@ -1710,12 +1986,15 @@ async function pushRemote(dir, { auth, remote, force } = {}) {
   const host = hostOf(pushUrl);
   const hasAppCredential = !!(auth?.[host]?.username || auth?.username || auth?.['*']?.username);
   const nativeOnly = needNativeRemote(pushUrl);
-  function fail(raw, phase, timedOut = false) {
+  async function fail(raw, phase, timedOut = false) {
     const detail = String(raw || 'Git 未返回推送结果').replace(/(https?:\/\/)[^\s/@]+@/gi, '$1***@');
-    let code = 'PUSH_FAILED', error = detail;
-    if (timedOut || /timed? out|timeout|too slow/i.test(detail)) {
+    let code = 'PUSH_FAILED', error = detail, proxy = null;
+    if (/index\.lock|Another git process seems to be running/i.test(detail)) {
+      code = 'INDEX_LOCK'; error = '仓库存在残留锁文件 .git/index.lock，阻塞了本次推送。';
+    } else if (timedOut || /timed? out|timeout|too slow/i.test(detail)) {
       code = 'PUSH_TIMEOUT';
-      error = phase === 'connect' ? '连接推送服务超时。请检查网络后重试。' :
+      proxy = await gitConfigProxy(root, pushUrl).catch(() => null);
+      error = phase === 'connect' ? '连接推送服务超时。请检查网络或代理后重试。' :
         '推送等待超时，远端是否已收到提交尚未确认。可重试普通推送。';
     } else if (/fetch first|\bbehind\b|non[- ]fast[- ]forward|not[- ]fast[- ]forward/i.test(detail)) {
       code = 'PUSH_BEHIND'; error = '远程有新提交，请先拉取再推送。';
@@ -1723,8 +2002,12 @@ async function pushRemote(dir, { auth, remote, force } = {}) {
       code = 'PUSH_REJECTED'; error = '服务端拒绝推送 ' + remoteBranch + '，请检查分支保护或提交规则。';
     } else if (/authentication failed|could not read (?:username|password)|permission denied|(?:HTTP Error:|returned error:)\s*40[13]/i.test(detail)) {
       code = 'AUTH'; error = friendlyNetError({message: detail}, {url: pushUrl});
+    } else if (/resolve host|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|Failed to connect|Could not connect|TLS|SSL|network|代理/i.test(detail)) {
+      code = 'NETWORK';
+      proxy = await gitConfigProxy(root, pushUrl).catch(() => null);
+      error = '无法连接推送服务，请检查网络或 Git 代理配置。';
     }
-    return { ok: false, code, error, detail, remote: pr.name, branch: remoteBranch };
+    return { ok: false, code, error, detail, remote: pr.name, branch: remoteBranch, ...(proxy ? { proxy } : {}) };
   }
   const native = nativeOnly || (!hasAppCredential && (await nativeGit.info(false).catch(() => null))?.git?.available);
   if (native) {
@@ -1735,7 +2018,7 @@ async function pushRemote(dir, { auth, remote, force } = {}) {
     ];
     const env = { ...nativeGit.NO_EDIT, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
     const r = await nativeGit.run(args, { cwd: root, timeout: 600000, env });
-    return r.ok ? success : fail(r.stderr.trim() || r.error, 'push', r.timedOut);
+    return r.ok ? success : await fail(r.stderr.trim() || r.error, 'push', r.timedOut);
   }
   let phase = 'connect';
   async function pushWithAppClient(url) {
@@ -1755,7 +2038,7 @@ async function pushRemote(dir, { auth, remote, force } = {}) {
   try {
     return configuredPushUrl ? await pushWithAppClient(pushUrl) : await withRemoteUrlFix(root, pr, pushWithAppClient);
   } catch (e) {
-    return fail(e.message || e, phase);
+    return await fail(e.message || e, phase);
   }
 }
 
@@ -2421,7 +2704,7 @@ module.exports = {
   diffWorkdir, diffCommit, diffRefs, compareRefs, commitFiles, diffLines, buildHunks, linesOf, matrixToStatus,
   // M3：双区差异 + hunk 级暂存/取消暂存/回退（+ 供测试直接验的纯拼接函数）
   diffUnstaged, diffStaged, stageHunk, unstageHunk, revertHunk, applyHunkToText,
-  listRemotes, addRemote, removeRemote, checkRemote, fetchRemote, pullRemote, pushRemote, aheadBehind,
+  listRemotes, addRemote, removeRemote, checkRemote, diagnoseRemote, clearIndexLock, setHostDirectProxy, fetchRemote, pullRemote, pushRemote, aheadBehind,
   listTags, createTag, revertCommit, cherryPick, listPushCommits,
   shelveCreate, shelveList, shelveApply, shelveDelete, logFile, blame,
   addToGitignore, removeFromGitignore, listIgnored,
@@ -2429,4 +2712,4 @@ module.exports = {
 };
 // 导出的写操作共用仓库队列；内部调用保留原流程，不递归获取同一把队列锁。
 const serializeGit=require('./git-queue').createQueue();
-for(const name of ['commit','checkout','createBranch','discard','discardFiles','stageHunk','unstageHunk','revertHunk','pullRemote','shelveCreate','shelveApply','revertCommit','cherryPick','ignoreSave','ignoreUntrack','ignoreSkipWorktree']){const original=module.exports[name];module.exports[name]=(dir,...args)=>serializeGit(dir,()=>original(dir,...args));}
+for(const name of ['commit','checkout','createBranch','discard','discardFiles','stageHunk','unstageHunk','revertHunk','pullRemote','shelveCreate','shelveApply','revertCommit','cherryPick','ignoreSave','ignoreUntrack','ignoreSkipWorktree','clearIndexLock','setHostDirectProxy']){const original=module.exports[name];module.exports[name]=(dir,...args)=>serializeGit(dir,()=>original(dir,...args));}

@@ -54,5 +54,34 @@ async function test(name,fn){const f=fixture();try{await f.w.GitPanel.refresh();
   assert(toasts.some(([m])=>m.includes('已有同步任务在进行中')),'同步冲突时明确告知用户: '+JSON.stringify(toasts));
   finishPull({ok:true,upToDate:true});await pulling;
  });
+ await test('Git 失败引导卡按故障类型给精准修复动作，并支持复制脱敏诊断',async({w})=>{
+  const copied=[];w.MI.copyText=t=>copied.push(t);
+  let lastPullOpts=null;
+  w.myIDE.git.pull=async(_d,o)=>{lastPullOpts=o;if(o.strategy==='ff')return{ok:false,code:'DIVERGED',error:'本地与远程提交已分叉',target:'origin/dev',detail:'fatal: Not possible to fast-forward'};return{ok:true,target:'origin/dev'};};
+  await w.GitPanel.doPull('ff');
+  const box=w.document.getElementById('cd-sync-status');
+  assert(box.textContent.includes('DIVERGED')&&box.textContent.includes('建议：'),'展示错误码与白话建议');
+  const mergeBtn=[...box.querySelectorAll('button')].find(b=>b.textContent==='拉取并合并');
+  assert(mergeBtn,'分叉失败直接给「拉取并合并」主按钮');
+  assert([...box.querySelectorAll('button')].some(b=>b.textContent==='拉取并变基'),'分叉失败直接给「拉取并变基」按钮');
+  box.querySelector('.git-sync-copy').click();
+  assert(copied.length===1&&copied[0].includes('DIVERGED')&&copied[0].includes('origin/dev'),'一键复制结构化诊断信息');
+  mergeBtn.click();await tick();await tick();
+  assert.equal(lastPullOpts.strategy,'merge','点击「拉取并合并」直接以 merge 策略重拉');
+  // 锁文件阻塞 → 一键清理
+  let cleared=0;
+  w.myIDE.git.clearIndexLock=async()=>{cleared++;return{ok:true,removed:true};};
+  w.myIDE.git.pull=async()=>({ok:false,code:'INDEX_LOCK',error:'存在残留锁文件',target:'origin/dev'});
+  await w.GitPanel.doPull('ff');
+  const lockBtn=[...box.querySelectorAll('button')].find(b=>b.textContent==='一键清理锁文件');
+  assert(lockBtn,'锁文件错误直接给「一键清理锁文件」');
+  await lockBtn.onclick();
+  assert.equal(cleared,1,'点击调用 clearIndexLock');
+  // 网络代理超时 → 显示生效代理与一键连接体检
+  w.myIDE.git.pull=async()=>({ok:false,code:'NETWORK',error:'无法连接远程仓库',target:'origin/dev',proxy:'http://127.0.0.1:7890'});
+  await w.GitPanel.doPull('ff');
+  assert(box.textContent.includes('生效代理：http://127.0.0.1:7890'),'显示当前生效代理');
+  assert([...box.querySelectorAll('button')].some(b=>b.textContent==='一键连接体检'),'网络失败直接给「一键连接体检」');
+ });
  console.log('Git同步界面 '+passed+' 通过 / 0 失败');
 })().catch(e=>{console.error(e.stack);process.exitCode=1;});

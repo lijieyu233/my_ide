@@ -205,6 +205,12 @@ function proxyFor(root, url) {
   });
 }
 
+function clearProxyCache(root) {
+  if (!root) { proxyCache.clear(); return; }
+  const prefix = root + '\n';
+  for (const k of proxyCache.keys()) if (k.startsWith(prefix)) proxyCache.delete(k);
+}
+
 // 给自检/设置页用的形状（能安全过 IPC 的纯数据）
 async function info(force) {
   const i = await probe(force);
@@ -782,7 +788,7 @@ const ROUTING_DOC = {
 };
 
 module.exports = {
-  setConfigPath, probe, info, setExe, testExe, run, runRetry, credentialFill, proxyFor,
+  setConfigPath, probe, info, setExe, testExe, run, runRetry, credentialFill, proxyFor, clearProxyCache,
   getExe: () => configuredExe() || 'git', EMPTY_CAPS,
   // M4：分支工作流与冲突（本机 git；无本机 git 时由上层按 caps 隐藏）
   opState, conflicts, conflictSides, resolveFile, merge, rebase, continueOp, skipOp, abortOp,
