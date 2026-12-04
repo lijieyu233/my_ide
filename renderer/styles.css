@@ -951,7 +951,7 @@ body.theme-light-family .tab.active {
 }
 .md-split-divider:hover, .md-split-divider.dragging { background: var(--accent); }
 .md-split .md-split-preview { flex: 1; min-width: 0; overflow: auto; background: var(--bg); }
-.md-split .md-split-preview .md-view { max-width: none; padding: 16px 20px; }
+.md-split .md-split-preview .md-view { max-width: none; padding: 16px 20px; --md-table-bleed: 0px !important; }
 
 /* ---------- Markdown 实时预览（Obsidian 式块编辑器） ---------- */
 /* CM6 以 .cm-content 边框盒和行内边距定位选区，横向留白放在滚动区。 */
@@ -1243,15 +1243,62 @@ textarea.editor {
 .co-bug { --co-color: var(--callout-bug); }
 .co-abstract, .co-summary, .co-tldr { --co-color: var(--callout-abstract); }
 .co-todo { --co-color: var(--callout-todo); }
-/* 表格容器与样式（方案B：圆角发丝线外框 + 柔和微网格 + 横向滚动不裁切圆角；与 live .cm-md-table 同源） */
-.md-view .md-table-wrap {
+/* 表格容器与样式（方案B：圆角发丝线外框 + 宽表自动破框吃满编辑区 + 智能最小列宽横滚 + 全屏查看；与 live .cm-md-table 同源） */
+.md-view .md-table-box {
+  position: relative;
   margin: 0.92em 0;
+}
+.md-view .md-table-box.is-wide {
+  margin-inline: calc(-1 * var(--md-table-bleed, 0px));
+}
+.md-view .md-table-wrap {
+  margin: 0;
   max-width: 100%;
   overflow-x: auto;
+  scrollbar-width: thin;
   border-radius: 8px;
   border: 1px solid color-mix(in srgb, var(--text) 12%, transparent);
   background: color-mix(in srgb, var(--text) 1.8%, var(--bg));
 }
+/* 可横滚边缘渐隐提示（Live 与 Preview 共用） */
+.md-table-fade-l, .md-table-fade-r {
+  position: absolute; top: 1px; bottom: 1px; width: 28px;
+  pointer-events: none; z-index: 2; opacity: 0; transition: opacity .16s ease;
+}
+.cm-md-table > .md-table-fade-l, .cm-md-table > .md-table-fade-r { top: calc(0.77em + 1px); bottom: calc(0.77em + 1px); }
+.md-table-fade-l {
+  left: 1px; border-radius: 7px 0 0 7px;
+  background: linear-gradient(to right, color-mix(in srgb, var(--bg) 92%, transparent), transparent);
+}
+.md-table-fade-r {
+  right: 1px; border-radius: 0 7px 7px 0;
+  background: linear-gradient(to left, color-mix(in srgb, var(--bg) 92%, transparent), transparent);
+}
+.can-scroll-l > .md-table-fade-l { opacity: 1; }
+.can-scroll-r > .md-table-fade-r { opacity: 1; }
+/* 预览侧表格悬浮操作组 */
+.md-view .md-table-tools {
+  position: absolute; right: 0.55em; top: 0.42em; z-index: 4;
+  display: inline-flex; align-items: center; gap: 4px;
+  opacity: 0; transition: opacity .14s ease;
+}
+.md-view .md-table-box:hover .md-table-tools,
+.md-view .md-table-box:focus-within .md-table-tools { opacity: 1; }
+.md-table-btn {
+  display: inline-flex; align-items: center; gap: 0.3em;
+  font-family: inherit; font-size: 11.5px; padding: 2px 8px; line-height: 1.4;
+  background: color-mix(in srgb, var(--bg-panel) 92%, transparent); color: var(--text-dim);
+  border: 1px solid color-mix(in srgb, var(--text) 14%, transparent);
+  border-radius: 5px; cursor: pointer; backdrop-filter: blur(4px);
+  transition: color .12s, border-color .12s, background .12s;
+}
+.md-table-btn svg.ic { width: 12px; height: 12px; }
+.md-table-btn:hover { color: var(--text-bright); border-color: var(--accent); background: var(--btn-hover); }
+.md-table-btn.active {
+  color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-panel));
+}
+.md-table-btn.is-ok { color: var(--green); border-color: color-mix(in srgb, var(--green) 50%, transparent); }
 .md-view table {
   border-collapse: separate;
   border-spacing: 0;
@@ -1266,6 +1313,11 @@ textarea.editor {
   display: table;
   margin: 0;
 }
+.md-view .md-table-wrap > table.md-table-wide-cols {
+  width: max-content;
+  min-width: 100%;
+  max-width: none;
+}
 .md-view th, .md-view td {
   border: none;
   border-bottom: 1px solid color-mix(in srgb, var(--text) 8%, transparent);
@@ -1273,6 +1325,85 @@ textarea.editor {
   padding: 0.54em 0.92em;
   vertical-align: top;
   transition: background .1s ease;
+}
+.md-view .md-col-s { min-width: 88px; max-width: 150px; }
+.md-view .md-col-m { min-width: 172px; max-width: 260px; }
+.md-view .md-col-l { min-width: 256px; max-width: 390px; }
+.md-view td code, .md-view th code { overflow-wrap: break-word; word-break: normal; }
+/* 表格全屏视图浮层（Live 与 Preview 共用） */
+.md-table-fullscreen {
+  position: fixed; inset: 0; z-index: 260;
+  background: rgba(0, 0, 0, .64); backdrop-filter: blur(4px);
+  display: flex; align-items: center; justify-content: center;
+  padding: 20px;
+}
+body.theme-light-family .md-table-fullscreen { background: rgba(15, 23, 42, .42); }
+.md-table-fs-card {
+  width: min(1360px, 95vw); max-height: 88vh;
+  display: flex; flex-direction: column; overflow: hidden;
+  background: var(--bg); color: var(--text);
+  border: 1px solid color-mix(in srgb, var(--text) 16%, transparent);
+  border-radius: 10px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, .52);
+}
+body.theme-light-family .md-table-fs-card { box-shadow: 0 18px 48px rgba(15, 23, 42, .18); }
+.md-table-fs-head {
+  display: flex; align-items: center; gap: 10px; flex-shrink: 0;
+  padding: 10px 14px; background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+}
+.md-table-fs-head strong { color: var(--text-bright); font-size: 13px; font-weight: 600; }
+.md-table-fs-meta { font-size: 11.5px; color: var(--text-dim); }
+.md-table-fs-acts { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+.md-table-fs-body { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px; }
+.md-table-fs-scroll {
+  overflow-x: auto; scrollbar-width: thin;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--text) 12%, transparent);
+  background: color-mix(in srgb, var(--text) 1.8%, var(--bg));
+}
+.md-table-fs-scroll table {
+  border-collapse: separate; border-spacing: 0;
+  width: max-content; min-width: 100%;
+  font-size: var(--editor-font-size, 13px); line-height: 1.58;
+  font-variant-numeric: tabular-nums;
+}
+.md-table-fs-scroll th {
+  position: sticky; top: 0; z-index: 1;
+  background: var(--md-table-head, color-mix(in srgb, var(--text) 5.5%, var(--bg)));
+  color: var(--md-heading); font-weight: 700;
+  padding: 0.62em 0.96em; text-align: left; white-space: nowrap;
+  border-bottom: 1px solid color-mix(in srgb, var(--text) 16%, transparent);
+  border-right: 1px solid color-mix(in srgb, var(--text) 7%, transparent);
+}
+.md-table-fs-scroll td {
+  padding: 0.56em 0.96em; color: var(--text); vertical-align: top;
+  border-bottom: 1px solid color-mix(in srgb, var(--text) 8%, transparent);
+  border-right: 1px solid color-mix(in srgb, var(--text) 6%, transparent);
+}
+.md-table-fs-scroll th:last-child, .md-table-fs-scroll td:last-child { border-right: none; }
+.md-table-fs-scroll tbody tr:last-child td { border-bottom: none; }
+.md-table-fs-scroll tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--text) 2.2%, transparent); }
+.md-table-fs-scroll tbody tr:hover td { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.md-table-fs-scroll .md-col-s { min-width: 100px; max-width: 170px; }
+.md-table-fs-scroll .md-col-m { min-width: 210px; max-width: 310px; }
+.md-table-fs-scroll .md-col-l { min-width: 310px; max-width: 460px; }
+.md-table-fs-scroll td code, .md-table-fs-scroll th code {
+  font-family: var(--font-mono); font-size: 0.92em; padding: 0.08em 0.38em;
+  background: var(--btn-bg); color: var(--code-text); border-radius: 3px;
+  overflow-wrap: break-word; word-break: normal;
+}
+.md-table-fs-scroll td.cm-md-cell-active,
+.md-table-fs-scroll th.cm-md-cell-active {
+  outline: 1.5px solid var(--accent); outline-offset: -1.5px;
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  min-width: 260px;
+}
+.md-table-fs-input {
+  display: block; width: 100%; min-width: 220px; box-sizing: border-box;
+  font: inherit; font-family: var(--font-mono); line-height: 1.55;
+  color: var(--text-bright); background: transparent;
+  border: 0; padding: 0; margin: 0; outline: none; resize: vertical;
 }
 .md-view th:last-child, .md-view td:last-child { border-right: none; }
 .md-view tbody tr:last-child td { border-bottom: none; }

@@ -762,6 +762,210 @@ MI.showSvgFullscreen = function (svgEl, opts) {
   return z;
 };
 
+// ---------- Markdown 宽表布局助手（方案 B 破框全宽 + 智能列宽 + 全屏浮层）----------
+// Live Preview（md-editor.js）与预览模式（.md-view）共用同一套列宽分级、破框测量与全屏视图。
+const _tableBleedObserved = new WeakSet();
+MI.syncTableBleed = function (scroller) {
+  if (!scroller || !scroller.style) return 0;
+  const apply = () => {
+    if (!scroller.isConnected) return 0;
+    let padL = 0, padR = 0;
+    try {
+      const cs = window.getComputedStyle(scroller);
+      padL = parseFloat(cs.paddingLeft) || 0;
+      padR = parseFloat(cs.paddingRight) || 0;
+    } catch {}
+    const bleed = Math.max(0, Math.floor(Math.min(padL, padR) - 20));
+    scroller.style.setProperty('--md-table-bleed', bleed + 'px');
+    return bleed;
+  };
+  const bleed = apply();
+  if (window.ResizeObserver && !_tableBleedObserved.has(scroller)) {
+    _tableBleedObserved.add(scroller);
+    try { new ResizeObserver(apply).observe(scroller); } catch {}
+  }
+  return bleed;
+};
+
+MI.classifyTableCols = function (table) {
+  if (!table || !table.rows || !table.rows.length) return { cols: 0, estimatedWidth: 0, autoWide: false, tiers: [] };
+  const rows = [...table.rows];
+  const cols = Math.max(0, ...rows.map((r) => r.cells.length));
+  const tiers = [];
+  let estimatedWidth = 24;
+  for (let c = 0; c < cols; c++) {
+    let maxLen = 0;
+    for (const r of rows) {
+      const cell = r.cells[c];
+      if (!cell) continue;
+      const len = String(cell.textContent || '').trim().length;
+      if (len > maxLen) maxLen = len;
+    }
+    const tier = maxLen <= 14 ? 'md-col-s' : maxLen <= 90 ? 'md-col-m' : 'md-col-l';
+    tiers.push(tier);
+    estimatedWidth += tier === 'md-col-s' ? 96 : tier === 'md-col-m' ? 184 : 268;
+  }
+  const needScrollCols = cols >= 4 || estimatedWidth > 680;
+  const autoWide = cols >= 4 && estimatedWidth > 680;
+  table.classList.toggle('md-table-wide-cols', needScrollCols);
+  for (const r of rows) {
+    for (let c = 0; c < r.cells.length; c++) {
+      const cell = r.cells[c];
+      cell.classList.remove('md-col-s', 'md-col-m', 'md-col-l');
+      if (needScrollCols && tiers[c]) cell.classList.add(tiers[c]);
+    }
+  }
+  return { cols, estimatedWidth, autoWide, tiers };
+};
+
+MI.syncTableScrollFade = function (wrap, scroller) {
+  if (!wrap || !scroller) return;
+  const maxScroll = (scroller.scrollWidth || 0) - (scroller.clientWidth || 0);
+  wrap.classList.toggle('can-scroll-r', maxScroll > 4 && scroller.scrollLeft < maxScroll - 2);
+  wrap.classList.toggle('can-scroll-l', scroller.scrollLeft > 2);
+};
+
+MI.tableToTsv = function (table) {
+  if (!table || !table.rows) return '';
+  return [...table.rows].map((r) => [...r.cells].map((c) => String(c.textContent || '').replace(/\r?\n/g, ' ').trim()).join('\t')).join('\n');
+};
+
+MI.showTableFullscreen = function (tableEl, opts) {
+  if (!tableEl) return null;
+  const old = document.querySelector('.md-table-fullscreen');
+  if (old) old.remove();
+  const editable = !!(opts && opts.editable && typeof opts.getCellText === 'function' && typeof opts.onCellCommit === 'function');
+  const box = document.createElement('div');
+  box.className = 'md-table-fullscreen';
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-modal', 'true');
+  box.setAttribute('aria-label', '表格全屏视图');
+
+  const card = document.createElement('div');
+  card.className = 'md-table-fs-card';
+
+  const head = document.createElement('div');
+  head.className = 'md-table-fs-head';
+  const rowCount = tableEl.rows ? tableEl.rows.length : 0;
+  const colCount = tableEl.rows && tableEl.rows[0] ? tableEl.rows[0].cells.length : 0;
+  const titleEl = document.createElement('strong');
+  titleEl.textContent = (opts && opts.title) || '表格全屏视图';
+  const metaEl = document.createElement('span');
+  metaEl.className = 'md-table-fs-meta';
+  metaEl.textContent = `${rowCount} 行 × ${colCount} 列` + (editable ? ' · 点击单元格可直接编辑 · Esc 关闭' : ' · Esc 关闭');
+
+  const acts = document.createElement('div');
+  acts.className = 'md-table-fs-acts';
+
+  const copyBtn = document.createElement('button');
+  copyBtn.type = 'button';
+  copyBtn.className = 'md-table-btn';
+  copyBtn.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8.5" height="8.5" rx="1.5"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"/></svg><span>复制 TSV</span>';
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'md-table-btn md-table-fs-close';
+  closeBtn.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span>关闭</span>';
+  acts.append(copyBtn, closeBtn);
+  head.append(titleEl, metaEl, acts);
+
+  const body = document.createElement('div');
+  body.className = 'md-table-fs-body';
+  const holder = document.createElement('div');
+  holder.className = 'md-table-fs-scroll';
+  const clone = tableEl.cloneNode(true);
+  clone.querySelectorAll('.cm-md-cell-active').forEach((el) => el.classList.remove('cm-md-cell-active'));
+  clone.querySelectorAll('.cm-md-cell-editor').forEach((el) => {
+    const td = el.closest('th,td');
+    if (td && editable && opts.renderCell) {
+      const r = Number(td.dataset.row), c = Number(td.dataset.col);
+      td.replaceChildren(opts.renderCell(opts.getCellText(r, c)));
+    }
+  });
+  MI.classifyTableCols(clone);
+  holder.appendChild(clone);
+  body.appendChild(holder);
+  card.append(head, body);
+  box.appendChild(card);
+  document.body.appendChild(box);
+
+  let activeEdit = null;
+  const finishEdit = (commit = true) => {
+    if (!activeEdit) return;
+    const { cell, ta, row, col, orig } = activeEdit;
+    activeEdit = null;
+    const next = ta.value;
+    cell.classList.remove('cm-md-cell-active');
+    if (commit && next !== orig) {
+      try { opts.onCellCommit(row, col, next); } catch {}
+    }
+    const finalText = commit ? next : orig;
+    if (opts && typeof opts.renderCell === 'function') cell.replaceChildren(opts.renderCell(finalText));
+    else cell.textContent = finalText;
+  };
+
+  if (editable) {
+    clone.addEventListener('click', (e) => {
+      if (e.target.closest('.md-table-fs-input')) return;
+      const cell = e.target.closest('th,td');
+      if (!cell || cell.dataset.row == null || cell.dataset.col == null) return;
+      finishEdit(true);
+      const row = Number(cell.dataset.row), col = Number(cell.dataset.col);
+      const orig = String(opts.getCellText(row, col) ?? '');
+      const ta = document.createElement('textarea');
+      ta.className = 'md-table-fs-input';
+      ta.value = orig;
+      ta.setAttribute('aria-label', `表格第${row + 1}行第${col + 1}列`);
+      const autoSize = () => {
+        ta.style.height = 'auto';
+        ta.style.height = Math.max(44, ta.scrollHeight) + 'px';
+      };
+      ta.addEventListener('input', autoSize);
+      ta.addEventListener('keydown', (ke) => {
+        if (ke.key === 'Escape') { ke.preventDefault(); ke.stopPropagation(); finishEdit(false); }
+        else if (ke.key === 'Enter' && (ke.ctrlKey || ke.metaKey)) { ke.preventDefault(); finishEdit(true); }
+      });
+      ta.addEventListener('blur', () => finishEdit(true));
+      cell.classList.add('cm-md-cell-active');
+      cell.replaceChildren(ta);
+      activeEdit = { cell, ta, row, col, orig };
+      autoSize();
+      ta.focus();
+    });
+  }
+
+  copyBtn.onclick = async () => {
+    finishEdit(true);
+    const tsv = (opts && typeof opts.getTsv === 'function') ? opts.getTsv() : MI.tableToTsv(clone);
+    let ok = false;
+    try { await MI.copyText(tsv); ok = true; } catch {}
+    const sp = copyBtn.querySelector('span');
+    if (sp) sp.textContent = ok ? '已复制' : '失败';
+    copyBtn.classList.toggle('is-ok', ok);
+    setTimeout(() => {
+      if (sp) sp.textContent = '复制 TSV';
+      copyBtn.classList.remove('is-ok');
+    }, 1200);
+  };
+
+  function close() {
+    finishEdit(true);
+    box.remove();
+    window.removeEventListener('keydown', onKey, true);
+  }
+  function onKey(e) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (activeEdit) { finishEdit(false); return; }
+      close();
+    }
+  }
+  closeBtn.onclick = close;
+  box.addEventListener('click', (e) => { if (e.target === box) close(); });
+  window.addEventListener('keydown', onKey, true);
+  return { close, box, table: clone };
+};
+
 // 给承载 mermaid 图的容器挂「点击放大」+ 右上角操作组（md 预览 .mermaid-box / Live Preview .cm-md-mermaid-card）
 // 方案 A：悬停右上角分段切换排列方式（仅对流程图/状态图/类图/ER图出现）+ 源码 + 全屏
 MI.attachMermaidFullscreen = function (container, svg, opts) {
@@ -1022,13 +1226,76 @@ MI.registerRenderer(['md', 'markdown'], ({ path, content }) => {
   });
   // 脚注区：定义行已被块级扩展吃掉（渲染为空），这里在文末汇总成 Obsidian 同款脚注列表
   if (MI.renderFootnotes) MI.renderFootnotes(wrap);
-  // 表格包一层滚动容器：保证宽表横向滚动时不裁切圆角发丝线外框（与 Live Preview .cm-md-table-scroll 同源）
+  // 表格包一层滚动容器 + 方案 B 自动破框全宽 + 全屏查看 + TSV 复制（与 Live Preview .cm-md-table 同源）
   wrap.querySelectorAll('table').forEach((tbl) => {
     if (tbl.parentElement && tbl.parentElement.classList.contains('md-table-wrap')) return;
+    const box = document.createElement('div');
+    box.className = 'md-table-box';
     const holder = document.createElement('div');
     holder.className = 'md-table-wrap';
-    tbl.parentNode.insertBefore(holder, tbl);
+    const fadeL = document.createElement('div');
+    fadeL.className = 'md-table-fade-l';
+    fadeL.setAttribute('aria-hidden', 'true');
+    const fadeR = document.createElement('div');
+    fadeR.className = 'md-table-fade-r';
+    fadeR.setAttribute('aria-hidden', 'true');
+
+    tbl.parentNode.insertBefore(box, tbl);
     holder.appendChild(tbl);
+    box.append(fadeL, fadeR, holder);
+
+    const info = MI.classifyTableCols(tbl);
+    if (info.autoWide) box.classList.add('is-wide');
+    MI.syncTableBleed(wrap);
+
+    const tools = document.createElement('div');
+    tools.className = 'md-table-tools';
+    if (info.autoWide) {
+      const wideBtn = document.createElement('button');
+      wideBtn.type = 'button';
+      wideBtn.className = 'md-table-btn md-table-wide-btn active';
+      wideBtn.title = '切换宽表全宽 / 正文居中';
+      wideBtn.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h12M4.5 5.5L2 8l2.5 2.5M11.5 5.5L14 8l-2.5 2.5"/></svg><span>全宽</span>';
+      wideBtn.onclick = (e) => {
+        e.stopPropagation();
+        const on = box.classList.toggle('is-wide');
+        wideBtn.classList.toggle('active', on);
+        requestAnimationFrame(() => MI.syncTableScrollFade(box, holder));
+      };
+      tools.appendChild(wideBtn);
+    }
+    const fsBtn = document.createElement('button');
+    fsBtn.type = 'button';
+    fsBtn.className = 'md-table-btn md-table-fs-btn';
+    fsBtn.title = '全屏查看表格';
+    fsBtn.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5L9 7M2.5 13.5L7 9"/></svg><span>全屏</span>';
+    fsBtn.onclick = (e) => {
+      e.stopPropagation();
+      MI.showTableFullscreen(tbl);
+    };
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'md-table-btn md-table-copy-btn';
+    copyBtn.title = '复制整表（TSV，可直接粘进 Excel）';
+    copyBtn.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8.5" height="8.5" rx="1.5"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"/></svg><span>复制</span>';
+    copyBtn.onclick = async (e) => {
+      e.stopPropagation();
+      let ok = false;
+      try { await MI.copyText(MI.tableToTsv(tbl)); ok = true; } catch {}
+      const sp = copyBtn.querySelector('span');
+      if (sp) sp.textContent = ok ? '已复制' : '失败';
+      copyBtn.classList.toggle('is-ok', ok);
+      setTimeout(() => { if (sp) sp.textContent = '复制'; copyBtn.classList.remove('is-ok'); }, 1200);
+    };
+    tools.append(fsBtn, copyBtn);
+    box.appendChild(tools);
+
+    const syncFade = () => MI.syncTableScrollFade(box, holder);
+    holder.addEventListener('scroll', syncFade, { passive: true });
+    if (window.ResizeObserver) {
+      try { new ResizeObserver(syncFade).observe(holder); } catch {}
+    }
+    requestAnimationFrame(syncFade);
   });
   // 代码块语法高亮 + 复制/运行按钮（运行 = run:code IPC 写临时文件新开 cmd 执行）
   const RUNNABLE = ['js', 'javascript', 'node', 'py', 'python', 'bat', 'cmd', 'batch', 'powershell', 'ps1', 'pwsh', 'sh', 'bash'];

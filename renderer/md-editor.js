@@ -288,15 +288,20 @@ window.MdEditor = (() => {
     // ⚠ block widget 的垂直间距**只能用 padding 不能用 margin**：CM6 行高测量不含 margin，
     //   widget 实际占位会比高度模型高 → 下方所有行的选区/点击坐标整体错位
     '.cm-md-table': { position: 'relative', padding: '0.77em 0' },
+    '.cm-md-table.is-wide': { marginInline: 'calc(-1 * var(--md-table-bleed, 0px))' },
     '.cm-md-table-scroll': {
       overflowX: 'auto',
       borderRadius: '8px',
       border: '1px solid color-mix(in srgb, var(--text) 12%, transparent)',
       background: 'color-mix(in srgb, var(--text) 1.8%, var(--bg))',
+      scrollbarWidth: 'thin',
     },
     '.cm-md-table table': {
       borderCollapse: 'separate', borderSpacing: '0', width: '100%',
       fontSize: '0.94em', lineHeight: '1.55', fontVariantNumeric: 'tabular-nums',
+    },
+    '.cm-md-table table.md-table-wide-cols': {
+      width: 'max-content', minWidth: '100%',
     },
     '.cm-md-table th': {
       background: 'var(--md-table-head, color-mix(in srgb, var(--text) 5.5%, var(--bg)))',
@@ -314,6 +319,9 @@ window.MdEditor = (() => {
       borderRight: '1px solid color-mix(in srgb, var(--text) 6%, transparent)',
       transition: 'background .1s ease',
     },
+    '.cm-md-table .md-col-s': { minWidth: '88px', maxWidth: '150px' },
+    '.cm-md-table .md-col-m': { minWidth: '172px', maxWidth: '260px' },
+    '.cm-md-table .md-col-l': { minWidth: '256px', maxWidth: '390px' },
     '.cm-md-table td:last-child': { borderRight: 'none' },
     '.cm-md-table tbody tr:last-child td': { borderBottom: 'none' },
     '.cm-md-table tbody tr:nth-child(even) td': { background: 'color-mix(in srgb, var(--text) 2.2%, transparent)' },
@@ -321,6 +329,7 @@ window.MdEditor = (() => {
     '.cm-md-table td code, .cm-md-table th code': {
       fontFamily: 'var(--font-mono)', fontSize: '0.92em', padding: '0.08em 0.38em',
       background: 'var(--btn-bg)', color: 'var(--code-text)', borderRadius: '3px',
+      overflowWrap: 'break-word', wordBreak: 'normal',
     },
     '.cm-md-tlink': { color: 'var(--accent)' },
     '.cm-md-cell-editor': {
@@ -335,19 +344,39 @@ window.MdEditor = (() => {
     '.cm-md-table .cm-md-cell-active': {
       outline: '1.5px solid var(--accent)', outlineOffset: '-1.5px',
       background: 'color-mix(in srgb, var(--accent) 9%, transparent)',
+      minWidth: '240px',
     },
-    '.cm-md-tablecopy': {
-      position: 'absolute', right: '0.55em', top: 'calc(0.77em + 0.45em)', zIndex: '3',
+    '.cm-md-table-tools': {
+      position: 'absolute', right: '0.55em', top: 'calc(0.77em + 0.42em)', zIndex: '4',
+      display: 'inline-flex', alignItems: 'center', gap: '4px',
+      opacity: '0', transition: 'opacity .14s ease',
+    },
+    '.cm-md-table:hover .cm-md-table-tools, .cm-md-table:focus-within .cm-md-table-tools, .cm-md-table-tools.has-warn': {
+      opacity: '1',
+    },
+    '.cm-md-table-tools .md-table-btn, .cm-md-tablecopy': {
       display: 'inline-flex', alignItems: 'center', gap: '0.3em',
-      fontSize: '0.82em', padding: '0.2em 0.58em', lineHeight: '1.3',
+      fontSize: '0.82em', padding: '0.2em 0.56em', lineHeight: '1.3',
       background: 'color-mix(in srgb, var(--bg-panel) 92%, transparent)', color: 'var(--text-dim)',
       border: '1px solid color-mix(in srgb, var(--text) 14%, transparent)',
       borderRadius: '5px', cursor: 'pointer', backdropFilter: 'blur(4px)',
-      opacity: '0', transition: 'opacity .14s, color .12s, border-color .12s, background .12s',
+      transition: 'color .12s, border-color .12s, background .12s',
     },
-    '.cm-md-tablecopy svg.ic': { width: '1em', height: '1em' },
-    '.cm-md-table:hover .cm-md-tablecopy, .cm-md-tablecopy:focus-visible': { opacity: '1' },
-    '.cm-md-tablecopy:hover': { color: 'var(--text-bright)', borderColor: 'var(--accent)', background: 'var(--btn-hover)' },
+    '.cm-md-table-tools svg.ic, .cm-md-tablecopy svg.ic': { width: '1em', height: '1em' },
+    '.cm-md-table-tools .md-table-btn:hover, .cm-md-tablecopy:hover': {
+      color: 'var(--text-bright)', borderColor: 'var(--accent)', background: 'var(--btn-hover)',
+    },
+    '.cm-md-table-tools .md-table-btn.active': {
+      color: 'var(--accent)', borderColor: 'color-mix(in srgb, var(--accent) 50%, transparent)',
+      background: 'color-mix(in srgb, var(--accent) 12%, var(--bg-panel))',
+    },
+    '.cm-md-table-tools .md-table-btn.is-warn': {
+      color: 'var(--yellow, #e3bb77)', borderColor: 'color-mix(in srgb, var(--yellow, #e3bb77) 50%, transparent)',
+      background: 'color-mix(in srgb, var(--yellow, #e3bb77) 14%, var(--bg-panel))',
+    },
+    '.cm-md-table-tools .md-table-btn.is-ok, .cm-md-tablecopy.is-ok': {
+      color: 'var(--green)', borderColor: 'color-mix(in srgb, var(--green) 50%, transparent)',
+    },
     // mermaid 实时渲染图（block widget）：外层用 padding 保持 CM6 高度模型精准，
     // 内层 .cm-md-mermaid-card 承载柔和抬升微卡底色 + 极淡点阵（与 .mermaid-box 共用 styles.css 规则）
     '.cm-md-mermaid': { position: 'relative', margin: '0', padding: '0.77em 0' },
@@ -725,6 +754,45 @@ window.MdEditor = (() => {
     });
     return { head, aligns, rows: lines.slice(2).map(splitRow) };
   }
+  // 检测表格行是否因反引号内未转义 `|`（如 `action=create|append`）多出列，并生成一键转义结果。
+  function escapeLineBacktickPipes(line) {
+    let out = '', i = 0;
+    while (i < line.length) {
+      if (line[i] !== '`') { out += line[i++]; continue; }
+      let k = 0; while (i + k < line.length && line[i + k] === '`') k++;
+      const fence = '`'.repeat(k);
+      let j = i + k, close = -1;
+      while (j < line.length) {
+        if (line[j] === '`') {
+          let m = 0; while (j + m < line.length && line[j + m] === '`') m++;
+          if (m === k) { close = j; break; }
+          j += m;
+        } else j++;
+      }
+      if (close < 0) { out += fence; i += k; continue; }
+      const inner = line.slice(i + k, close).replace(/(\\*)\|/g, (all, sl) => sl.length % 2 ? all : sl + '\\|');
+      out += fence + inner + fence;
+      i = close + k;
+    }
+    return out;
+  }
+  function inspectTableOverflow(src) {
+    const rawLines = String(src).split('\n');
+    const headLen = splitRow(rawLines[0] || '').length;
+    if (!headLen) return { count: 0, firstRow: 0, extraCols: 0, fixable: false, fixedSrc: src };
+    let count = 0, firstRow = 0, extraCols = 0, changed = false;
+    const nextLines = rawLines.map((line, idx) => {
+      if (idx < 2 || !line.trim()) return line;
+      const len = splitRow(line).length;
+      if (len <= headLen) return line;
+      count++;
+      if (!firstRow) { firstRow = idx - 1; extraCols = len - headLen; }
+      const fixed = escapeLineBacktickPipes(line);
+      if (fixed !== line) changed = true;
+      return fixed;
+    });
+    return { count, firstRow, extraCols, fixable: changed, fixedSrc: nextLines.join('\n') };
+  }
   // 单元格内联：只支持最常见的几种（**粗** *斜* `码` ~~删~~ [文字](链接)）——
   // 表格里不值得为此引一个解析器，目标是"看起来像表格"，不是富文本
   function cellInline(text) {
@@ -1047,6 +1115,44 @@ window.MdEditor = (() => {
           if(td.querySelector('.cm-md-cell-editor')||td._value!==value||!td.firstChild){td.replaceChildren(cellInline(value));td._value=value;}
         }
       }
+      this.syncLayout(wrap, view);
+    }
+    syncLayout(wrap, view) {
+      const table = wrap.querySelector('table');
+      const scroller = wrap.querySelector('.cm-md-table-scroll');
+      if (!table || !scroller) return;
+      const info = window.MI?.classifyTableCols ? MI.classifyTableCols(table) : { cols: 0, estimatedWidth: 0, autoWide: false };
+      const manual = wrap.dataset.wideManual;
+      const isWide = manual === '1' ? true : manual === '0' ? false : !!info.autoWide;
+      wrap.classList.toggle('is-wide', isWide);
+      if (view?.scrollDOM && window.MI?.syncTableBleed) MI.syncTableBleed(view.scrollDOM);
+      const tools = wrap.querySelector('.cm-md-table-tools');
+      if (tools) {
+        const wideBtn = tools.querySelector('.cm-md-table-wide');
+        if (wideBtn) {
+          wideBtn.hidden = !info.autoWide && !isWide;
+          wideBtn.classList.toggle('active', isWide);
+          const sp = wideBtn.querySelector('span');
+          if (sp) sp.textContent = isWide ? '全宽' : '切全宽';
+        }
+        const warnBtn = tools.querySelector('.cm-md-table-warn');
+        const ov = inspectTableOverflow(this.src);
+        tools.classList.toggle('has-warn', ov.count > 0);
+        if (warnBtn) {
+          warnBtn.hidden = ov.count === 0;
+          if (ov.count > 0) {
+            const sp = warnBtn.querySelector('span');
+            if (sp) sp.textContent = ov.fixable
+              ? `第 ${ov.firstRow} 行多出 ${ov.extraCols} 列 · 修复 \\|`
+              : `第 ${ov.firstRow} 行多出 ${ov.extraCols} 列`;
+            warnBtn.disabled = !ov.fixable || !this.canEdit;
+            warnBtn.title = ov.fixable
+              ? '检测到行内代码含未转义 | 导致多出列，点击自动转义为 \\|（支持 Ctrl+Z 撤销）'
+              : '该行竖线数量超出表头列数';
+          }
+        }
+      }
+      requestAnimationFrame(() => window.MI?.syncTableScrollFade?.(wrap, scroller));
     }
     destroy(wrap) { destroyTableCell(wrap); }
     leave(view, side) {
@@ -1115,30 +1221,131 @@ window.MdEditor = (() => {
       wrap.className = 'cm-md-table';
       wrap.contentEditable = 'false';
       if (!parsed) { wrap.textContent = this.src; return wrap; }
+      const fadeL = document.createElement('div');
+      fadeL.className = 'md-table-fade-l';
+      fadeL.setAttribute('aria-hidden', 'true');
+      const fadeR = document.createElement('div');
+      fadeR.className = 'md-table-fade-r';
+      fadeR.setAttribute('aria-hidden', 'true');
       const scroller = document.createElement('div');
       scroller.className = 'cm-md-table-scroll';
       const table = document.createElement('table');
       scroller.append(table);
-      wrap.append(scroller);
-      this.renderCells(wrap, view);
+      wrap.append(fadeL, fadeR, scroller);
+
+      // 右上角悬浮工具条：错列修复（按需出现）+ 方案 B 全宽切换 + 全屏查看/编辑 + 复制 TSV
+      const tools = document.createElement('div');
+      tools.className = 'cm-md-table-tools';
+      const noFocus = (el) => el.addEventListener('mousedown', (e) => e.preventDefault());
+
+      const warnBtn = document.createElement('button');
+      warnBtn.type = 'button';
+      warnBtn.className = 'md-table-btn is-warn cm-md-table-warn';
+      warnBtn.hidden = true;
+      warnBtn.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2l6.2 11H1.8z"/><path d="M8 6.4v3.4M8 11.7h.01"/></svg><span></span>';
+      noFocus(warnBtn);
+      warnBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const widget = wrap._tableWidget;
+        if (!view || !widget || !widget.canEdit || view.state.readOnly) return;
+        if (view.state.doc.sliceString(widget.from, widget.from + widget.src.length) !== widget.src) return;
+        const ov = inspectTableOverflow(widget.src);
+        if (!ov.fixable || ov.fixedSrc === widget.src) return;
+        view.dispatch({
+          changes: { from: widget.from, to: widget.from + widget.src.length, insert: ov.fixedSrc },
+          userEvent: 'input.table',
+        });
+      });
+
+      const wideBtn = document.createElement('button');
+      wideBtn.type = 'button';
+      wideBtn.className = 'md-table-btn cm-md-table-wide';
+      wideBtn.hidden = true;
+      wideBtn.title = '切换宽表全宽 / 正文居中';
+      wideBtn.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h12M4.5 5.5L2 8l2.5 2.5M11.5 5.5L14 8l-2.5 2.5"/></svg><span>全宽</span>';
+      noFocus(wideBtn);
+      wideBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const next = !wrap.classList.contains('is-wide');
+        wrap.dataset.wideManual = next ? '1' : '0';
+        wrap._tableWidget.syncLayout(wrap, view);
+        view?.requestMeasure();
+      });
+
+      const fsBtn = document.createElement('button');
+      fsBtn.type = 'button';
+      fsBtn.className = 'md-table-btn cm-md-table-fs';
+      fsBtn.title = '全屏查看与编辑表格';
+      fsBtn.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5L9 7M2.5 13.5L7 9"/></svg><span>全屏</span>';
+      noFocus(fsBtn);
+      fsBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const liveTable = wrap.querySelector('table');
+        if (!liveTable || !window.MI?.showTableFullscreen) return;
+        MI.showTableFullscreen(liveTable, {
+          editable: !!(view && wrap._tableWidget?.canEdit && !view.state.readOnly),
+          getCellText: (r, c) => {
+            const widget = wrap._tableWidget;
+            const raw = tableCellRanges(widget.src, widget.from)[r]?.cells[c]?.text ?? '';
+            return tableCellCodec(raw, false).text;
+          },
+          renderCell: (text) => cellInline(text),
+          getTsv: () => {
+            const cur = parseTable(wrap._tableWidget.src);
+            return cur ? [cur.head, ...cur.rows].map((r) => r.join('\t')).join('\n') : '';
+          },
+          onCellCommit: (r, c, nextText) => {
+            const widget = wrap._tableWidget;
+            if (!view || !widget || !widget.canEdit || view.state.readOnly) return;
+            if (view.state.doc.sliceString(widget.from, widget.from + widget.src.length) !== widget.src) return;
+            const matrix = tableCellRanges(widget.src, widget.from).map((rowObj) => rowObj.cells.map((cellObj) => cellObj.text));
+            const aligns = parseTable(widget.src).aligns;
+            const nCols = Math.max(c + 1, ...matrix.map((rowArr) => rowArr.length));
+            while (matrix.length <= r) matrix.push([]);
+            matrix.forEach((rowArr) => { while (rowArr.length < nCols) rowArr.push(''); });
+            matrix[r][c] = tableCellCodec(nextText, true).text;
+            const built = buildTable(matrix, aligns, true);
+            const line = view.state.doc.lineAt(widget.from);
+            const indent = /^[ \t]*/.exec(line.text)[0];
+            if (indent) built.text = (line.from === widget.from ? indent : '') + built.text.split('\n').join('\n' + indent);
+            view.dispatch({
+              changes: { from: widget.from, to: widget.from + widget.src.length, insert: built.text },
+              userEvent: 'input.table',
+            });
+          },
+        });
+      });
+
       // 复制整表（TSV —— 能直接粘进 Excel / 表格软件）
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'cm-md-tablecopy';
       btn.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8.5" height="8.5" rx="1.5"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"/></svg><span>复制</span>';
       btn.title = '复制整表（TSV，可直接粘进 Excel）';
-      btn.addEventListener('mousedown', (e) => e.preventDefault());
+      noFocus(btn);
       btn.addEventListener('click', async (e) => {
         e.stopPropagation();
         const current = parseTable(wrap._tableWidget.src);
         const tsv = [current.head, ...current.rows].map((r) => r.join('\t')).join('\n');
         let ok = false;
-        try { await navigator.clipboard.writeText(tsv); ok = true; } catch {}
+        try {
+          if (window.MI?.copyText) await MI.copyText(tsv);
+          else await navigator.clipboard.writeText(tsv);
+          ok = true;
+        } catch {}
         const sp = btn.querySelector('span');
         if (sp) sp.textContent = ok ? '已复制' : '失败';
-        setTimeout(() => { if (sp) sp.textContent = '复制'; }, 1200);
+        btn.classList.toggle('is-ok', ok);
+        setTimeout(() => { if (sp) sp.textContent = '复制'; btn.classList.remove('is-ok'); }, 1200);
       });
-      wrap.appendChild(btn);
+
+      tools.append(warnBtn, wideBtn, fsBtn, btn);
+      wrap.appendChild(tools);
+      scroller.addEventListener('scroll', () => window.MI?.syncTableScrollFade?.(wrap, scroller), { passive: true });
+      if (window.ResizeObserver) {
+        try { new ResizeObserver(() => window.MI?.syncTableScrollFade?.(wrap, scroller)).observe(scroller); } catch {}
+      }
+      this.renderCells(wrap, view);
       // 点击 → 光标精确落到该单元格的源码位置（捕获阶段：必须抢在 CM6 自己的
       // mousedown 换算之前，否则会被它按"整块起点"覆盖掉）
       if (view) {

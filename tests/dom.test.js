@@ -959,6 +959,93 @@ function assert_(cond, msg) { if (!cond) throw new Error(msg || 'assertion faile
     }
   });
 
+  await okAsync('Markdown 宽表方案 B 破框全宽、全屏查看编辑与反引号 | 错列一键修复', async () => {
+    const bt = '`';
+    const wideDoc = [
+      '# 宽表测试',
+      '',
+      '| 业务链路 | 适用端 | 核心流程与并发策略 | 关键代码文件 | 口径与配置门控 |',
+      '|---|---|---|---|---|',
+      `| ② 多模态实时 | 专业端 · 房间实时 | 过程中：前端 ${bt}livePipeline${bt} 实时连采与导入连续视频共线，${bt}room-attention.v2${bt} 支持 ${bt}action=create|append${bt} 归并，结束收口等待排空 | ${bt}room_live.py${bt}、${bt}room_live_attention.py${bt}、${bt}room_live_reader.py${bt} | 严格校验 ${bt}backend="external"${bt} 与 ${bt}ROOM_LIVE_ENABLE_VID_EMO${bt} 配置门控 |`,
+      '',
+      '尾段',
+    ].join('\n');
+    FAKE_FS[P + '/wide-table.md'] = { content: wideDoc };
+    await g(dom, 'Viewer.openFile("' + P + '/wide-table.md")');
+    await tick(); await tick(); await tick();
+
+    const tblWrap = $(dom, '.cm-md-table');
+    assert_(tblWrap !== null, '宽表渲染为 .cm-md-table');
+    assert_(tblWrap.classList.contains('is-wide'), '密集宽表自动启用方案 B 全宽破框');
+    assert_(tblWrap.querySelector('table').classList.contains('md-table-wide-cols'), '宽表启用智能最小列宽保护');
+    assert_(tblWrap.querySelectorAll('thead th').length === 6, '未转义反引号 | 导致多出第 6 列');
+
+    // C2 错列警告与一键修复 \|
+    const warnBtn = tblWrap.querySelector('.cm-md-table-warn');
+    assert_(warnBtn && !warnBtn.hidden && warnBtn.textContent.includes('修复'), '显示错列修复提示按钮: ' + (warnBtn && warnBtn.textContent));
+    click(warnBtn);
+    await tick(); await tick();
+    const fixedDoc = g(dom, 'Viewer.cm.getValue()');
+    assert_(fixedDoc.includes(bt + 'action=create\\|append' + bt), '一键修复将反引号内 | 转义为 \\|');
+    assert_($(dom, '.cm-md-table table').querySelectorAll('thead th').length === 5, '修复后还原为 5 列');
+    assert_($(dom, '.cm-md-table .cm-md-table-warn').hidden, '修复后隐藏错列提示');
+
+    // 方案 B 全宽 / 居中切换
+    const wideBtn = $(dom, '.cm-md-table .cm-md-table-wide');
+    assert_(wideBtn && !wideBtn.hidden && wideBtn.classList.contains('active'), '宽表显示全宽切换按钮且默认开启');
+    click(wideBtn);
+    await tick();
+    assert_(!$(dom, '.cm-md-table').classList.contains('is-wide'), '点击全宽按钮可切回正文居中');
+    click(wideBtn);
+    await tick();
+    assert_($(dom, '.cm-md-table').classList.contains('is-wide'), '再次点击恢复全宽');
+
+    // 全屏查看 + 行内编辑回写 CM6 文档 + Esc 关闭
+    const fsBtn = $(dom, '.cm-md-table .cm-md-table-fs');
+    assert_(fsBtn !== null, 'Live 表格工具条含全屏按钮');
+    click(fsBtn);
+    await tick();
+    const fsModal = $(dom, '.md-table-fullscreen');
+    assert_(fsModal !== null, '点击全屏按钮打开表格全屏浮层');
+    const firstDataCell = fsModal.querySelector('tbody td[data-row="1"][data-col="0"]');
+    assert_(firstDataCell !== null, '全屏浮层渲染完整表格单元格');
+    click(firstDataCell);
+    await tick();
+    const fsInput = fsModal.querySelector('.md-table-fs-input');
+    assert_(fsInput !== null, '全屏浮层点击单元格可进入编辑态');
+    fsInput.value = '② 多模态实时（已改）';
+    fsInput.dispatchEvent(new dom.window.Event('blur'));
+    await tick(); await tick();
+    assert_(g(dom, 'Viewer.cm.getValue()').includes('② 多模态实时（已改）'), '全屏浮层编辑结果回写到 Markdown 文档');
+    key(dom, 'Escape');
+    await tick();
+    assert_($(dom, '.md-table-fullscreen') === null, '按 Esc 关闭全屏表格浮层');
+
+    // 切到纯预览模式：同样具备方案 B 全宽与全屏按钮
+    const previewBtn = $(dom, '[data-editor-shortcut="md-mode-preview"]');
+    click(previewBtn);
+    await tick(); await tick();
+    const previewBox = $(dom, '.md-view .md-table-box');
+    assert_(previewBox && previewBox.classList.contains('is-wide'), '预览模式宽表自动启用方案 B 全宽');
+    const pFsBtn = previewBox.querySelector('.md-table-fs-btn');
+    assert_(pFsBtn !== null, '预览模式表格带全屏按钮');
+    click(pFsBtn);
+    await tick();
+    assert_($(dom, '.md-table-fullscreen') !== null, '预览模式全屏按钮可打开全屏浮层');
+    key(dom, 'Escape');
+    await tick();
+    assert_($(dom, '.md-table-fullscreen') === null, '预览模式全屏浮层按 Esc 关闭');
+
+    // 恢复默认 live 模式并清理临时标签，再恢复 README.md 给后续用例
+    const liveBtn = $(dom, '[data-editor-shortcut="md-mode-live"]');
+    if (liveBtn) click(liveBtn);
+    await tick();
+    await g(dom, 'Viewer.closeAll()');
+    await tick();
+    await g(dom, 'Viewer.openFile("' + P + '/README.md")');
+    await tick(); await tick();
+  });
+
   await okAsync('Ctrl+Shift+C 复制当前文件路径', async () => {
     const before = calls.copy.length;
     key(dom, 'C', { ctrl: true, shift: true });
