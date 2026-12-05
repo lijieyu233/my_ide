@@ -158,6 +158,9 @@ function makeDom() {
   const st = w.document.createElement('style');
   st.textContent = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'styles.css'), 'utf8');
   w.document.head.appendChild(st);
+  const petSt = w.document.createElement('style');
+  petSt.textContent = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'pet.css'), 'utf8');
+  w.document.head.appendChild(petSt);
   w.myIDE = {
     htmlPreview:{open:async request=>{const id="preview"+((calls.htmlPreviews||=[]).push(request));return {ok:true,id,url:"myide-preview://"+id+"/page.html"};},close:async id=>{(calls.htmlPreviewClosed||=[]).push(id);}},
     // 翻译插件走 llm:chat：桩直接回 "译:<最后一条 user 内容>"，断言可以精确比对
@@ -2888,27 +2891,40 @@ function assert_(cond, msg) { if (!cond) throw new Error(msg || 'assertion faile
     await tick(); await tick();
   });
 
-  await okAsync('玩宠：左键卖萌不弹菜单，右键弹菜单', async () => {
+  await okAsync('桌面玩宠：左键走独立气泡不进 #toast-wrap、三连点摸头、右键弹菜单', async () => {
     const pet = $(dom, '#pet');
-    assert_(pet, '玩宠存在');
+    assert_(pet, '桌面玩宠存在');
     const menu = $(dom, '#ctx-menu');
-    // 先确保菜单关闭；清空 toast（上限 5 条，不清空计数会被截断）
+    const bubble = $(dom, '#pet-bubble');
+    assert_(bubble, '独立气泡 #pet-bubble 存在');
+    // 先确保菜单关闭；清空 toast
     dom.window.document.body.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
     await tick();
     $(dom, '#toast-wrap').innerHTML = '';
-    click(pet); // 左键 = 卖萌
+    click(pet); // 左键 = 互动说话
     await tick();
     assert_(menu.classList.contains('hidden'), '左键不弹菜单');
+    assert_(bubble.classList.contains('show'), '左键弹出独立气泡 #pet-bubble');
     const toasts = $allIn($(dom, '#toast-wrap'), '.toast');
-    assert_(toasts.length >= 1, '左键触发挥手说话（toast）');
+    assert_(toasts.length === 0, '左键气泡不污染底部 #toast-wrap 队列');
+    // 连点 3 次摸头彩蛋
+    click(pet);
+    click(pet);
+    await tick();
+    assert_(pet.dataset.mood === 'petted', '连点 3 次触发摸头 petted 态, got ' + pet.dataset.mood);
+    click(bubble);
+    assert_(!bubble.classList.contains('show'), '点击独立气泡可立即关闭');
     // 右键 = 菜单
     pet.dispatchEvent(new dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
     await tick();
     assert_(!menu.classList.contains('hidden'), '右键弹出菜单');
-    assert_($allIn(menu, '.ctx-item').some((x) => x.textContent.includes('退出玩偶')), '菜单含退出项');
-    assert_($allIn(menu, '.ctx-item').some((x) => x.textContent.includes('橘猫')), '菜单含切换玩偶项');
+    assert_($allIn(menu, '.ctx-item').some((x) => x.textContent.includes('隐藏桌面玩宠')), '菜单含隐藏桌面玩宠项');
+    assert_($allIn(menu, '.ctx-item').some((x) => x.textContent.includes('星音')), '菜单含星音角色项');
+    assert_($allIn(menu, '.ctx-item').some((x) => x.textContent.includes('橘团')), '菜单含橘团角色项');
+    assert_($allIn(menu, '.ctx-item').some((x) => x.textContent.includes('番茄钟')), '菜单含番茄钟项');
     dom.window.document.body.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
     await tick();
+    g(dom, 'Pet.setMood("idle"); Pet.hideBubble();');
   });
 
   await okAsync('目录树右键：在命令行中打开（目录用自身，文件用所在目录）', async () => {
@@ -3757,7 +3773,8 @@ assert_(panel, 'CM6 搜索面板出现');
     assert_($allIn($(dom, '#set-list'), '.theme-group-hd').length === 7, '设置页主题网格应包含 7 个风格分组标题');
     assert_(!$(dom, '.set-cat[data-cat=theme]') && $(dom, '#set-title').textContent === '外观', '外观为唯一侧栏入口');
     const fontSize = $(dom, '#font-size-range');
-    assert_(fontSize && $(dom, '#bg-pick') && $(dom, '#pet-enable'), '同页包含字号、背景和玩偶');
+    assert_(fontSize && $(dom, '#bg-pick') && $(dom, '#pet-enable'), '同页包含字号、背景和桌面玩宠');
+    assert_($(dom, '#set-pet-fold') && $allIn($(dom, '#set-pet-gallery'), '.pet-card').length === 6, '设置页外观包含玩宠折叠卡与 6 个内置角色');
     const sel = $allIn(dom.window.document, '.theme-opt').find((b) => b.classList.contains('sel'));
     assert_(sel && sel.dataset.th === 'codex', '当前主题高亮: ' + (sel && sel.dataset.th));
     // 应展示全部 19 张内置主题卡片
@@ -4674,13 +4691,17 @@ assert_(panel, 'CM6 搜索面板出现');
     assert_($allIn(dom.window.document, '.toast').some((t) => t.textContent.includes('测试提示')), 'toast 出现');
   });
 
-  await okAsync('Toast 在底部消息区显示并触发玩宠跳跃', async () => {
+  await okAsync('Toast 在底部消息区显示并区分正常跳跃与报错委屈态', async () => {
     const pet = $(dom, '#pet');
-    assert_(pet, '玩宠 #pet 存在');
-    assert_(pet.querySelector('svg'), '玩宠是 SVG 小猫');
+    assert_(pet, '桌面玩宠 #pet 存在');
+    assert_(pet.querySelector('svg'), '桌面玩宠是分层 SVG 角色');
     g(dom, 'MI.toast("喵播报", "ok")');
     await tick();
-    assert_(pet.classList.contains('speaking'), 'toast 触发玩宠说话动画');
+    assert_(pet.classList.contains('jumping'), 'ok toast 触发玩宠跳跃动画');
+    g(dom, 'MI.toast("发生错误", "err")');
+    await tick();
+    assert_(pet.dataset.mood === 'error' && !pet.classList.contains('jumping'), 'err toast 触发委屈态而非欢快跳跃');
+    g(dom, 'Pet.setMood("idle"); Pet.hideBubble();');
     const overlay = $(dom, '#message-overlay');
     assert_(overlay.firstElementChild.id === 'toast-wrap', '短提示在进度面板上方');
     assert_(overlay.lastElementChild.id === 'sb-progress', '进度面板与短提示共用浮层');

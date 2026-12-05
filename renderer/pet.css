@@ -1,0 +1,543 @@
+/* pet.css —— 桌面玩宠 A+B+C 样式（与 styles.css 变量体系同源，避免修改 styles.css 引发冲突） */
+
+/* ---------- 玩宠主容器 ---------- */
+/* 保留 styles.css 中 #pet 的 right:52px 以满足 tool-strip 静态样式约束；
+   本文件在其之后加载，统一由 JS 坐标控制 left/top 并关闭旧版常驻呼吸动画。 */
+#pet {
+  position: fixed;
+  right: auto;
+  bottom: auto;
+  z-index: 90;
+  width: 60px;
+  height: 60px;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  animation: none;
+  filter: none;
+  transition: opacity .2s ease, transform .24s cubic-bezier(.22, 1, .36, 1);
+  --pet-stroke: #4a2c24;
+}
+
+#pet.hidden-pet {
+  display: none !important;
+}
+
+#pet.dragging {
+  cursor: grabbing;
+  transition: none !important;
+  z-index: 96;
+}
+
+#pet:focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 12px;
+}
+
+#pet-body {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.34));
+  transform-origin: 50% 85%;
+}
+
+body.theme-light-family #pet-body {
+  filter: drop-shadow(0 3px 7px rgba(0, 0, 0, 0.16));
+}
+
+#pet-visual {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#pet-visual svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+  overflow: visible;
+}
+
+#pet-visual img.pet-custom-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  border-radius: 10px;
+}
+
+/* ---------- 贴边半隐藏（Peek） ---------- */
+#pet.peek-right {
+  transform: translateX(62%);
+}
+
+#pet.peek-left {
+  transform: translateX(-62%);
+}
+
+#pet.peek-right:hover,
+#pet.peek-right:focus-visible {
+  transform: translateX(18%);
+}
+
+#pet.peek-left:hover,
+#pet.peek-left:focus-visible {
+  transform: translateX(-18%);
+}
+
+/* ---------- 多态 SVG 微表情层 ---------- */
+.pet-svg .expr,
+#pet .expr,
+.pet-card-thumb .expr {
+  display: none;
+}
+
+.pet-card-thumb .expr-idle {
+  display: inline;
+}
+
+#pet[data-mood="idle"] .expr-idle { display: inline; }
+#pet[data-mood="happy"] .expr-happy { display: inline; }
+#pet[data-mood="petted"] .expr-happy { display: inline; }
+#pet[data-mood="think"] .expr-think { display: inline; }
+#pet[data-mood="approval"] .expr-approval { display: inline; }
+#pet[data-mood="error"] .expr-error { display: inline; }
+#pet[data-mood="sleep"] .expr-sleep { display: inline; }
+
+/* 自然眨眼（仅 idle 且未关闭动画时偶发） */
+#pet .eye-open {
+  transition: transform .07s ease;
+}
+
+#pet[data-mood="idle"].motion-allowed.blinking .eye-open {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scaleY(0.08);
+}
+
+/* ---------- Calm UI 三档动效与休眠 ---------- */
+#pet[data-motion="breathe"][data-mood="idle"] #pet-body {
+  animation: pet-pico-breathe 3.2s ease-in-out infinite;
+}
+
+#pet[data-motion="off"] #pet-body,
+#pet[data-motion="off"] .pet-fx {
+  animation: none !important;
+}
+
+#pet:not([data-motion="off"]).jumping #pet-body,
+#pet:not([data-motion="off"]).speaking #pet-body {
+  animation: pet-pico-jump .56s cubic-bezier(.34, 1.56, .64, 1);
+}
+
+#pet:not([data-motion="off"])[data-mood="petted"] #pet-body {
+  animation: pet-pico-wiggle .65s ease-in-out infinite;
+}
+
+#pet:not([data-motion="off"])[data-mood="think"] #pet-body {
+  animation: pet-pico-nod 1.8s ease-in-out infinite;
+}
+
+#pet:not([data-motion="off"])[data-mood="approval"] #pet-body {
+  animation: pet-pico-alert 1.2s ease-in-out infinite;
+}
+
+#pet:not([data-motion="off"])[data-mood="error"] #pet-body {
+  animation: pet-pico-shiver .38s ease-in-out 2;
+}
+
+#pet:not([data-motion="off"])[data-mood="sleep"] #pet-body {
+  animation: pet-pico-sleep-bob 4.4s ease-in-out infinite;
+}
+
+/* 窗口失焦暂停与系统减弱动效适配 */
+body.win-blurred #pet #pet-body,
+body.win-blurred #pet .pet-fx {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #pet #pet-body,
+  #pet .pet-fx {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* 全屏模式下彻底隐藏玩宠与独立气泡 */
+body.browser-fullscreen #pet,
+body.browser-fullscreen #pet-bubble {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+body.editor-fullscreen #pet,
+body.editor-fullscreen #pet-bubble {
+  display: none !important;
+}
+
+@keyframes pet-pico-breathe {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-2.5px) scale(1.025); }
+}
+
+@keyframes pet-pico-jump {
+  0% { transform: translateY(0) scale(1, 1); }
+  22% { transform: translateY(2px) scale(1.06, 0.93); }
+  48% { transform: translateY(-13px) scale(0.97, 1.05); }
+  72% { transform: translateY(-2px) scale(1.02, 0.98); }
+  86% { transform: translateY(-5px); }
+  100% { transform: translateY(0) scale(1, 1); }
+}
+
+@keyframes pet-pico-wiggle {
+  0%, 100% { transform: rotate(0deg) translateY(0); }
+  25% { transform: rotate(-5deg) translateY(-2px); }
+  75% { transform: rotate(5deg) translateY(-2px); }
+}
+
+@keyframes pet-pico-nod {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(2px) rotate(-2deg); }
+}
+
+@keyframes pet-pico-alert {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  20% { transform: translateY(-4px) rotate(-4deg); }
+  40% { transform: translateY(-4px) rotate(4deg); }
+  60% { transform: translateY(0) rotate(0deg); }
+}
+
+@keyframes pet-pico-shiver {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-4px) rotate(-2deg); }
+  75% { transform: translateX(4px) rotate(2deg); }
+}
+
+@keyframes pet-pico-sleep-bob {
+  0%, 100% { transform: translateY(1px) scale(1, 0.98); }
+  50% { transform: translateY(2.5px) scale(1.02, 0.96); }
+}
+
+/* ---------- 头顶状态微浮标（自定义图片也适用） ---------- */
+#pet-badge {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  pointer-events: none;
+  z-index: 2;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.pet-fx {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 5px;
+  border-radius: 999px;
+  border: 1.5px solid var(--pet-stroke, #4a2c24);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+}
+
+.fx-think {
+  background: var(--btn-bg);
+  color: var(--accent);
+  letter-spacing: 1px;
+  animation: pet-fx-pulse 1.3s ease-in-out infinite;
+}
+
+.fx-approval {
+  background: var(--yellow);
+  color: #4a2c24;
+  min-width: 18px;
+  animation: pet-fx-bounce .9s ease-in-out infinite;
+}
+
+.fx-error {
+  background: var(--red);
+  color: #fff;
+  min-width: 18px;
+  animation: pet-fx-pulse .8s ease-in-out infinite;
+}
+
+.fx-sleep {
+  background: var(--bg-panel);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border-mid));
+  font-size: 10px;
+  animation: pet-fx-float 2.4s ease-in-out infinite;
+}
+
+.fx-heart {
+  background: #ff8fb1;
+  color: #fff;
+  animation: pet-fx-float 1.1s ease-out infinite;
+}
+
+.fx-star {
+  background: #ffe066;
+  color: #4a2c24;
+  animation: pet-fx-float 1.1s ease-out infinite;
+}
+
+@keyframes pet-fx-pulse {
+  0%, 100% { opacity: 0.78; transform: scale(0.95); }
+  50% { opacity: 1; transform: scale(1.06); }
+}
+
+@keyframes pet-fx-bounce {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+
+@keyframes pet-fx-float {
+  0% { opacity: 0.2; transform: translateY(4px) scale(0.85); }
+  50% { opacity: 1; transform: translateY(-4px) scale(1); }
+  100% { opacity: 0.2; transform: translateY(-9px) scale(0.9); }
+}
+
+/* ---------- 极简番茄钟胶囊 ---------- */
+#pet-pomo-pill {
+  position: absolute;
+  left: 50%;
+  bottom: -16px;
+  transform: translateX(-50%);
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-panel);
+  border: 1px solid var(--ui-line, var(--border-mid));
+  color: var(--text-bright);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+  display: none;
+  pointer-events: none;
+}
+
+#pet-pomo-pill.show {
+  display: block;
+}
+
+/* ---------- 玩宠专属轻气泡（独立于 #toast-wrap） ---------- */
+#pet-bubble {
+  position: fixed;
+  z-index: 95;
+  max-width: 240px;
+  min-width: 84px;
+  padding: 7px 11px;
+  border-radius: 8px;
+  background: var(--btn-bg);
+  color: var(--text-bright);
+  border: 1px solid var(--menu-border, var(--border-mid));
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.32);
+  font-size: 12px;
+  line-height: 1.45;
+  cursor: pointer;
+  user-select: none;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(4px) scale(0.97);
+  transition: opacity .16s ease, transform .16s ease;
+  overflow-wrap: anywhere;
+}
+
+body.theme-light-family #pet-bubble {
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.14);
+}
+
+#pet-bubble.show {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0) scale(1);
+}
+
+#pet-bubble.tone-approval {
+  border-color: color-mix(in srgb, var(--yellow) 65%, transparent);
+}
+
+#pet-bubble.tone-error {
+  border-color: color-mix(in srgb, var(--red) 65%, transparent);
+}
+
+#pet-bubble.tone-ok {
+  border-color: color-mix(in srgb, var(--green) 58%, transparent);
+}
+
+.pet-bubble-tag {
+  display: inline-block;
+  font-size: 10.5px;
+  color: var(--text-dim);
+  margin-right: 5px;
+}
+
+/* ---------- 玩宠右键菜单（复用 #ctx-menu） ---------- */
+#ctx-menu.pet-ctx-menu {
+  min-width: 204px;
+  padding: 4px;
+}
+
+#ctx-menu.pet-ctx-menu button.ctx-item.pet-ctx-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 10px;
+  border-radius: 5px;
+}
+
+#ctx-menu.pet-ctx-menu .pet-ctx-sub {
+  font-size: 11px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+#ctx-menu.pet-ctx-menu button.ctx-item.pet-ctx-row:hover .pet-ctx-sub {
+  color: inherit;
+  opacity: 0.85;
+}
+
+/* ---------- 设置 → 外观：桌面玩宠折叠配置卡 ---------- */
+.pet-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 8px;
+}
+
+.pet-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 9px 7px 8px;
+  border-radius: 8px;
+  background: var(--bg-input);
+  border: 1px solid var(--ui-line, var(--border-mid));
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  transition: border-color .12s, background .12s, transform .1s;
+}
+
+.pet-card:hover {
+  border-color: var(--border-mid);
+  background: var(--bg-hover);
+  transform: translateY(-1px);
+}
+
+.pet-card.sel {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 13%, var(--bg-input));
+}
+
+.pet-card-thumb {
+  width: 50px;
+  height: 50px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pet-card-thumb svg,
+.pet-card-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 6px;
+}
+
+.pet-card-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-bright);
+}
+
+.pet-card-tag {
+  font-size: 10.5px;
+  color: var(--text-dim);
+  text-align: center;
+}
+
+.pet-set-rows {
+  margin-top: 10px;
+  border-top: 1px solid var(--ui-line);
+}
+
+.pet-set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--ui-line);
+}
+
+.pet-set-row:last-child {
+  border-bottom: 0;
+}
+
+.pet-range-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+#set-box .pet-range-wrap input[type="range"] {
+  width: 112px;
+  margin: 0;
+}
+
+.pet-range-val {
+  width: 38px;
+  text-align: right;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.pet-sub-toggles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.pet-sub-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--ui-line);
+  background: var(--bg-input);
+  font-size: 12px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.pet-sub-chip:hover {
+  border-color: var(--border-mid);
+  color: var(--text-bright);
+}
+
+.pet-custom-path {
+  font-size: 11px;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+  margin-top: 6px;
+}

@@ -491,4 +491,16 @@ for(const [id,direction,label,combo] of [['navigation-back','back','返回','alt
 Shortcuts.register('file-history', { desc: '显示文件历史', keys: [], palette: true, category: '文件', aliases: ['file history', 'history', '文件版本'],
   requiresProject: true, requiresDocument: true, allowBackgroundDocument: true,
   isEnabled: ctx => DocumentPaths.contains(ctx.root, ctx.path) || '当前文件不在此项目内', run: ctx => GitLog.showFileHistory(ctx.path) });
+Shortcuts.register('pet-toggle', { desc: '桌面玩宠：显示 / 隐藏', keys: [], palette: true, category: '工作台', aliases: ['pet', 'toggle pet', '桌面玩宠', '隐藏玩宠', '显示玩宠'],
+  isEnabled: () => !!window.Pet || '桌面玩宠未加载', run: () => window.Pet.toggleOn() });
+Shortcuts.register('pet-next-role', { desc: '桌面玩宠：切换形象', keys: [], palette: true, category: '工作台', aliases: ['pet role', 'switch pet', '切换玩宠', '换形象'],
+  isEnabled: () => !!window.Pet || '桌面玩宠未加载', run: () => window.Pet.nextRole() });
+Shortcuts.register('pet-reset-pos', { desc: '桌面玩宠：重置默认位置', keys: [], palette: true, category: '工作台', aliases: ['pet reset', '复位玩宠', '重置位置'],
+  isEnabled: () => !!window.Pet || '桌面玩宠未加载', run: () => window.Pet.resetPosition() });
+Shortcuts.register('pet-pomodoro', { desc: '桌面玩宠：开启 / 停止番茄钟 (25 分钟)', keys: [], palette: true, category: '工作台', aliases: ['pomodoro', '番茄钟', '专注计时'],
+  isEnabled: () => !!window.Pet || '桌面玩宠未加载', run: () => window.Pet.togglePomodoro() });
+Shortcuts.register('pet-peek', { desc: '桌面玩宠：贴边隐藏 / 探出', keys: [], palette: true, category: '工作台', aliases: ['pet peek', '贴边躲起来'],
+  isEnabled: () => !!window.Pet || '桌面玩宠未加载', run: () => window.Pet.togglePeek() });
+Shortcuts.register('pet-settings', { desc: '桌面玩宠：外观与联动设置', keys: [], palette: true, category: '工作台', aliases: ['pet settings', '玩宠设置'],
+  isEnabled: () => !!(window.Pet && window.Settings) || '桌面玩宠设置未加载', run: () => window.Pet.openSettings() });
 Shortcuts.register('command-palette', { desc: '查找命令', keys: ['ctrl+shift+p'], run: () => CommandPalette.open() });

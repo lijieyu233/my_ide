@@ -101,7 +101,7 @@ const Settings = (() => {
                     <button type="button" class="set-anchor-btn" data-target="theme">主题</button>
                     <button type="button" class="set-anchor-btn" data-target="font">字号</button>
                     <button type="button" class="set-anchor-btn" data-target="background">背景</button>
-                    <button type="button" class="set-anchor-btn" data-target="pet">玩偶</button>
+                    <button type="button" class="set-anchor-btn" data-target="pet">玩宠</button>
                   </nav>
                   <button type="button" class="tb-btn set-ghost-btn" id="set-reset-all">恢复全部默认</button>
                 </div>
@@ -424,7 +424,72 @@ const Settings = (() => {
             </div>
           </div>
           <div id="set-appearance-pet" tabindex="-1">
-            ${switchRowHtml('pet-enable', !!(window.Pet && Pet.isOn()), '桌面玩偶', '在窗口右下角显示互动玩偶，点击可切换形象。')}
+            ${switchRowHtml('pet-enable', !!(window.Pet && Pet.isOn()), '桌面玩宠', '低打扰工作伙伴：支持左键互动、连点摸头、拖拽挪位与工作流状态联动。')}
+            <details class="set-fold" id="set-pet-fold">
+              <summary id="set-pet-summary">${CHEV_SVG} 玩宠形象与联动设置 <span class="set-fold-meta" id="set-pet-fold-meta">星音 · 中 60px · 仅响应事件</span></summary>
+              <div class="set-fold-body">
+                <div class="pet-gallery" id="set-pet-gallery" role="group" aria-label="选择桌面玩宠形象"></div>
+                <div class="pet-set-rows">
+                  <div class="pet-set-row">
+                    <div class="set-item-copy">
+                      <div class="set-toggle-title">尺寸</div>
+                      <div class="set-toggle-note">支持小（48px）、中（60px）、大（76px）三档切换。</div>
+                    </div>
+                    <div class="set-seg" id="set-pet-size" role="radiogroup" aria-label="玩宠尺寸">
+                      <button type="button" class="set-seg-opt" data-size="48"><span>小</span></button>
+                      <button type="button" class="set-seg-opt" data-size="60"><span>中</span></button>
+                      <button type="button" class="set-seg-opt" data-size="76"><span>大</span></button>
+                    </div>
+                  </div>
+                  <div class="pet-set-row">
+                    <div class="set-item-copy">
+                      <div class="set-toggle-title">透明度</div>
+                      <div class="set-toggle-note">专注读长文档时可适当调低透明度减少存在感。</div>
+                    </div>
+                    <div class="pet-range-wrap">
+                      <input type="range" id="set-pet-opacity" min="40" max="100" step="5" value="100" aria-label="桌面玩宠透明度">
+                      <span class="pet-range-val" id="set-pet-opacity-val">100%</span>
+                    </div>
+                  </div>
+                  <div class="pet-set-row">
+                    <div class="set-item-copy">
+                      <div class="set-toggle-title">动效档位（Calm UI）</div>
+                      <div class="set-toggle-note">推荐「仅响应事件」，待机静止偶发眨眼，不打断代码视线。</div>
+                    </div>
+                    <div class="set-seg" id="set-pet-motion" role="radiogroup" aria-label="玩宠动效档位">
+                      <button type="button" class="set-seg-opt" data-motion="off"><span>关闭动画</span></button>
+                      <button type="button" class="set-seg-opt" data-motion="event"><span>仅响应事件</span></button>
+                      <button type="button" class="set-seg-opt" data-motion="breathe"><span>常驻轻呼吸</span></button>
+                    </div>
+                  </div>
+                </div>
+                <div class="pet-sub-toggles">
+                  <label class="pet-sub-chip" for="set-pet-link-ai">
+                    <span>AI 状态与审批提醒</span>
+                    <span class="set-sw"><input id="set-pet-link-ai" type="checkbox" checked><span class="set-sw-track" aria-hidden="true"></span></span>
+                  </label>
+                  <label class="pet-sub-chip" for="set-pet-link-err">
+                    <span>报错委屈反馈</span>
+                    <span class="set-sw"><input id="set-pet-link-err" type="checkbox" checked><span class="set-sw-track" aria-hidden="true"></span></span>
+                  </label>
+                  <label class="pet-sub-chip" for="set-pet-link-git">
+                    <span>Git 提交庆祝</span>
+                    <span class="set-sw"><input id="set-pet-link-git" type="checkbox" checked><span class="set-sw-track" aria-hidden="true"></span></span>
+                  </label>
+                  <label class="pet-sub-chip" for="set-pet-auto-sleep">
+                    <span>空闲自动打盹</span>
+                    <span class="set-sw"><input id="set-pet-auto-sleep" type="checkbox" checked><span class="set-sw-track" aria-hidden="true"></span></span>
+                  </label>
+                </div>
+                <div class="pet-custom-path" id="set-pet-custom-path" hidden></div>
+                <div class="set-button-row">
+                  <button type="button" class="tb-btn primary" id="pet-pick-custom">导入本地图片 / GIF / SVG…</button>
+                  <button type="button" class="tb-btn" id="pet-clear-custom" disabled>清除自定义</button>
+                  <span class="spacer"></span>
+                  <button type="button" class="tb-btn" id="pet-reset-pos">重置默认位置</button>
+                </div>
+              </div>
+            </details>
           </div>
           <details class="set-fold" id="set-bg-fold" ${bg.path ? 'open' : ''}>
             <summary id="set-appearance-background" tabindex="-1">${CHEV_SVG} 窗口背景图与渐变 <span class="set-fold-meta set-hint-path">${esc(bgSummary)}</span></summary>
@@ -525,8 +590,132 @@ const Settings = (() => {
     });
     const posSel = document.getElementById('bg-pos-sel');
     if (posSel) posSel.addEventListener('change', () => { if (!posSel.disabled) Bg.setPos(posSel.value); });
+    bindPetAppearance(list);
+  }
+
+  function bindPetAppearance(container) {
     const petCb = document.getElementById('pet-enable');
-    if (petCb && window.Pet) petCb.addEventListener('change', () => { Pet.setPetOn(petCb.checked); });
+    if (!window.Pet) return;
+    const section = document.getElementById('set-appearance-pet');
+    const gallery = document.getElementById('set-pet-gallery');
+    const summaryMeta = document.getElementById('set-pet-fold-meta');
+    const sizeGroup = document.getElementById('set-pet-size');
+    const motionGroup = document.getElementById('set-pet-motion');
+    const opRange = document.getElementById('set-pet-opacity');
+    const opVal = document.getElementById('set-pet-opacity-val');
+    const linkAi = document.getElementById('set-pet-link-ai');
+    const linkErr = document.getElementById('set-pet-link-err');
+    const linkGit = document.getElementById('set-pet-link-git');
+    const autoSleep = document.getElementById('set-pet-auto-sleep');
+    const customPathEl = document.getElementById('set-pet-custom-path');
+    const pickBtn = document.getElementById('pet-pick-custom');
+    const clearBtn = document.getElementById('pet-clear-custom');
+    const resetPosBtn = document.getElementById('pet-reset-pos');
+
+    const sizeNames = { 48: '小 48px', 60: '中 60px', 76: '大 76px' };
+    const motionNames = { off: '关闭动画', event: '仅响应事件', breathe: '常驻轻呼吸' };
+
+    const renderGallery = (st) => {
+      if (!gallery) return;
+      gallery.replaceChildren();
+      for (const r of Pet.ROLES || []) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'pet-card' + (st.role === r.key ? ' sel' : '');
+        btn.dataset.petRole = r.key;
+        btn.setAttribute('aria-pressed', String(st.role === r.key));
+        btn.innerHTML = `<div class="pet-card-thumb">${r.svg}</div><div class="pet-card-name">${esc(r.name)}</div><div class="pet-card-tag">${esc(r.tag)}</div>`;
+        btn.onclick = () => Pet.setPet(r.key);
+        gallery.appendChild(btn);
+      }
+      if (st.customImg) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'pet-card' + (st.role === 'custom' ? ' sel' : '');
+        btn.dataset.petRole = 'custom';
+        btn.setAttribute('aria-pressed', String(st.role === 'custom'));
+        const thumb = document.createElement('div');
+        thumb.className = 'pet-card-thumb';
+        const img = document.createElement('img');
+        img.alt = '自定义桌面玩宠';
+        img.src = Pet.toLocalImageSrc ? Pet.toLocalImageSrc(st.customImg) : st.customImg;
+        thumb.appendChild(img);
+        const nm = document.createElement('div');
+        nm.className = 'pet-card-name';
+        nm.textContent = '自定义';
+        const tag = document.createElement('div');
+        tag.className = 'pet-card-tag';
+        tag.textContent = '本地图片';
+        btn.append(thumb, nm, tag);
+        btn.onclick = () => Pet.setPet('custom');
+        gallery.appendChild(btn);
+      }
+    };
+
+    const syncPetUi = () => {
+      const st = Pet.getState ? Pet.getState() : { enabled: Pet.isOn(), role: 'kasumi', size: 60, opacity: 100, motion: 'event', linkAi: true, linkErr: true, linkGit: true, autoSleep: true, customImg: '' };
+      if (petCb) petCb.checked = !!st.enabled;
+      if (summaryMeta) {
+        const roleName = st.role === 'custom' ? '自定义' : (st.roleName || '星音');
+        summaryMeta.textContent = `${roleName} · ${sizeNames[st.size] || st.size + 'px'} · ${motionNames[st.motion] || st.motion}`;
+      }
+      renderGallery(st);
+      sizeGroup?.querySelectorAll('.set-seg-opt').forEach((b) => {
+        const sel = Number(b.dataset.size) === st.size;
+        b.classList.toggle('active', sel);
+        b.setAttribute('aria-checked', String(sel));
+      });
+      motionGroup?.querySelectorAll('.set-seg-opt').forEach((b) => {
+        const sel = b.dataset.motion === st.motion;
+        b.classList.toggle('active', sel);
+        b.setAttribute('aria-checked', String(sel));
+      });
+      if (opRange) opRange.value = String(st.opacity);
+      if (opVal) opVal.textContent = st.opacity + '%';
+      if (linkAi) linkAi.checked = !!st.linkAi;
+      if (linkErr) linkErr.checked = !!st.linkErr;
+      if (linkGit) linkGit.checked = !!st.linkGit;
+      if (autoSleep) autoSleep.checked = !!st.autoSleep;
+      if (clearBtn) clearBtn.disabled = !st.customImg;
+      if (customPathEl) {
+        customPathEl.hidden = !st.customImg;
+        customPathEl.textContent = st.customImg ? '当前自定义图片：' + st.customImg : '';
+        customPathEl.title = st.customImg || '';
+      }
+    };
+
+    if (petCb) petCb.addEventListener('change', () => { Pet.setPetOn(petCb.checked); });
+    sizeGroup?.querySelectorAll('.set-seg-opt').forEach((b) => {
+      b.onclick = () => Pet.updateSettings?.({ size: Number(b.dataset.size) });
+    });
+    motionGroup?.querySelectorAll('.set-seg-opt').forEach((b) => {
+      b.onclick = () => Pet.updateSettings?.({ motion: b.dataset.motion });
+    });
+    if (opRange) {
+      opRange.addEventListener('input', () => {
+        const v = parseInt(opRange.value, 10) || 100;
+        if (opVal) opVal.textContent = v + '%';
+        Pet.updateSettings?.({ opacity: v });
+      });
+    }
+    if (linkAi) linkAi.addEventListener('change', () => Pet.updateSettings?.({ linkAi: linkAi.checked }));
+    if (linkErr) linkErr.addEventListener('change', () => Pet.updateSettings?.({ linkErr: linkErr.checked }));
+    if (linkGit) linkGit.addEventListener('change', () => Pet.updateSettings?.({ linkGit: linkGit.checked }));
+    if (autoSleep) autoSleep.addEventListener('change', () => Pet.updateSettings?.({ autoSleep: autoSleep.checked }));
+    if (pickBtn) pickBtn.onclick = () => { void Pet.pickCustomImage?.(); };
+    if (clearBtn) clearBtn.onclick = () => { Pet.clearCustomImage?.(); };
+    if (resetPosBtn) resetPosBtn.onclick = () => { Pet.resetPosition?.(); };
+
+    syncPetUi();
+    const anchor = section || container;
+    let offPet = null;
+    offPet = Pet.onStateChange?.(() => {
+      if (!anchor || !anchor.isConnected) {
+        offPet?.();
+        return;
+      }
+      syncPetUi();
+    });
   }
 
   function makeMiniIdePreview(choice) {

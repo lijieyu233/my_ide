@@ -432,6 +432,7 @@ const App = (() => {
     const aiEl = document.getElementById('ai-panel');
     if (aiEl) aiEl.classList.toggle('hidden', !aiVisible);
     syncEditorLayout();
+    try { window.Pet?.syncLayout?.(); } catch {}
     if (window.AiPanel && lastAiVisibility !== aiVisible) {
       lastAiVisibility = aiVisible;
       AiPanel.syncVisible(aiVisible);

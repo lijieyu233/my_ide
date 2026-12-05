@@ -3500,6 +3500,7 @@ const GitPanel = (() => {
       }
       if(root!==operationRoot||rootGeneration!==epoch)return;
       if (r && r.ok) {
+        try { window.Pet?.onGitCommit?.({ pushAfter: !!pushAfter, amend: !!amend, count: files.length }); } catch {}
         pushMsgHistory(text);            // 提交消息进历史（🕘 下拉）
         commitMsg = '';
         lastDraft = '';

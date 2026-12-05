@@ -52,7 +52,7 @@
 .remote-terminal-tab button:first-child { max-width:18em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #remote-terminal-panes { flex:1; min-height:0; position:relative; background:var(--bg); overflow:hidden; }
 .remote-terminal { position:absolute; inset:1em 1.23em; }.remote-terminal .xterm { height:100%; }.remote-terminal .xterm-screen { min-width:0; }.remote-terminal .xterm-viewport { background:transparent!important; }
-/* 玩偶是全局浮层，底部工具窗口在右侧留出点击空间，不改全局浮层位置。 */
+/* 桌面玩宠是全局浮层，底部工具窗口在右侧留出点击空间，不改全局浮层位置。 */
 .remote-terminal-footer { display:flex; align-items:center; justify-content:space-between; gap:1em; min-height:2.55em; flex-shrink:0; padding:.3em 8.3em .3em 1.45em; font-size:.85em; background:var(--bg-tabbar); color:var(--text-dim); }.remote-terminal-footer kbd { font:inherit; color:var(--text-dim); }
 #remote-terminal-area:has(#remote-terminal-empty:not([hidden])) .remote-terminal-footer { display:none; }
 .remote-empty { padding:1.8em 1em; color:var(--text-dim); line-height:1.7; text-align:center; font-size:.9em; }

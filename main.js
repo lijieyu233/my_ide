@@ -790,11 +790,11 @@ ipcMain.handle('fs:openFolder', async (_event, purpose) => {
   return p;
 });
 
-// 选择背景图（外观设置用）
+// 选择图片（外观背景图与桌面玩宠自定义形象共用）
 ipcMain.handle('fs:pickImage', async () => {
   const r = await dialog.showOpenDialog(mainWindow, {
-    title: '选择背景图片',
-    filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] }],
+    title: '选择图片',
+    filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg'] }],
     properties: ['openFile'],
   });
   if (r.canceled || !r.filePaths.length) return null;

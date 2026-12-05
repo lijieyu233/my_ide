@@ -162,6 +162,10 @@ const AiPanel = (() => {
       notice.hideTimer = setTimeout(() => { if(visible()&&activeRunNotice===notice)notice.element.classList.add('hidden'); }, 2500);
       return;
     }
+    if (visible()) {
+      const waitApproval = /等待授权|等待回答/.test(String(label || ''));
+      try { window.Pet?.onAiState?.({ state: waitApproval ? 'approval' : 'think', label }); } catch {}
+    }
     const clockKey=run.timingKey||run.identity?.requestId||'observed';
     const source=Number.isFinite(run.timingStartedAt)&&run.timingStartedAt>=0?run.timingStartedAt:null;
     // 同一轮的思考、工具和等待共用起点；重连时优先接回宿主事件时间，而不是从观察时重新算。
@@ -199,6 +203,10 @@ const AiPanel = (() => {
     if (curStream === run.stream?.element) { curStream = null; curText = ''; }
     if (status === 'completed') {
       saveHistoryCompletion(historyCompletionKey(run), run.nativeState?.turnId || run.identity.requestId, !canSeeHistoryReply());
+    }
+    if (!backgroundView) {
+      const petAiState = status === 'completed' ? 'done' : status === 'failed' ? 'error' : 'idle';
+      try { window.Pet?.onAiState?.({ state: petAiState, label: antigravityOutcome || inputStatus }); } catch {}
     }
     busy = false; setBusyUI(false); persistSession(); markRegen();
     if (!backgroundView) document.getElementById('ai-stop')?.classList.add('hidden');
@@ -239,7 +247,7 @@ const AiPanel = (() => {
         if (!result?.ok) setRunState(run, '已停止本地派发；主进程停止未确认', true);
       });
     }
-    if (invalidate) {for(const entry of run?.aiTransitions?.splice(0)||[])entry.reject(Error('任务已停止，未执行排队动作')); generation++; currentRun = null; busy = false; curStream = null; curText = ''; setBusyUI(false); document.getElementById('ai-stop')?.classList.add('hidden'); }
+    if (invalidate) {for(const entry of run?.aiTransitions?.splice(0)||[])entry.reject(Error('任务已停止，未执行排队动作')); generation++; currentRun = null; busy = false; curStream = null; curText = ''; setBusyUI(false); document.getElementById('ai-stop')?.classList.add('hidden'); try { window.Pet?.onAiState?.({ state: 'idle' }); } catch {} }
   }
   let usageSum = { in: 0, out: 0, cacheHit: 0, cacheMiss: 0 }; // 会话累计 token 用量（usage 有值时更新）
   let checkpoints = [];      // AI 写入检查点：[{path, rel, oldText, existed, done, card}]
@@ -1135,12 +1143,32 @@ const AiPanel = (() => {
     const execution=Promise.resolve().then(()=>executeValidatedTool(call,run));
     run.toolExecutions.set(call.id,execution);return execution;
   }
+  async function authorizeTool(run, call) {
+    let settled = false;
+    if (!backgroundView) {
+      try { window.Pet?.onAiState?.({ state: 'approval', silent: true }); } catch {}
+    }
+    const tipTimer = setTimeout(() => {
+      if (!settled && runIsLive(run) && !backgroundView) {
+        try { window.Pet?.onAiState?.({ state: 'approval', label: '等待权限审批' }); } catch {}
+      }
+    }, 120);
+    try {
+      return await window.myIDE.ai.authorize(run.stream.context, call);
+    } finally {
+      settled = true;
+      clearTimeout(tipTimer);
+      if (runIsLive(run) && !backgroundView) {
+        try { window.Pet?.onAiState?.({ state: 'think' }); } catch {}
+      }
+    }
+  }
   async function executeValidatedTool(call,run){
     if(!runIsLive(run))return cancelledTool();
     if (!usesProjectContext() && isProjectTool(call.name)) return {ok:false,text:'页面已切换，未继续操作项目文件'};
     const a = call.args;
     if(window.AiWorkbenchTools?.has(call.name)){
-      if(window.AiWorkbenchTools.effect(call)){const approval=await window.myIDE.ai.authorize(run.stream.context,call);if(!runIsLive(run))return cancelledTool();if(!approval?.ok)return {ok:false,errorCode:approval?.errorCode,text:'错误：'+(approval?.error||'未批准此操作')};receivePermissions(approval.permissions);}
+      if(window.AiWorkbenchTools.effect(call)){const approval=await authorizeTool(run,call);if(!runIsLive(run))return cancelledTool();if(!approval?.ok)return {ok:false,errorCode:approval?.errorCode,text:'错误：'+(approval?.error||'未批准此操作')};receivePermissions(approval.permissions);}
       const result=await window.myIDE.ai.workbench(run.stream.context,call);return {ok:result?.ok===true,committed:!!result?.committed,text:JSON.stringify(result)};
     }
     if(window.AiProjectTools?.has(call.name)){
@@ -1149,7 +1177,7 @@ const AiPanel = (() => {
     }
     if(window.AiBrowserTools?.has(call.name)){
       if(window.AiBrowserTools.mutations.includes(call.name)){
-        const approval=await window.myIDE.ai.authorize(run.stream.context,call);if(!runIsLive(run))return cancelledTool();
+        const approval=await authorizeTool(run,call);if(!runIsLive(run))return cancelledTool();
         if(!approval?.ok)return {ok:false,errorCode:approval?.errorCode,text:JSON.stringify(approval||{ok:false,error:'用户未批准浏览器操作'})};receivePermissions(approval.permissions);
       }
       const result=await window.myIDE.ai.browser(run.stream.context,call);if(!runIsLive(run))return {...cancelledTool(),committed:!!result?.committed};
@@ -1157,7 +1185,7 @@ const AiPanel = (() => {
     }
     if(window.AiSshTools?.has(call.name)){
       if(window.AiSshTools.mutations.includes(call.name)){
-        const approval=await window.myIDE.ai.authorize(run.stream.context,call);if(!runIsLive(run))return cancelledTool();
+        const approval=await authorizeTool(run,call);if(!runIsLive(run))return cancelledTool();
         if(!approval?.ok)return {ok:false,text:'错误：'+(approval?.error||'用户未批准SSH操作')};receivePermissions(approval.permissions);
       }
       const result=await window.myIDE.ai.ssh(run.stream.context,call);if(!runIsLive(run))return {...cancelledTool(),committed:!!result?.committed};
@@ -1166,7 +1194,7 @@ const AiPanel = (() => {
     }
     if (window.AiLaunchTools?.has(call.name)) {
       if (window.AiLaunchTools.mutations.includes(call.name)) {
-        const approval=await window.myIDE.ai.authorize(run.stream.context,call);
+        const approval=await authorizeTool(run,call);
         if(!runIsLive(run))return cancelledTool();
         if(!approval?.ok)return {ok:false,text:'错误：'+(approval?.error||'用户未批准本次程序操作')};
         receivePermissions(approval.permissions);
@@ -1247,7 +1275,7 @@ const AiPanel = (() => {
       if (!cmd) return { ok: false, text: '错误：command 为空' };
       const root = run.identity.rootId.replace(/[\\/]+$/, '');
       if (!root) return { ok: false, text: '错误：没有打开的项目' };
-      const approval = await window.myIDE.ai.authorize(run.stream.context,call);
+      const approval = await authorizeTool(run,call);
       if (!runIsLive(run)) return cancelledTool();
       if (!approval?.ok) return { ok:false,text:'错误：'+(approval?.error||'用户未批准该命令') };
       receivePermissions(approval.permissions);
@@ -1267,7 +1295,7 @@ const AiPanel = (() => {
       return { ok: false, text: '错误：不能读取可靠的原文本，未写入 ' + loc.rel };
     const oldText = old && !old.error ? (old.content || '') : '';
     const existed = old && !old.error;
-    const approval = await window.myIDE.ai.authorize(run.stream.context,call);
+    const approval = await authorizeTool(run,call);
     if (!runIsLive(run)) return cancelledTool();
     if (!approval?.ok) return { ok:false,text:'错误：'+(approval?.error||'用户未批准本次写入') };
     receivePermissions(approval.permissions);
@@ -1630,7 +1658,16 @@ const AiPanel = (() => {
     let result = { ok: true };
     if (keys.some(key=>Object.hasOwn(c || {},key))) {
       const permissions = Object.fromEntries(Object.entries(c).filter(([key]) => keys.includes(key)));
-      result = await window.myIDE.ai.updatePermissions((window.App && App.root)||'',permissions);
+      let permDone = false;
+      try { window.Pet?.onAiState?.({ state: 'approval', silent: true }); } catch {}
+      const permTip = setTimeout(() => { if (!permDone) try { window.Pet?.onAiState?.({ state: 'approval', label: '等待权限审批' }); } catch {} }, 120);
+      try {
+        result = await window.myIDE.ai.updatePermissions((window.App && App.root)||'',permissions);
+      } finally {
+        permDone = true;
+        clearTimeout(permTip);
+        try { window.Pet?.onAiState?.({ state: busy ? 'think' : 'idle' }); } catch {}
+      }
       if (result?.config) receivePermissions(result);
       if (!result?.ok) throw Object.assign(Error(result?.error || 'AI权限保存失败'), { code: result?.errorCode });
     }
@@ -1691,6 +1728,7 @@ const AiPanel = (() => {
         el.classList.add('hidden');
         textEl.textContent = '';
         delete el.dataset.agyDetached;
+        try { window.Pet?.onAiState?.({ state: 'idle' }); } catch {}
       }
       return;
     }
@@ -1709,6 +1747,7 @@ const AiPanel = (() => {
     el.classList.remove('hidden');
     el.classList.add('running');
     textEl.textContent = label;
+    try { window.Pet?.onAiState?.({ state: 'think', label }); } catch {}
   }
   function applyAgyDetachedUpdates(updates) {
     if (backgroundView || !agyDetachedRunning() || !Array.isArray(updates) || !updates.length) return;
@@ -2212,6 +2251,7 @@ const AiPanel = (() => {
         paint();
         if (!agyDesktopRunTimer) agyDesktopRunTimer = setInterval(paint, 1000);
         agyDesktopWasRunning = true;
+        try { window.Pet?.onAiState?.({ state: 'think', label: agyDesktopActivityLabel() }); } catch {}
       } else {
         if (agyDesktopRunTimer) { clearInterval(agyDesktopRunTimer); agyDesktopRunTimer = null; }
         if (agyDesktopWasRunning) {
@@ -2220,6 +2260,7 @@ const AiPanel = (() => {
           el.dataset.outcome = 'completed';
           el.classList.remove('hidden', 'running');
           textEl.textContent = 'Antigravity 桌面端已完成';
+          try { window.Pet?.onAiState?.({ state: 'done', label: 'Antigravity 桌面端已完成' }); } catch {}
           agyDesktopRunHideTimer = setTimeout(() => {
             if (el.dataset.agyDesktop === '1' && !agyDesktopRunning(agyDesktopActiveId)) {
               el.classList.add('hidden');
@@ -5481,6 +5522,7 @@ const AiPanel = (() => {
     const text = row.firstElementChild;
     const label = waiting ? '等待回答' : current?.activity || 'Codex 正在运行';
     if (text.textContent !== label) text.textContent = label;
+    try { window.Pet?.onAiState?.({ state: waiting ? 'approval' : 'think', label }); } catch {}
   }
 
   async function syncCodexLiveHistory(selected, config, { refresh = false } = {}) {
@@ -7294,7 +7336,10 @@ const AiPanel = (() => {
       clearTimeout(watch.notice.hideTimer);
       watch.notice.element?.classList.add('hidden');
       if (watch.notice.textEl) watch.notice.textEl.textContent = '';
-    } else if (watch.wasRunning) setRunState(watch, 'DSH 已结束本轮生成', true);
+    } else if (watch.wasRunning) {
+      setRunState(watch, 'DSH 已结束本轮生成', true);
+      try { window.Pet?.onAiState?.({ state: 'done', label: 'DSH 已结束本轮生成' }); } catch {}
+    }
     watch.wasRunning = state.running === true;
     setBusyUI(busy);
   }
@@ -7653,6 +7698,7 @@ const AiPanel = (() => {
     // 挂起的消息保持原样，会话栏负责接回运行中的任务。
     withBackgroundView(record,persistSession);
     currentRun=null;busy=false;curStream=null;curText='';setBusyUI(false);
+    try { window.Pet?.onAiState?.({ state: 'idle' }); } catch {}
     document.getElementById('ai-stop')?.classList.add('hidden');
     renderBackgroundStatus();return true;
   }
@@ -7692,6 +7738,7 @@ const AiPanel = (() => {
     if(currentRun?.notice&&activeRunNotice===currentRun.notice)currentRun.notice.element?.classList.add('hidden');
     currentRun = null; busy = false; curStream = null; curText = '';
     setBusyUI(false);
+    try { window.Pet?.onAiState?.({ state: 'idle' }); } catch {}
     document.getElementById('ai-stop')?.classList.add('hidden');
   }
   function restoreBackgroundRun(options) {
@@ -9066,7 +9113,7 @@ const AiPanel = (() => {
         if(!runIsLive(run))return;
         const cards=run.questionCards ||= new Map();if(cards.has(event.id))return;
         const box=document.createElement('div');box.className='ai-dsh-permission';const title=document.createElement('strong');title.textContent='Antigravity 请求授权';const detail=document.createElement('div');detail.textContent=event.toolCall?.title || '查看本次原生工具请求';const button=document.createElement('button');button.type='button';button.className='tb-btn';button.textContent='查看并确认';box.append(title,detail,button);
-        const close=()=>{box.remove();cards.delete(event.id);run.controller.signal.removeEventListener('abort',close);};cards.set(event.id,{box,close});run.controller.signal.addEventListener('abort',close,{once:true});
+        const close=()=>{box.remove();cards.delete(event.id);run.controller.signal.removeEventListener('abort',close);if(!cards.size&&runIsLive(run))setRunState(run,'正在继续');};cards.set(event.id,{box,close});run.controller.signal.addEventListener('abort',close,{once:true});
         button.onclick=async()=>{if(!runIsLive(run)||run.antigravityStopping)return close();button.disabled=true;try{const result=await window.myIDE.ai.antigravityReview(event.context,event.id);if(result?.ok)close();else MI.toast(result?.error || '审批请求已结束','err');}catch(error){MI.toast(error.message,'err');}finally{button.disabled=false;}};
         msgsEl.append(box);setRunState(run,'等待授权');
       };
@@ -9103,6 +9150,7 @@ const AiPanel = (() => {
     observedCodexQuestion = { ...card, view, id: request.id };
     card.box.classList.add('ai-codex-question-docked');
     document.getElementById('ai-input-queue')?.before(card.box);
+    try { window.Pet?.onAiState?.({ state: 'approval', label: '等待回答' }); } catch {}
   }
 
   async function handleDshEvent(event){
@@ -9228,7 +9276,8 @@ const AiPanel = (() => {
       sealDshSegment(run); sealActivityGroup();
       const box=document.createElement('div');box.className='ai-dsh-permission';const call=run.dshRows?.get(event.toolCall?.toolCallId)?.call;
       const title=document.createElement('strong');title.textContent=nativeLabel(run.engine)+' 原生工具请求授权';const body=document.createElement('pre');body.textContent=(event.toolCall?.title||call?.name||'工具')+'\n'+JSON.stringify(event.toolCall?.rawInput??call?.args??{},null,2);box.append(title,body);msgsEl.appendChild(box);
-      const close=()=>{for(const button of box.querySelectorAll('button'))button.disabled=true;box.remove();};run.controller.signal.addEventListener('abort',close,{once:true});
+      setRunState(run,'等待授权');
+      const close=()=>{for(const button of box.querySelectorAll('button'))button.disabled=true;box.remove();if(runIsLive(run))setRunState(run,'正在继续');};run.controller.signal.addEventListener('abort',close,{once:true});
       for(const option of event.options||[]){const button=document.createElement('button');button.className='tb-btn';button.textContent=option.kind==='allow_once'?'本次允许':'拒绝';button.onclick=async()=>{if(!runIsLive(run))return close();const result=await nativeCall(run.engine,'PermissionResult',event.context,event.id,option.optionId);if(result?.ok){close();run.controller.signal.removeEventListener('abort',close);}};box.appendChild(button);}scrollBottom();return;
     }
     if(event.type!=='tool')return;
