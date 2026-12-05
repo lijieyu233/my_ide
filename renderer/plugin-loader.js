@@ -908,6 +908,13 @@ MI.showTableFullscreen = function (tableEl, opts) {
   const acts = document.createElement('div');
   acts.className = 'md-table-fs-acts';
 
+  // 全屏默认一屏自适应（不把列挤出屏幕）；超多列时可一键切换「宽松横滚」
+  const wrapToggleBtn = document.createElement('button');
+  wrapToggleBtn.type = 'button';
+  wrapToggleBtn.className = 'md-table-btn md-table-fs-wrap active';
+  wrapToggleBtn.title = '切换「一屏自适应（自动换行）」与「宽松横滚（适合 10+ 列超宽表）」';
+  wrapToggleBtn.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h12M4.5 5.5L2 8l2.5 2.5M11.5 5.5L14 8l-2.5 2.5"/></svg><span>一屏自适应</span>';
+
   const copyBtn = document.createElement('button');
   copyBtn.type = 'button';
   copyBtn.className = 'md-table-btn';
@@ -916,7 +923,7 @@ MI.showTableFullscreen = function (tableEl, opts) {
   closeBtn.type = 'button';
   closeBtn.className = 'md-table-btn md-table-fs-close';
   closeBtn.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span>关闭</span>';
-  acts.append(copyBtn, closeBtn);
+  acts.append(wrapToggleBtn, copyBtn, closeBtn);
   head.append(titleEl, metaEl, acts);
 
   const body = document.createElement('div');
@@ -932,7 +939,15 @@ MI.showTableFullscreen = function (tableEl, opts) {
       td.replaceChildren(opts.renderCell(opts.getCellText(r, c)));
     }
   });
-  MI.classifyTableCols(clone);
+  // 默认按 fit 模式渲染，避免全屏反而因为 max-content 把列挤出视口
+  MI.classifyTableCols(clone, 'fit');
+  wrapToggleBtn.onclick = () => {
+    const scrollWide = holder.classList.toggle('is-scroll-wide');
+    MI.classifyTableCols(clone, scrollWide ? 'wide' : 'fit');
+    wrapToggleBtn.classList.toggle('active', !scrollWide);
+    const sp = wrapToggleBtn.querySelector('span');
+    if (sp) sp.textContent = scrollWide ? '宽松横滚' : '一屏自适应';
+  };
   holder.appendChild(clone);
   body.appendChild(holder);
   card.append(head, body);
@@ -1741,16 +1756,33 @@ MI.loadPlugins = async function () {
 };
 
 // ---------- 工具 ----------
-MI.toast = function (msg, type) {
+MI.toast = function (msg, type, opts) {
   const wrap = document.getElementById('toast-wrap');
   const text = String(msg ?? '').trim();
   if (!wrap || !text) return;
   const isError = type === 'err';
-  if (isError && Array.from(wrap.children).some(item => item.classList.contains('err') && item.textContent === text)) return;
+  const hasAction = !!(opts && opts.actionLabel && typeof opts.onAction === 'function');
+  if (isError && !hasAction && Array.from(wrap.children).some(item => item.classList.contains('err') && item.textContent === text)) return;
   const t = document.createElement('div');
-  t.className = 'toast' + (type ? ' ' + type : '');
+  t.className = 'toast' + (type ? ' ' + type : '') + (hasAction ? ' has-action' : '');
   t.setAttribute('role', isError ? 'alert' : 'status');
-  t.textContent = text;
+  if (hasAction) {
+    const body = document.createElement('span');
+    body.className = 'toast-msg';
+    body.textContent = text;
+    const act = document.createElement('button');
+    act.type = 'button';
+    act.className = 'toast-action';
+    act.textContent = opts.actionLabel;
+    act.onclick = (e) => {
+      e.stopPropagation();
+      t.remove();
+      opts.onAction();
+    };
+    t.append(body, act);
+  } else {
+    t.textContent = text;
+  }
   // 原生对话框位于顶层，浮层通知也要进顶层才能保持同一位置。
   if (wrap.showPopover && document.querySelector('dialog[open]') && !wrap.matches(':popover-open')) {
     wrap.setAttribute('popover', 'manual');
@@ -1758,7 +1790,7 @@ MI.toast = function (msg, type) {
   }
   wrap.appendChild(t);
   while (wrap.childElementCount > 5) wrap.firstChild.remove();
-  const duration = isError ? 4800 : 2200;
+  const duration = hasAction ? 7200 : (isError ? 4800 : 2200);
   setTimeout(() => { t.style.opacity = '0'; t.style.transition = 'opacity .3s'; }, duration);
   setTimeout(() => {
     t.remove();

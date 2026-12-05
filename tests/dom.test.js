@@ -634,6 +634,7 @@ async function loadApp(dom) {
   evalFile('ai-panel.js');
   evalFile('tasks.js');
   evalFile('translate.js');   // 翻译插件（Ctrl+Alt+T）：依赖 Modal/Shortcuts，需在 app.js 之前
+  evalFile('file-locks.js');  // 文件占用检测（方案 A）：依赖 Modal/Shortcuts
   evalFile('tool-strip.js');
   evalFile('app.js');
   await g(dom, 'App.init()'); // const 声明不在 window 上，用 eval 访问
@@ -1010,6 +1011,15 @@ function assert_(cond, msg) { if (!cond) throw new Error(msg || 'assertion faile
     await tick();
     const fsModal = $(dom, '.md-table-fullscreen');
     assert_(fsModal !== null, '点击全屏按钮打开表格全屏浮层');
+    assert_(fsModal.querySelector('table')?.classList.contains('md-table-fit'), '全屏默认一屏自适应，不把列挤出屏幕');
+    const fsWrapBtn = fsModal.querySelector('.md-table-fs-wrap');
+    assert_(fsWrapBtn && fsWrapBtn.textContent.includes('一屏自适应'), '全屏顶栏提供一屏自适应/宽松横滚切换按钮');
+    click(fsWrapBtn);
+    await tick();
+    assert_(fsModal.querySelector('.md-table-fs-scroll')?.classList.contains('is-scroll-wide'), '可切换为宽松横滚');
+    click(fsWrapBtn);
+    await tick();
+    assert_(!fsModal.querySelector('.md-table-fs-scroll')?.classList.contains('is-scroll-wide'), '可切回一屏自适应');
     const firstDataCell = fsModal.querySelector('tbody td[data-row="1"][data-col="0"]');
     assert_(firstDataCell !== null, '全屏浮层渲染完整表格单元格');
     click(firstDataCell);
@@ -11640,6 +11650,105 @@ assert_(panel, 'CM6 搜索面板出现');
       // 分屏的CM测量还可能排着microtask；提前销毁jsdom会在错误报告器访问已清空的location。
       process.once('exit',()=>f.window.close());
     }}
+  });
+  await okAsync('文件占用检测：右键入口、方案 A 弹窗、原地确认结束重检、目录展开、命令面板与 EBUSY 联动', async () => {
+    const f = makeDom();
+    try {
+      await loadApp(f);
+      await g(f, 'App.setRoot(' + JSON.stringify(P) + ')');
+      let procs = [
+        { pid: 18420, appName: 'Python', exeName: 'python.exe', exePath: 'D:\\envs\\python.exe', role: 'normal', killable: true, files: ['notes.txt'] },
+        { pid: 3180, appName: '绿盾服务', exeName: 'OcularService.exe', exePath: 'C:\\Ocular\\OcularService.exe', role: 'system', killable: false, files: ['notes.txt'] },
+        { pid: 4120, appName: 'MyIDE（当前窗口）', exeName: 'electron.exe', exePath: 'D:\\myide\\electron.exe', role: 'self', killable: false, files: ['notes.txt'] },
+      ];
+      const killedPids = [];
+      let lastKind = 'file';
+      f.window.myIDE.fs.checkLocks = async (targetPath) => ({
+        ok: true,
+        targetPath,
+        kind: lastKind,
+        scannedFiles: lastKind === 'dir' ? 12 : 1,
+        truncated: false,
+        durationMs: 42,
+        processes: procs.map((p) => ({ ...p, files: [...p.files] })),
+      });
+      f.window.myIDE.fs.killLockProcess = async (pid) => {
+        killedPids.push(pid);
+        procs = procs.filter((p) => p.pid !== pid);
+        return { ok: true, pid };
+      };
+
+      // 1. 文件树右键菜单：本地文件/目录显示「查看文件占用」，远程不显示
+      const item = { path: P + '/notes.txt', name: 'notes.txt', type: 'file' };
+      f.window.Tree.__testCtx(10, 10, item);
+      assert_($$(f, '.ctx-label').some((el) => el.textContent === '查看文件占用'), '本地文件右键有「查看文件占用」');
+      f.window.Tree.__testCtx(10, 10, { path: P + '/src', name: 'src', type: 'dir' });
+      assert_($$(f, '.ctx-label').some((el) => el.textContent === '查看文件占用'), '本地目录右键有「查看文件占用」');
+      f.window.Tree.__testCtx(10, 10, { path: 'remote://srv/a.txt', name: 'a.txt', type: 'file' });
+      assert_(!$$(f, '.ctx-label').some((el) => el.textContent === '查看文件占用'), '远程文件不显示「查看文件占用」');
+
+      // 2. 点击入口打开方案 A 弹窗并渲染进程、受保护态与原地二次确认结束
+      f.window.Tree.__testCtx(10, 10, item);
+      $$(f, '.ctx-item').find((el) => el.textContent === '查看文件占用').click();
+      await tick(); await tick();
+      const modal = $(f, '#file-locks-modal');
+      assert_(modal !== null, '弹出文件占用检测弹窗');
+      assert_(modal.querySelector('#fl-input').value === P + '/notes.txt', '输入框填入目标路径');
+      assert_(modal.querySelectorAll('.fl-row').length === 3, '渲染 3 个占用进程');
+      const pyRow = modal.querySelector('.fl-row[data-pid="18420"]');
+      const sysRow = modal.querySelector('.fl-row[data-pid="3180"]');
+      const selfRow = modal.querySelector('.fl-row[data-pid="4120"]');
+      assert_(sysRow.textContent.includes('受保护') && selfRow.textContent.includes('需关标签'), '系统与自身进程受保护不可误杀');
+
+      // 原地二次确认：点「结束」→ 显示「确认结束」→ 点「确认结束」→ 结束并自动重检
+      click(pyRow.querySelector('[data-action="ask-kill"]'));
+      await tick();
+      const confirmBtn = modal.querySelector('.fl-row[data-pid="18420"] [data-action="confirm-kill"]');
+      assert_(confirmBtn !== null, '原地展示二次确认按钮');
+      click(confirmBtn);
+      await tick(); await tick(); await tick();
+      assert_(killedPids.length === 1 && killedPids[0] === 18420, '调用 killLockProcess 结束普通进程');
+      assert_(modal.querySelectorAll('.fl-row').length === 2 && !modal.querySelector('.fl-row[data-pid="18420"]'), '结束后自动重检移除该进程');
+
+      // 全部释放后展示空态
+      procs = [];
+      click(modal.querySelector('#fl-refresh'));
+      await tick(); await tick();
+      assert_(modal.querySelector('.fl-empty-title')?.textContent.includes('未被用户态进程占用'), '无占用时显示绿色释放空态');
+
+      // 目录聚合展开子文件
+      lastKind = 'dir';
+      procs = [{ pid: 22104, appName: 'Uvicorn', exeName: 'python.exe', exePath: 'D:\\envs\\python.exe', role: 'normal', killable: true, files: ['logs/a.log', 'logs/b.log'] }];
+      const flInput = modal.querySelector('#fl-input');
+      flInput.value = P + '/src';
+      click(modal.querySelector('#fl-refresh'));
+      await tick(); await tick();
+      assert_(modal.querySelector('.fl-subfiles')?.textContent.includes('logs/a.log'), '目录单进程默认展开占用子文件');
+
+      // Esc 关闭弹窗
+      modal.dispatchEvent(new f.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await tick();
+      assert_($(f, '#file-locks-modal') === null, 'Esc 关闭占用弹窗');
+
+      // 3. 命令面板注册了「检测文件占用」
+      const cmds = f.window.Shortcuts.commands(f.window.Shortcuts.context());
+      assert_(cmds.some((c) => c.id === 'check-file-locks' && c.label === '检测文件占用'), '命令面板包含「检测文件占用」');
+
+      // 4. EBUSY toast 带「查看谁在占用」按钮，点击直达弹窗
+      assert_(f.window.FileLocks.isBusyError({ errorCode: 'EBUSY', error: '文件正被占用' }), '识别 EBUSY 占用错误');
+      const toastEl = f.window.MI.toast('删除未完成: 文件正被占用（EBUSY）', 'err', {
+        actionLabel: '查看谁在占用',
+        onAction: () => f.window.FileLocks.open(P + '/notes.txt'),
+      });
+      const cta = toastEl.querySelector('.toast-action');
+      assert_(cta && cta.textContent === '查看谁在占用', 'EBUSY toast 展示「查看谁在占用」按钮');
+      click(cta);
+      await tick(); await tick();
+      assert_($(f, '#file-locks-modal') !== null, '点击 toast 按钮直接打开占用检测弹窗');
+      f.window.FileLocks.close();
+    } finally {
+      f.window.close();
+    }
   });
   console.log('结果: ' + passed + ' 通过, ' + failed + ' 失败');
   process.exit(failed ? 1 : 0);
