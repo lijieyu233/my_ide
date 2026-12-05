@@ -11,9 +11,37 @@ const QuickLaunch = (() => {
     file: '<path d="M4 2h5l3 3v9H4zM9 2v3h3M6 8h4M6 11h4"/>',
     folder: '<path d="M2 4h4l2 2h6v7H2z"/>', web: '<circle cx="8" cy="8" r="6"/><ellipse cx="8" cy="8" rx="2.5" ry="6"/><path d="M2 8h12"/>' };
   const svg = type => '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true">' + paths[type] + '</svg>';
+  const WEB_TONES = ['accent', 'green', 'yellow', 'purple', 'cyan'];
+  function webBadge(e) {
+    let label = '';
+    const trimmed = String(e.name || '').trim();
+    const ascii = trimmed.match(/[A-Za-z0-9]/);
+    if (trimmed) label = ascii && /^[A-Za-z0-9]/.test(trimmed) ? ascii[0].toUpperCase() : [...trimmed][0];
+    else {
+      try { label = new URL(e.target).hostname.replace(/^www\./, '')[0]?.toUpperCase() || 'W'; } catch { label = 'W'; }
+    }
+    let hash = 0;
+    for (const ch of String(e.target || e.name || '')) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+    const tone = WEB_TONES[hash % WEB_TONES.length];
+    return '<span class="ql-web-badge ql-tone-' + tone + '" aria-hidden="true">' + esc(label) + '</span>';
+  }
+  function shortSubtitle(e) {
+    if (e.type === 'web') {
+      try {
+        const u = new URL(e.target);
+        const p = u.pathname === '/' ? '' : u.pathname.replace(/\/+$/, '');
+        return u.host.replace(/^www\./, '') + p;
+      } catch { return e.target; }
+    }
+    const clean = String(e.target || '').replace(/[\\/]+$/, '');
+    const parts = clean.split(/[\\/]/).filter(Boolean);
+    if (e.type === 'folder') return parts.slice(-2).join('\\') || clean;
+    const base = parts.at(-1) || clean;
+    return e.args?.length ? base + ' ' + e.args.join(' ') : base;
+  }
   let config = null, version = null, loading = false, saving = false, managing = false, generation = 0;
-  let loadError = '', query = '', composing = false, dragId = null, inited = false, dialog = null, confirming = false;
-  let iconLoading = false, iconRefresh = false;
+  let loadError = '', query = '', activeGroup = '', composing = false, dragId = null, inited = false, dialog = null, confirming = false;
+  let kbIdx = -1, iconLoading = false, iconRefresh = false;
   const opening = new Set(), iconCache = new Map();
   const actionPrefix = 'quick-launch-entry-';
   const bindingGuard = combo => /^(ctrl|alt)\+/.test(combo) || /^f([1-9]|1[0-2])$/.test(combo);
@@ -47,7 +75,94 @@ const QuickLaunch = (() => {
   }
   function filtered() {
     const needle = query.toLocaleLowerCase();
-    return (config?.entries || []).filter(e => !needle || (e.name + '\n' + describe(e)).toLocaleLowerCase().includes(needle));
+    return (config?.entries || []).filter(e => {
+      if (!needle && activeGroup && e.groupId !== activeGroup) return false;
+      return !needle || (e.name + '\n' + describe(e)).toLocaleLowerCase().includes(needle);
+    });
+  }
+  function syncKbHighlight(scrollIntoView = false) {
+    const cards = [...(q('ql-groups')?.querySelectorAll('.ql-card') || [])];
+    cards.forEach((c, idx) => c.classList.toggle('ql-kb-sel', idx === kbIdx));
+    if (scrollIntoView && kbIdx >= 0 && cards[kbIdx]) cards[kbIdx].scrollIntoView({ block: 'nearest' });
+  }
+  function openInInternalBrowser(entry) {
+    if (!entry || entry.type !== 'web') return;
+    window.App?.showTool?.('browser');
+    window.BrowserPanel?.newTab?.(entry.target, entry.name);
+  }
+  function openEntryMenu(id, x, y) {
+    const e = config?.entries.find(item => item.id === id);
+    const menu = document.getElementById('ctx-menu');
+    if (!e || !menu) return;
+    window.App?.resetCtxMenu?.();
+    const closeMenu = () => {
+      menu.classList.add('hidden');
+      document.removeEventListener('pointerdown', onOutside, true);
+      document.removeEventListener('keydown', onEsc, true);
+    };
+    const onOutside = ev => { if (!menu.contains(ev.target)) closeMenu(); };
+    const onEsc = ev => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeMenu(); } };
+    const addItem = (label, fn, opts = {}) => {
+      const btn = document.createElement('div');
+      btn.className = 'ctx-item' + (opts.danger ? ' danger' : '');
+      btn.textContent = label;
+      btn.onclick = () => { closeMenu(); fn(); };
+      menu.appendChild(btn);
+    };
+    const addSep = () => {
+      const sep = document.createElement('div');
+      sep.className = 'ctx-sep';
+      menu.appendChild(sep);
+    };
+    addItem(e.type === 'web' ? '🌐 在系统浏览器中打开' : '▶ 打开 / 启动', () => open(e.id));
+    if (e.type === 'web' && window.BrowserPanel?.newTab) {
+      addItem('🧭 在内置浏览器中打开', () => openInInternalBrowser(e));
+    }
+    if (e.type !== 'web' && api()?.reveal) {
+      addItem('📂 打开所在文件夹', async () => {
+        const r = await api().reveal(e.target);
+        if (!r?.ok) message(r?.error || '无法打开所在目录', true);
+      });
+    }
+    addItem(e.type === 'web' ? '📋 复制网址' : '📋 复制目标路径', () => {
+      try {
+        window.MI?.copyText?.(e.target);
+        message('已复制：' + e.target);
+      } catch { message('复制失败', true); }
+    });
+    addItem('⌨️ 设置快捷键', () => {
+      if (!dialog && !saving && !confirming) window.Settings?.open('keys', e.name);
+    });
+    addSep();
+    addItem('✏️ 编辑入口', () => edit(e.id));
+    addItem('🗑 删除入口', () => remove(e.id), { danger: true });
+    menu.classList.remove('hidden');
+    const mw = menu.offsetWidth || 180, mh = menu.offsetHeight || 220;
+    menu.style.left = Math.max(6, Math.min(x, window.innerWidth - mw - 8)) + 'px';
+    menu.style.top = Math.max(6, Math.min(y, window.innerHeight - mh - 8)) + 'px';
+    setTimeout(() => {
+      if (!menu.classList.contains('hidden')) {
+        document.addEventListener('pointerdown', onOutside, true);
+        document.addEventListener('keydown', onEsc, true);
+      }
+    }, 0);
+  }
+  function renderFilterBar() {
+    const bar = q('ql-filter-bar');
+    if (!bar) return;
+    if (!config || config.groups.length <= 1 || query) {
+      bar.hidden = true;
+      bar.replaceChildren();
+      return;
+    }
+    if (activeGroup && !config.groups.some(g => g.id === activeGroup)) activeGroup = '';
+    bar.hidden = false;
+    const total = config.entries.length;
+    bar.innerHTML = '<button type="button" class="ql-filter-pill' + (!activeGroup ? ' active' : '') + '" data-group-filter=""><span>全部</span><span class="ql-filter-n">' + total + '</span></button>'
+      + config.groups.map(g => {
+        const count = config.entries.filter(e => e.groupId === g.id).length;
+        return '<button type="button" class="ql-filter-pill' + (activeGroup === g.id ? ' active' : '') + '" data-group-filter="' + esc(g.id) + '"><span>' + esc(g.name) + '</span><span class="ql-filter-n">' + count + '</span></button>';
+      }).join('');
   }
   function render() {
     const root = q('quick-launch-main');
@@ -64,32 +179,40 @@ const QuickLaunch = (() => {
     q('ql-manage').setAttribute('aria-pressed', String(managing));
     q('ql-count').textContent = config ? config.entries.length + ' 个入口' : '';
     q('ql-search').disabled = loading || !config;
+    if (q('ql-search-clear')) q('ql-search-clear').hidden = !query;
     const visible = filtered();
+    if (kbIdx >= visible.length) kbIdx = visible.length - 1;
     const keys = new Map((window.Shortcuts?.bindings() || []).map(b => [b.id, b.effectiveCombos]));
     const panelKeys = keys.get('tool-quick-launch') || [];
     if (q('tool-quick-launch')) q('tool-quick-launch').title = '快速启动：应用、文件夹与网页' + (panelKeys.length ? '（' + panelKeys.join(' / ') + '）' : '（未设置快捷键）');
-    q('ql-results').textContent = query ? visible.length + ' 个匹配；清空搜索后可排序' : managing ? '拖动卡片或使用前移 / 后移整理；删除只影响入口' : '点击入口打开应用、文件夹、文件或网页';
+    q('ql-results').textContent = query ? visible.length + ' 个匹配；清空搜索后可排序' : managing ? '管理模式：拖动卡片或使用前移 / 后移整理；删除只移除入口配置' : '';
+    renderFilterBar();
     const disabled = loading || saving || confirming || !!loadError;
     q('ql-groups').setAttribute('aria-busy', String(loading || saving));
     q('ql-groups').innerHTML = config ? config.groups.map((g, gi) => {
+      if (!query && activeGroup && g.id !== activeGroup) return '';
       const items = visible.filter(e => e.groupId === g.id);
       if (query && !items.length) return '';
       return '<section class="ql-group" data-group="' + esc(g.id) + '"><div class="ql-group-head"><h2>' + esc(g.name) + '</h2><span>' + items.length + '</span>'
+        + '<button type="button" class="ql-group-add" data-action="add" data-id="' + esc(g.id) + '" aria-label="' + esc('添加入口到分组：' + g.name) + '"' + (disabled ? ' disabled' : '') + '><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg><span>添加入口</span></button>'
         + (managing ? '<div class="ql-group-actions">' + button('group-rename', g.id, '改名', disabled)
           + button('group-up', g.id, '前移', disabled || !!query || gi === 0) + button('group-down', g.id, '后移', disabled || !!query || gi === config.groups.length - 1)
           + button('group-delete', g.id, '删除分组', disabled, '至少保留一个分组；非空分组请先迁移入口') + '</div>' : '')
         + '</div><div class="ql-cards">' + items.map(e => {
           const peers = config.entries.filter(x => x.groupId === e.groupId), index = peers.findIndex(x => x.id === e.id);
+          const keyText = (keys.get(actionPrefix + e.id) || []).join(' / ');
+          const iconHtml = e.type === 'web' ? webBadge(e) : svg(e.type);
           return '<article class="ql-card" data-entry="' + esc(e.id) + '" draggable="' + (managing && !query && !disabled) + '">'
-            + (managing ? '<span class="ql-grip" title="' + (query ? '清空搜索后可拖动排序' : '拖动卡片到其他卡片前或分组末尾') + '"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 4h1M10 4h1M5 8h1M10 8h1M5 12h1M10 12h1"/></svg></span>' : '')
-            + '<button class="ql-open" data-action="open" data-id="' + esc(e.id) + '" data-focus="open:' + esc(e.id) + '" aria-label="' + esc('打开：' + e.name + ' · ' + typeNames[e.type]) + '" aria-disabled="' + String(opening.has(e.id) || disabled) + '" title="' + esc(e.name + '\n' + describe(e) + '\n快捷键：' + ((keys.get(actionPrefix + e.id) || []).join(' / ') || '未绑定')) + '"' + (disabled ? ' disabled' : '') + '>'
-            + '<span class="ql-icon" data-icon="' + esc(e.id) + '">' + svg(e.type) + '</span><span class="ql-name">' + esc(e.name) + '</span><span class="ql-type">' + (opening.has(e.id) ? '正在打开…' : typeNames[e.type]) + '</span>' + ((keys.get(actionPrefix + e.id) || []).length ? '<span class="ql-key">' + esc(keys.get(actionPrefix + e.id).join(' / ')) + '</span>' : '') + '</button>'
+            + (managing ? '<span class="ql-grip" title="' + (query ? '清空搜索后可拖动排序' : '拖动卡片到其他卡片前或分组末尾') + '"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 4h1M10 4h1M5 8h1M10 8h1M5 12h1M10 12h1"/></svg></span>'
+              : '<button type="button" class="ql-card-menu" data-action="menu" data-id="' + esc(e.id) + '" tabindex="-1" title="更多操作（右键卡片同样可用）" aria-label="' + esc('更多操作：' + e.name) + '"' + (disabled ? ' disabled' : '') + '><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle class="fill" cx="3.5" cy="8" r="1.1"/><circle class="fill" cx="8" cy="8" r="1.1"/><circle class="fill" cx="12.5" cy="8" r="1.1"/></svg></button>')
+            + '<button class="ql-open" data-action="open" data-id="' + esc(e.id) + '" data-focus="open:' + esc(e.id) + '" aria-label="' + esc('打开：' + e.name + ' · ' + typeNames[e.type]) + '" aria-disabled="' + String(opening.has(e.id) || disabled) + '" title="' + esc(e.name + '\n' + describe(e) + '\n快捷键：' + (keyText || '未绑定')) + '"' + (disabled ? ' disabled' : '') + '>'
+            + '<span class="ql-icon" data-icon="' + esc(e.id) + '">' + iconHtml + '</span><span class="ql-name">' + esc(e.name) + '</span><span class="ql-type">' + esc(opening.has(e.id) ? '正在打开…' : shortSubtitle(e)) + '</span>' + (keyText ? '<span class="ql-key">' + esc(keyText) + '</span>' : '') + '</button>'
             + (managing ? '<div class="ql-card-actions">' + button('edit', e.id, '编辑', disabled) + button('delete', e.id, '删除', disabled)
               + button('up', e.id, '前移', disabled || !!query || index === 0) + button('down', e.id, '后移', disabled || !!query || index === peers.length - 1) + '</div>' : '') + '</article>';
-        }).join('') + (items.length ? '' : '<div class="ql-empty">' + svg('folder') + '<strong>还没有入口</strong><span>把常用应用、文件夹或网页放在这里</span></div>') + '</div>'
-        + '<button class="ql-group-add" data-action="add" data-id="' + esc(g.id) + '" aria-label="' + esc('添加入口到分组：' + g.name) + '"' + (disabled ? ' disabled' : '') + '><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg><span>添加入口</span></button></section>';
+        }).join('') + (items.length ? '' : '<div class="ql-empty">' + svg('folder') + '<strong>还没有入口</strong><span>把常用应用、文件夹或网页放在这里，也可直接拖入文件</span></div>') + '</div></section>';
     }).join('') : '<p class="ql-empty">' + (loading ? '正在加载快速启动…' : '配置不可用，请重新加载。') + '</p>';
     if (config && query && !visible.length) q('ql-groups').innerHTML = '<div class="ql-empty"><p>没有匹配入口</p><button data-action="clear">清空搜索</button></div>';
+    syncKbHighlight(false);
     if (focused) focus(focused);
     loadIcons();
   }
@@ -280,16 +403,17 @@ const QuickLaunch = (() => {
     } catch (err) { message('导出失败：' + err.message + '；当前配置未改变。', true); }
     finally { saving = false; render(); q('ql-export').focus(); }
   }
-  function edit(id, groupId) {
+  function edit(id, groupId, prefill = null) {
     if (!config) return;
     const e = config.entries.find(x => x.id === id);
+    const seed = e || prefill || {};
     makeDialog(e ? '编辑入口' : '添加入口',
-      '<label>名称<input name="name" required maxlength="100" value="' + esc(e?.name || '') + '"></label>'
-      + '<label>类型<select name="type">' + Object.entries(typeNames).map(([type, name]) => '<option value="' + type + '"' + (type === e?.type ? ' selected' : '') + '>' + name + '</option>').join('') + '</select></label>'
-      + '<label>目标<input name="target" required value="' + esc(e?.target || '') + '" placeholder="绝对路径或完整 HTTP(S) 地址"></label><button type="button" data-pick>选择目标</button>'
-      + '<div data-app-options hidden><p>应用参数</p><div data-args></div><button type="button" data-arg-add>添加参数</button><p class="ql-dialog-hint">每行是一个参数；空格和引号原样传入，留空表示空参数。最多256项、合计8192字符。</p><label>工作目录（可选）<input name="cwd" value="' + esc(e?.cwd || '') + '" placeholder="带参数时默认应用所在文件夹"></label><button type="button" data-cwd-pick>选择工作目录</button></div>'
-      + '<p class="ql-dialog-hint">参数与工作目录支持 exe/com。快捷方式请在自身属性中设置；网页在系统默认浏览器打开。</p><p class="ql-dialog-hint" data-summary></p>'
-      + '<label>分组<select name="groupId">' + config.groups.map(g => '<option value="' + esc(g.id) + '"' + (g.id === (e?.groupId || groupId) ? ' selected' : '') + '>' + esc(g.name) + '</option>').join('') + '</select></label>',
+      '<label>名称<input name="name" required maxlength="100" value="' + esc(seed.name || '') + '"></label>'
+      + '<label>类型<select name="type">' + Object.entries(typeNames).map(([type, name]) => '<option value="' + type + '"' + (type === seed.type ? ' selected' : '') + '>' + name + '</option>').join('') + '</select></label>'
+      + '<label>目标<div class="ql-input-row"><input name="target" required value="' + esc(seed.target || '') + '" placeholder="绝对路径或完整 HTTP(S) 地址"><button type="button" data-pick>选择目标</button></div></label>'
+      + '<div data-app-options hidden><p>应用参数</p><div data-args></div><button type="button" data-arg-add>添加参数</button><p class="ql-dialog-hint">每行是一个参数；空格和引号原样传入，留空表示空参数。最多256项、合计8192字符。</p><label>工作目录（可选）<div class="ql-input-row"><input name="cwd" value="' + esc(seed.cwd || '') + '" placeholder="带参数时默认应用所在文件夹"><button type="button" data-cwd-pick>选择工作目录</button></div></label></div>'
+      + '<p class="ql-dialog-hint">参数与工作目录支持 exe/com。快捷方式请在自身属性中设置；网页在系统默认浏览器打开（中键可在内置浏览器打开）。</p><p class="ql-dialog-hint" data-summary></p>'
+      + '<label>分组<select name="groupId">' + config.groups.map(g => '<option value="' + esc(g.id) + '"' + (g.id === (e?.groupId || groupId || activeGroup) ? ' selected' : '') + '>' + esc(g.name) + '</option>').join('') + '</select></label>',
       async data => {
         const next = copy(config), item = { id: e?.id || uid(), ...data, name: data.name.trim() };
         delete item.cwd;
@@ -351,7 +475,7 @@ const QuickLaunch = (() => {
     };
     current.querySelector('[data-locate]').onclick = () => {
       const existing = current.querySelector('[data-locate]').dataset.locate;
-      closeDialog(); query = ''; q('ql-search').value = ''; render(); focus('open:' + existing);
+      closeDialog(); query = ''; activeGroup = ''; q('ql-search').value = ''; render(); focus('open:' + existing);
     };
   }
   function editGroup(id) {
@@ -377,7 +501,10 @@ const QuickLaunch = (() => {
     finally { confirming = false; render(); }
     if (!accepted || saving || loadError || version !== revision) return;
     const next = copy(config), index = next.entries.findIndex(e => e.id === id);
-    if (group) next.groups = next.groups.filter(g => g.id !== id); else next.entries = next.entries.filter(e => e.id !== id);
+    if (group) {
+      next.groups = next.groups.filter(g => g.id !== id);
+      if (activeGroup === id) activeGroup = '';
+    } else next.entries = next.entries.filter(e => e.id !== id);
     await save(next, next.entries[Math.min(index, next.entries.length - 1)] ? 'open:' + next.entries[Math.min(index, next.entries.length - 1)].id : 'add');
   }
   async function move(id, groupId, beforeId) {
@@ -392,7 +519,7 @@ const QuickLaunch = (() => {
   }
   async function action(action, id) {
     if (action === 'open') return open(id);
-    if (action === 'clear') { query = ''; q('ql-search').value = ''; render(); q('ql-search').focus(); return; }
+    if (action === 'clear') { query = ''; kbIdx = -1; q('ql-search').value = ''; render(); q('ql-search').focus(); return; }
     if (loading || saving || confirming || loadError || !config) return;
     if (action === 'add') return edit(null, id);
     if (action === 'edit') return edit(id);
@@ -413,13 +540,25 @@ const QuickLaunch = (() => {
       if (j >= 0 && j < next.groups.length) { [next.groups[i], next.groups[j]] = [next.groups[j], next.groups[i]]; await save(next, action + ':' + id); }
     }
   }
+  function inferDropPrefill(file) {
+    const target = file?.path || '';
+    if (!target) return null;
+    const isApp = /\.(exe|com|lnk|bat|cmd)$/i.test(target);
+    const hasExt = /\.[a-z0-9]{1,8}$/i.test(target);
+    const type = isApp ? 'app' : (hasExt ? 'file' : 'folder');
+    const clean = target.replace(/[\\/]+$/, '');
+    const base = clean.split(/[\\/]/).pop() || clean;
+    const name = type === 'folder' ? base : base.replace(/\.[^.]+$/, '');
+    return { name: [...name].slice(0, 100).join(''), type, target };
+  }
   function init() {
     if (inited) return;
     inited = true;
     const root = document.createElement('section'); root.id = 'quick-launch-main'; root.className = 'hidden'; root.setAttribute('aria-label', '快速启动');
     root.innerHTML = '<header class="ql-head"><div><h1>快速启动</h1><span id="ql-count"></span></div><button id="ql-back"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8H3m4-4L3 8l4 4"/></svg><span>返回编辑器</span></button></header>'
-      + '<div class="ql-controls"><div class="ql-search-wrap"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5l3 3"/></svg><input id="ql-search" type="search" placeholder="搜索名称、路径或网页…" aria-label="搜索快速启动入口"></div><button id="ql-add" data-focus="add" class="ql-primary" title="添加入口" aria-label="添加入口"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg><span>添加入口</span></button></div>'
+      + '<div class="ql-controls"><div class="ql-search-wrap"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5l3 3"/></svg><input id="ql-search" type="search" placeholder="搜索名称、路径或网页…（/ 聚焦 · ↑↓ 选择 · ↵ 启动）" aria-label="搜索快速启动入口"><button type="button" id="ql-search-clear" class="ql-search-clear" tabindex="-1" aria-label="清空搜索" hidden><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg></button></div><button id="ql-add" data-focus="add" class="ql-primary" title="添加入口" aria-label="添加入口"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg><span>添加入口</span></button></div>'
       + '<div class="ql-toolbar"><button id="ql-group-add">添加分组</button><button id="ql-manage" aria-pressed="false">管理</button><span class="ql-toolbar-sep" aria-hidden="true"></span><button id="ql-import">导入</button><button id="ql-export">导出</button><button id="ql-keys">快捷键</button><button id="ql-reload">重新加载</button></div>'
+      + '<div id="ql-filter-bar" class="ql-filter-bar" hidden></div>'
       + '<p id="ql-results" class="ql-results"></p><div id="ql-groups"></div><p id="ql-status" role="status" aria-live="polite"></p>';
     q('content').append(root);
     q('ql-back').onclick = () => { window.App.backToEditor(); q('tool-quick-launch')?.focus(); };
@@ -427,15 +566,60 @@ const QuickLaunch = (() => {
     q('ql-import').onclick = importEntries; q('ql-export').onclick = exportEntries;
     q('ql-keys').onclick = () => { if (!dialog && !saving && !confirming) window.Settings?.open('keys', '快速启动'); };
     q('ql-manage').onclick = () => { managing = !managing; render(); q('ql-manage').focus(); };
-    q('ql-search').oninput = ev => { query = ev.target.value; render(); };
+    q('ql-search-clear').onclick = () => action('clear');
+    q('ql-filter-bar').onclick = ev => {
+      const btn = ev.target.closest('[data-group-filter]');
+      if (!btn) return;
+      const g = btn.dataset.groupFilter;
+      activeGroup = activeGroup === g ? '' : g;
+      kbIdx = -1; render();
+    };
+    q('ql-search').oninput = ev => { query = ev.target.value; kbIdx = -1; render(); };
     q('ql-search').addEventListener('compositionstart', () => { composing = true; });
     q('ql-search').addEventListener('compositionend', () => { composing = false; });
     q('ql-search').onkeydown = ev => {
       if (composing || ev.isComposing || ev.keyCode === 229) return;
-      if (ev.key === 'Enter') { ev.preventDefault(); const e = filtered()[0]; if (e) open(e.id); }
+      const list = filtered();
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+        if (!list.length) return;
+        ev.preventDefault();
+        kbIdx = ev.key === 'ArrowDown' ? (kbIdx + 1) % list.length : (kbIdx <= 0 ? list.length - 1 : kbIdx - 1);
+        syncKbHighlight(true);
+        return;
+      }
+      if (ev.key === 'Enter') { ev.preventDefault(); const e = (kbIdx >= 0 && list[kbIdx]) || list[0]; if (e) open(e.id); }
       if (ev.key === 'Escape') { ev.preventDefault(); action('clear'); }
     };
-    q('ql-groups').onclick = ev => { const b = ev.target.closest('[data-action]'); if (b && !b.disabled && b.getAttribute('aria-disabled') !== 'true') action(b.dataset.action, b.dataset.id); };
+    root.addEventListener('keydown', ev => {
+      if (ev.key === '/' && !dialog && !blockedByModal() && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.target.matches('input,textarea,select')) {
+        ev.preventDefault();
+        q('ql-search').focus();
+      }
+    });
+    q('ql-groups').onclick = ev => {
+      const b = ev.target.closest('[data-action]');
+      if (!b || b.disabled || b.getAttribute('aria-disabled') === 'true') return;
+      if (b.dataset.action === 'menu') {
+        ev.stopPropagation();
+        const r = b.getBoundingClientRect();
+        openEntryMenu(b.dataset.id, r.right, r.bottom + 4);
+        return;
+      }
+      action(b.dataset.action, b.dataset.id);
+    };
+    q('ql-groups').addEventListener('contextmenu', ev => {
+      const card = ev.target.closest('.ql-card[data-entry]');
+      if (!card || loading || saving || confirming || loadError) return;
+      ev.preventDefault(); ev.stopPropagation();
+      openEntryMenu(card.dataset.entry, ev.clientX, ev.clientY);
+    });
+    q('ql-groups').addEventListener('auxclick', ev => {
+      if (ev.button !== 1) return;
+      const openBtn = ev.target.closest('.ql-open[data-id]');
+      if (!openBtn || openBtn.disabled || openBtn.getAttribute('aria-disabled') === 'true') return;
+      const e = config?.entries.find(item => item.id === openBtn.dataset.id);
+      if (e?.type === 'web') { ev.preventDefault(); openInInternalBrowser(e); }
+    });
     q('ql-groups').addEventListener('dragstart', ev => {
       const card = ev.target.closest('[data-entry]');
       if (!card || !managing || query || loading || saving || confirming || loadError) { ev.preventDefault(); return; }
@@ -443,12 +627,30 @@ const QuickLaunch = (() => {
     });
     const clearDrop = () => q('ql-groups').querySelectorAll('.ql-drop').forEach(el => el.classList.remove('ql-drop'));
     q('ql-groups').addEventListener('dragover', ev => {
-      const target = ev.target.closest('[data-entry], [data-group]');
-      if (dragId && target && !query && !loading && !saving && !confirming && !loadError) { ev.preventDefault(); clearDrop(); target.classList.add('ql-drop'); ev.dataTransfer.dropEffect = 'move'; }
+      if (dragId) {
+        const target = ev.target.closest('[data-entry], [data-group]');
+        if (target && !query && !loading && !saving && !confirming && !loadError) { ev.preventDefault(); clearDrop(); target.classList.add('ql-drop'); ev.dataTransfer.dropEffect = 'move'; }
+        return;
+      }
+      if (ev.dataTransfer?.types && [...ev.dataTransfer.types].includes('Files') && !loading && !saving && !confirming && !loadError && !dialog) {
+        const group = ev.target.closest('[data-group]');
+        if (group) { ev.preventDefault(); clearDrop(); group.classList.add('ql-drop'); ev.dataTransfer.dropEffect = 'copy'; }
+      }
     });
     q('ql-groups').addEventListener('drop', ev => {
-      ev.preventDefault(); clearDrop(); const group = ev.target.closest('[data-group]'), card = ev.target.closest('[data-entry]'), id = dragId;
-      dragId = null; if (id && group && !query && !saving) move(id, group.dataset.group, card?.dataset.entry);
+      clearDrop();
+      if (dragId) {
+        ev.preventDefault();
+        const group = ev.target.closest('[data-group]'), card = ev.target.closest('[data-entry]'), id = dragId;
+        dragId = null; if (id && group && !query && !saving) move(id, group.dataset.group, card?.dataset.entry);
+        return;
+      }
+      const files = ev.dataTransfer?.files;
+      if (files?.length && !loading && !saving && !confirming && !loadError && !dialog) {
+        const group = ev.target.closest('[data-group]');
+        const prefill = inferDropPrefill(files[0]);
+        if (prefill) { ev.preventDefault(); edit(null, group?.dataset.group || config?.groups[0]?.id, prefill); }
+      }
     });
     q('ql-groups').addEventListener('dragend', () => { dragId = null; clearDrop(); });
     window.Shortcuts?.onChanged(render);

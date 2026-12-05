@@ -41,6 +41,7 @@ contextBridge.exposeInMainWorld('myIDE', {
     cancelImport: (token) => ipcRenderer.invoke('quick-launch:cancelImport', token),
     export: () => ipcRenderer.invoke('quick-launch:export'),
     exportTo: destination=>ipcRenderer.invoke('quick-launch:export-to',destination),
+    reveal: (target) => ipcRenderer.invoke('quick-launch:reveal', target),
   },
   tasks: {
     inspect: (project) => ipcRenderer.invoke('tasks:inspect', project),

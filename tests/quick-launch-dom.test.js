@@ -214,19 +214,19 @@ const test = async (name, fn) => { await fn(); passed++; console.log('  ok ' + n
       const f = await fixture(); let token;
       f.api.previewImport = async (kind, groupId) => { assert.equal(kind, 'apps'); const r = await f.service.previewImport({ kind, groupId, targets: [path.join(f.dir, 'missing.lnk')] }); token = r.token; return r; };
       f.q('ql-import').click(); f.field('kind').value = 'apps'; f.field('kind').dispatchEvent(new f.w.Event('change')); assert(!f.sel('[data-import-group]').hidden); f.field('groupId').value = 'group-2'; await f.submit();
-      assert(f.sel('[type="submit"]').disabled); assert(f.sel('.ql-import-list').textContent.includes('工具')); f.sel('[data-import-reset]').click(); assert(f.field('kind')); assert.equal((await f.service.applyImport(token, [])).errorCode, 'IMPORT_EXPIRED'); f.sel('[data-cancel]').click(); assert(!fs.existsSync(f.file));
+      assert(f.sel('.ql-dialog [type="submit"]').disabled); assert(f.sel('.ql-import-list').textContent.includes('工具')); f.sel('[data-import-reset]').click(); assert(f.field('kind')); assert.equal((await f.service.applyImport(token, [])).errorCode, 'IMPORT_EXPIRED'); f.sel('[data-cancel]').click(); assert(!fs.existsSync(f.file));
     });
     await test('选择文件在途不能取消或开始另一修改；原生取消恢复选择页', async () => {
       const f = await fixture(), gate = deferred(); f.api.previewImport = () => gate.promise;
       f.q('ql-import').click(); const form = f.sel('.ql-dialog form'); form.dispatchEvent(new f.w.Event('submit', { cancelable: true }));
-      assert(f.sel('fieldset').disabled); assert(f.sel('[data-cancel]').disabled); assert(f.q('ql-add').disabled); f.sel('.ql-dialog').dispatchEvent(new f.w.Event('cancel', { cancelable: true })); assert(f.sel('.ql-dialog'));
+      assert(f.sel('.ql-dialog fieldset').disabled); assert(f.sel('[data-cancel]').disabled); assert(f.q('ql-add').disabled); f.sel('.ql-dialog').dispatchEvent(new f.w.Event('cancel', { cancelable: true })); assert(f.sel('.ql-dialog'));
       gate.resolve({ ok: true, canceled: true }); await wait(() => !f.sel('[data-cancel]').disabled); assert(f.field('kind')); assert(!f.q('ql-add').disabled); f.sel('[data-cancel]').click();
     });
     await test('导入确认遇外部版本变化保留预览，取消重载后恢复编辑', async () => {
       const f = await fixture(), incoming = path.join(f.dir, '输入.json'); fs.writeFileSync(incoming, JSON.stringify({ format: 1, groups: [{ id: 'g', name: '工作' }], entries: [{ id: 'e', name: '新', type: 'web', target: 'https://example.com/new', groupId: 'g' }] }));
       f.api.previewImport = () => f.service.previewImport({ kind: 'config', file: incoming }); f.q('ql-import').click(); await f.submit();
       const newer = await f.service.load(); newer.config.groups[0].name = '另一窗口'; assert((await f.service.save(newer.config, newer.version)).ok);
-      await f.submit(); assert(f.sel('.ql-dialog')); assert(f.sel('[type="submit"]').disabled); assert(f.q('ql-add').disabled); assert.equal((await f.service.load()).config.entries.length, 0);
+      await f.submit(); assert(f.sel('.ql-dialog')); assert(f.sel('.ql-dialog [type="submit"]').disabled); assert(f.q('ql-add').disabled); assert.equal((await f.service.load()).config.entries.length, 0);
       f.sel('[data-cancel]').click(); await f.w.QuickLaunch.reload(); assert(!f.q('ql-add').disabled); assert(f.q('ql-groups').textContent.includes('另一窗口'));
     });
     await test('导出在途去重与取消/失败反馈，不改变配置；成功文件完整', async () => {
@@ -256,7 +256,7 @@ const test = async (name, fn) => { await fn(); passed++; console.log('  ok ' + n
     });
     await test('参数保存失败保留草稿与可用控件，重试成功；参数可搜索', async () => {
       const f = await fixture({ save: async () => ({ ok: false, error: '拒绝保存' }) }); f.q('ql-add').click(); f.field('name').value = '参数'; f.field('target').value = process.execPath; f.field('target').dispatchEvent(new f.w.Event('input'));
-      f.sel('[data-arg-add]').click(); f.sel('[data-app-arg]').value = '独特参数'; await f.submit(); assert.equal(f.sel('[data-app-arg]').value, '独特参数'); assert(!f.sel('fieldset').disabled);
+      f.sel('[data-arg-add]').click(); f.sel('[data-app-arg]').value = '独特参数'; await f.submit(); assert.equal(f.sel('[data-app-arg]').value, '独特参数'); assert(!f.sel('.ql-dialog fieldset').disabled);
       f.api.save = f.service.save; await f.submit(); f.q('ql-search').value = '独特参数'; f.q('ql-search').dispatchEvent(new f.w.Event('input')); assert.equal(f.w.document.querySelectorAll('.ql-card').length, 1);
     });
     console.log('\n快速启动DOM：' + passed + ' 通过 / 0 失败');

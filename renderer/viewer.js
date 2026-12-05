@@ -2757,7 +2757,7 @@ const Viewer = (() => {
     if (!tab || !/\.(md|markdown)$/i.test(tab.name)) return '请先打开Markdown文件';
     if (ctx && (ctx.documentId !== tab.id || ctx.revision !== tab.editRevision)) return '文档已改变，请重新选择命令';
     if (tab.content == null || tab.error || tab.binary || tab.tooLarge || tab.formatBusy || pathBusy(tab.path)) return '文档暂不可编辑';
-    if (['browser-panel','db-panel','tasks-dag-panel','remote-panel','quick-launch-panel','bookshelf-panel'].some(id=>{const element=document.getElementById(id);return element&&!element.classList.contains('hidden');})) return '请先回到编辑区';
+    if (['browser-panel','db-panel','tasks-dag-panel','remote-panel','quick-launch-main','bookshelf-panel'].some(id=>{const element=document.getElementById(id);return element&&!element.classList.contains('hidden');})) return '请先回到编辑区';
     if (['live', 'source'].includes(tab.mode) && cmApi?.__tab === tab && cmApi.view.dom.isConnected && !cmApi.view.state.readOnly && cmApi.view.state.facet(CM6.View.EditorView.editable)) return true;
     if (['split', 'edit'].includes(tab.mode) && tab.ta?.isConnected && !tab.ta.readOnly) return true;
     return '请切换到Markdown编辑视图';

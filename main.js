@@ -2316,6 +2316,16 @@ ipcMain.handle('quick-launch:export', async () => {
     return await quickLaunch.exportTo(chosen.filePath);
   } catch (err) { return { ok: false, error: err.message }; }
 });
+ipcMain.handle('quick-launch:reveal', async (event, target) => {
+  if (event.sender !== mainWindow?.webContents) return { ok: false, error: '请求来源无效' };
+  if (typeof target !== 'string' || !path.isAbsolute(target) || !fs.existsSync(target)) {
+    return { ok: false, error: '目标不存在或无法定位' };
+  }
+  try {
+    shell.showItemInFolder(target);
+    return { ok: true };
+  } catch (err) { return { ok: false, error: err.message || '打开所在目录失败' }; }
+});
 
 // ---------- 启动面板 IPC（由 launch-ops.js 的清单统一注册）----------
 // 与 git 同一套路：通道 → 服务函数的映射只写在 launch-ops.js 一处。
