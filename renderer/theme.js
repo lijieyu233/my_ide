@@ -4,18 +4,64 @@ const Theme = (() => {
   const A_KEY = 'myide-accent';        // 旧版单独强调色键（首次加载迁移后删除）
   const C_KEY = 'myide-custom-theme';  // 当前覆盖层颜色 JSON（用户主题激活时含其配色）
   const UT_KEY = 'myide-user-themes';  // 用户自定义主题列表 [{id, name, base, colors}]
-  // 仅保留 Codex 与反重力两套内置深色主题；历史已移除主题自动回退到默认 Codex
+  // 内置 2 套经典深色主题 + 6 大视觉风格共 17 套子主题（合计 19 套）；未知主题回退 Codex
   const DEFAULT = 'codex';
-  const ORDER = ['codex', 'antigravity'];
+  const ORDER = [
+    'codex', 'antigravity',
+    'jelly-light', 'jelly-dark',
+    'construct-red', 'construct-bauhaus', 'construct-iron',
+    'impress-monet', 'impress-sunrise', 'impress-starry',
+    'pixel-parchment', 'pixel-gameboy', 'pixel-arcade',
+    'pop-lichtenstein', 'pop-warhol', 'pop-noir',
+    'atom-googie', 'atom-vault', 'atom-phosphor',
+  ];
   const NAMES = {
     codex: 'Codex',
     antigravity: '反重力深色',
+    'jelly-light': '果冻 · 晴空糖果',
+    'jelly-dark': '果冻 · 夜间葡萄',
+    'construct-red': '构成 · 先锋红黑',
+    'construct-bauhaus': '构成 · 包豪斯原色',
+    'construct-iron': '构成 · 工业铁黑',
+    'impress-monet': '印象 · 莫奈睡莲',
+    'impress-sunrise': '印象 · 日出印象',
+    'impress-starry': '印象 · 深色星夜',
+    'pixel-parchment': '像素 · RPG暖羊皮',
+    'pixel-gameboy': '像素 · 掌机液晶绿',
+    'pixel-arcade': '像素 · 街机霓虹夜',
+    'pop-lichtenstein': '波普 · 利希滕斯坦',
+    'pop-warhol': '波普 · 沃霍尔丝网',
+    'pop-noir': '波普 · 暗夜霓虹',
+    'atom-googie': '原子 · 太空搪瓷',
+    'atom-vault': '原子 · 避难所蓝金',
+    'atom-phosphor': '原子 · 阴极荧光',
   };
-  const CLS = {
-    codex: 'theme-codex',
-    antigravity: 'theme-antigravity',
+  const CLS = Object.fromEntries(ORDER.map((id) => [id, 'theme-' + id]));
+  const STYLE_CLS = {
+    'jelly-light': 'style-jelly', 'jelly-dark': 'style-jelly',
+    'construct-red': 'style-construct', 'construct-bauhaus': 'style-construct', 'construct-iron': 'style-construct',
+    'impress-monet': 'style-impress', 'impress-sunrise': 'style-impress', 'impress-starry': 'style-impress',
+    'pixel-parchment': 'style-pixel', 'pixel-gameboy': 'style-pixel', 'pixel-arcade': 'style-pixel',
+    'pop-lichtenstein': 'style-pop', 'pop-warhol': 'style-pop', 'pop-noir': 'style-pop',
+    'atom-googie': 'style-atom', 'atom-vault': 'style-atom', 'atom-phosphor': 'style-atom',
   };
-  const LIGHT = [];
+  const GROUPS = [
+    { id: 'builtin', label: '默认内置', ids: ['codex', 'antigravity'] },
+    { id: 'jelly', label: '软弹果冻', ids: ['jelly-light', 'jelly-dark'] },
+    { id: 'construct', label: '构成主义', ids: ['construct-red', 'construct-bauhaus', 'construct-iron'] },
+    { id: 'impress', label: '印象派', ids: ['impress-monet', 'impress-sunrise', 'impress-starry'] },
+    { id: 'pixel', label: '复古像素', ids: ['pixel-parchment', 'pixel-gameboy', 'pixel-arcade'] },
+    { id: 'pop', label: '波普艺术', ids: ['pop-lichtenstein', 'pop-warhol', 'pop-noir'] },
+    { id: 'atom', label: '原子朋克', ids: ['atom-googie', 'atom-vault', 'atom-phosphor'] },
+  ];
+  const LIGHT = [
+    'jelly-light',
+    'construct-red', 'construct-bauhaus',
+    'impress-monet', 'impress-sunrise',
+    'pixel-parchment', 'pixel-gameboy',
+    'pop-lichtenstein', 'pop-warhol',
+    'atom-googie',
+  ];
   const isLightBase = (b) => LIGHT.includes(b);
 
   // UI 可动态调整的变量（字段名 → CSS 变量 + 分组）
@@ -65,9 +111,10 @@ const Theme = (() => {
   function applyBase(b) {
     const resolved = ORDER.includes(b) ? b : DEFAULT;
     for (const c of [...document.body.classList]) {
-      if (c.startsWith('theme-')) document.body.classList.remove(c);
+      if (c.startsWith('theme-') || c.startsWith('style-')) document.body.classList.remove(c);
     }
     if (CLS[resolved]) document.body.classList.add(CLS[resolved]);
+    if (STYLE_CLS[resolved]) document.body.classList.add(STYLE_CLS[resolved]);
     document.body.classList.toggle('theme-light-family', isLightBase(resolved));
   }
 
@@ -208,7 +255,11 @@ const Theme = (() => {
       if (restoreFocus) trigger.focus({preventScroll:true});
     };
     const open = () => {
-      const buttons = choices().map(choice => {
+      const all = choices();
+      const byId = new Map(all.map(c => [c.id, c]));
+      const nodes = [];
+      const buttons = [];
+      const makeBtn = choice => {
         const item = document.createElement('button');
         item.type = 'button'; item.dataset.theme = choice.id; item.tabIndex = -1;
         item.setAttribute('role','menuitemradio');
@@ -222,9 +273,22 @@ const Theme = (() => {
           }
           close(true);
         };
+        buttons.push(item);
         return item;
-      });
-      menu.replaceChildren(...buttons);
+      };
+      const addGroup = (labelText, items) => {
+        if (!items.length) return;
+        const hd = document.createElement('div');
+        hd.className = 'theme-menu-group';
+        hd.setAttribute('role', 'presentation');
+        hd.textContent = labelText;
+        nodes.push(hd, ...items.map(makeBtn));
+      };
+      for (const grp of GROUPS) {
+        addGroup(grp.label, grp.ids.map(id => byId.get(id)).filter(Boolean));
+      }
+      addGroup('自定义主题', all.filter(c => !!c.userId));
+      menu.replaceChildren(...nodes);
       const bounds = trigger.getBoundingClientRect();
       menu.style.top = (bounds.bottom + 6) + 'px';
       menu.style.right = Math.max(8, window.innerWidth - bounds.right) + 'px';
@@ -242,7 +306,7 @@ const Theme = (() => {
       if (event.key === 'Tab') { close(true); return; }
       if (!['ArrowDown','ArrowUp','Home','End'].includes(event.key)) return;
       event.preventDefault(); event.stopPropagation();
-      const items = [...menu.children], index = items.indexOf(document.activeElement);
+      const items = [...menu.querySelectorAll('button[role="menuitemradio"]')], index = items.indexOf(document.activeElement);
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
         : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
       items[next]?.focus();
@@ -278,7 +342,7 @@ const Theme = (() => {
     setAccent, getAccent, pick, clearCustom, getCustom, getFields,
     addUserTheme, removeUserTheme, getUserThemes, choices, makeSwatch, initPicker,
     // 供设置页 / 自检脚本枚举主题（别在别处再抄一份主题名，抄了就会漂）
-    ORDER, NAMES, isLightBase,
+    ORDER, NAMES, GROUPS, isLightBase,
   };
 })();
 

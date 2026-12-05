@@ -605,7 +605,9 @@ const Settings = (() => {
         </div>
       </div>`;
     const grid = list.querySelector('.theme-options');
-    for (const choice of Theme.choices()) {
+    const allChoices = Theme.choices();
+    const byId = new Map(allChoices.map((c) => [c.id, c]));
+    const appendCard = (choice) => {
       const card = document.createElement('div'); card.className = 'theme-card';
       const button = document.createElement('button');
       const selected = choice.id === Theme.current();
@@ -639,6 +641,24 @@ const Settings = (() => {
         card.appendChild(del);
       }
       grid.appendChild(card);
+    };
+    const themeGroups = Array.isArray(Theme.GROUPS) ? Theme.GROUPS : [{ id: 'builtin', label: '内置主题', ids: Theme.ORDER }];
+    for (const grp of themeGroups) {
+      const items = grp.ids.map((id) => byId.get(id)).filter(Boolean);
+      if (!items.length) continue;
+      const hd = document.createElement('div');
+      hd.className = 'theme-group-hd';
+      hd.textContent = grp.label;
+      grid.appendChild(hd);
+      items.forEach(appendCard);
+    }
+    const userChoices = allChoices.filter((c) => !!c.userId);
+    if (userChoices.length) {
+      const hd = document.createElement('div');
+      hd.className = 'theme-group-hd';
+      hd.textContent = '自定义主题';
+      grid.appendChild(hd);
+      userChoices.forEach(appendCard);
     }
     const saveBtn = list.querySelector('#ut-save');
     if (saveBtn) {

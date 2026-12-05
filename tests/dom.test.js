@@ -1957,25 +1957,50 @@ function assert_(cond, msg) { if (!cond) throw new Error(msg || 'assertion faile
     await tick();
   });
 
-  await okAsync('主题切换：仅保留 Codex 与反重力深色并循环切换，旧主题名自动回退 Codex', async () => {
+  await okAsync('主题切换：内置 2 套深色与 6 大风格 17 套子主题循环切换，旧主题名自动回退 Codex', async () => {
     const T = 'myide-theme';
     const cls = () => $(dom, 'body').className;
     // 默认主题为 Codex
     assert_($(dom, 'body').classList.contains('theme-codex'), '默认 Codex 主题: ' + cls());
     assert_(g(dom, 'Theme.current()') === 'codex', '初始 current 为 codex');
-    assert_(JSON.stringify(g(dom, 'Theme.ORDER')) === JSON.stringify(['codex', 'antigravity']), 'ORDER 仅保留 codex 与 antigravity');
-    const chain = [
-      ['toggle', 'antigravity', 'theme-antigravity'],
-      ['key', 'codex', 'theme-codex'],
+    const expectedOrder = [
+      'codex', 'antigravity',
+      'jelly-light', 'jelly-dark',
+      'construct-red', 'construct-bauhaus', 'construct-iron',
+      'impress-monet', 'impress-sunrise', 'impress-starry',
+      'pixel-parchment', 'pixel-gameboy', 'pixel-arcade',
+      'pop-lichtenstein', 'pop-warhol', 'pop-noir',
+      'atom-googie', 'atom-vault', 'atom-phosphor',
     ];
-    for (const [how, id, klass] of chain) {
-      if (how === 'key') key(dom, 'T', { ctrl: true, shift: true });
+    assert_(JSON.stringify(g(dom, 'Theme.ORDER')) === JSON.stringify(expectedOrder), 'ORDER 应包含全部 19 套内置主题');
+    const lightIds = new Set([
+      'jelly-light',
+      'construct-red', 'construct-bauhaus',
+      'impress-monet', 'impress-sunrise',
+      'pixel-parchment', 'pixel-gameboy',
+      'pop-lichtenstein', 'pop-warhol',
+      'atom-googie',
+    ]);
+    const styleByPrefix = [
+      ['jelly-', 'style-jelly'],
+      ['construct-', 'style-construct'],
+      ['impress-', 'style-impress'],
+      ['pixel-', 'style-pixel'],
+      ['pop-', 'style-pop'],
+      ['atom-', 'style-atom'],
+    ];
+    for (let i = 1; i <= expectedOrder.length; i++) {
+      const id = expectedOrder[i % expectedOrder.length];
+      if (i === expectedOrder.length) key(dom, 'T', { ctrl: true, shift: true });
       else g(dom, 'Theme.toggle()');
       await tick();
-      assert_($(dom, 'body').classList.contains(klass), '切到 ' + id + ', got: ' + cls());
+      assert_($(dom, 'body').classList.contains('theme-' + id), '切到 ' + id + ', got: ' + cls());
       assert_(dom.window.localStorage.getItem(T) === id, 'localStorage = ' + id + ', got ' + dom.window.localStorage.getItem(T));
-      assert_(!$(dom, 'body').classList.contains('theme-light-family'), id + ' 不应带 theme-light-family');
-      assert_(g(dom, 'Theme.isLight()') === false, id + ' 的 Theme.isLight() 应为 false');
+      const wantLight = lightIds.has(id);
+      assert_($(dom, 'body').classList.contains('theme-light-family') === wantLight, id + ' 的 theme-light-family 应为 ' + wantLight);
+      assert_(g(dom, 'Theme.isLight()') === wantLight, id + ' 的 Theme.isLight() 应为 ' + wantLight);
+      const wantStyle = styleByPrefix.find(([p]) => id.startsWith(p))?.[1];
+      if (wantStyle) assert_($(dom, 'body').classList.contains(wantStyle), id + ' 应带风格类 ' + wantStyle);
     }
     // 历史已移除主题回退到默认 Codex
     g(dom, 'Theme.set("light")');
@@ -3697,10 +3722,21 @@ assert_(panel, 'CM6 搜索面板出现');
     assert_(!menu.hidden && trigger.getAttribute('aria-expanded') === 'true', '点击打开下拉');
     assert_(g(dom, 'Theme.current()') === 'codex', '打开下拉时主题未切换');
     assert_(menu.querySelector('[aria-checked=true]').dataset.theme === 'codex', '显示当前主题');
+    assert_(menu.querySelectorAll('.theme-menu-group').length === 8, '下拉菜单应渲染 7 个内置分组 + 1 个自定义主题分组');
+    assert_(menu.querySelectorAll('button[role="menuitemradio"]').length === 20, '下拉菜单应包含全部 19 套内置主题 + 1 套自定义主题');
     const antigravity = menu.querySelector('[data-theme="antigravity"]');
     assert_(antigravity?.textContent === '反重力深色' && antigravity.querySelector('[data-theme-base="antigravity"]'), '反重力深色有独立主题色卡');
+    const popItem = menu.querySelector('[data-theme="pop-warhol"]');
+    assert_(popItem?.textContent === '波普 · 沃霍尔丝网' && popItem.querySelector('[data-theme-base="pop-warhol"]'), '波普 · 沃霍尔丝网有独立主题色卡');
+    // 方向键应跳过分组标题聚焦到下一个 menuitemradio
+    menu.querySelector('[data-theme="antigravity"]').focus();
+    dom.window.document.activeElement.dispatchEvent(new dom.window.KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true, cancelable:true}));
+    assert_(dom.window.document.activeElement?.dataset?.theme === 'jelly-light', '方向键应跳过分组标题聚焦到 jelly-light');
     click(antigravity);
     assert_(g(dom, 'Theme.current()') === 'antigravity' && menu.hidden, '直接切到反重力深色');
+    click(trigger);
+    click(menu.querySelector('[data-theme="pop-warhol"]'));
+    assert_(g(dom, 'Theme.current()') === 'pop-warhol' && $(dom, 'body').classList.contains('theme-pop-warhol') && $(dom, 'body').classList.contains('style-pop') && menu.hidden, '直接切到波普 · 沃霍尔丝网');
     click(trigger);
     click(menu.querySelector('[data-theme="user:' + id + '"]'));
     assert_(g(dom, 'Theme.current()') === 'user:' + id && menu.hidden, '直接切到自定义主题');
@@ -3718,17 +3754,42 @@ assert_(panel, 'CM6 搜索面板出现');
     await tick();
     assert_($(dom, '.theme-opt'), '主题选项出现');
     assert_($allIn($(dom, '#set-list'), '.theme-options').length === 1, '内置和自定义主题使用同一网格');
+    assert_($allIn($(dom, '#set-list'), '.theme-group-hd').length === 7, '设置页主题网格应包含 7 个风格分组标题');
     assert_(!$(dom, '.set-cat[data-cat=theme]') && $(dom, '#set-title').textContent === '外观', '外观为唯一侧栏入口');
     const fontSize = $(dom, '#font-size-range');
     assert_(fontSize && $(dom, '#bg-pick') && $(dom, '#pet-enable'), '同页包含字号、背景和玩偶');
     const sel = $allIn(dom.window.document, '.theme-opt').find((b) => b.classList.contains('sel'));
     assert_(sel && sel.dataset.th === 'codex', '当前主题高亮: ' + (sel && sel.dataset.th));
-    // 仅保留 Codex 与反重力深色两张内置主题卡片
+    // 应展示全部 19 张内置主题卡片
     const ids = $allIn(dom.window.document, '.theme-opt').filter((b) => b.dataset.th).map((b) => b.dataset.th);
-    assert_(JSON.stringify(ids) === JSON.stringify(['codex', 'antigravity']), '内置主题应仅为 codex 与 antigravity，实有 ' + ids.join(','));
-    click($allIn(dom.window.document, '.theme-opt').find((b) => b.dataset.th === 'antigravity'));
-    await tick();
-    assert_($(dom, 'body').classList.contains('theme-antigravity'), '反重力深色即时生效');
+    const expectedIds = [
+      'codex', 'antigravity',
+      'jelly-light', 'jelly-dark',
+      'construct-red', 'construct-bauhaus', 'construct-iron',
+      'impress-monet', 'impress-sunrise', 'impress-starry',
+      'pixel-parchment', 'pixel-gameboy', 'pixel-arcade',
+      'pop-lichtenstein', 'pop-warhol', 'pop-noir',
+      'atom-googie', 'atom-vault', 'atom-phosphor',
+    ];
+    assert_(JSON.stringify(ids) === JSON.stringify(expectedIds), '内置主题应包含 19 套，实有 ' + ids.join(','));
+    for (const [id, wantStyle, wantLight] of [
+      ['jelly-dark', 'style-jelly', false],
+      ['construct-bauhaus', 'style-construct', true],
+      ['impress-starry', 'style-impress', false],
+      ['pixel-gameboy', 'style-pixel', true],
+      ['pop-warhol', 'style-pop', true],
+      ['atom-phosphor', 'style-atom', false],
+    ]) {
+      click($allIn(dom.window.document, '.theme-opt').find((b) => b.dataset.th === id));
+      await tick();
+      assert_($(dom, 'body').classList.contains('theme-' + id), id + ' 即时生效');
+      assert_($(dom, 'body').classList.contains(wantStyle), id + ' 挂载 ' + wantStyle);
+      assert_($(dom, 'body').classList.contains('theme-light-family') === wantLight, id + ' 浅色族=' + wantLight);
+    }
+    // 自定义调色仍可正常覆盖新主题的 --accent
+    g(dom, 'Theme.pick("accent", "#123456")');
+    assert_($(dom, 'body').style.getPropertyValue('--accent') === '#123456', '新主题下自定义调色应覆盖 --accent');
+    g(dom, 'Theme.clearCustom()');
     assert_($(dom, '#font-size-range') === fontSize, '切换主题保持其余外观控件');
     click($(dom, '#set-appearance-links [data-target=background]'));
     assert_(dom.window.document.activeElement?.id === 'set-appearance-background', '分区导航到背景设置');
