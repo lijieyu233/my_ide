@@ -5684,6 +5684,14 @@ assert_(panel, 'CM6 搜索面板出现');
     await tick();
     assert_(!gtitleOf('空组'), '空文件夹已从侧栏移除');
     assert_(!(JSON.parse(dom.window.localStorage.getItem('myide-browser-folders')) || []).includes('空组'), '空文件夹已从存储移除');
+    // 未重命名的收藏也不应被加载中裸域名或动态标题覆盖
+    stateCb.browser({ navigated: true, url: 'https://example.com/f1', title: 'example.com' });
+    stateCb.browser({ title: '临时动态标题' });
+    await tick();
+    favs = JSON.parse(dom.window.localStorage.getItem('myide-browser-favs'));
+    assert_(favs.find((f) => f.url === 'https://example.com/f1').title === 'F1', '未重命名的收藏不被状态回推覆盖');
+    g(dom, 'BrowserPanel.switchSidebar("favorites")');
+    assert_($allIn($(dom, '#bw-sb-list'), '.bw-sb-nm').some((n) => n.textContent === 'F1'), '侧栏仍保持原始收藏名称 F1');
     // 重命名：右键收藏项（「文档」组内的 F1）→ ✏️ 重命名（预填当前标题）
     const f1Item = $allIn($(dom, '#bw-sb-list'), '.bw-sb-item').find((it) => it.querySelector('.bw-sb-nm').textContent === 'F1');
     assert_(f1Item, '「文档」组内找到 F1 收藏项');

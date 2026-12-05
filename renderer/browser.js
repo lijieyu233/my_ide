@@ -93,7 +93,7 @@ const BrowserPanel = (() => {
     if (!url) return false;
     const list = favs();
     if (list.some((f) => f.url === url)) return false;
-    list.unshift({ url, title: title || url, ts: Date.now(), folder: folder || '' });
+    list.unshift({ url, title: String(title || '').trim() || url, ts: Date.now(), folder: folder || '' });
     saveJSON(FAV_KEY, list);
     return true;
   }
@@ -604,7 +604,7 @@ const BrowserPanel = (() => {
       // ① 收藏 / 复制整页地址
       faved
         ? { icon: I.starOff, label: '取消收藏', run: () => { removeFav(tab.url); renderSidebar(); renderFavBtn(); renderEmpty(); } }
-        : { icon: I.star, label: '收藏此页', disabled: !tab.url, run: () => openFavPosMenu(tab.url, x, y, false) },
+        : { icon: I.star, label: '收藏此页', disabled: !tab.url, run: () => openFavPosMenu(tab.url, x, y, false, tab.title || (tab.id === tabStore.active.id ? currentTitle : '')) },
       { icon: I.copy, label: '复制网址', disabled: !tab.url, run: () => { try { navigator.clipboard.writeText(tab.url); } catch { MI.toast('复制失败', 'err'); } } },
       { separator: true },
       // ② 刷新 / 新建 / 克隆
@@ -1210,7 +1210,8 @@ const BrowserPanel = (() => {
       // 同步最近一条历史的标题
       const list = history();
       if (list[0] && list[0].url === currentUrl) { list[0].title = currentTitle; saveJSON(HISTORY_KEY, list); }
-      if (isFav(currentUrl)) { const l = favs(); const f = l.find((x) => x.url === currentUrl); if (f && !f.custom) { f.title = currentTitle || f.title; saveJSON(FAV_KEY, l); } }
+      // 收藏名称只在收藏当下记录或通过右键「重命名」修改，不再随页面状态回推覆盖：
+      // 否则加载瞬间 Chromium 返回裸域名/IP 或切页竞态旧标题会反复把收藏名改乱。
     }
     if (s.canBack != null) document.getElementById('bw-back').disabled = !s.canBack;
     if (s.canFwd != null) document.getElementById('bw-fwd').disabled = !s.canFwd;
@@ -1239,10 +1240,11 @@ const BrowserPanel = (() => {
     if (notify) MI.toast('页面加载失败：' + msg, 'err');
   }
   function renderFavBtn() {
-    const faved = currentUrl && isFav(currentUrl);
+    const fav = currentUrl ? favs().find((x) => x.url === currentUrl) : null;
+    const faved = !!fav;
     favBtn.innerHTML = '<span class="sr-only">' + (faved ? '★' : '☆') + '</span><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l1.85 3.75 4.14.6-3 2.92.71 4.13L8 11.45 4.3 13.4l.71-4.13-3-2.92 4.14-.6z"/></svg>';
-    favBtn.classList.toggle('faved', !!faved);
-    favBtn.title = faved ? '取消收藏：' + (currentTitle || currentUrl) : '收藏当前页';
+    favBtn.classList.toggle('faved', faved);
+    favBtn.title = fav ? '取消收藏：' + (fav.title || currentTitle || currentUrl) : '收藏当前页';
   }
   function renderDefaultButton(){const button=document.getElementById('bw-open-default');if(button)button.disabled=defaultOpening||!/^(?:https?|file):\/\//i.test(currentUrl);}
   async function openDefault(){
@@ -1934,7 +1936,7 @@ const BrowserPanel = (() => {
   // ---------- 收藏位置选择（收藏当前页 / 移动收藏共用） ----------
   // move = true 时是「移动已有收藏」：选中文件夹立即移动；
   // 否则是收藏当前页：选完位置落收藏
-  function openFavPosMenu(url, x, y, move) {
+  function openFavPosMenu(url, x, y, move, title) {
     const menu = document.getElementById('ctx-menu');
     window.App?.resetCtxMenu?.();
     menu.innerHTML = '';
@@ -1949,7 +1951,7 @@ const BrowserPanel = (() => {
         renderSidebar();
         renderEmpty();
       } else {
-        addFav(url, currentTitle, folder);
+        addFav(url, title !== undefined ? title : currentTitle, folder);
         renderFavBtn();
         renderSidebar();
         renderEmpty();

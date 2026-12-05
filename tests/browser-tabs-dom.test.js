@@ -198,8 +198,8 @@ async function test(name, run) { const f = fixture(); try { await run(f); passed
   });
   await test('「当前打开」右键菜单可收藏，已收藏时变成取消收藏', async ({ w, q }) => {
     w.BrowserPanel.show();
-    w.BrowserPanel.newTab('https://fav.test/page');
-    w.BrowserPanel.newTab('https://other.test/');
+    w.BrowserPanel.newTab('https://fav.test/page', '后台收藏页');
+    w.BrowserPanel.newTab('https://other.test/', '当前活动页');
     const rows = () => [...w.document.querySelectorAll('#bw-groups-list .bw-session-tab')];
     const row = rows().find(r => r.title === 'https://fav.test/page');
     assert(row, '找到目标标签行');
@@ -212,19 +212,19 @@ async function test(name, run) { const f = fixture(); try { await run(f); passed
     assert(labels.some(t => t.includes('收藏此页')), '未收藏时提供「收藏此页」: ' + labels.join('|'));
     assert(labels.some(t => t.includes('复制网址')), '提供「复制网址」');
     assert(labels.some(t => t.includes('关闭其他标签')), '与顶部标签栏共用同一套菜单项');
-    // 点「收藏此页」→ 走 openFavPosMenu（会弹一个选文件夹的模态；这里只验证入口被接上）
+    // 点「收藏此页」→ 选「根目录」：应保存被右键标签的标题，不能误用当前活动页标题
     const favItem = [...menu.querySelectorAll('.ctx-item')].find(b => b.textContent.includes('收藏此页'));
     favItem.click();
     await tick();
-    // 收掉可能弹出的选择框，回到列表
-    while (w.Modal.stack.length) w.Modal.hide();
-    // 直接走「已收藏」分支：先写入一条收藏，再右键看菜单是否切成「取消收藏」
-    w.BrowserPanel.addFav ? w.BrowserPanel.addFav('https://fav.test/page', '已收藏页', '') : null;
-    if (!JSON.parse(w.localStorage.getItem('myide-browser-favs') || '[]').some(f => f.url === 'https://fav.test/page')) {
-      const list = JSON.parse(w.localStorage.getItem('myide-browser-favs') || '[]');
-      list.push({ url: 'https://fav.test/page', title: '已收藏页', folder: '' });
-      w.localStorage.setItem('myide-browser-favs', JSON.stringify(list));
-    }
+    const rootOpt = [...menu.querySelectorAll('.ctx-item')].find(b => b.textContent.includes('根目录'));
+    assert(rootOpt, '收藏位置菜单提供「根目录」');
+    rootOpt.click();
+    await tick();
+    const favs1 = JSON.parse(w.localStorage.getItem('myide-browser-favs') || '[]');
+    const savedFav = favs1.find(f => f.url === 'https://fav.test/page');
+    assert(savedFav, '后台标签已落盘收藏');
+    assert.equal(savedFav.title, '后台收藏页', '后台标签收藏标题应为自身标题而非当前活动页标题');
+    // 再次右键看菜单是否切成「取消收藏」
     row.dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
     const labels2 = items();
     assert(labels2.some(t => t.includes('取消收藏')), '已收藏时提供「取消收藏」: ' + labels2.join('|'));
