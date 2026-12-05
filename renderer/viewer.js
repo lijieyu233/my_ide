@@ -1132,7 +1132,11 @@ const Viewer = (() => {
     export: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v7.2M5.2 6.6L8 9.4l2.8-2.8"/><path d="M2.8 10.6v2.2a1 1 0 0 0 1 1h8.4a1 1 0 0 0 1-1v-2.2"/></svg>',
     chevR: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4.2L9.8 8 6 11.8"/></svg>',
     check: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8.5l3.1 3.1 6.5-6.8"/></svg>',
+    table: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.4"/><path d="M2 6.5h12M6.2 6.5V13M10.2 6.5V13"/></svg>',
   };
+  window.addEventListener('myide-md-table-mode-change', () => {
+    document.querySelectorAll('[data-md-table-menu]').forEach((b) => b._paintTableBtn?.());
+  });
 
   const markdownImageUploads = new WeakSet();
 
@@ -1277,6 +1281,78 @@ const Viewer = (() => {
         const choice=document.createElement('button');choice.className='vt-btn active';choice.setAttribute('aria-label','Markdown显示模式');choice.dataset.editorShortcut='md-mode-menu';choice.setAttribute('aria-haspopup','menu');choice.textContent=MODES.find(item=>item[0]===cur)[2]+' ▾';
         choice.onclick=e=>{e.stopPropagation();const menu=document.getElementById('ctx-menu');menu.replaceChildren();for(const button of seg.children){const row=document.createElement('div');row.className='ctx-item';row.textContent=button.textContent;row.onclick=()=>{menu.classList.add('hidden');if(currentTab()===tab)button.click();};menu.append(row);}const r=choice.getBoundingClientRect();menu.style.left=Math.min(r.left,window.innerWidth-190)+'px';menu.style.top=r.bottom+'px';menu.classList.remove('hidden');};acts.append(choice);
       }else acts.appendChild(seg);
+      // 一键调整文档内所有表格布局（智能默认 / 全部一屏自适应 / 全部全宽 / 贴合正文）+ 批量整理表格源码
+      const tableBtn = document.createElement('button');
+      tableBtn.type = 'button';
+      tableBtn.dataset.mdTableMenu = '';
+      tableBtn.dataset.editorShortcut = 'md-table-mode';
+      tableBtn.setAttribute('aria-haspopup', 'menu');
+      const paintTableBtn = () => {
+        const curTMode = window.MI?.getTableMode ? MI.getTableMode() : 'auto';
+        const meta = (window.MI?.MD_TABLE_MODES || []).find((m) => m.id === curTMode);
+        tableBtn.className = 'vt-btn' + (curTMode !== 'auto' ? ' active' : '');
+        tableBtn.innerHTML = ACT_IC.table + (meta ? meta.short : '表格') + ' ▾';
+        tableBtn.title = '一键调整文档中所有表格的宽度与换行（当前：' + (meta ? meta.label : '智能默认') + '）';
+      };
+      paintTableBtn();
+      tableBtn._paintTableBtn = paintTableBtn;
+      tableBtn.onclick = (e) => {
+        e.stopPropagation();
+        const menu = document.getElementById('ctx-menu');
+        if (!menu) return;
+        menu.className = '';
+        menu.replaceChildren();
+        const curTMode = window.MI?.getTableMode ? MI.getTableMode() : 'auto';
+        const modes = window.MI?.MD_TABLE_MODES || [
+          { id: 'auto', label: '智能默认', desc: '宽表自动铺满编辑区，窄表贴合正文' },
+          { id: 'fit', label: '全部一屏自适应', desc: '所有表格铺满且自动换行，一屏看完不横滚' },
+          { id: 'wide', label: '全部全宽铺满', desc: '所有表格统一铺满编辑区，超宽列内部横滚' },
+          { id: 'prose', label: '全部贴合正文', desc: '所有表格对齐正文阅读列宽居中' },
+        ];
+        const title = document.createElement('div');
+        title.className = 'ctx-item disabled';
+        title.style.cssText = 'font-size:11px;opacity:.7;pointer-events:none;padding-top:4px;padding-bottom:2px';
+        title.textContent = '一键调整全部表格';
+        menu.append(title);
+        for (const m of modes) {
+          const row = document.createElement('div');
+          row.className = 'ctx-item' + (m.id === curTMode ? ' active' : '');
+          row.title = m.desc;
+          row.innerHTML = `<span style="display:inline-block;width:14px;color:var(--accent)">${m.id === curTMode ? '✓' : ''}</span><span>${m.label}</span>`;
+          row.onclick = () => {
+            menu.classList.add('hidden');
+            window.MI?.setTableMode?.(m.id);
+            paintTableBtn();
+      tableBtn._paintTableBtn = paintTableBtn;
+          };
+          menu.append(row);
+        }
+        const activeCm = currentTab() === tab ? cmApi : null;
+        if (activeCm && typeof activeCm.formatAllTables === 'function' && cur !== 'preview') {
+          const sep = document.createElement('div');
+          sep.className = 'ctx-sep';
+          menu.append(sep);
+          const fmt = document.createElement('div');
+          fmt.className = 'ctx-item';
+          fmt.title = '批量对齐所有 Markdown 表格列宽并自动修复反引号内未转义 | 错列（支持 Ctrl+Z 撤销）';
+          fmt.innerHTML = '<span style="display:inline-block;width:14px"></span><span>整理全部表格源码（对齐 + 修复 | 错列）</span>';
+          fmt.onclick = () => {
+            menu.classList.add('hidden');
+            const res = activeCm.formatAllTables();
+            if (!res || res.readOnly) { MI.toast?.('当前文档为只读，无法修改表格源码', 'err'); return; }
+            if (!res.total) { MI.toast?.('当前文档中未检测到 Markdown 表格'); return; }
+            if (!res.changed) { MI.toast?.(`全部 ${res.total} 张表格已对齐，无需调整`, 'ok'); return; }
+            const extra = res.fixedPipes ? `（同时修复 ${res.fixedPipes} 处 | 错列）` : '';
+            MI.toast?.(`已一键整理 ${res.changed} / ${res.total} 张表格${extra}，按 Ctrl+Z 可撤销`, 'ok');
+          };
+          menu.append(fmt);
+        }
+        const r = tableBtn.getBoundingClientRect();
+        menu.classList.remove('hidden');
+        menu.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 260)) + 'px';
+        menu.style.top = (r.bottom + 4) + 'px';
+      };
+      acts.appendChild(tableBtn);
       // 导出为 HTML：放在模式切换按钮右边（用户明确要求的位置）。
       // 默认导出到 md 文件所在目录、同名 .html —— 不再弹保存框。
       const ex = document.createElement('button');

@@ -1049,6 +1049,66 @@ function assert_(cond, msg) { if (!cond) throw new Error(msg || 'assertion faile
     await tick(); await tick();
   });
 
+  await okAsync('Markdown 一键调整全部表格布局（一屏自适应 / 贴合正文 / 默认）与批量整理表格源码', async () => {
+    const bt = '`';
+    const multiDoc = [
+      '# 多表文档',
+      '',
+      '| 模型 | 架构与核心机制 | 显存与 157 适配度 | 中文与情绪优势 | 商用协议评估 |',
+      '|---|---|---|---|---|',
+      `| Qwen2.5-Omni | Thinker-Talker + ${bt}a|b${bt} 同步 | BF16 18-22GB L20 单卡稳跑 | 中文原生顶尖、情绪准确 | Apache-2.0 可商用 |`,
+      '',
+      '| 维度 | 权重 |',
+      '|---|---|',
+      '| 音频 | 0.5 |',
+    ].join('\n');
+    FAKE_FS[P + '/multi-tables.md'] = { content: multiDoc };
+    await g(dom, 'Viewer.openFile("' + P + '/multi-tables.md")');
+    await tick(); await tick(); await tick();
+
+    const menuBtn = $(dom, '#tab-actions [data-md-table-menu]');
+    assert_(menuBtn !== null, 'Markdown 工具条提供一键「表格」菜单按钮');
+    const tables = () => $allIn($(dom, '#viewer'), '.cm-md-table');
+    assert_(tables().length === 2, '渲染两张表格（1 宽 + 1 窄）, got ' + tables().length);
+
+    // 1) 一键切换「全部一屏自适应」→ 两张表全部全宽且启用 .md-table-fit（自动换行不横滚）
+    click(menuBtn);
+    await tick();
+    const fitItem = $allIn($(dom, '#ctx-menu'), '.ctx-item').find((el) => el.textContent.includes('全部一屏自适应'));
+    assert_(fitItem, '菜单含「全部一屏自适应」选项');
+    click(fitItem);
+    await tick();
+    assert_(tables().every((w) => w.classList.contains('is-wide') && w.querySelector('table').classList.contains('md-table-fit')),
+      '一键「全部一屏自适应」应用到文档内所有表格');
+    assert_(menuBtn.textContent.includes('一屏自适应') && menuBtn.classList.contains('active'), '工具栏按钮同步显示当前全局模式');
+
+    // 2) 一键切换「全部贴合正文」→ 两张表全部取消 .is-wide
+    click(menuBtn);
+    await tick();
+    click($allIn($(dom, '#ctx-menu'), '.ctx-item').find((el) => el.textContent.includes('全部贴合正文')));
+    await tick();
+    assert_(tables().every((w) => !w.classList.contains('is-wide') && !w.querySelector('table').classList.contains('md-table-fit')),
+      '一键「全部贴合正文」统一收回所有表格');
+
+    // 3) 一键整理全部表格源码：批量修复反引号 | 错列并对齐全部表格
+    click(menuBtn);
+    await tick();
+    const fmtItem = $allIn($(dom, '#ctx-menu'), '.ctx-item').find((el) => el.textContent.includes('整理全部表格源码'));
+    assert_(fmtItem, '菜单含「整理全部表格源码」项');
+    click(fmtItem);
+    await tick(); await tick();
+    const afterFmt = g(dom, 'Viewer.cm.getValue()');
+    assert_(afterFmt.includes(bt + 'a\\|b' + bt), '一键整理同步修复反引号内未转义 | 错列');
+
+    // 还原默认模式与测试文档
+    g(dom, 'MI.setTableMode("auto")');
+    await tick();
+    await g(dom, 'Viewer.closeAll()');
+    await tick();
+    await g(dom, 'Viewer.openFile("' + P + '/README.md")');
+    await tick(); await tick();
+  });
+
   await okAsync('Ctrl+Shift+C 复制当前文件路径', async () => {
     const before = calls.copy.length;
     key(dom, 'C', { ctrl: true, shift: true });

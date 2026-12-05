@@ -76,7 +76,9 @@ window.MdEditor = (() => {
     //   列宽上限与左右内边距因此都交给 scroller（它不在 content 的边框盒里，不进选区几何）。
     // 🔴 前景色取 --text（= .md-view 预览正文色），不是 --editor-text：两者多数主题差一档亮度
     //   （crimson 实测 #d8b3c0 vs #e8cdd6），实时预览整体更白 → 用户原话「文字几乎全是白色」。
-    '.cm-content': { padding: '22px 0 38px', maxWidth: 'none', margin: '0 auto', caretColor: 'var(--accent)', color: 'var(--text)' },
+    // 🔴 minWidth:0 + maxWidth:100%：.cm-scroller 是 flex 容器，若 .cm-content 缺 min-width:0，
+    //   宽表里的 width:max-content 会反向把 .cm-content 撑宽，导致表格突破左右边界、整页出现横滚。
+    '.cm-content': { padding: '22px 0 38px', minWidth: '0', maxWidth: '100%', boxSizing: 'border-box', margin: '0 auto', caretColor: 'var(--accent)', color: 'var(--text)' },
     '&.cm-focused': { outline: 'none' },
     '.cm-gutters': { display: 'none' },
     // activeLine / searchMatch 背景必须画在 ::before(z:-3)：drawSelection 的
@@ -287,9 +289,14 @@ window.MdEditor = (() => {
     // ===== 表格 widget（方案B：圆角发丝线外框 + 柔和微网格，与 .md-view 同源）=====
     // ⚠ block widget 的垂直间距**只能用 padding 不能用 margin**：CM6 行高测量不含 margin，
     //   widget 实际占位会比高度模型高 → 下方所有行的选区/点击坐标整体错位
-    '.cm-md-table': { position: 'relative', padding: '0.77em 0' },
-    '.cm-md-table.is-wide': { marginInline: 'calc(-1 * var(--md-table-bleed, 0px))' },
+    '.cm-md-table': { position: 'relative', padding: '0.77em 0', maxWidth: '100%', boxSizing: 'border-box' },
+    '.cm-md-table.is-wide': {
+      marginInline: 'calc(-1 * var(--md-table-bleed, 0px))',
+      maxWidth: 'calc(100% + 2 * var(--md-table-bleed, 0px))',
+    },
     '.cm-md-table-scroll': {
+      maxWidth: '100%',
+      boxSizing: 'border-box',
       overflowX: 'auto',
       borderRadius: '8px',
       border: '1px solid color-mix(in srgb, var(--text) 12%, transparent)',
@@ -302,6 +309,13 @@ window.MdEditor = (() => {
     },
     '.cm-md-table table.md-table-wide-cols': {
       width: 'max-content', minWidth: '100%',
+    },
+    '.cm-md-table table.md-table-fit': {
+      width: '100%', maxWidth: '100%', tableLayout: 'auto',
+    },
+    '.cm-md-table table.md-table-fit th, .cm-md-table table.md-table-fit td': {
+      whiteSpace: 'normal', minWidth: '0', maxWidth: 'none',
+      overflowWrap: 'anywhere', wordBreak: 'break-word',
     },
     '.cm-md-table th': {
       background: 'var(--md-table-head, color-mix(in srgb, var(--text) 5.5%, var(--bg)))',
@@ -377,6 +391,7 @@ window.MdEditor = (() => {
     '.cm-md-table-tools .md-table-btn.is-ok, .cm-md-tablecopy.is-ok': {
       color: 'var(--green)', borderColor: 'color-mix(in srgb, var(--green) 50%, transparent)',
     },
+    '.cm-md-table-tools [hidden]': { display: 'none' },
     // mermaid 实时渲染图（block widget）：外层用 padding 保持 CM6 高度模型精准，
     // 内层 .cm-md-mermaid-card 承载柔和抬升微卡底色 + 极淡点阵（与 .mermaid-box 共用 styles.css 规则）
     '.cm-md-mermaid': { position: 'relative', margin: '0', padding: '0.77em 0' },
@@ -1121,16 +1136,17 @@ window.MdEditor = (() => {
       const table = wrap.querySelector('table');
       const scroller = wrap.querySelector('.cm-md-table-scroll');
       if (!table || !scroller) return;
-      const info = window.MI?.classifyTableCols ? MI.classifyTableCols(table) : { cols: 0, estimatedWidth: 0, autoWide: false };
+      const mode = window.MI?.getTableMode ? MI.getTableMode() : 'auto';
+      const info = window.MI?.classifyTableCols ? MI.classifyTableCols(table, mode) : { cols: 0, estimatedWidth: 0, autoWide: false, isWide: false, mode };
       const manual = wrap.dataset.wideManual;
-      const isWide = manual === '1' ? true : manual === '0' ? false : !!info.autoWide;
+      const isWide = manual === '1' ? true : manual === '0' ? false : !!info.isWide;
       wrap.classList.toggle('is-wide', isWide);
       if (view?.scrollDOM && window.MI?.syncTableBleed) MI.syncTableBleed(view.scrollDOM);
       const tools = wrap.querySelector('.cm-md-table-tools');
       if (tools) {
         const wideBtn = tools.querySelector('.cm-md-table-wide');
         if (wideBtn) {
-          wideBtn.hidden = !info.autoWide && !isWide;
+          wideBtn.hidden = !info.autoWide && !isWide && mode === 'auto';
           wideBtn.classList.toggle('active', isWide);
           const sp = wideBtn.querySelector('span');
           if (sp) sp.textContent = isWide ? '全宽' : '切全宽';
@@ -2663,8 +2679,57 @@ window.MdEditor = (() => {
       view.dispatch({ effects: liveComp.reconfigure(liveOn ? liveExts : []) });
     }
 
+    const onTableModeChange = () => {
+      if (!view.dom.isConnected) return;
+      if (view.scrollDOM && window.MI?.syncTableBleed) MI.syncTableBleed(view.scrollDOM);
+      view.dom.querySelectorAll('.cm-md-table').forEach((wrap) => {
+        delete wrap.dataset.wideManual;
+        wrap._tableWidget?.syncLayout?.(wrap, view);
+      });
+      view.requestMeasure();
+    };
+    window.addEventListener('myide-md-table-mode-change', onTableModeChange);
+
     return {
       view,
+      syncTablesLayout: onTableModeChange,
+      // 一键整理文档内全部 Markdown 表格：自动修复反引号内未转义 | 错列 + 规整列宽对齐（单次事务，Ctrl+Z 可一键撤销）
+      formatAllTables() {
+        if (view.state.readOnly || (opts.canEdit && !opts.canEdit())) return { total: 0, changed: 0, fixedPipes: 0, readOnly: true };
+        const doc = view.state.doc;
+        const tree = (Language.ensureSyntaxTree ? Language.ensureSyntaxTree(view.state, doc.length, 500) : null) || Language.syntaxTree(view.state);
+        const changes = [];
+        let total = 0, fixedPipes = 0;
+        tree.iterate({
+          enter(node) {
+            if (node.name !== 'Table') return;
+            const first = doc.lineAt(node.from);
+            if (/^\s*>/.test(first.text)) return false;
+            const rawSrc = doc.sliceString(node.from, node.to);
+            if (!parseTable(rawSrc)) return false;
+            total++;
+            const ov = inspectTableOverflow(rawSrc);
+            const stepSrc = ov.fixable && ov.fixedSrc !== rawSrc ? ov.fixedSrc : rawSrc;
+            if (stepSrc !== rawSrc) fixedPipes++;
+            const parsed = parseTable(stepSrc);
+            if (!parsed) return false;
+            const rows = tableCellRanges(stepSrc, node.from);
+            const matrix = rows.map((r) => r.cells.map((c) => c.text));
+            const cols = Math.max(parsed.head.length, ...matrix.map((r) => r.length));
+            matrix.forEach((r) => { while (r.length < cols) r.push(''); });
+            const built = buildTable(matrix, parsed.aligns, true);
+            const indent = /^[ \t]*/.exec(first.text)[0];
+            let nextText = built.text;
+            if (indent) nextText = (first.from === node.from ? indent : '') + nextText.split('\n').join('\n' + indent);
+            if (nextText !== rawSrc) changes.push({ from: node.from, to: node.to, insert: nextText });
+            return false;
+          },
+        });
+        if (changes.length) {
+          view.dispatch({ changes, userEvent: 'input.table' });
+        }
+        return { total, changed: changes.length, fixedPipes };
+      },
       setDocumentContext(context){view.dispatch({effects:[contextComp.reconfigure(documentContext.of(context)),liveRefresh.of(null)]});},
       fold(options) { return window.CodeEditor?CodeEditor.setFold(view,options):false; },
       setReadOnly(on) { view.dispatch({ effects: readOnlyComp.reconfigure(on ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []) }); },
@@ -2753,7 +2818,10 @@ window.MdEditor = (() => {
         return { from: s.from, to: s.to, head: s.head };
       },
       find() { try { Search.openSearchPanel(view); } catch {} },
-      destroy() { try { view.destroy(); } catch {} },
+      destroy() {
+        window.removeEventListener('myide-md-table-mode-change', onTableModeChange);
+        try { view.destroy(); } catch {}
+      },
     };
   }
 

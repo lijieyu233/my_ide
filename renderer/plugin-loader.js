@@ -762,8 +762,55 @@ MI.showSvgFullscreen = function (svgEl, opts) {
   return z;
 };
 
-// ---------- Markdown 宽表布局助手（方案 B 破框全宽 + 智能列宽 + 全屏浮层）----------
-// Live Preview（md-editor.js）与预览模式（.md-view）共用同一套列宽分级、破框测量与全屏视图。
+// ---------- Markdown 宽表布局助手（方案 B 破框全宽 + 智能列宽 + 全局一键模式 + 全屏浮层）----------
+// Live Preview（md-editor.js）与预览模式（.md-view）共用同一套列宽分级、破框测量、全局模式与全屏视图。
+const MD_TABLE_MODE_KEY = 'myide-md-table-mode';
+MI.MD_TABLE_MODES = [
+  { id: 'auto', label: '智能默认', short: '表格', desc: '宽表自动铺满编辑区，窄表贴合正文' },
+  { id: 'fit', label: '全部一屏自适应', short: '一屏自适应', desc: '所有表格铺满且自动换行，一屏看完不横滚' },
+  { id: 'wide', label: '全部全宽铺满', short: '全部全宽', desc: '所有表格统一铺满编辑区，超宽列内部横滚' },
+  { id: 'prose', label: '全部贴合正文', short: '贴合正文', desc: '所有表格对齐正文阅读列宽居中' },
+];
+MI.getTableMode = function () {
+  try {
+    const v = localStorage.getItem(MD_TABLE_MODE_KEY);
+    if (v && MI.MD_TABLE_MODES.some((m) => m.id === v)) return v;
+  } catch {}
+  return 'auto';
+};
+MI.applyPreviewTablesMode = function (mode) {
+  const m = mode || MI.getTableMode();
+  document.querySelectorAll('.md-view .md-table-box').forEach((box) => {
+    const holder = box.querySelector('.md-table-wrap');
+    const tbl = holder && holder.querySelector('table');
+    if (!tbl) return;
+    delete box.dataset.wideManual;
+    const info = MI.classifyTableCols(tbl, m);
+    box.classList.toggle('is-wide', !!info.isWide);
+    const wideBtn = box.querySelector('.md-table-wide-btn');
+    if (wideBtn) {
+      wideBtn.hidden = !info.autoWide && !info.isWide && m === 'auto';
+      wideBtn.classList.toggle('active', !!info.isWide);
+      const sp = wideBtn.querySelector('span');
+      if (sp) sp.textContent = info.isWide ? '全宽' : '切全宽';
+    }
+    const mdView = box.closest('.md-view');
+    if (mdView) MI.syncTableBleed(mdView);
+    requestAnimationFrame(() => MI.syncTableScrollFade(box, holder));
+  });
+};
+MI.setTableMode = function (mode) {
+  const next = MI.MD_TABLE_MODES.some((m) => m.id === mode) ? mode : 'auto';
+  try { localStorage.setItem(MD_TABLE_MODE_KEY, next); } catch {}
+  try { document.body.dataset.mdTableMode = next; } catch {}
+  MI.applyPreviewTablesMode(next);
+  try {
+    window.dispatchEvent(new CustomEvent('myide-md-table-mode-change', { detail: { mode: next } }));
+  } catch {}
+  return next;
+};
+try { document.body.dataset.mdTableMode = MI.getTableMode(); } catch {}
+
 const _tableBleedObserved = new WeakSet();
 MI.syncTableBleed = function (scroller) {
   if (!scroller || !scroller.style) return 0;
@@ -787,8 +834,9 @@ MI.syncTableBleed = function (scroller) {
   return bleed;
 };
 
-MI.classifyTableCols = function (table) {
-  if (!table || !table.rows || !table.rows.length) return { cols: 0, estimatedWidth: 0, autoWide: false, tiers: [] };
+MI.classifyTableCols = function (table, modeOverride) {
+  const mode = modeOverride || MI.getTableMode();
+  if (!table || !table.rows || !table.rows.length) return { cols: 0, estimatedWidth: 0, autoWide: false, isWide: false, mode, tiers: [] };
   const rows = [...table.rows];
   const cols = Math.max(0, ...rows.map((r) => r.cells.length));
   const tiers = [];
@@ -805,9 +853,12 @@ MI.classifyTableCols = function (table) {
     tiers.push(tier);
     estimatedWidth += tier === 'md-col-s' ? 96 : tier === 'md-col-m' ? 184 : 268;
   }
-  const needScrollCols = cols >= 4 || estimatedWidth > 680;
+  const fitMode = mode === 'fit';
+  const needScrollCols = !fitMode && (cols >= 4 || estimatedWidth > 680);
   const autoWide = cols >= 4 && estimatedWidth > 680;
+  const isWide = mode === 'wide' || mode === 'fit' ? true : mode === 'prose' ? false : autoWide;
   table.classList.toggle('md-table-wide-cols', needScrollCols);
+  table.classList.toggle('md-table-fit', fitMode);
   for (const r of rows) {
     for (let c = 0; c < r.cells.length; c++) {
       const cell = r.cells[c];
@@ -815,7 +866,7 @@ MI.classifyTableCols = function (table) {
       if (needScrollCols && tiers[c]) cell.classList.add(tiers[c]);
     }
   }
-  return { cols, estimatedWidth, autoWide, tiers };
+  return { cols, estimatedWidth, autoWide, isWide, mode, tiers };
 };
 
 MI.syncTableScrollFade = function (wrap, scroller) {
@@ -1244,26 +1295,28 @@ MI.registerRenderer(['md', 'markdown'], ({ path, content }) => {
     holder.appendChild(tbl);
     box.append(fadeL, fadeR, holder);
 
-    const info = MI.classifyTableCols(tbl);
-    if (info.autoWide) box.classList.add('is-wide');
+    const mode = MI.getTableMode();
+    const info = MI.classifyTableCols(tbl, mode);
+    if (info.isWide) box.classList.add('is-wide');
     MI.syncTableBleed(wrap);
 
     const tools = document.createElement('div');
     tools.className = 'md-table-tools';
-    if (info.autoWide) {
-      const wideBtn = document.createElement('button');
-      wideBtn.type = 'button';
-      wideBtn.className = 'md-table-btn md-table-wide-btn active';
-      wideBtn.title = '切换宽表全宽 / 正文居中';
-      wideBtn.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h12M4.5 5.5L2 8l2.5 2.5M11.5 5.5L14 8l-2.5 2.5"/></svg><span>全宽</span>';
-      wideBtn.onclick = (e) => {
-        e.stopPropagation();
-        const on = box.classList.toggle('is-wide');
-        wideBtn.classList.toggle('active', on);
-        requestAnimationFrame(() => MI.syncTableScrollFade(box, holder));
-      };
-      tools.appendChild(wideBtn);
-    }
+    const wideBtn = document.createElement('button');
+    wideBtn.type = 'button';
+    wideBtn.className = 'md-table-btn md-table-wide-btn' + (info.isWide ? ' active' : '');
+    wideBtn.hidden = !info.autoWide && !info.isWide && mode === 'auto';
+    wideBtn.title = '切换宽表全宽 / 正文居中';
+    wideBtn.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 8h12M4.5 5.5L2 8l2.5 2.5M11.5 5.5L14 8l-2.5 2.5"/></svg><span>' + (info.isWide ? '全宽' : '切全宽') + '</span>';
+    wideBtn.onclick = (e) => {
+      e.stopPropagation();
+      const on = box.classList.toggle('is-wide');
+      wideBtn.classList.toggle('active', on);
+      const sp = wideBtn.querySelector('span');
+      if (sp) sp.textContent = on ? '全宽' : '切全宽';
+      requestAnimationFrame(() => MI.syncTableScrollFade(box, holder));
+    };
+    tools.appendChild(wideBtn);
     const fsBtn = document.createElement('button');
     fsBtn.type = 'button';
     fsBtn.className = 'md-table-btn md-table-fs-btn';
