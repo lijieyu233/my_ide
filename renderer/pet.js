@@ -165,8 +165,8 @@ const Pet = (() => {
     hooked = true;
     if (petOn()) ensure();
     const orig = MI.toast;
-    MI.toast = function (msg, type) {
-      const r = orig.call(MI, msg, type);
+    MI.toast = function (msg, type, ...rest) {
+      const r = orig.call(MI, msg, type, ...rest);
       if (r) { try { speak(); } catch {} }
       return r;
     };

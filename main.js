@@ -191,6 +191,7 @@ const AiToolContract = require('./src/main/ai/ai-tool-contract');
 const aiTools = require('./src/main/ai/ai-tool-execution').createService(aiRuns, { application: (call,context) => require('./renderer/ai-workbench-tools').has(call.name)?aiWorkbenchTools.prepare(call,context):require('./renderer/ai-project-tools').has(call.name)?aiProjectTools.prepare(call,context):require('./renderer/ai-browser-tools').has(call.name)?aiBrowserTools.prepare(call,context):require('./renderer/ai-ssh-tools').has(call.name)?aiSshTools.prepare(call):aiLaunchTools.prepare(call) });
 const FileWrite = require('./src/main/files/file-write');
 const FileRead = require('./src/main/files/file-read');
+const FileLocks = require('./src/main/files/file-locks');
 const PathJobs = require('./src/main/files/path-jobs');
 const shieldDecrypt = require('./src/main/files/shield-decrypt').createService({onStatus:state=>{if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send('fs:shield-progress',state);}});
 const TextFormat = require('./src/main/files/text-format');
@@ -1738,6 +1739,34 @@ ipcMain.handle('fs:shield-decrypt',async(event,project,target)=>{
     }));
     return result.ok?result:{...result,error:result.message||'绿盾解密未完成',errorCode:result.code||'SHIELD_FAILED'};
   }catch(error){return {ok:false,error:error.message,errorCode:error.code||'SHIELD_REJECTED',changedPaths:[]};}
+});
+// 本地文件/文件夹占用检测（Windows Restart Manager API）与安全结束普通占用进程
+function ownAppPids() {
+  const pids = new Set([process.pid]);
+  try {
+    for (const m of app.getAppMetrics()) { if (m && m.pid) pids.add(m.pid); }
+  } catch {}
+  return [...pids];
+}
+ipcMain.handle('fs:check-locks', async (event, targetPath) => {
+  try {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
+      return { ok: false, errorCode: 'FORBIDDEN_SENDER', error: '无效的文件操作来源' };
+    }
+    return FileLocks.inspectFileLocks(targetPath, { selfPids: ownAppPids() });
+  } catch (error) {
+    return { ok: false, errorCode: error.code || 'CHECK_LOCKS_FAILED', error: String(error.message || error) };
+  }
+});
+ipcMain.handle('fs:kill-lock-process', async (event, pid, targetPath) => {
+  try {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
+      return { ok: false, errorCode: 'FORBIDDEN_SENDER', error: '无效的文件操作来源' };
+    }
+    return await FileLocks.terminateLockProcess(pid, targetPath, { selfPids: ownAppPids() });
+  } catch (error) {
+    return { ok: false, errorCode: error.code || 'KILL_FAILED', error: String(error.message || error) };
+  }
 });
 ipcMain.handle('fs:relocate', (e, p, target, condition) => pathResult(() => PathJobs.withMove(p,target,()=>PathJobs.run('relocate',[p,target,condition],pathProgress(e.sender,'移动')))));
 // 重命名/移动走快速路径（condition.fast）：只做 stat 清单，不读文件内容。

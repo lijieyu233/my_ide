@@ -1383,6 +1383,7 @@ const Tree = (() => {
     rename: '<path d="M2.4 8h1.4M4.4 4.6V11.4M11 8h2.6"/><path d="M9.6 4.6H6.2a3.4 3.4 0 0 0 0 6.8h3.4"/>',
     path: '<path d="M6.6 9.4a2.6 2.6 0 0 0 3.7 0l2.1-2.1a2.6 2.6 0 0 0-3.7-3.7l-1 1"/><path d="M9.4 6.6a2.6 2.6 0 0 0-3.7 0L3.6 8.7a2.6 2.6 0 0 0 3.7 3.7l1-1"/>',
     reveal: '<path d="M2.2 4h4.2l1.2 1.6h6.2v6.6a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1z"/><path d="M8 7.4v3.4M6.6 8.8 8 7.4l1.4 1.4"/>',
+    lock: '<rect x="3.2" y="7" width="9.6" height="6.8" rx="1.4"/><path d="M5.4 7V5a2.6 2.6 0 0 1 5.2 0v2"/>',
     terminal: '<rect x="1.8" y="2.8" width="12.4" height="10.4" rx="1.2"/><path d="M4.6 6.4 6.8 8.4l-2.2 2M8.4 10.6h3"/>',
     project: '<path d="M1.8 4h4l1.2 1.6h7.2v6.9a1 1 0 0 1-1 1H2.8a1 1 0 0 1-1-1z"/><path d="M8 6.6v3.2M6.4 8.2 8 9.8l1.6-1.6"/>',
     history: '<circle cx="8" cy="8" r="5.6"/><path d="M8 5v3.2l2.2 1.3"/>',
@@ -1526,6 +1527,9 @@ const Tree = (() => {
       for (const p of list) window.myIDE.shell.showInFolder(p);
       if (groups.size > list.length) MI.toast('已打开 ' + list.length + ' 个目录，其余 ' + (groups.size - list.length) + ' 个未打开', 'err');
     }, false, 'reveal');
+    if (!multi && !/^remote:\/\//i.test(item.path) && window.FileLocks && window.myIDE?.fs?.checkLocks) {
+      mk('查看文件占用', () => FileLocks.open(item.path), false, 'lock');
+    }
     // 命令行打开：目录用自身，文件用所在目录
     mk('在命令行中打开' + cnt, () => {
       const dirs = [...new Set(targets.map((t) => (t.type === 'dir' ? t.path : t.path.replace(/[\\/][^\\/]+$/, ''))))];
@@ -1657,7 +1661,12 @@ const Tree = (() => {
       if(!r.noop)pushUndo({ type: 'rename', oldPath: item.path, newPath: r.path, after:r.after, oldName: item.name, label: item.name + ' 的重命名' });
       invalidateAll(); render(); App.refreshGit();
     }
-    else MI.toast('重命名失败: ' + r.error, 'err');
+    else {
+      const busyOpts = window.FileLocks?.isBusyError?.(r) && !/^remote:\/\//i.test(item.path)
+        ? { actionLabel: '查看谁在占用', onAction: () => FileLocks.open(item.path) }
+        : undefined;
+      MI.toast('重命名失败: ' + r.error, 'err', busyOpts);
+    }
     return r;
   }
   /**
@@ -1778,7 +1787,14 @@ const Tree = (() => {
     if(r?.operationId&&r.published)pushUndo({type:'delete',kind:'delete',operationId:r.operationId,targets:r.targets,projectRoot:operationRoot,label:'删除 '+r.targets.length+' 项'});
     if(r?.changedPaths?.length&&rootPath===operationRoot){invalidateAll();render();App.refreshGit();}
     if(r?.cancelled)return r;
-    if(!r?.ok){MI.toast('删除未完成: '+(r?.error||'未返回成功')+(r?.kind==='trash'?'；请核对系统回收站与原路径':'；恢复记录已保留，可从「恢复文件操作」核对'),'err');return r;}
+    if(!r?.ok){
+      const lockTarget = paths.find((p) => !/^remote:\/\//i.test(p));
+      const busyOpts = lockTarget && window.FileLocks?.isBusyError?.(r)
+        ? { actionLabel: '查看谁在占用', onAction: () => FileLocks.open(lockTarget) }
+        : undefined;
+      MI.toast('删除未完成: '+(r?.error||'未返回成功')+(r?.kind==='trash'?'；请核对系统回收站与原路径':'；恢复记录已保留，可从「恢复文件操作」核对'),'err',busyOpts);
+      return r;
+    }
     return r;
   }
   const trashItems=paths=>removeItems(paths,true);
