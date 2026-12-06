@@ -45,19 +45,15 @@ if not exist "node_modules\electron\dist\electron.exe" (
   echo.
 )
 
-rem ---- 启动应用（禁用 GPU 沙箱；若常驻后台持有 app.log 旧句柄则回退临时日志，避免重定向失败闪退）----
+rem ---- 启动应用（禁用 GPU 沙箱，无阻塞拉起后自动关闭本批处理窗口）----
 set ELECTRON_RUN_AS_NODE=
 set ELECTRON_ENABLE_LOGGING=1
 set ELECTRON_DISABLE_SECURITY_WARNINGS=1
-set "LOG_FILE=app.log"
-( (call ) >>"%LOG_FILE%" ) 2>nul || set "LOG_FILE=%TEMP%\myide-app-%RANDOM%.log"
-echo  [提示] 正在启动 My IDE ...
-echo  本窗口请保持打开，关闭应用后会自动退出。
+echo  [提示] 正在启动 KiraKira，本窗口将自动关闭...
 echo.
-"node_modules\electron\dist\electron.exe" . --disable-gpu --no-sandbox >"%LOG_FILE%" 2>&1
+start "" /D "%~dp0" "node_modules\electron\dist\electron.exe" . --disable-gpu --no-sandbox
 if errorlevel 1 (
   echo.
-  echo  [错误] My IDE 启动失败！
-  echo  日志已保存到 %LOG_FILE%，请打开排查。
+  echo  [错误] KiraKira 启动失败！请检查依赖或目录完整性后重试。
   pause
 )
