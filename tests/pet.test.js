@@ -177,16 +177,17 @@ async function test(name, fn, saved = {}, opts = {}) {
 }
 
 (async () => {
-  await test('3 套内置角色包（2 套 6 态 WebP + 1 套分层 SVG）、旧键迁移与状态实时换图', async ({ w, q }) => {
+  await test('4 套内置角色包（3 套 6 态 WebP + 1 套分层 SVG）、旧键迁移与状态实时换图', async ({ w, q }) => {
     const roles = w.Pet.ROLES;
-    assert.equal(roles.length, 3);
-    assert.equal(JSON.stringify(roles.map((r) => r.key)), JSON.stringify(['kasumi', 'cat', 'ghost']));
+    assert.equal(roles.length, 4);
+    assert.equal(JSON.stringify(roles.map((r) => r.key)), JSON.stringify(['kasumi', 'cat', 'abigail', 'ghost']));
     assert.equal(w.Pet.getState().role, 'kasumi');
 
+    const packDirMap = { kasumi: 'star-guitar', cat: 'pico-cat', abigail: 'abigail' };
     for (const r of roles) {
       w.Pet.setPet(r.key);
       if (r.kind === 'pack') {
-        const dirName = r.key === 'kasumi' ? 'star-guitar' : 'pico-cat';
+        const dirName = packDirMap[r.key];
         for (const m of ['idle', 'happy', 'think', 'approval', 'error', 'sleep']) {
           const diskFile = path.join(root, 'renderer', 'assets', 'pets', dirName, `${m}.webp`);
           assert(fs.existsSync(diskFile), `磁盘贴纸文件存在: ${diskFile}`);
@@ -259,7 +260,7 @@ async function test(name, fn, saved = {}, opts = {}) {
     const menu = q('#ctx-menu');
     assert(!menu.classList.contains('hidden') && menu.classList.contains('pet-ctx-menu'));
     const labels = qa('#ctx-menu .ctx-item').map((el) => el.textContent);
-    assert(labels.some((t) => t.includes('星音')) && labels.some((t) => t.includes('灵格')));
+    assert(labels.some((t) => t.includes('星音')) && labels.some((t) => t.includes('阿比盖尔')) && labels.some((t) => t.includes('灵格')));
     assert(labels.some((t) => t.includes('番茄钟')));
     assert(labels.some((t) => t.includes('贴边躲起来')));
     assert(labels.some((t) => t.includes('恢复默认位置')));
@@ -348,7 +349,7 @@ async function test(name, fn, saved = {}, opts = {}) {
     w.Settings.open('font');
     await tick();
     assert(q('#set-pet-fold'), '设置页出现玩宠折叠卡');
-    assert.equal(qa('#set-pet-gallery .pet-card').length, 3, '默认展示 3 张内置角色包卡片');
+    assert.equal(qa('#set-pet-gallery .pet-card').length, 4, '默认展示 4 张内置角色包卡片');
     assert.equal(qa('#set-pet-states-grid .pet-state-cell').length, 6, '设置页展示当前角色 6 态预览条');
     assert.equal(qa('#set-pet-slot-grid .pet-slot-card').length, 7, '设置页包含 7 个自定义状态槽位');
 
@@ -375,7 +376,7 @@ async function test(name, fn, saved = {}, opts = {}) {
     assert.equal(w.Pet.getState().role, 'custom');
     const img = q('#pet-visual img.pet-custom-img');
     assert(img && img.src.includes('my%20pet%231.gif'), '自定义路径安全转义 # 和空格: ' + (img && img.src));
-    assert(qa('#set-pet-gallery .pet-card').length === 4, '自定义角色包卡片出现在图鉴网格中');
+    assert(qa('#set-pet-gallery .pet-card').length === 5, '自定义角色包卡片出现在图鉴网格中');
     assert(!q('#pet-clear-custom').disabled);
 
     // 批量导入与文件名自动归槽 + 缺省槽回退 idle + blink 帧配置 + 单槽清除
@@ -566,6 +567,8 @@ async function test(name, fn, saved = {}, opts = {}) {
     assert.equal(w.Pet.getState().role, 'kasumi');
     await w.Shortcuts.execute('pet-next-role');
     assert.equal(w.Pet.getState().role, 'cat');
+    await w.Shortcuts.execute('pet-next-role');
+    assert.equal(w.Pet.getState().role, 'abigail');
 
     await w.Shortcuts.execute('pet-pomodoro');
     assert.equal(w.Pet.getPomodoroState().active, true);
