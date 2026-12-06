@@ -424,11 +424,18 @@ const Settings = (() => {
             </div>
           </div>
           <div id="set-appearance-pet" tabindex="-1">
-            ${switchRowHtml('pet-enable', !!(window.Pet && Pet.isOn()), '桌面玩宠', '低打扰工作伙伴：支持左键互动、连点摸头、拖拽挪位与工作流状态联动。')}
+            ${switchRowHtml('pet-enable', !!(window.Pet && Pet.isOn()), '桌面玩宠', '低打扰工作伙伴：支持多状态 Pico 贴纸、GIF 角色包、连点摸头、拖拽挪位与工作流联动。')}
             <details class="set-fold" id="set-pet-fold">
               <summary id="set-pet-summary">${CHEV_SVG} 玩宠形象与联动设置 <span class="set-fold-meta" id="set-pet-fold-meta">星音 · 中 60px · 仅响应事件</span></summary>
               <div class="set-fold-body">
-                <div class="pet-gallery" id="set-pet-gallery" role="group" aria-label="选择桌面玩宠形象"></div>
+                <div class="pet-gallery" id="set-pet-gallery" role="group" aria-label="选择桌面玩宠角色包"></div>
+                <div class="pet-states-strip" id="set-pet-states-strip">
+                  <div class="pet-states-head">
+                    <span id="set-pet-states-title">当前角色状态预览（点击实时切换）</span>
+                    <span class="set-fold-meta" id="set-pet-mood-tag">idle</span>
+                  </div>
+                  <div class="pet-states-grid" id="set-pet-states-grid"></div>
+                </div>
                 <div class="pet-set-rows">
                   <div class="pet-set-row">
                     <div class="set-item-copy">
@@ -481,10 +488,37 @@ const Settings = (() => {
                     <span class="set-sw"><input id="set-pet-auto-sleep" type="checkbox" checked><span class="set-sw-track" aria-hidden="true"></span></span>
                   </label>
                 </div>
+                <details class="pet-pack-fold" id="set-pet-pack-fold">
+                  <summary id="set-pet-pack-summary">${CHEV_SVG} 自配多状态图片 / GIF 角色包 <span class="set-fold-meta" id="set-pet-pack-meta">未配置</span></summary>
+                  <div class="pet-pack-fold-body">
+                    <div class="pet-pack-meta-row">
+                      <label class="pet-pack-name-label" for="set-pet-pack-name">
+                        <span>包名称</span>
+                        <input type="text" class="pet-pack-name-input" id="set-pet-pack-name" value="自定义角色包" maxlength="24">
+                      </label>
+                      <label class="pet-pack-autobg-label" for="set-pet-pack-autobg">
+                        <input type="checkbox" id="set-pet-pack-autobg" checked>
+                        <span>静态图自动去纯白底（GIF 保留动画）</span>
+                      </label>
+                    </div>
+                    <div class="pet-pack-batch-drop" id="set-pet-batch-drop">
+                      <div class="pet-pack-batch-copy">
+                        <div class="pet-pack-batch-title">一次拖入多张表情包 / GIF，按文件名自动归槽</div>
+                        <div class="pet-pack-batch-sub">支持含 idle / happy / think / wait / err / sleep / blink 关键词，或拖进下方指定槽位</div>
+                      </div>
+                      <input type="file" id="set-pet-batch-input" accept="image/*,.svg,.webp,.gif" multiple hidden>
+                      <button type="button" class="tb-btn" id="set-pet-batch-pick">批量选图…</button>
+                    </div>
+                    <div class="pet-slot-grid" id="set-pet-slot-grid"></div>
+                    <div class="set-button-row">
+                      <button type="button" class="tb-btn primary" id="set-pet-pack-apply" disabled>应用自定义包为当前玩宠</button>
+                    </div>
+                  </div>
+                </details>
                 <div class="pet-custom-path" id="set-pet-custom-path" hidden></div>
                 <div class="set-button-row">
-                  <button type="button" class="tb-btn primary" id="pet-pick-custom">导入本地图片 / GIF / SVG…</button>
-                  <button type="button" class="tb-btn" id="pet-clear-custom" disabled>清除自定义</button>
+                  <button type="button" class="tb-btn primary" id="pet-pick-custom">导入待机主图 / GIF…</button>
+                  <button type="button" class="tb-btn" id="pet-clear-custom" disabled>清空自定义包</button>
                   <span class="spacer"></span>
                   <button type="button" class="tb-btn" id="pet-reset-pos">重置默认位置</button>
                 </div>
@@ -598,6 +632,9 @@ const Settings = (() => {
     if (!window.Pet) return;
     const section = document.getElementById('set-appearance-pet');
     const gallery = document.getElementById('set-pet-gallery');
+    const statesGrid = document.getElementById('set-pet-states-grid');
+    const statesTitle = document.getElementById('set-pet-states-title');
+    const moodTag = document.getElementById('set-pet-mood-tag');
     const summaryMeta = document.getElementById('set-pet-fold-meta');
     const sizeGroup = document.getElementById('set-pet-size');
     const motionGroup = document.getElementById('set-pet-motion');
@@ -607,6 +644,14 @@ const Settings = (() => {
     const linkErr = document.getElementById('set-pet-link-err');
     const linkGit = document.getElementById('set-pet-link-git');
     const autoSleep = document.getElementById('set-pet-auto-sleep');
+    const packMeta = document.getElementById('set-pet-pack-meta');
+    const packNameInput = document.getElementById('set-pet-pack-name');
+    const packAutoBg = document.getElementById('set-pet-pack-autobg');
+    const batchDrop = document.getElementById('set-pet-batch-drop');
+    const batchInput = document.getElementById('set-pet-batch-input');
+    const batchPickBtn = document.getElementById('set-pet-batch-pick');
+    const slotGrid = document.getElementById('set-pet-slot-grid');
+    const packApplyBtn = document.getElementById('set-pet-pack-apply');
     const customPathEl = document.getElementById('set-pet-custom-path');
     const pickBtn = document.getElementById('pet-pick-custom');
     const clearBtn = document.getElementById('pet-clear-custom');
@@ -614,6 +659,7 @@ const Settings = (() => {
 
     const sizeNames = { 48: '小 48px', 60: '中 60px', 76: '大 76px' };
     const motionNames = { off: '关闭动画', event: '仅响应事件', breathe: '常驻轻呼吸' };
+    const moodLabels = { idle: '待机', happy: '开心', think: '思考', approval: '待审批', error: '报错', sleep: '打盹' };
 
     const renderGallery = (st) => {
       if (!gallery) return;
@@ -624,11 +670,30 @@ const Settings = (() => {
         btn.className = 'pet-card' + (st.role === r.key ? ' sel' : '');
         btn.dataset.petRole = r.key;
         btn.setAttribute('aria-pressed', String(st.role === r.key));
-        btn.innerHTML = `<div class="pet-card-thumb">${r.svg}</div><div class="pet-card-name">${esc(r.name)}</div><div class="pet-card-tag">${esc(r.tag)}</div>`;
+        const thumb = document.createElement('div');
+        thumb.className = 'pet-card-thumb';
+        if (r.kind === 'pack') {
+          const vis = Pet.resolveVisualForMood?.(r.key, 'idle');
+          const img = document.createElement('img');
+          img.alt = r.name;
+          img.src = vis?.src || '';
+          thumb.appendChild(img);
+        } else {
+          thumb.innerHTML = r.svg || '';
+        }
+        const nm = document.createElement('div');
+        nm.className = 'pet-card-name';
+        nm.textContent = r.name;
+        const tag = document.createElement('div');
+        tag.className = 'pet-card-tag';
+        tag.textContent = r.tag;
+        btn.append(thumb, nm, tag);
         btn.onclick = () => Pet.setPet(r.key);
         gallery.appendChild(btn);
       }
-      if (st.customImg) {
+
+      const cp = st.customPack || {};
+      if (cp.count > 0 || st.customImg) {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'pet-card' + (st.role === 'custom' ? ' sel' : '');
@@ -637,29 +702,161 @@ const Settings = (() => {
         const thumb = document.createElement('div');
         thumb.className = 'pet-card-thumb';
         const img = document.createElement('img');
-        img.alt = '自定义桌面玩宠';
-        img.src = Pet.toLocalImageSrc ? Pet.toLocalImageSrc(st.customImg) : st.customImg;
+        img.alt = cp.name || '自定义角色包';
+        const vis = Pet.resolveVisualForMood?.('custom', 'idle');
+        img.src = vis?.src || (Pet.toLocalImageSrc ? Pet.toLocalImageSrc(st.customImg) : st.customImg);
         thumb.appendChild(img);
         const nm = document.createElement('div');
         nm.className = 'pet-card-name';
-        nm.textContent = '自定义';
+        nm.textContent = cp.name || '自定义';
         const tag = document.createElement('div');
         tag.className = 'pet-card-tag';
-        tag.textContent = '本地图片';
+        tag.textContent = `已配 ${cp.count || 1} 态`;
         btn.append(thumb, nm, tag);
         btn.onclick = () => Pet.setPet('custom');
         gallery.appendChild(btn);
       }
     };
 
+    const renderStatesStrip = (st) => {
+      if (!statesGrid) return;
+      statesGrid.replaceChildren();
+      if (statesTitle) statesTitle.textContent = `${st.roleName || '当前角色'} · 六态预览（点击实时切换）`;
+      if (moodTag) moodTag.textContent = st.mood || 'idle';
+      for (const m of Pet.PREVIEW_MOODS || ['idle', 'happy', 'think', 'approval', 'error', 'sleep']) {
+        const cell = document.createElement('button');
+        cell.type = 'button';
+        cell.className = 'pet-state-cell' + (st.mood === m ? ' active' : '');
+        cell.dataset.moodPreview = m;
+        const vis = Pet.resolveVisualForMood?.(st.role, m, false);
+        if (vis?.type === 'svg') {
+          const wrap = document.createElement('span');
+          wrap.innerHTML = vis.svg;
+          const svgEl = wrap.firstElementChild;
+          if (svgEl) cell.appendChild(svgEl);
+        } else if (vis?.src) {
+          const img = document.createElement('img');
+          img.alt = moodLabels[m] || m;
+          img.src = vis.src;
+          cell.appendChild(img);
+        }
+        const lbl = document.createElement('span');
+        lbl.textContent = moodLabels[m] || m;
+        cell.appendChild(lbl);
+        cell.onclick = () => {
+          Pet.setMood?.(m, {
+            jump: m === 'happy',
+            tone: m === 'approval' ? 'approval' : m === 'error' ? 'error' : 'normal',
+          });
+        };
+        statesGrid.appendChild(cell);
+      }
+    };
+
+    const renderSlotGrid = (st) => {
+      if (!slotGrid) return;
+      slotGrid.replaceChildren();
+      const cp = st.customPack || { states: {} };
+      const slots = cp.states || {};
+      for (const def of Pet.SLOT_DEFS || []) {
+        const rawSrc = slots[def.key] || '';
+        const card = document.createElement('div');
+        card.className = 'pet-slot-card' + (rawSrc ? ' filled' : '');
+        card.dataset.slotKey = def.key;
+
+        const preview = document.createElement('div');
+        preview.className = 'pet-slot-preview';
+        preview.title = '点击选择或拖入图片 / GIF';
+        if (rawSrc) {
+          const img = document.createElement('img');
+          img.alt = def.label;
+          img.src = Pet.toLocalImageSrc ? Pet.toLocalImageSrc(rawSrc) : rawSrc;
+          preview.appendChild(img);
+        } else {
+          const empty = document.createElement('span');
+          empty.className = 'pet-slot-empty';
+          empty.textContent = '拖入图片 / GIF';
+          preview.appendChild(empty);
+        }
+
+        const title = document.createElement('div');
+        title.className = 'pet-slot-title';
+        title.textContent = def.label;
+        const desc = document.createElement('div');
+        desc.className = 'pet-slot-desc';
+        desc.textContent = def.desc;
+
+        const actions = document.createElement('div');
+        actions.className = 'pet-slot-actions';
+        const pickSlotBtn = document.createElement('button');
+        pickSlotBtn.type = 'button';
+        pickSlotBtn.className = 'pet-slot-mini';
+        pickSlotBtn.dataset.slotPick = def.key;
+        pickSlotBtn.textContent = '选图';
+        actions.appendChild(pickSlotBtn);
+
+        if (rawSrc) {
+          const clrSlotBtn = document.createElement('button');
+          clrSlotBtn.type = 'button';
+          clrSlotBtn.className = 'pet-slot-mini';
+          clrSlotBtn.dataset.slotClear = def.key;
+          clrSlotBtn.textContent = '清除';
+          clrSlotBtn.onclick = (ev) => {
+            ev.stopPropagation();
+            Pet.clearCustomPackSlot?.(def.key);
+          };
+          actions.appendChild(clrSlotBtn);
+        }
+
+        const fileInput = document.createElement('input');
+        fileInput.type = 'file';
+        fileInput.accept = 'image/*,.svg,.webp,.gif';
+        fileInput.hidden = true;
+        fileInput.onchange = (ev) => {
+          const files = ev.target.files;
+          if (files?.length) void Pet.importCustomFiles?.(files, { targetSlot: def.key, apply: false });
+          fileInput.value = '';
+        };
+
+        const openSlotPicker = () => {
+          if (window.myIDE?.fs?.pickImage) {
+            void Pet.pickCustomImage?.(def.key, { apply: false });
+          } else {
+            fileInput.click();
+          }
+        };
+        preview.onclick = openSlotPicker;
+        pickSlotBtn.onclick = openSlotPicker;
+
+        card.addEventListener('dragover', (ev) => { ev.preventDefault(); card.classList.add('dragover'); });
+        card.addEventListener('dragleave', () => card.classList.remove('dragover'));
+        card.addEventListener('drop', (ev) => {
+          ev.preventDefault();
+          card.classList.remove('dragover');
+          const files = ev.dataTransfer?.files;
+          if (files?.length) void Pet.importCustomFiles?.(files, { targetSlot: def.key, apply: false });
+        });
+
+        card.append(preview, title, desc, actions, fileInput);
+        slotGrid.appendChild(card);
+      }
+    };
+
     const syncPetUi = () => {
-      const st = Pet.getState ? Pet.getState() : { enabled: Pet.isOn(), role: 'kasumi', size: 60, opacity: 100, motion: 'event', linkAi: true, linkErr: true, linkGit: true, autoSleep: true, customImg: '' };
+      const st = Pet.getState ? Pet.getState() : {
+        enabled: Pet.isOn(), role: 'kasumi', roleName: '星音', size: 60, opacity: 100, motion: 'event',
+        linkAi: true, linkErr: true, linkGit: true, autoSleep: true, customImg: '',
+        customPack: { name: '自定义角色包', autoRemoveBg: true, states: {}, count: 0 }, mood: 'idle',
+      };
+      const cp = st.customPack || { name: '自定义角色包', autoRemoveBg: true, states: {}, count: 0 };
       if (petCb) petCb.checked = !!st.enabled;
       if (summaryMeta) {
-        const roleName = st.role === 'custom' ? '自定义' : (st.roleName || '星音');
+        const roleName = st.role === 'custom' ? (cp.name || '自定义') : (st.roleName || '星音');
         summaryMeta.textContent = `${roleName} · ${sizeNames[st.size] || st.size + 'px'} · ${motionNames[st.motion] || st.motion}`;
       }
       renderGallery(st);
+      renderStatesStrip(st);
+      renderSlotGrid(st);
       sizeGroup?.querySelectorAll('.set-seg-opt').forEach((b) => {
         const sel = Number(b.dataset.size) === st.size;
         b.classList.toggle('active', sel);
@@ -676,11 +873,21 @@ const Settings = (() => {
       if (linkErr) linkErr.checked = !!st.linkErr;
       if (linkGit) linkGit.checked = !!st.linkGit;
       if (autoSleep) autoSleep.checked = !!st.autoSleep;
-      if (clearBtn) clearBtn.disabled = !st.customImg;
+
+      const hasCustom = cp.count > 0 || !!st.customImg;
+      if (packMeta) packMeta.textContent = hasCustom ? `${cp.name} · 已配 ${cp.count || 1} 态` : '未配置';
+      if (packNameInput && document.activeElement !== packNameInput) packNameInput.value = cp.name || '自定义角色包';
+      if (packAutoBg) packAutoBg.checked = cp.autoRemoveBg !== false;
+      if (packApplyBtn) packApplyBtn.disabled = !hasCustom;
+      if (clearBtn) clearBtn.disabled = !hasCustom;
       if (customPathEl) {
-        customPathEl.hidden = !st.customImg;
-        customPathEl.textContent = st.customImg ? '当前自定义图片：' + st.customImg : '';
-        customPathEl.title = st.customImg || '';
+        const idlePath = cp.states?.idle || st.customImg || '';
+        const isData = idlePath.startsWith('data:');
+        customPathEl.hidden = !hasCustom;
+        customPathEl.textContent = hasCustom
+          ? (isData ? `当前自定义包「${cp.name}」已载入 ${cp.count} 个状态图` : '当前自定义待机图：' + idlePath)
+          : '';
+        customPathEl.title = isData ? '' : idlePath;
       }
     };
 
@@ -702,8 +909,36 @@ const Settings = (() => {
     if (linkErr) linkErr.addEventListener('change', () => Pet.updateSettings?.({ linkErr: linkErr.checked }));
     if (linkGit) linkGit.addEventListener('change', () => Pet.updateSettings?.({ linkGit: linkGit.checked }));
     if (autoSleep) autoSleep.addEventListener('change', () => Pet.updateSettings?.({ autoSleep: autoSleep.checked }));
-    if (pickBtn) pickBtn.onclick = () => { void Pet.pickCustomImage?.(); };
-    if (clearBtn) clearBtn.onclick = () => { Pet.clearCustomImage?.(); };
+    if (packNameInput) {
+      packNameInput.addEventListener('change', () => Pet.setCustomPackMeta?.({ name: packNameInput.value }));
+    }
+    if (packAutoBg) {
+      packAutoBg.addEventListener('change', () => Pet.setCustomPackMeta?.({ autoRemoveBg: packAutoBg.checked }));
+    }
+    if (batchDrop) {
+      batchDrop.addEventListener('dragover', (ev) => { ev.preventDefault(); batchDrop.classList.add('dragover'); });
+      batchDrop.addEventListener('dragleave', () => batchDrop.classList.remove('dragover'));
+      batchDrop.addEventListener('drop', (ev) => {
+        ev.preventDefault();
+        batchDrop.classList.remove('dragover');
+        if (ev.dataTransfer?.files?.length) void Pet.importCustomFiles?.(ev.dataTransfer.files, { apply: false });
+      });
+    }
+    if (batchPickBtn && batchInput) {
+      batchPickBtn.onclick = () => batchInput.click();
+      batchInput.onchange = () => {
+        if (batchInput.files?.length) void Pet.importCustomFiles?.(batchInput.files, { apply: false });
+        batchInput.value = '';
+      };
+    }
+    if (packApplyBtn) {
+      packApplyBtn.onclick = () => {
+        if (packNameInput) Pet.setCustomPackMeta?.({ name: packNameInput.value });
+        Pet.setPet?.('custom');
+      };
+    }
+    if (pickBtn) pickBtn.onclick = () => { void Pet.pickCustomImage?.('idle', { apply: true }); };
+    if (clearBtn) clearBtn.onclick = () => { Pet.clearCustomPack?.(); };
     if (resetPosBtn) resetPosBtn.onclick = () => { Pet.resetPosition?.(); };
 
     syncPetUi();

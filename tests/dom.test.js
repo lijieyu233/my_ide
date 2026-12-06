@@ -2922,7 +2922,7 @@ function assert_(cond, msg) { if (!cond) throw new Error(msg || 'assertion faile
     assert_(!menu.classList.contains('hidden'), '右键弹出菜单');
     assert_($allIn(menu, '.ctx-item').some((x) => x.textContent.includes('隐藏桌面玩宠')), '菜单含隐藏桌面玩宠项');
     assert_($allIn(menu, '.ctx-item').some((x) => x.textContent.includes('星音')), '菜单含星音角色项');
-    assert_($allIn(menu, '.ctx-item').some((x) => x.textContent.includes('橘团')), '菜单含橘团角色项');
+    assert_($allIn(menu, '.ctx-item').some((x) => x.textContent.includes('奶油星喵')), '菜单含奶油星喵角色项');
     assert_($allIn(menu, '.ctx-item').some((x) => x.textContent.includes('番茄钟')), '菜单含番茄钟项');
     dom.window.document.body.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
     await tick();
@@ -3778,7 +3778,7 @@ assert_(panel, 'CM6 搜索面板出现');
     assert_(!$(dom, '.set-cat[data-cat=theme]') && $(dom, '#set-title').textContent === '外观', '外观为唯一侧栏入口');
     const fontSize = $(dom, '#font-size-range');
     assert_(fontSize && $(dom, '#bg-pick') && $(dom, '#pet-enable'), '同页包含字号、背景和桌面玩宠');
-    assert_($(dom, '#set-pet-fold') && $allIn($(dom, '#set-pet-gallery'), '.pet-card').length === 6, '设置页外观包含玩宠折叠卡与 6 个内置角色');
+    assert_($(dom, '#set-pet-fold') && $allIn($(dom, '#set-pet-gallery'), '.pet-card').length === 3, '设置页外观包含玩宠折叠卡与 3 个内置角色包');
     const sel = $allIn(dom.window.document, '.theme-opt').find((b) => b.classList.contains('sel'));
     assert_(sel && sel.dataset.th === 'codex', '当前主题高亮: ' + (sel && sel.dataset.th));
     // 应展示全部 22 张内置主题卡片
@@ -4699,9 +4699,11 @@ assert_(panel, 'CM6 搜索面板出现');
   });
 
   await okAsync('Toast 在底部消息区显示并区分正常跳跃与报错委屈态', async () => {
+    g(dom, 'Pet.setMood("idle"); Pet.hideBubble();');
     const pet = $(dom, '#pet');
     assert_(pet, '桌面玩宠 #pet 存在');
-    assert_(pet.querySelector('svg'), '桌面玩宠是分层 SVG 角色');
+    const petImg = pet.querySelector('img.pet-pack-img');
+    assert_(petImg && petImg.getAttribute('src').includes('star-guitar/idle.webp'), '默认桌面玩宠渲染精绘星音贴纸包');
     g(dom, 'MI.toast("喵播报", "ok")');
     await tick();
     assert_(pet.classList.contains('jumping'), 'ok toast 触发玩宠跳跃动画');

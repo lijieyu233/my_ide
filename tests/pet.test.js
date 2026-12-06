@@ -177,28 +177,45 @@ async function test(name, fn, saved = {}, opts = {}) {
 }
 
 (async () => {
-  await test('6 款 Pico 分层 SVG 角色、默认星音、旧键迁移与表情层完整', async ({ w, q }) => {
+  await test('3 套内置角色包（2 套 6 态 WebP + 1 套分层 SVG）、旧键迁移与状态实时换图', async ({ w, q }) => {
     const roles = w.Pet.ROLES;
-    assert.equal(roles.length, 6);
-    assert.equal(JSON.stringify(roles.map((r) => r.key)), JSON.stringify(['kasumi', 'moca', 'cat', 'dog', 'rabbit', 'ghost']));
+    assert.equal(roles.length, 3);
+    assert.equal(JSON.stringify(roles.map((r) => r.key)), JSON.stringify(['kasumi', 'cat', 'ghost']));
     assert.equal(w.Pet.getState().role, 'kasumi');
+
     for (const r of roles) {
       w.Pet.setPet(r.key);
-      const svg = q('#pet-visual svg');
-      assert(svg, r.key + ' 渲染内联 SVG');
-      assert.equal(svg.getAttribute('viewBox'), '0 0 128 128');
-      for (const expr of ['expr-idle', 'expr-happy', 'expr-think', 'expr-approval', 'expr-error', 'expr-sleep']) {
-        assert(svg.querySelector('.' + expr), `${r.key} 应包含 ${expr}`);
+      if (r.kind === 'pack') {
+        const dirName = r.key === 'kasumi' ? 'star-guitar' : 'pico-cat';
+        for (const m of ['idle', 'happy', 'think', 'approval', 'error', 'sleep']) {
+          const diskFile = path.join(root, 'renderer', 'assets', 'pets', dirName, `${m}.webp`);
+          assert(fs.existsSync(diskFile), `磁盘贴纸文件存在: ${diskFile}`);
+          w.Pet.setMood(m);
+          const img = q('#pet-visual img.pet-pack-img');
+          assert(img, `${r.key}/${m} 渲染 img.pet-pack-img`);
+          assert(img.getAttribute('src').endsWith(`${dirName}/${m}.webp`), `${r.key}/${m} src 正确: ${img.getAttribute('src')}`);
+        }
+        w.Pet.setMood('petted');
+        assert(q('#pet-visual img.pet-pack-img').getAttribute('src').endsWith(`${dirName}/happy.webp`), 'petted 态复用 happy 贴纸');
+      } else {
+        const svg = q('#pet-visual svg');
+        assert(svg, r.key + ' 渲染内联 SVG');
+        assert.equal(svg.getAttribute('viewBox'), '0 0 128 128');
+        for (const expr of ['expr-idle', 'expr-happy', 'expr-think', 'expr-approval', 'expr-error', 'expr-sleep']) {
+          assert(svg.querySelector('.' + expr), `${r.key} 应包含 ${expr}`);
+        }
       }
     }
     assert.equal(w.localStorage.getItem('myide-pet'), 'ghost');
 
-    const legacy = createFixture({ 'myide-pet': 'duck' });
-    try {
-      await tick();
-      assert.equal(legacy.w.Pet.getState().role, 'kasumi', '已移除的旧形象 duck 自动回退星音');
-    } finally {
-      legacy.close();
+    for (const oldKey of ['duck', 'moca', 'dog', 'rabbit']) {
+      const legacy = createFixture({ 'myide-pet': oldKey });
+      try {
+        await tick();
+        assert.equal(legacy.w.Pet.getState().role, 'kasumi', `已移除的旧形象 ${oldKey} 自动回退星音`);
+      } finally {
+        legacy.close();
+      }
     }
   });
 
@@ -326,16 +343,23 @@ async function test(name, fn, saved = {}, opts = {}) {
     assert.equal(w.localStorage.getItem('myide-pet-pos'), null);
   });
 
-  await test('设置页折叠卡、自定义本地图片、右键菜单双向同步与 SettingsStore 备份', async (f) => {
+  await test('设置页折叠卡、7 槽位自定义角色包、批量匹配、旧单图迁移、右键双向同步与 SettingsStore 备份', async (f) => {
     const { w, q, qa } = f;
     w.Settings.open('font');
     await tick();
     assert(q('#set-pet-fold'), '设置页出现玩宠折叠卡');
-    assert.equal(qa('#set-pet-gallery .pet-card').length, 6, '默认展示 6 张 Pico 角色卡片');
+    assert.equal(qa('#set-pet-gallery .pet-card').length, 3, '默认展示 3 张内置角色包卡片');
+    assert.equal(qa('#set-pet-states-grid .pet-state-cell').length, 6, '设置页展示当前角色 6 态预览条');
+    assert.equal(qa('#set-pet-slot-grid .pet-slot-card').length, 7, '设置页包含 7 个自定义状态槽位');
 
-    // 设置页选角色 + 改尺寸 + 改透明度 + 改动画档位
-    q('#set-pet-gallery [data-pet-role="moca"]').click();
-    assert.equal(w.Pet.getState().role, 'moca');
+    // 设置页选角色 + 点击 6 态预览条实时切态 + 改尺寸 + 改透明度 + 改动画档位
+    q('#set-pet-gallery [data-pet-role="cat"]').click();
+    assert.equal(w.Pet.getState().role, 'cat');
+    q('#set-pet-states-grid [data-mood-preview="think"]').click();
+    assert.equal(w.Pet.getState().mood, 'think');
+    assert(q('#pet-visual img.pet-pack-img').getAttribute('src').endsWith('pico-cat/think.webp'));
+    w.Pet.setMood('idle');
+
     q('#set-pet-size [data-size="76"]').click();
     assert.equal(q('#pet').style.width, '76px');
     const opRange = q('#set-pet-opacity');
@@ -345,19 +369,54 @@ async function test(name, fn, saved = {}, opts = {}) {
     q('#set-pet-motion [data-motion="breathe"]').click();
     assert.equal(q('#pet').dataset.motion, 'breathe');
 
-    // 导入自定义本地图片（含 # 特殊字符路径安全转义）
+    // 导入自定义待机主图（含 # 特殊字符路径安全转义）
     await q('#pet-pick-custom').click();
     await tick();
     assert.equal(w.Pet.getState().role, 'custom');
     const img = q('#pet-visual img.pet-custom-img');
     assert(img && img.src.includes('my%20pet%231.gif'), '自定义路径安全转义 # 和空格: ' + (img && img.src));
-    assert(qa('#set-pet-gallery .pet-card').length === 7, '自定义卡片出现在图鉴网格中');
+    assert(qa('#set-pet-gallery .pet-card').length === 4, '自定义角色包卡片出现在图鉴网格中');
     assert(!q('#pet-clear-custom').disabled);
 
-    // 清除自定义恢复默认星音
+    // 批量导入与文件名自动归槽 + 缺省槽回退 idle + blink 帧配置 + 单槽清除
+    await w.Pet.setCustomPackMeta({ name: '香澄专属包', autoRemoveBg: false });
+    const batchRes = await w.Pet.importCustomFiles([
+      'C:\\pics\\kasumi_happy.gif',
+      'C:\\pics\\kasumi_think.png',
+      'C:\\pics\\kasumi_err.png',
+      'C:\\pics\\kasumi_blink.png',
+    ], { apply: true });
+    assert.equal(batchRes.count, 4);
+    assert.equal(w.Pet.getState().customPack.name, '香澄专属包');
+    assert(w.Pet.getState().customPack.states.happy.endsWith('kasumi_happy.gif'));
+    assert(w.Pet.getState().customPack.states.think.endsWith('kasumi_think.png'));
+    assert(w.Pet.getState().customPack.states.error.endsWith('kasumi_err.png'));
+    assert(w.Pet.getState().customPack.states.blink.endsWith('kasumi_blink.png'));
+    // 未配置的 sleep 自动回退 idle
+    w.Pet.setMood('sleep');
+    assert(q('#pet-visual img.pet-custom-img').src.includes('my%20pet%231.gif'), '未配置槽位自动回退 idle');
+    // 已配置的 error 精确显示 error 槽位图
+    w.Pet.setMood('error');
+    assert(q('#pet-visual img.pet-custom-img').src.includes('kasumi_err.png'), '已配置槽位显示对应贴纸');
+    w.Pet.setMood('idle');
+    // 单槽清除
+    w.Pet.clearCustomPackSlot('think');
+    assert.equal(w.Pet.getState().customPack.states.think, undefined);
+
+    // 清空自定义恢复默认星音
     q('#pet-clear-custom').click();
     assert.equal(w.Pet.getState().role, 'kasumi');
     assert(q('#pet-clear-custom').disabled);
+
+    // 兼容迁移旧版 myide-pet-custom-img
+    const migrated = createFixture({ 'myide-pet': 'custom', 'myide-pet-custom-img': 'C:\\legacy\\old.png' });
+    try {
+      await tick();
+      assert.equal(migrated.w.Pet.getState().role, 'custom');
+      assert.equal(migrated.w.Pet.getState().customPack.states.idle, 'C:\\legacy\\old.png');
+    } finally {
+      migrated.close();
+    }
 
     // 右键隐藏玩宠 ↔ 设置页开关双向实时同步
     q('#pet').dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
@@ -376,8 +435,9 @@ async function test(name, fn, saved = {}, opts = {}) {
     assert(!q('#pet').classList.contains('hidden-pet'));
 
     // SettingsStore 自动备份覆盖全部 myide-pet* 键
+    await w.Pet.setCustomPackSlot('idle', 'C:\\pack\\idle.png', { apply: false });
     const snap = w.SettingsStore.snapshot();
-    for (const k of ['myide-pet', 'myide-pet-on', 'myide-pet-size', 'myide-pet-opacity', 'myide-pet-motion']) {
+    for (const k of ['myide-pet', 'myide-pet-on', 'myide-pet-size', 'myide-pet-opacity', 'myide-pet-motion', 'myide-pet-custom-pack']) {
       assert(Object.prototype.hasOwnProperty.call(snap, k), 'SettingsStore 应纳入 ' + k);
     }
   });
@@ -505,7 +565,7 @@ async function test(name, fn, saved = {}, opts = {}) {
 
     assert.equal(w.Pet.getState().role, 'kasumi');
     await w.Shortcuts.execute('pet-next-role');
-    assert.equal(w.Pet.getState().role, 'moca');
+    assert.equal(w.Pet.getState().role, 'cat');
 
     await w.Shortcuts.execute('pet-pomodoro');
     assert.equal(w.Pet.getPomodoroState().active, true);

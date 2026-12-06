@@ -1,4 +1,4 @@
-// pet.js —— 桌面玩宠 A+B+C 系统（Pico 多角色分层 SVG / 独立气泡 / 自由拖拽贴边 / IDE 状态联动 / 番茄钟）
+// pet.js —— 桌面玩宠 A+B+C 系统（多状态图片/GIF 角色包 / 独立气泡 / 自由拖拽贴边 / IDE 状态联动 / 番茄钟）
 const Pet = (() => {
   const LS = {
     role: 'myide-pet',
@@ -12,6 +12,7 @@ const Pet = (() => {
     linkGit: 'myide-pet-link-git',
     autoSleep: 'myide-pet-auto-sleep',
     customImg: 'myide-pet-custom-img',
+    customPack: 'myide-pet-custom-pack',
   };
 
   function lsGet(key, fallback = '') {
@@ -29,174 +30,82 @@ const Pet = (() => {
     try { localStorage.removeItem(key); } catch {}
   }
 
-  // ---------- 1. 6 款 Pico 贴纸风 Q 版多态分层 SVG（统一 viewBox="0 0 128 128"）----------
+  // ---------- 1. 7 槽位定义与文件名自动归槽 ----------
+  const SLOT_DEFS = [
+    { key: 'idle', label: '待机 idle', desc: '必填 · 默认常驻', required: true },
+    { key: 'happy', label: '开心 happy', desc: '点击 / 摸头 / 完成', required: false },
+    { key: 'think', label: '思考 think', desc: 'AI 思考 / 生成中', required: false },
+    { key: 'approval', label: '审批 approval', desc: '等待人工确认', required: false },
+    { key: 'error', label: '报错 error', desc: '系统出错 / 委屈', required: false },
+    { key: 'sleep', label: '打盹 sleep', desc: '空闲自动休眠', required: false },
+    { key: 'blink', label: '眨眼 blink', desc: '可选 · 待机自然眨眼', required: false },
+  ];
+  const VALID_SLOT_KEYS = new Set(SLOT_DEFS.map((s) => s.key));
+  const PREVIEW_MOODS = ['idle', 'happy', 'think', 'approval', 'error', 'sleep'];
+
+  function matchSlotFromName(filename) {
+    const n = String(filename || '').toLowerCase();
+    if (/blink|眨眼/.test(n)) return 'blink';
+    if (/happy|smile|joy|laugh|开心|笑|摸/.test(n)) return 'happy';
+    if (/think|work|busy|思|想/.test(n)) return 'think';
+    if (/wait|alert|approv|warn|等|审|提醒/.test(n)) return 'approval';
+    if (/err|fail|sad|cry|panic|错|哭|慌/.test(n)) return 'error';
+    if (/sleep|zzz|nap|睡|困/.test(n)) return 'sleep';
+    if (/idle|default|normal|待机|默认/.test(n)) return 'idle';
+    return null;
+  }
+
+  // ---------- 2. 极简 Calm UI 线性幽灵（仅保留 1 套分层 SVG）----------
   const S = 'stroke="#4a2c24" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"';
 
-  function faceExprLayers({ eyeY = 67, mouthY = 82, blushY = 77 } = {}) {
+  function faceExprLayers({ eyeY = 64, mouthY = 78, blushY = 73 } = {}) {
     return `
       <g opacity="0.82">
         <ellipse cx="38" cy="${blushY}" rx="7.5" ry="4.2" fill="#ff9eb5"/>
         <ellipse cx="90" cy="${blushY}" rx="7.5" ry="4.2" fill="#ff9eb5"/>
-        <path d="M35 ${blushY + 1} l2-3 M39 ${blushY + 1} l2-3 M87 ${blushY + 1} l2-3 M91 ${blushY + 1} l2-3" stroke="#ff6b93" stroke-width="1.4" stroke-linecap="round" opacity="0.65"/>
       </g>
       <g class="expr expr-idle">
         <g class="eye-open">
-          <ellipse cx="47" cy="${eyeY}" rx="6.2" ry="7.6" fill="#4a2c24"/>
-          <ellipse cx="81" cy="${eyeY}" rx="6.2" ry="7.6" fill="#4a2c24"/>
-          <circle cx="44.8" cy="${eyeY - 2.8}" r="2.5" fill="#fff"/>
-          <circle cx="78.8" cy="${eyeY - 2.8}" r="2.5" fill="#fff"/>
-          <circle cx="48.8" cy="${eyeY + 2.6}" r="1.3" fill="#ffd9a0"/>
-          <circle cx="82.8" cy="${eyeY + 2.6}" r="1.3" fill="#ffd9a0"/>
+          <ellipse cx="47" cy="${eyeY}" rx="5.8" ry="7" fill="#3c4b5c"/>
+          <ellipse cx="81" cy="${eyeY}" rx="5.8" ry="7" fill="#3c4b5c"/>
+          <circle cx="45" cy="${eyeY - 2.4}" r="2.2" fill="#fff"/>
+          <circle cx="79" cy="${eyeY - 2.4}" r="2.2" fill="#fff"/>
         </g>
-        <path d="M58 ${mouthY} Q64 ${mouthY + 6} 70 ${mouthY}" fill="none" stroke="#4a2c24" stroke-width="2.8" stroke-linecap="round"/>
+        <path d="M58 ${mouthY} Q64 ${mouthY + 5} 70 ${mouthY}" fill="none" stroke="#3c4b5c" stroke-width="2.6" stroke-linecap="round"/>
       </g>
       <g class="expr expr-happy">
-        <path d="M39 ${eyeY + 1} Q47 ${eyeY - 8} 55 ${eyeY + 1}" fill="none" stroke="#4a2c24" stroke-width="3.6" stroke-linecap="round"/>
-        <path d="M73 ${eyeY + 1} Q81 ${eyeY - 8} 89 ${eyeY + 1}" fill="none" stroke="#4a2c24" stroke-width="3.6" stroke-linecap="round"/>
-        <path d="M56 ${mouthY - 2} Q64 ${mouthY + 11} 72 ${mouthY - 2} Z" fill="#e96a78" stroke="#4a2c24" stroke-width="2.6" stroke-linejoin="round"/>
-        <path d="M59 ${mouthY + 3} Q64 ${mouthY + 6.5} 69 ${mouthY + 3}" fill="#ff9eb5"/>
+        <path d="M40 ${eyeY + 1} Q47 ${eyeY - 7} 54 ${eyeY + 1}" fill="none" stroke="#3c4b5c" stroke-width="3.2" stroke-linecap="round"/>
+        <path d="M74 ${eyeY + 1} Q81 ${eyeY - 7} 88 ${eyeY + 1}" fill="none" stroke="#3c4b5c" stroke-width="3.2" stroke-linecap="round"/>
+        <path d="M57 ${mouthY - 1} Q64 ${mouthY + 9} 71 ${mouthY - 1} Z" fill="#e96a78" stroke="#3c4b5c" stroke-width="2.4" stroke-linejoin="round"/>
       </g>
       <g class="expr expr-think">
-        <ellipse cx="47" cy="${eyeY + 1}" rx="6" ry="5.5" fill="#4a2c24"/>
-        <ellipse cx="81" cy="${eyeY + 1}" rx="6" ry="5.5" fill="#4a2c24"/>
-        <path d="M39 ${eyeY - 5} L55 ${eyeY - 4}" stroke="#4a2c24" stroke-width="3.2" stroke-linecap="round"/>
-        <path d="M73 ${eyeY - 4} L89 ${eyeY - 5}" stroke="#4a2c24" stroke-width="3.2" stroke-linecap="round"/>
-        <circle cx="49" cy="${eyeY - 1}" r="2" fill="#fff"/>
-        <circle cx="83" cy="${eyeY - 1}" r="2" fill="#fff"/>
-        <path d="M60 ${mouthY + 2} Q64 ${mouthY} 68 ${mouthY + 2}" fill="none" stroke="#4a2c24" stroke-width="2.6" stroke-linecap="round"/>
+        <ellipse cx="47" cy="${eyeY + 1}" rx="5.5" ry="5" fill="#3c4b5c"/>
+        <ellipse cx="81" cy="${eyeY + 1}" rx="5.5" ry="5" fill="#3c4b5c"/>
+        <path d="M39 ${eyeY - 5} L55 ${eyeY - 4}" stroke="#3c4b5c" stroke-width="2.8" stroke-linecap="round"/>
+        <path d="M73 ${eyeY - 4} L89 ${eyeY - 5}" stroke="#3c4b5c" stroke-width="2.8" stroke-linecap="round"/>
+        <circle cx="49" cy="${eyeY - 1}" r="1.8" fill="#fff"/>
+        <circle cx="83" cy="${eyeY - 1}" r="1.8" fill="#fff"/>
+        <path d="M60 ${mouthY + 2} Q64 ${mouthY} 68 ${mouthY + 2}" fill="none" stroke="#3c4b5c" stroke-width="2.4" stroke-linecap="round"/>
       </g>
       <g class="expr expr-approval">
-        <ellipse cx="47" cy="${eyeY - 1}" rx="6.8" ry="8.4" fill="#4a2c24"/>
-        <ellipse cx="81" cy="${eyeY - 1}" rx="6.8" ry="8.4" fill="#4a2c24"/>
-        <circle cx="44.5" cy="${eyeY - 4}" r="2.8" fill="#fff"/>
-        <circle cx="78.5" cy="${eyeY - 4}" r="2.8" fill="#fff"/>
-        <path d="M46 ${eyeY + 3} l2 2-2 2-2-2z M80 ${eyeY + 3} l2 2-2 2-2-2z" fill="#ffe066"/>
-        <ellipse cx="64" cy="${mouthY + 2}" rx="4.6" ry="5.2" fill="#e96a78" stroke="#4a2c24" stroke-width="2.6"/>
+        <ellipse cx="47" cy="${eyeY - 1}" rx="6.4" ry="7.8" fill="#3c4b5c"/>
+        <ellipse cx="81" cy="${eyeY - 1}" rx="6.4" ry="7.8" fill="#3c4b5c"/>
+        <circle cx="44.8" cy="${eyeY - 3.6}" r="2.5" fill="#fff"/>
+        <circle cx="78.8" cy="${eyeY - 3.6}" r="2.5" fill="#fff"/>
+        <ellipse cx="64" cy="${mouthY + 2}" rx="4.2" ry="4.8" fill="#e96a78" stroke="#3c4b5c" stroke-width="2.4"/>
       </g>
       <g class="expr expr-error">
-        <path d="M41 ${eyeY - 5} L52 ${eyeY} L41 ${eyeY + 5}" fill="none" stroke="#4a2c24" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
-        <path d="M87 ${eyeY - 5} L76 ${eyeY} L87 ${eyeY + 5}" fill="none" stroke="#4a2c24" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
-        <path d="M56 ${mouthY + 3} Q60 ${mouthY - 1} 64 ${mouthY + 3} Q68 ${mouthY + 7} 72 ${mouthY + 3}" fill="none" stroke="#4a2c24" stroke-width="2.6" stroke-linecap="round"/>
+        <path d="M41 ${eyeY - 5} L52 ${eyeY} L41 ${eyeY + 5}" fill="none" stroke="#3c4b5c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M87 ${eyeY - 5} L76 ${eyeY} L87 ${eyeY + 5}" fill="none" stroke="#3c4b5c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M56 ${mouthY + 3} Q60 ${mouthY - 1} 64 ${mouthY + 3} Q68 ${mouthY + 7} 72 ${mouthY + 3}" fill="none" stroke="#3c4b5c" stroke-width="2.4" stroke-linecap="round"/>
       </g>
       <g class="expr expr-sleep">
-        <path d="M40 ${eyeY + 1} Q47 ${eyeY + 6} 54 ${eyeY + 1}" fill="none" stroke="#4a2c24" stroke-width="3" stroke-linecap="round"/>
-        <path d="M74 ${eyeY + 1} Q81 ${eyeY + 6} 88 ${eyeY + 1}" fill="none" stroke="#4a2c24" stroke-width="3" stroke-linecap="round"/>
-        <circle cx="64" cy="${mouthY + 2}" r="2.6" fill="#e96a78" stroke="#4a2c24" stroke-width="2.2"/>
+        <path d="M40 ${eyeY + 1} Q47 ${eyeY + 5.5} 54 ${eyeY + 1}" fill="none" stroke="#3c4b5c" stroke-width="2.8" stroke-linecap="round"/>
+        <path d="M74 ${eyeY + 1} Q81 ${eyeY + 5.5} 88 ${eyeY + 1}" fill="none" stroke="#3c4b5c" stroke-width="2.8" stroke-linecap="round"/>
+        <circle cx="64" cy="${mouthY + 2}" r="2.4" fill="#e96a78" stroke="#3c4b5c" stroke-width="2"/>
       </g>
     `;
   }
-
-  const KASUMI_SVG = `
-  <svg class="pet-svg" viewBox="0 0 128 128" aria-hidden="true">
-    <path d="M27 56 C17 72 15 95 25 106 C30 100 32 94 35 88 L37 112 C48 109 80 109 91 112 L93 88 C96 94 98 100 103 106 C113 95 111 72 101 56 Z" fill="#7c4f41" ${S}/>
-    <path d="M27 42 L20 15 L47 28 Z" fill="#8b5949" ${S}/>
-    <path d="M101 42 L108 15 L81 28 Z" fill="#8b5949" ${S}/>
-    <path d="M27 36 L25 22 L40 29 Z" fill="#6b4135"/>
-    <path d="M101 36 L103 22 L88 29 Z" fill="#6b4135"/>
-    <ellipse cx="64" cy="63" rx="37" ry="34" fill="#9a6453" ${S}/>
-    <path d="M32 61 C32 41 96 41 96 61 C96 84 82 95 64 95 C46 95 32 84 32 61 Z" fill="#ffe5d6" ${S}/>
-    <path d="M40 94 L88 94 L95 121 L33 121 Z" fill="#fffaf5" ${S}/>
-    <path d="M44 94 L64 107 L84 94" fill="none" stroke="#4a2c24" stroke-width="2.8" stroke-linejoin="round"/>
-    <path d="M56 104 L72 104 L69 119 L59 119 Z" fill="#e5484d" ${S}/>
-    <path d="M58 110 L70 110" stroke="#ffd166" stroke-width="2" stroke-linecap="round"/>
-    ${faceExprLayers({ eyeY: 68, mouthY: 82, blushY: 77 })}
-    <path d="M27 56 C29 33 49 24 64 24 C79 24 99 33 101 56 C94 46 89 41 84 48 C81 40 75 38 69 51 C66 40 60 39 54 51 C50 40 44 42 40 50 C35 44 31 48 27 56 Z" fill="#9a6453" ${S}/>
-    <path d="M41 37 Q54 32 64 34" fill="none" stroke="#be8470" stroke-width="2.4" stroke-linecap="round"/>
-    <path d="M35 34 L37.2 38.6 L42.2 39.2 L38.5 42.6 L39.5 47.6 L35 45 L30.5 47.6 L31.5 42.6 L27.8 39.2 L32.8 38.6 Z" fill="#ff5c5c" stroke="#4a2c24" stroke-width="2.2" stroke-linejoin="round"/>
-    <g>
-      <path d="M107 62 L85 96" stroke="#3a231c" stroke-width="5.5" stroke-linecap="round"/>
-      <path d="M107 62 L85 96" stroke="#f6e7d8" stroke-width="2.4" stroke-linecap="round"/>
-      <path d="M104 59 L111 63 L109 67 L102 63 Z" fill="#d93848" stroke="#4a2c24" stroke-width="2.2"/>
-      <path d="M77 91 L92 86 L97 97 L111 103 L98 117 L83 115 L79 122 L66 112 Z" fill="#c93142" ${S}/>
-      <rect x="81" y="99" width="11" height="5" rx="1.5" transform="rotate(-35 86 101)" fill="#2d2624"/>
-      <circle cx="98" cy="108" r="2.2" fill="#ffd166"/>
-      <ellipse cx="83" cy="108" rx="6" ry="4.5" fill="#ffe5d6" stroke="#4a2c24" stroke-width="2.6"/>
-      <ellipse cx="52" cy="109" rx="5.5" ry="4.5" fill="#ffe5d6" stroke="#4a2c24" stroke-width="2.6"/>
-    </g>
-  </svg>`;
-
-  const MOCA_SVG = `
-  <svg class="pet-svg" viewBox="0 0 128 128" aria-hidden="true">
-    <path d="M25 60 C21 82 23 102 35 107 L93 107 C105 102 107 82 103 60 Z" fill="#bfa4a0" ${S}/>
-    <path d="M62 24 C59 11 71 9 74 17 C69 17 66 20 65 25" fill="none" stroke="#4a2c24" stroke-width="3.2" stroke-linecap="round"/>
-    <ellipse cx="64" cy="63" rx="36" ry="34" fill="#d4b9b4" ${S}/>
-    <path d="M32 62 C32 42 96 42 96 62 C96 84 82 95 64 95 C46 95 32 84 32 62 Z" fill="#fff0e6" ${S}/>
-    <path d="M38 94 L90 94 L97 121 L31 121 Z" fill="#89a894" ${S}/>
-    <path d="M49 94 Q64 103 79 94" fill="none" stroke="#4a2c24" stroke-width="2.6"/>
-    ${faceExprLayers({ eyeY: 68, mouthY: 82, blushY: 77 })}
-    <path d="M27 59 C29 33 48 25 64 25 C80 25 99 33 101 59 C95 49 89 45 84 52 C80 42 73 43 68 53 C63 42 56 44 52 53 C46 43 38 45 35 53 C32 48 29 52 27 59 Z" fill="#d4b9b4" ${S}/>
-    <g>
-      <rect x="76" y="96" width="24" height="21" rx="5" fill="#fff7ed" ${S}/>
-      <path d="M100 101 C108 101 108 111 100 111" fill="none" ${S}/>
-      <ellipse cx="88" cy="97" rx="10" ry="3.2" fill="#8c583c" stroke="#4a2c24" stroke-width="2"/>
-      <path d="M84 89 Q82 84 85 80 M92 89 Q90 84 93 80" fill="none" stroke="#e9d8cc" stroke-width="2.2" stroke-linecap="round"/>
-      <ellipse cx="76" cy="107" rx="5.5" ry="4.5" fill="#fff0e6" stroke="#4a2c24" stroke-width="2.6"/>
-    </g>
-  </svg>`;
-
-  const CAT_SVG = `
-  <svg class="pet-svg" viewBox="0 0 128 128" aria-hidden="true">
-    <path d="M90 106 C110 104 116 88 107 79 C100 74 94 81 98 88 C100 92 94 97 86 98" fill="#f7b96b" ${S}/>
-    <path d="M29 48 L22 18 L51 31 Z" fill="#f7b96b" ${S}/>
-    <path d="M99 48 L106 18 L77 31 Z" fill="#f7b96b" ${S}/>
-    <path d="M31 42 L28 26 L44 33 Z" fill="#ff9eb5"/>
-    <path d="M97 42 L100 26 L84 33 Z" fill="#ff9eb5"/>
-    <path d="M40 88 C36 105 38 119 46 121 L82 121 C90 119 92 105 88 88 Z" fill="#f7b96b" ${S}/>
-    <ellipse cx="64" cy="107" rx="15" ry="12" fill="#fff4e0"/>
-    <ellipse cx="64" cy="62" rx="38" ry="33" fill="#f7b96b" ${S}/>
-    <ellipse cx="64" cy="76" rx="22" ry="15" fill="#fff4e0"/>
-    <path d="M58 30 L58 39 M64 29 L64 41 M70 30 L70 39" stroke="#d98236" stroke-width="3.2" stroke-linecap="round"/>
-    <path d="M28 60 L36 62 M28 68 L35 68 M100 60 L92 62 M100 68 L93 68" stroke="#d98236" stroke-width="2.6" stroke-linecap="round"/>
-    ${faceExprLayers({ eyeY: 61, mouthY: 75, blushY: 71 })}
-    <path d="M61 69 L67 69 L64 73 Z" fill="#ff7c9c"/>
-    <path d="M43 92 Q64 98 85 92" fill="none" stroke="#e5484d" stroke-width="5.5" stroke-linecap="round"/>
-    <circle cx="64" cy="96" r="4.8" fill="#ffd166" stroke="#4a2c24" stroke-width="2.4"/>
-    <rect x="52" y="103" width="24" height="17" rx="4" fill="#eef4ff" ${S}/>
-    <text x="64" y="115" text-anchor="middle" font-size="9.5" font-weight="700" fill="#4a2c24" font-family="monospace">ESC</text>
-    <ellipse cx="49" cy="110" rx="5.5" ry="4.5" fill="#fff4e0" stroke="#4a2c24" stroke-width="2.6"/>
-    <ellipse cx="79" cy="110" rx="5.5" ry="4.5" fill="#fff4e0" stroke="#4a2c24" stroke-width="2.6"/>
-  </svg>`;
-
-  const DOG_SVG = `
-  <svg class="pet-svg" viewBox="0 0 128 128" aria-hidden="true">
-    <path d="M90 105 C107 101 112 85 103 80 C96 77 92 86 98 92" fill="#e5a95e" ${S}/>
-    <path d="M29 48 L22 19 L50 32 Z" fill="#e5a95e" ${S}/>
-    <path d="M99 48 L106 19 L78 32 Z" fill="#e5a95e" ${S}/>
-    <path d="M32 42 L28 26 L44 34 Z" fill="#f7d6b0"/>
-    <path d="M96 42 L100 26 L84 34 Z" fill="#f7d6b0"/>
-    <path d="M40 88 C36 105 38 119 46 121 L82 121 C90 119 92 105 88 88 Z" fill="#e5a95e" ${S}/>
-    <ellipse cx="64" cy="108" rx="15" ry="12" fill="#fff6eb"/>
-    <ellipse cx="64" cy="62" rx="38" ry="33" fill="#e5a95e" ${S}/>
-    <path d="M29 66 C34 55 51 54 64 62 C77 54 94 55 99 66 C98 85 83 95 64 95 C45 95 30 85 29 66 Z" fill="#fff6eb"/>
-    <ellipse cx="47" cy="49" rx="4.6" ry="3.2" fill="#fff6eb"/>
-    <ellipse cx="81" cy="49" rx="4.6" ry="3.2" fill="#fff6eb"/>
-    ${faceExprLayers({ eyeY: 62, mouthY: 76, blushY: 72 })}
-    <ellipse cx="64" cy="69" rx="4.8" ry="3.5" fill="#4a2c24"/>
-    <circle cx="62.5" cy="67.8" r="1.2" fill="#fff"/>
-    <path d="M42 91 Q64 98 86 91 L72 104 L64 97 L56 104 Z" fill="#52b788" ${S}/>
-    <ellipse cx="48" cy="109" rx="5.5" ry="4.5" fill="#fff6eb" stroke="#4a2c24" stroke-width="2.6"/>
-    <ellipse cx="80" cy="109" rx="5.5" ry="4.5" fill="#fff6eb" stroke="#4a2c24" stroke-width="2.6"/>
-  </svg>`;
-
-  const RABBIT_SVG = `
-  <svg class="pet-svg" viewBox="0 0 128 128" aria-hidden="true">
-    <path d="M31 46 C14 54 11 86 22 95 C30 99 37 86 36 66 Z" fill="#fff7ef" ${S}/>
-    <path d="M97 46 C114 54 117 86 106 95 C98 99 91 86 92 66 Z" fill="#fff7ef" ${S}/>
-    <ellipse cx="24" cy="74" rx="5" ry="13" transform="rotate(14 24 74)" fill="#ffc2d1"/>
-    <ellipse cx="104" cy="74" rx="5" ry="13" transform="rotate(-14 104 74)" fill="#ffc2d1"/>
-    <path d="M41 90 C38 106 40 119 48 121 L80 121 C88 119 90 106 87 90 Z" fill="#fff7ef" ${S}/>
-    <ellipse cx="64" cy="61" rx="36" ry="33" fill="#fff7ef" ${S}/>
-    <path d="M82 31 C88 29 93 34 90 42 C87 46 81 45 79 40 C77 35 78 32 82 31 Z" fill="#ff5c77" stroke="#4a2c24" stroke-width="2.4"/>
-    <path d="M80 30 L85 27 L88 31" fill="#52b788" stroke="#4a2c24" stroke-width="2"/>
-    ${faceExprLayers({ eyeY: 61, mouthY: 75, blushY: 71 })}
-    <path d="M61 69 L67 69 L64 72 Z" fill="#ff7c9c"/>
-    <g transform="rotate(-18 64 110)">
-      <path d="M51 106 L77 106 L64 121 Z" fill="#ff8c42" stroke="#4a2c24" stroke-width="2.6" stroke-linejoin="round"/>
-      <path d="M60 105 L58 98 M64 105 L64 97 M68 105 L70 98" stroke="#52b788" stroke-width="2.6" stroke-linecap="round"/>
-    </g>
-    <ellipse cx="50" cy="110" rx="5.5" ry="4.5" fill="#fff7ef" stroke="#4a2c24" stroke-width="2.6"/>
-    <ellipse cx="78" cy="110" rx="5.5" ry="4.5" fill="#fff7ef" stroke="#4a2c24" stroke-width="2.6"/>
-  </svg>`;
 
   const GHOST_SVG = `
   <svg class="pet-svg" viewBox="0 0 128 128" aria-hidden="true">
@@ -209,10 +118,25 @@ const Pet = (() => {
     <path d="M52 93 L58 97 L52 101 M62 101 L71 101" fill="none" stroke="#4a5d73" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
   </svg>`;
 
-  // ---------- 2. 6 款角色档案与性格台词库 ----------
+  function makePackStates(dir) {
+    return {
+      idle: `${dir}/idle.webp`,
+      happy: `${dir}/happy.webp`,
+      think: `${dir}/think.webp`,
+      approval: `${dir}/approval.webp`,
+      error: `${dir}/error.webp`,
+      sleep: `${dir}/sleep.webp`,
+    };
+  }
+
+  // ---------- 3. 3 套内置角色包（2 套 AI 精绘 Pico 贴纸 + 1 套极简 SVG）----------
   const ROLES = [
     {
-      key: 'kasumi', name: '星音', tag: 'Pico 吉他手', svg: KASUMI_SVG,
+      key: 'kasumi',
+      name: '星音',
+      tag: 'Pico 吉他少女',
+      kind: 'pack',
+      states: makePackStates('assets/pets/star-guitar'),
       lines: {
         idle: ['キラドキ！今天的代码也很闪亮呢~', 'GO GO!! 写完这一段记得 Ctrl+S！', '旋律和逻辑都在节奏上哦♪', '累了就看看星光，我陪你一起 debug~'],
         petted: ['哇呀！摸头会更有灵感的♪', '嘿嘿~ 继续加油 GO GO!!', '收到满分能量补充！(★＞▽＜)'],
@@ -221,75 +145,42 @@ const Pet = (() => {
         aiDone: ['キラドキ！AI 任务顺利完成了~', '搞定收工！快来看看结果吧♪'],
         error: ['呜哇！好像报错了，别慌我们一起看！', '哔啵—出了点小状况，我陪你排查！'],
         git: ['提交成功！代码库又闪亮了一点★', 'Git 提交稳稳落地，GO GO!!'],
-        sleep: ['呼…在琴盒边小憩一下下…', 'Zzz…梦到满天都是星星…'],
+        sleep: ['呼…在琴边小憩一下下…Zzz'],
         pomoDone: ['叮咚~ 番茄钟到啦！起来喝口水活动一下肩膀吧♪'],
       },
     },
     {
-      key: 'moca', name: '眠茶', tag: 'Pico 茶点少女', svg: MOCA_SVG,
-      lines: {
-        idle: ['慢慢写就好…急的话容易漏分号哦~', '热可可刚泡好，要不要休息三分钟？', '这个架构看起来很松软可口呢…', '别太勉强自己呀，一步一步来~'],
-        petted: ['唔…摸头的话…会更想打盹的…', '好啦好啦…给你分一半小面包…', '软绵绵的能量传输完成~'],
-        think: ['慢慢思考中…不着急不着急…', '正在翻找最稳妥的写法…'],
-        approval: ['那个…有个确认框在等你点一下哦~', '先看看权限请求再继续吧~'],
-        aiDone: ['呼~ AI 终于跑完啦，辛苦了~', '顺利完成，喝口茶顺顺气吧~'],
-        error: ['哎呀…报错了呢，深呼吸再看一眼日志？', '卡住了吗？慢慢排查，不急的~'],
-        git: ['又存好一个安全检查点啦，安心~', '提交成功，可以放心去喝口水了~'],
-        sleep: ['Zzz…面包…热可可…', '静静地打个盹…有事点我就醒…'],
-        pomoDone: ['时间到啦~ 闭目养神 30 秒，再继续写吧~'],
-      },
-    },
-    {
-      key: 'cat', name: '橘团', tag: 'Pico 奶油橘猫', svg: CAT_SVG,
+      key: 'cat',
+      name: '奶油星喵',
+      tag: 'Pico 萌宠',
+      kind: 'pack',
+      states: makePackStates('assets/pets/pico-cat'),
       lines: {
         idle: ['喵~ 注意坐姿，别把键盘压弯啦', '喵呜！记得常按 Ctrl+S 存小鱼干', '今天也是零 bug 的好天气喵~', '呼噜呼噜…监控一切正常喵'],
-        petted: ['呼噜呼噜呼噜…好舒服喵♡', '喵呜~ 再摸两下就帮你抓 bug！', '蹭蹭手心~ 今天也超棒喵'],
-        think: ['竖起耳朵听 AI 思考中喵…', '喵…正在认真推敲代码…'],
-        approval: ['喵！快看右侧面板，它在等你点头呢！', '有重要确认卡住了，点一下批准吧喵！'],
-        aiDone: ['喵哈！AI 顺利交卷啦~', '叼着成果回来啦，快表扬我喵！'],
-        error: ['喵呜？！这只红字虫子从哪钻出来的！', '炸毛了喵…快一起看看报错信息'],
+        petted: ['呼噜呼噜呼噜…好舒服喵♡', '再摸两下就帮你抓 bug 喵！', '蹭蹭手心~ 今天也超棒喵'],
+        think: ['戴上眼镜认真听 AI 思考中喵…', '喵…正在推敲这段逻辑…'],
+        approval: ['喵！举起小黄旗提醒你，快看审批卡！', '有重要确认卡住了，点一下批准吧喵！'],
+        aiDone: ['喵哈！叼着鲷鱼烧和成果回来啦~', '顺利交卷啦，快表扬我喵！'],
+        error: ['喵呜？！炸毛了喵…快一起看看报错信息', '这只红字虫子从哪钻出来的喵！'],
         git: ['踩着肉垫完成一次漂亮提交喵！', 'Git 记录稳稳落盘啦~'],
-        sleep: ['蜷成一团打呼噜中…Zzz', '别吵…正在梦里追鼠标光标…'],
+        sleep: ['蜷成一团毛球打盹中…Zzz'],
         pomoDone: ['喵呜！番茄钟响了，该站起来伸个大懒腰啦！'],
       },
     },
     {
-      key: 'dog', name: '阿柴', tag: 'Pico 豆眉柴犬', svg: DOG_SVG,
+      key: 'ghost',
+      name: '灵格',
+      tag: '极简代码幽灵',
+      kind: 'svg',
+      svg: GHOST_SVG,
+      states: {},
       lines: {
-        idle: ['汪！随时待命，有事叫我！', '摇摇尾巴~ 代码写得很稳健嘛', '汪呜，注意保护眼睛和脖子哦！', '全神贯注守在右下角放哨中！'],
-        petted: ['汪汪！好开心好开心！！', '尾巴摇成螺旋桨啦~', '最喜欢被摸头了汪！'],
-        think: ['歪头认真看着进度条中…汪', '正在紧盯执行状态！'],
-        approval: ['汪汪！注意看！等待你确认审批哦！', '警报拉响：请点一下确认框！'],
-        aiDone: ['汪！任务完美收工，请检阅！', '跑完啦！比预期还快呢汪！'],
-        error: ['呜…好像哪里不对劲，快检查一下！', '汪呜，有报错冒出来了…'],
-        git: ['漂亮！又完成一次扎实提交汪！', '稳稳存档，继续下一关！'],
-        sleep: ['趴在脚边打盹中…Zzz', '耳朵还在听动静，放心睡一小会儿…'],
-        pomoDone: ['汪！一个番茄钟结束啦，去倒杯水走两步吧！'],
-      },
-    },
-    {
-      key: 'rabbit', name: '绒团', tag: 'Pico 草莓垂耳兔', svg: RABBIT_SVG,
-      lines: {
-        idle: ['蹦蹦~ 今天也要保持好心情哦', '啃一口胡萝卜，继续消灭 bug！', '耳朵软软地垂下来陪你写代码~', '每完成一个小模块都是很棒的进步！'],
-        petted: ['耳朵都要害羞地抖起来啦♡', '软乎乎的摸头最治愈了~', '给你一颗草莓味的好运加成！'],
-        think: ['竖起大耳朵仔细运算中…', '稍等一下，马上就理出头绪~'],
-        approval: ['轻轻拉拉你的袖子：这里需要确认一下~', '有审批等待中，别让它等太久哦'],
-        aiDone: ['蹦蹦跳跳！任务圆满完成啦~', '一切顺顺利利，来看看结果吧！'],
-        error: ['哇啊…吓得耳朵都翘起来了，快看看报错！', '别怕别怕，我们一行行排查~'],
-        git: ['草莓印章盖好，提交顺利完成！', '清清爽爽又推了一版~'],
-        sleep: ['抱紧胡萝卜睡着了…Zzz', '呼…软绵绵地休息中…'],
-        pomoDone: ['叮~ 专注时段结束！眨眨眼看看远处吧~'],
-      },
-    },
-    {
-      key: 'ghost', name: '灵格', tag: '极简代码幽灵', svg: GHOST_SVG,
-      lines: {
-        idle: ['>_ 系统静默守护中。', 'Keep it simple, keep it calm.', '需要我时随时点我，平时隐身不打扰。', '低噪声模式运行良好。'],
-        petted: ['>_ 收到一次愉悦信号 +1', '轻触反馈已记录 ✨', '保持专注，偶尔放松也很好。'],
+        idle: ['>_ 系统静默守护中。', 'Keep it simple, keep it calm.', '需要我时随时点我，平时隐身不打扰。'],
+        petted: ['>_ 收到一次愉悦信号 +1', '轻触反馈已记录 ✨'],
         think: ['>_ 正在推理上下文…', '流式生成中…'],
         approval: ['[!] 挂起：等待用户批准权限。', '需要你介入确认才能继续。'],
         aiDone: ['[OK] 异步任务已完成。', '>_ 本轮生成结束。'],
-        error: ['[ERR] 捕获到异常提示，请查看下方通知。', '>_ 检测到执行错误。'],
+        error: ['[ERR] 捕获到异常提示，请查看下方通知。'],
         git: ['[GIT] 提交已记录。', '>_ 变更已安全提交。'],
         sleep: ['>_ idle timeout · 进入低功耗休眠', 'Zzz…'],
         pomoDone: ['[TIMER] 本轮专注已结束，建议短暂离屏休息。'],
@@ -297,11 +188,59 @@ const Pet = (() => {
     },
   ];
 
-  // ---------- 3. 状态与持久化 ----------
+  const CUSTOM_LINES = {
+    idle: ['自定义形象待机中~ 点我说话！', '配置更多状态图，情绪切换更丰富！'],
+    petted: ['摸头成功！(★＞▽＜)', '收到能量补充~'],
+    think: ['正在专注思考中…'],
+    approval: ['有操作等待你的审批确认！'],
+    aiDone: ['任务顺利完成了！'],
+    error: ['哎呀，遇到了错误提示…'],
+    git: ['提交成功！'],
+    sleep: ['休息一下…Zzz'],
+    pomoDone: ['番茄钟时间到啦，起来活动一下吧！'],
+  };
+
+  // ---------- 4. 状态与持久化 ----------
   const DEFAULT_SLEEP_MS = 180000;
   let sleepDelayMs = DEFAULT_SLEEP_MS;
   const VALID_SIZES = [48, 60, 76];
   const VALID_MOTIONS = ['off', 'event', 'breathe'];
+
+  function sanitizePackStates(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object') return out;
+    for (const [k, v] of Object.entries(raw)) {
+      if ((VALID_SLOT_KEYS.has(k) || k === 'petted') && typeof v === 'string' && v.trim()) {
+        out[k] = v.trim();
+      }
+    }
+    return out;
+  }
+
+  function loadCustomPack() {
+    try {
+      const raw = lsGet(LS.customPack, '');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          return {
+            name: String(parsed.name || '').trim() || '自定义角色包',
+            autoRemoveBg: parsed.autoRemoveBg !== false,
+            states: sanitizePackStates(parsed.states),
+          };
+        }
+      }
+    } catch {}
+    const legacyImg = lsGet(LS.customImg, '').trim();
+    if (legacyImg) {
+      return {
+        name: '自定义形象',
+        autoRemoveBg: true,
+        states: { idle: legacyImg },
+      };
+    }
+    return { name: '自定义角色包', autoRemoveBg: true, states: {} };
+  }
 
   function loadStoredPos() {
     try {
@@ -317,10 +256,12 @@ const Pet = (() => {
   }
 
   function loadState() {
-    const customImg = lsGet(LS.customImg, '');
+    const customPack = loadCustomPack();
+    const firstCustomImg = customPack.states.idle || Object.values(customPack.states)[0] || '';
+    const hasCustom = Object.keys(customPack.states).length > 0;
     const rawRole = lsGet(LS.role, 'kasumi');
     let role = 'kasumi';
-    if (rawRole === 'custom' && customImg) role = 'custom';
+    if (rawRole === 'custom' && hasCustom) role = 'custom';
     else if (ROLES.some((r) => r.key === rawRole)) role = rawRole;
 
     const sizeNum = parseInt(lsGet(LS.size, '60'), 10);
@@ -344,7 +285,8 @@ const Pet = (() => {
       linkErr: lsGet(LS.linkErr, '1') !== '0',
       linkGit: lsGet(LS.linkGit, '1') !== '0',
       autoSleep: lsGet(LS.autoSleep, '1') !== '0',
-      customImg,
+      customPack,
+      customImg: firstCustomImg,
       mood: 'idle',
       manualPos,
       peek,
@@ -372,12 +314,14 @@ const Pet = (() => {
   let sleepIdleTimer = null;
   let blinkTimer = null;
   let blinkClearTimer = null;
+  let isBlinking = false;
   let clickCount = 0;
   let clickTimer = null;
   let aiActiveMood = null; // null | 'think' | 'approval'
   let aiApprovalSpoken = false;
   let lastErrorBubbleAt = 0;
   let lastActivityAt = 0;
+  const preloadedSrcs = new Set();
 
   const stateListeners = new Set();
   const notifyStateListeners = () => {
@@ -387,7 +331,20 @@ const Pet = (() => {
     }
   };
 
-  const getRole = () => ROLES.find((r) => r.key === state.role) || ROLES[0];
+  const hasCustomPack = () => Object.keys(state.customPack?.states || {}).length > 0;
+  const getRole = (key = state.role) => {
+    if (key === 'custom' && hasCustomPack()) {
+      return {
+        key: 'custom',
+        name: state.customPack.name || '自定义角色包',
+        tag: '自定义包',
+        kind: 'pack',
+        states: state.customPack.states,
+        lines: CUSTOM_LINES,
+      };
+    }
+    return ROLES.find((r) => r.key === key) || ROLES[0];
+  };
   const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
   const prefersReducedMotion = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const isFullscreen = () => document.body.classList.contains('browser-fullscreen') || document.body.classList.contains('editor-fullscreen');
@@ -400,6 +357,7 @@ const Pet = (() => {
     const s = String(raw || '').trim();
     if (!s) return '';
     if (/^(data:|blob:|file:|https?:)/i.test(s)) return s;
+    if (!/^[A-Za-z]:[\\/]|^\\\\|^\//.test(s)) return s;
     if (/^\\\\[^\\]/.test(s)) {
       const parts = s.replace(/^\\+/, '').split(/[\\/]+/).map(encodeURIComponent);
       return 'file://' + parts.join('/');
@@ -407,6 +365,23 @@ const Pet = (() => {
     const norm = s.replace(/\\/g, '/').replace(/^\/+/, '');
     const parts = norm.split('/').map((seg, i) => (i === 0 && /^[A-Za-z]:$/.test(seg) ? seg : encodeURIComponent(seg)));
     return 'file:///' + parts.join('/');
+  }
+
+  function saveCustomPack() {
+    const clean = {
+      name: String(state.customPack?.name || '').trim() || '自定义角色包',
+      autoRemoveBg: state.customPack?.autoRemoveBg !== false,
+      states: sanitizePackStates(state.customPack?.states),
+    };
+    state.customPack = clean;
+    state.customImg = clean.states.idle || Object.values(clean.states)[0] || '';
+    if (Object.keys(clean.states).length > 0) {
+      lsSet(LS.customPack, JSON.stringify(clean));
+      if (state.customImg) lsSet(LS.customImg, state.customImg);
+    } else {
+      lsDel(LS.customPack);
+      lsDel(LS.customImg);
+    }
   }
 
   function savePos() {
@@ -421,7 +396,154 @@ const Pet = (() => {
     }
   }
 
-  // ---------- 4. DOM 创建与渲染 ----------
+  // ---------- 5. 多状态角色包解析、预加载与 Canvas 洪泛去白底 ----------
+  function resolveVisualForMood(roleKey = state.role, mood = state.mood, blinking = isBlinking) {
+    const role = getRole(roleKey);
+    if (role.kind === 'svg') {
+      return { type: 'svg', svg: role.svg, rawSrc: '', src: '' };
+    }
+    const st = role.states || {};
+    let rawSrc = '';
+    if (mood === 'idle' && blinking && st.blink) rawSrc = st.blink;
+    else if (mood === 'petted') rawSrc = st.petted || st.happy || '';
+    else rawSrc = st[mood] || '';
+
+    if (!rawSrc) rawSrc = st.idle || Object.values(st).find(Boolean) || '';
+    if (!rawSrc) return { type: 'svg', svg: GHOST_SVG, rawSrc: '', src: '' };
+    return { type: 'pack', rawSrc, src: toLocalImageSrc(rawSrc) };
+  }
+
+  function preloadPackImages(roleKey = state.role) {
+    if (typeof window.Image !== 'function') return;
+    const role = getRole(roleKey);
+    if (role.kind !== 'pack') return;
+    for (const raw of Object.values(role.states || {})) {
+      const src = toLocalImageSrc(raw);
+      if (!src || preloadedSrcs.has(src)) continue;
+      preloadedSrcs.add(src);
+      try {
+        const im = new window.Image();
+        im.src = src;
+      } catch {}
+    }
+  }
+
+  function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      if (typeof FileReader !== 'function') {
+        reject(Error('FileReader 不可用'));
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(reader.error || Error('文件读取失败'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function processStaticImageDataUrl(srcUrl, autoRemoveBg) {
+    return new Promise((resolve) => {
+      if (typeof document === 'undefined' || typeof window.Image !== 'function') {
+        resolve(srcUrl);
+        return;
+      }
+      const img = new window.Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        try {
+          const nw = img.naturalWidth || img.width || 0;
+          const nh = img.naturalHeight || img.height || 0;
+          if (!nw || !nh) { resolve(srcUrl); return; }
+          const maxDim = 256;
+          const scale = Math.min(1, maxDim / Math.max(nw, nh));
+          const w = Math.max(1, Math.round(nw * scale));
+          const h = Math.max(1, Math.round(nh * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext && canvas.getContext('2d');
+          if (!ctx) { resolve(srcUrl); return; }
+          ctx.drawImage(img, 0, 0, w, h);
+
+          if (autoRemoveBg) {
+            const imgData = ctx.getImageData(0, 0, w, h);
+            const d = imgData.data;
+            const visited = new Uint8Array(w * h);
+            const isBgLike = (idx) => {
+              const r = d[idx], g = d[idx + 1], b = d[idx + 2], a = d[idx + 3];
+              if (a < 20) return true;
+              const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+              return r >= 234 && g >= 234 && b >= 234 && (mx - mn) <= 22;
+            };
+            const q = new Int32Array(w * h);
+            let head = 0, tail = 0;
+            const push = (x, y) => {
+              const p = y * w + x;
+              if (visited[p] || !isBgLike(p * 4)) return;
+              visited[p] = 1;
+              q[tail++] = p;
+            };
+            for (let x = 0; x < w; x++) { push(x, 0); push(x, h - 1); }
+            for (let y = 0; y < h; y++) { push(0, y); push(w - 1, y); }
+            while (head < tail) {
+              const p = q[head++];
+              const cx = p % w, cy = (p / w) | 0;
+              d[p * 4 + 3] = 0;
+              if (cx > 0) push(cx - 1, cy);
+              if (cx < w - 1) push(cx + 1, cy);
+              if (cy > 0) push(cx, cy - 1);
+              if (cy < h - 1) push(cx, cy + 1);
+            }
+            for (let y = 1; y < h - 1; y++) {
+              for (let x = 1; x < w - 1; x++) {
+                const p = y * w + x;
+                if (visited[p]) continue;
+                if (visited[p - 1] || visited[p + 1] || visited[p - w] || visited[p + w]) {
+                  const i = p * 4;
+                  const r = d[i], g = d[i + 1], b = d[i + 2];
+                  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+                  const sat = Math.max(r, g, b) - Math.min(r, g, b);
+                  if (lum > 180 && sat < 45) {
+                    const na = Math.max(0, Math.min(1, (255 - lum) / 75));
+                    d[i + 3] = Math.round(d[i + 3] * na);
+                  }
+                }
+              }
+            }
+            ctx.putImageData(imgData, 0, 0);
+          }
+
+          let out = '';
+          try { out = canvas.toDataURL('image/webp', 0.92); } catch {}
+          if (!out || !out.startsWith('data:image/webp')) {
+            try { out = canvas.toDataURL('image/png'); } catch {}
+          }
+          resolve(out || srcUrl);
+        } catch {
+          resolve(srcUrl);
+        }
+      };
+      img.onerror = () => resolve(srcUrl);
+      img.src = srcUrl;
+    });
+  }
+
+  async function removeWhiteBackground(fileOrSrc, autoRemoveBg = true) {
+    const isFile = typeof window.File === 'function' && fileOrSrc instanceof window.File;
+    if (isFile) {
+      const hint = `${fileOrSrc.type || ''} ${fileOrSrc.name || ''}`;
+      const dataUrl = await readFileAsDataUrl(fileOrSrc);
+      if (/gif|svg/i.test(hint)) return dataUrl;
+      return processStaticImageDataUrl(dataUrl, autoRemoveBg);
+    }
+    const raw = String(fileOrSrc || '').trim();
+    if (!raw) return '';
+    if (/\.gif(\?|#|$)|\.svg(\?|#|$)|^data:image\/(gif|svg)/i.test(raw)) return raw;
+    if (!autoRemoveBg) return raw;
+    return processStaticImageDataUrl(toLocalImageSrc(raw), true);
+  }
+
+  // ---------- 6. DOM 创建与渲染 ----------
   function ensure() {
     if (petEl && petEl.isConnected && bubbleEl && bubbleEl.isConnected) return petEl;
 
@@ -462,6 +584,7 @@ const Pet = (() => {
     petEl.classList.toggle('motion-allowed', state.motion !== 'off');
     petEl.classList.toggle('hidden-pet', !state.enabled);
 
+    preloadPackImages(state.role);
     renderVisual();
     renderBadge();
     renderPomoPill();
@@ -474,19 +597,33 @@ const Pet = (() => {
 
   function renderVisual() {
     if (!visualEl) return;
-    if (state.role === 'custom' && state.customImg) {
-      const img = document.createElement('img');
-      img.className = 'pet-custom-img';
-      img.alt = '自定义桌面玩宠';
-      img.src = toLocalImageSrc(state.customImg);
-      img.onerror = () => {
-        if (visualEl && visualEl.contains(img)) {
-          visualEl.innerHTML = ROLES[0].svg;
-        }
-      };
+    const res = resolveVisualForMood(state.role, state.mood, isBlinking);
+    if (res.type === 'svg') {
+      visualEl.innerHTML = res.svg;
+      return;
+    }
+
+    const role = getRole();
+    const cls = state.role === 'custom' ? 'pet-pack-img pet-custom-img' : 'pet-pack-img';
+    let img = visualEl.querySelector('img.pet-pack-img');
+    if (!img) {
+      img = document.createElement('img');
       visualEl.replaceChildren(img);
-    } else {
-      visualEl.innerHTML = getRole().svg;
+    }
+    img.className = cls;
+    img.alt = role.name || '桌面玩宠';
+    img.draggable = false;
+    img.onerror = () => {
+      if (!visualEl || !visualEl.contains(img)) return;
+      const idleSrc = role.states?.idle ? toLocalImageSrc(role.states.idle) : '';
+      if (idleSrc && img.getAttribute('src') !== idleSrc) {
+        img.src = idleSrc;
+        return;
+      }
+      visualEl.innerHTML = GHOST_SVG;
+    };
+    if (img.getAttribute('src') !== res.src) {
+      img.src = res.src;
     }
   }
 
@@ -502,7 +639,7 @@ const Pet = (() => {
     else badgeEl.innerHTML = '';
   }
 
-  // ---------- 5. 定位、AI 面板避让、贴边与独立气泡 ----------
+  // ---------- 7. 定位、AI 面板避让、贴边与独立气泡 ----------
   function clampPos(x, y, peek = null) {
     const vw = window.innerWidth || 1024;
     const vh = window.innerHeight || 768;
@@ -578,7 +715,6 @@ const Pet = (() => {
     const bh = bubbleEl.offsetHeight || 38;
     const margin = 10;
 
-    // 垂直：默认放在玩宠上方，接近顶栏时自动下翻
     let top = r.top - bh - margin;
     let placeY = 'top';
     if (top < 42) {
@@ -587,7 +723,6 @@ const Pet = (() => {
     }
     top = Math.max(42, Math.min(vh - bh - 28, top));
 
-    // 水平：默认居中，贴近左右边界或半隐藏态时智能翻转对齐
     let left = r.left + r.width / 2 - bw / 2;
     let placeX = 'center';
     if (state.peek === 'left' || r.left < 16 || left < 10) {
@@ -618,7 +753,7 @@ const Pet = (() => {
     if (tone === 'approval') bubbleEl.classList.add('tone-approval');
     else if (tone === 'error') bubbleEl.classList.add('tone-error');
     else if (tone === 'ok') bubbleEl.classList.add('tone-ok');
-    const name = state.role === 'custom' ? '自定义' : getRole().name;
+    const name = getRole().name;
     bubbleEl.innerHTML = `<span class="pet-bubble-tag">[${escapeHtml(name)}]</span>${escapeHtml(text)}`;
     bubbleEl.classList.add('show');
     positionBubble();
@@ -630,7 +765,7 @@ const Pet = (() => {
     }
   }
 
-  // ---------- 6. 情绪、动画、眨眼与休眠 ----------
+  // ---------- 8. 情绪、动画、眨眼与休眠 ----------
   function triggerJump() {
     if (!state.enabled || state.motion === 'off' || prefersReducedMotion()) return;
     ensure();
@@ -645,7 +780,9 @@ const Pet = (() => {
 
   function setMood(mood, { bubbleText = '', tone = 'normal', revertAfter = 0, jump = false, bubbleDuration } = {}) {
     state.mood = mood;
+    isBlinking = false;
     if (petEl) petEl.dataset.mood = mood;
+    renderVisual();
     renderBadge();
     if (mood === 'error' && petEl) petEl.classList.remove('jumping', 'speaking');
     if (jump) triggerJump();
@@ -671,9 +808,20 @@ const Pet = (() => {
     blinkTimer = setTimeout(() => {
       if (state.enabled && state.mood === 'idle' && state.motion !== 'off'
         && !prefersReducedMotion() && !document.body.classList.contains('win-blurred') && !isFullscreen() && petEl) {
-        petEl.classList.add('blinking');
-        clearTimeout(blinkClearTimer);
-        blinkClearTimer = setTimeout(() => { petEl?.classList.remove('blinking'); }, 140);
+        const role = getRole();
+        if (role.kind === 'svg') {
+          petEl.classList.add('blinking');
+          clearTimeout(blinkClearTimer);
+          blinkClearTimer = setTimeout(() => { petEl?.classList.remove('blinking'); }, 140);
+        } else if (role.states?.blink) {
+          isBlinking = true;
+          renderVisual();
+          clearTimeout(blinkClearTimer);
+          blinkClearTimer = setTimeout(() => {
+            isBlinking = false;
+            renderVisual();
+          }, 130);
+        }
       }
       scheduleBlink();
     }, 3600 + Math.random() * 2800);
@@ -690,7 +838,7 @@ const Pet = (() => {
     }, sleepDelayMs);
   }
 
-  // ---------- 7. 极简番茄钟 ----------
+  // ---------- 9. 极简番茄钟 ----------
   function formatSec(sec) {
     const s = Math.max(0, Math.floor(sec));
     const m = String(Math.floor(s / 60)).padStart(2, '0');
@@ -755,7 +903,7 @@ const Pet = (() => {
     return true;
   }
 
-  // ---------- 8. 交互：拖拽 / 贴边 / 单击 / 三连点摸头 / 审批跳转 / 右键菜单 ----------
+  // ---------- 10. 交互：拖拽 / 贴边 / 单击 / 三连点摸头 / 审批跳转 / 右键菜单 ----------
   function focusApprovalOrAiPanel() {
     try { window.App?.showAi?.(); } catch {}
     const aiPanel = document.getElementById('ai-panel');
@@ -866,14 +1014,18 @@ const Pet = (() => {
         onClick: () => setPet(r.key),
       });
     }
-    if (state.customImg) {
-      addItem((state.role === 'custom' ? '● ' : '　 ') + '自定义形象', {
-        sub: '本地图片',
+    if (hasCustomPack()) {
+      const cnt = Object.keys(state.customPack.states).length;
+      addItem((state.role === 'custom' ? '● ' : '　 ') + state.customPack.name, {
+        sub: `自配 ${cnt} 态`,
         onClick: () => setPet('custom'),
       });
     }
 
     addSep();
+    addItem('🎨 自配多状态角色包…', {
+      onClick: () => openPackEditor(),
+    });
     if (state.pomoTimer) {
       addItem('⏹ 停止番茄钟', { sub: formatSec(state.pomoSec), onClick: () => stopPomodoro(true) });
     } else {
@@ -899,7 +1051,7 @@ const Pet = (() => {
     menu.classList.remove('hidden');
     const vw = window.innerWidth || 1024;
     const vh = window.innerHeight || 768;
-    const mw = menu.offsetWidth || 204;
+    const mw = menu.offsetWidth || 208;
     const mh = menu.offsetHeight || 280;
     const cx = Number.isFinite(x) ? x : getPetBounds().left;
     const cy = Number.isFinite(y) ? y : getPetBounds().top;
@@ -1067,15 +1219,16 @@ const Pet = (() => {
     }
   }
 
-  // ---------- 9. 公开控制与设置同步 ----------
+  // ---------- 11. 公开控制、自定义多状态角色包管理与设置同步 ----------
   function setPet(key, { silent = false } = {}) {
     let nextRole = 'kasumi';
-    if (key === 'custom' && state.customImg) nextRole = 'custom';
+    if (key === 'custom' && hasCustomPack()) nextRole = 'custom';
     else if (ROLES.some((r) => r.key === key)) nextRole = key;
 
     state.role = nextRole;
     lsSet(LS.role, nextRole);
     ensure();
+    preloadPackImages(nextRole);
     renderVisual();
     if (!silent && state.enabled) {
       setMood('happy', { bubbleText: pick(getRole().lines.idle), revertAfter: 2000, jump: true });
@@ -1087,7 +1240,7 @@ const Pet = (() => {
 
   function nextRole() {
     const keys = ROLES.map((r) => r.key);
-    if (state.customImg) keys.push('custom');
+    if (hasCustomPack()) keys.push('custom');
     const idx = keys.indexOf(state.role);
     const next = keys[(idx + 1) % keys.length];
     if (!state.enabled) setPetOn(true);
@@ -1202,9 +1355,13 @@ const Pet = (() => {
       else resetSleepTimer();
     }
     if (patch.customImg !== undefined) {
-      state.customImg = String(patch.customImg || '').trim();
-      if (state.customImg) lsSet(LS.customImg, state.customImg);
-      else lsDel(LS.customImg);
+      const val = String(patch.customImg || '').trim();
+      if (val) {
+        state.customPack.states.idle = val;
+      } else {
+        delete state.customPack.states.idle;
+      }
+      saveCustomPack();
     }
     applyPosition();
     renderVisual();
@@ -1212,21 +1369,135 @@ const Pet = (() => {
     return getState();
   }
 
-  async function pickCustomImage() {
-    const pick = window.myIDE?.fs?.pickImage;
-    if (typeof pick !== 'function') return null;
+  function setCustomPackMeta({ name, autoRemoveBg } = {}) {
+    if (name !== undefined) {
+      state.customPack.name = String(name || '').trim() || '自定义角色包';
+    }
+    if (autoRemoveBg !== undefined) {
+      state.customPack.autoRemoveBg = !!autoRemoveBg;
+    }
+    saveCustomPack();
+    notifyStateListeners();
+    return getState().customPack;
+  }
+
+  async function setCustomPackSlot(slotKey, source, opts = {}) {
+    if (!VALID_SLOT_KEYS.has(slotKey) && slotKey !== 'petted') return null;
+    if (!source) {
+      clearCustomPackSlot(slotKey);
+      return '';
+    }
+    const isFile = typeof window.File === 'function' && source instanceof window.File;
+    const autoBg = opts.autoRemoveBg !== undefined ? !!opts.autoRemoveBg : state.customPack.autoRemoveBg !== false;
+
+    let finalSrc = '';
+    if (!isFile && typeof source === 'string') {
+      const raw = source.trim();
+      if (!raw) return '';
+      if (opts.processBg && autoBg) {
+        finalSrc = await removeWhiteBackground(raw, true);
+      } else {
+        finalSrc = raw;
+      }
+      state.customPack.states[slotKey] = finalSrc;
+      saveCustomPack();
+      if (opts.apply) setPet('custom');
+      else {
+        preloadPackImages('custom');
+        renderVisual();
+        notifyStateListeners();
+      }
+      return finalSrc;
+    }
+
+    finalSrc = await removeWhiteBackground(source, autoBg);
+    if (!finalSrc) return '';
+    state.customPack.states[slotKey] = finalSrc;
+    saveCustomPack();
+    if (opts.apply) setPet('custom');
+    else {
+      preloadPackImages('custom');
+      renderVisual();
+      notifyStateListeners();
+    }
+    return finalSrc;
+  }
+
+  function clearCustomPackSlot(slotKey) {
+    if (!state.customPack?.states || !state.customPack.states[slotKey]) return;
+    delete state.customPack.states[slotKey];
+    saveCustomPack();
+    if (state.role === 'custom' && !hasCustomPack()) {
+      setPet('kasumi', { silent: true });
+    } else {
+      renderVisual();
+      notifyStateListeners();
+    }
+  }
+
+  function clearCustomPack() {
+    state.customPack = {
+      name: state.customPack?.name || '自定义角色包',
+      autoRemoveBg: state.customPack?.autoRemoveBg !== false,
+      states: {},
+    };
+    saveCustomPack();
+    if (state.role === 'custom') setPet('kasumi', { silent: true });
+    else notifyStateListeners();
+  }
+
+  async function importCustomFiles(files, { targetSlot = null, apply = true } = {}) {
+    const list = Array.from(files || []).filter((item) => {
+      if (typeof item === 'string') return !!item.trim();
+      const hint = `${item?.type || ''} ${item?.name || ''}`;
+      return /image|\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(hint);
+    });
+    if (!list.length) return { count: 0, assigned: [] };
+
+    const autoBg = state.customPack.autoRemoveBg !== false;
+    const assigned = [];
+    const fallbackOrder = ['idle', 'happy', 'think', 'approval', 'error', 'sleep', 'blink'];
+
+    for (const item of list) {
+      const name = typeof item === 'string' ? item : item.name;
+      let slot = targetSlot && (VALID_SLOT_KEYS.has(targetSlot) || targetSlot === 'petted')
+        ? targetSlot
+        : matchSlotFromName(name);
+      if (!slot) {
+        slot = fallbackOrder.find((k) => !state.customPack.states[k]) || 'idle';
+      }
+      const processed = await removeWhiteBackground(item, autoBg);
+      if (processed) {
+        state.customPack.states[slot] = processed;
+        assigned.push({ slot, name });
+      }
+    }
+
+    if (assigned.length > 0) {
+      saveCustomPack();
+      if (apply) setPet('custom');
+      else {
+        preloadPackImages('custom');
+        renderVisual();
+        notifyStateListeners();
+      }
+    }
+    return { count: assigned.length, assigned };
+  }
+
+  async function pickCustomImage(slotKey = 'idle', { apply = true } = {}) {
+    const pickFn = window.myIDE?.fs?.pickImage;
+    if (typeof pickFn !== 'function') return null;
     let p = null;
-    try { p = await pick(); } catch { return null; }
+    try { p = await pickFn(); } catch { return null; }
     if (!p) return null;
-    updateSettings({ customImg: String(p) });
-    setPet('custom');
+    const target = VALID_SLOT_KEYS.has(slotKey) ? slotKey : 'idle';
+    await setCustomPackSlot(target, String(p), { apply, processBg: state.customPack.autoRemoveBg !== false });
     return String(p);
   }
 
   function clearCustomImage() {
-    updateSettings({ customImg: '' });
-    if (state.role === 'custom') setPet('kasumi', { silent: true });
-    else notifyStateListeners();
+    clearCustomPack();
   }
 
   function openSettings() {
@@ -1239,7 +1510,16 @@ const Pet = (() => {
     }
   }
 
-  // ---------- 10. IDE 工作流状态联动（AI / 报错 / Git）----------
+  function openPackEditor() {
+    openSettings();
+    const packFold = document.getElementById('set-pet-pack-fold');
+    if (packFold) {
+      packFold.open = true;
+      try { packFold.scrollIntoView?.({ block: 'nearest' }); } catch {}
+    }
+  }
+
+  // ---------- 12. IDE 工作流状态联动（AI / 报错 / Git）----------
   function onAiState({ state: aiState, label = '', silent = false } = {}) {
     if (!state.enabled || !state.linkAi) return;
     ensure();
@@ -1333,10 +1613,14 @@ const Pet = (() => {
   }
 
   function getState() {
+    const role = getRole();
+    const visual = resolveVisualForMood(state.role, state.mood, isBlinking);
+    const customStates = { ...state.customPack.states };
     return {
       enabled: state.enabled,
       role: state.role,
-      roleName: state.role === 'custom' ? '自定义形象' : getRole().name,
+      roleName: role.name,
+      roleKind: role.kind,
       size: state.size,
       opacity: state.opacity,
       motion: state.motion,
@@ -1345,6 +1629,13 @@ const Pet = (() => {
       linkGit: state.linkGit,
       autoSleep: state.autoSleep,
       customImg: state.customImg,
+      customPack: {
+        name: state.customPack.name,
+        autoRemoveBg: state.customPack.autoRemoveBg,
+        states: customStates,
+        count: Object.keys(customStates).length,
+      },
+      currentVisualSrc: visual.src || '',
       mood: state.mood,
       manualPos: state.manualPos ? { ...state.manualPos } : null,
       peek: state.peek,
@@ -1365,6 +1656,11 @@ const Pet = (() => {
   return {
     ROLES,
     PETS: ROLES,
+    SLOT_DEFS,
+    PREVIEW_MOODS,
+    matchSlotFromName,
+    resolveVisualForMood,
+    removeWhiteBackground,
     speak,
     hook,
     setPet,
@@ -1379,9 +1675,15 @@ const Pet = (() => {
     getSettings: getState,
     getState,
     updateSettings,
+    setCustomPackMeta,
+    setCustomPackSlot,
+    clearCustomPackSlot,
+    clearCustomPack,
+    importCustomFiles,
     pickCustomImage,
     clearCustomImage,
     openSettings,
+    openPackEditor,
     startPomodoro,
     stopPomodoro,
     togglePomodoro,
