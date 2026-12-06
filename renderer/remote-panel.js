@@ -19,11 +19,30 @@ window.RemotePanel = (() => {
   const closeModal = box => { if (Modal.stack.at(-1) === box) Modal.hide(); };
   const current = () => sessions.get(sid), connected = () => current()?.state === 'connected';
   function controls() {
-    q('remote-connect').disabled = !selected || connecting; q('remote-connect').classList.toggle('remote-muted', connected()); q('remote-connect').setAttribute('aria-busy', String(connecting));
-    q('remote-disconnect').disabled = !sid || current()?.state === 'disconnected';
-    q('remote-new-terminal').disabled = !connected();
-    if (connecting) { q('remote-state').textContent = '连接中'; q('remote-state').dataset.state = 'connecting'; } q('remote-edit').disabled = !selected; q('remote-delete').disabled = !selected;
-    for (const button of q('remote-files').querySelectorAll('[data-side="remote"] button, [data-action="download"], [data-action="upload"]')) button.disabled = !connected();
+    const isConn = connected();
+    const connectBtn = q('remote-connect');
+    if (connectBtn) {
+      connectBtn.disabled = !selected || connecting || isConn;
+      connectBtn.classList.toggle('remote-primary', !isConn && !!selected);
+      connectBtn.classList.toggle('remote-muted', isConn);
+      connectBtn.setAttribute('aria-busy', String(connecting));
+    }
+    const disconnectBtn = q('remote-disconnect');
+    if (disconnectBtn) disconnectBtn.disabled = !sid || current()?.state === 'disconnected';
+    const newTermBtn = q('remote-new-terminal');
+    if (newTermBtn) {
+      newTermBtn.disabled = !isConn;
+      newTermBtn.classList.toggle('remote-primary', isConn);
+    }
+    if (connecting) {
+      const stateEl = q('remote-state');
+      if (stateEl) { stateEl.textContent = '连接中'; stateEl.dataset.state = 'connecting'; }
+    }
+    const editBtn = q('remote-edit'); if (editBtn) editBtn.disabled = !selected;
+    const delBtn = q('remote-delete'); if (delBtn) delBtn.disabled = !selected;
+    const filesEl = q('remote-files');
+    if (filesEl) for (const button of filesEl.querySelectorAll('[data-side="remote"] button, [data-action="download"], [data-action="upload"]')) button.disabled = !isConn;
+    if (!activeTerm) renderEmptyTerminal();
   }
   function renderProfiles() {
     q('remote-profile-count').textContent = profiles.length;
@@ -170,9 +189,65 @@ window.RemotePanel = (() => {
   function showTerminal(sessionId,id){
     const t=terminals.get(id);if(!t||t.sid!==sessionId)throw Error('终端尚未显示，请在远程服务器页面查看');selectTerminal(id);
   }
+  function renderEmptyTerminal() {
+    const host = q('remote-terminal-empty');
+    if (!host) return;
+    if (activeTerm) {
+      host.hidden = true;
+      host.setAttribute('aria-hidden', 'true');
+      return;
+    }
+    host.hidden = false;
+    host.setAttribute('aria-hidden', 'false');
+    const profile = profiles.find(p => p.id === selected);
+    const isConn = connected();
+    let title, sub, hint, btnLabel, btnDisabled = false, action = 'connect';
+    if (!profile) {
+      title = '还没有配置远程服务器';
+      sub = '添加主机地址、端口与认证信息';
+      hint = '支持密码与 SSH 私钥认证，连接后即可开启交互终端与 SFTP 文件传输。';
+      btnLabel = '新建服务器连接';
+      action = 'add';
+    } else if (connecting) {
+      title = profile.name;
+      sub = `${profile.username}@${profile.host}:${profile.port}`;
+      hint = '正在建立 SSH 会话并验证主机指纹，请稍候…';
+      btnLabel = '正在连接…';
+      btnDisabled = true;
+    } else if (isConn) {
+      title = profile.name;
+      sub = `${profile.username}@${profile.host}:${profile.port}`;
+      hint = '当前服务器已连接，点击下方按钮新建一个交互式 SSH 终端。';
+      btnLabel = '新建 SSH 终端';
+      action = 'new-terminal';
+    } else {
+      title = profile.name;
+      sub = `${profile.username}@${profile.host}:${profile.port}`;
+      hint = '当前未建立 SSH 会话，连接后将自动打开交互终端。';
+      btnLabel = '连接当前服务器';
+      action = 'connect';
+    }
+    const badgeSvg = profile
+      ? '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.6"/><rect x="3" y="13" width="18" height="7" rx="1.6"/><path d="M7 7.5h.5M7 16.5h.5M11 7.5h6M11 16.5h6"/></svg>'
+      : '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></svg>';
+    const btnIcon = action === 'add'
+      ? '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>'
+      : action === 'new-terminal'
+        ? '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4l4 4-4 4M9 12h4"/></svg>'
+        : '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg>';
+    host.innerHTML = `<div class="remote-empty-card">`
+      + `<div class="remote-empty-head">`
+      + `<span class="remote-empty-mark">${badgeSvg}</span>`
+      + `<div class="remote-empty-tx"><strong class="remote-empty-title">${esc(title)}</strong><span class="remote-empty-sub">${esc(sub)}</span></div>`
+      + `</div>`
+      + `<p class="remote-empty-hint">${esc(hint)}</p>`
+      + `<button type="button" class="remote-empty-cta" data-empty-act="${action}"${btnDisabled ? ' disabled' : ''}>${btnIcon}<span>${esc(btnLabel)}</span></button>`
+      + `</div>`;
+  }
   function renderTerminals() {
     q('remote-terminal-tabs').innerHTML = [...terminals.values()].map((t, i) => `<span class="remote-terminal-tab${activeTerm === t.id ? ' active' : ''}"><button data-term="${esc(t.id)}">${esc(t.name)} · ${i + 1}${t.closed ? '（已关闭）' : ''}</button><button type="button" data-close-term="${esc(t.id)}" title="关闭终端" aria-label="关闭终端"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></span>`).join('');
-    q('remote-terminal-empty').hidden = !!activeTerm; for (const t of terminals.values()) t.container.classList.toggle('hidden', t.id !== activeTerm);
+    renderEmptyTerminal();
+    for (const t of terminals.values()) t.container.classList.toggle('hidden', t.id !== activeTerm);
   }
   function selectTerminal(id) { activeTerm = id; const t = terminals.get(id); if (t) { const changed = sid !== t.sid; sid = t.sid; selected = sessions.get(sid)?.profileId || selected; renderSessions(); if (changed) { panes.remote.serial++; panes.remote.entries = []; panes.remote.selected.clear(); panes.remote.path = current()?.home || ''; renderPane('remote'); if (connected()) void browse('remote', panes.remote.path).catch(error => notify(error.message, true)); } } mode = 'terminal'; renderMode(); renderTerminals(); if (t) requestFit(); }
   function renderMode() {
@@ -2334,6 +2409,15 @@ window.RemotePanel = (() => {
       stopOverviewTimer(); renderOverview(null);
     });
     q('remote-new-terminal').onclick = attempt(newTerminal);
+    q('remote-terminal-empty')?.addEventListener('click', event => {
+      const btn = event.target.closest('[data-empty-act]');
+      if (!btn || btn.disabled) return;
+      const act = btn.dataset.emptyAct;
+      if (act === 'connect') q('remote-connect')?.click();
+      else if (act === 'add') q('remote-add')?.click();
+      else if (act === 'new-terminal') q('remote-new-terminal')?.click();
+    });
+    renderEmptyTerminal();
     q('remote-profiles').onclick = attempt(async event => { const id = event.target.closest('[data-profile]')?.dataset.profile; if (!id) return; selected = id; const found = [...sessions.values()].find(s => s.profileId === id && s.state === 'connected'); await activateSession(found?.id || null); });
     q('remote-sessions').onchange = attempt(event => activateSession(event.target.value));
     q('remote-terminal-tabs').onclick = attempt(async event => { const close = event.target.closest('[data-close-term]')?.dataset.closeTerm; if (close) { const t = terminals.get(close); if (!t) return; if (!t.closed && !await Modal.confirm('关闭终端', '关闭会结束这个SSH终端；终端前台任务可能随之结束。')) return; await call('closeTerminal', t.sid, t.id); t.term.dispose(); t.container.remove(); terminals.delete(close); if (activeTerm === close) { activeTerm = [...terminals.keys()].at(-1) || null; if (activeTerm) selectTerminal(activeTerm); } renderTerminals(); } else { const id = event.target.closest('[data-term]')?.dataset.term; if (id) selectTerminal(id); } });

@@ -80,10 +80,20 @@ const QuickLaunch = (() => {
       return !needle || (e.name + '\n' + describe(e)).toLocaleLowerCase().includes(needle);
     });
   }
+  function orderedVisible() {
+    const list = filtered();
+    if (!config) return list;
+    const out = [];
+    for (const g of config.groups) {
+      if (!query && activeGroup && g.id !== activeGroup) continue;
+      for (const e of list) if (e.groupId === g.id) out.push(e);
+    }
+    return out;
+  }
   function syncKbHighlight(scrollIntoView = false) {
     const cards = [...(q('ql-groups')?.querySelectorAll('.ql-card') || [])];
     cards.forEach((c, idx) => c.classList.toggle('ql-kb-sel', idx === kbIdx));
-    if (scrollIntoView && kbIdx >= 0 && cards[kbIdx]) cards[kbIdx].scrollIntoView({ block: 'nearest' });
+    if (scrollIntoView && kbIdx >= 0 && cards[kbIdx]) cards[kbIdx].scrollIntoView?.({ block: 'nearest' });
   }
   function openInInternalBrowser(entry) {
     if (!entry || entry.type !== 'web') return;
@@ -124,9 +134,10 @@ const QuickLaunch = (() => {
         if (!r?.ok) message(r?.error || '无法打开所在目录', true);
       });
     }
-    addItem(e.type === 'web' ? '📋 复制网址' : '📋 复制目标路径', () => {
+    addItem(e.type === 'web' ? '📋 复制网址' : '📋 复制目标路径', async () => {
       try {
-        window.MI?.copyText?.(e.target);
+        if (!window.MI?.copyText) throw Error('剪贴板不可用');
+        if (await window.MI.copyText(e.target) !== true) throw Error('剪贴板未确认成功');
         message('已复制：' + e.target);
       } catch { message('复制失败', true); }
     });
@@ -180,7 +191,8 @@ const QuickLaunch = (() => {
     q('ql-count').textContent = config ? config.entries.length + ' 个入口' : '';
     q('ql-search').disabled = loading || !config;
     if (q('ql-search-clear')) q('ql-search-clear').hidden = !query;
-    const visible = filtered();
+    root.classList.toggle('is-managing', managing);
+    const visible = orderedVisible();
     if (kbIdx >= visible.length) kbIdx = visible.length - 1;
     const keys = new Map((window.Shortcuts?.bindings() || []).map(b => [b.id, b.effectiveCombos]));
     const panelKeys = keys.get('tool-quick-launch') || [];
@@ -193,7 +205,7 @@ const QuickLaunch = (() => {
       if (!query && activeGroup && g.id !== activeGroup) return '';
       const items = visible.filter(e => e.groupId === g.id);
       if (query && !items.length) return '';
-      return '<section class="ql-group" data-group="' + esc(g.id) + '"><div class="ql-group-head"><h2>' + esc(g.name) + '</h2><span>' + items.length + '</span>'
+      return '<section class="ql-group' + (items.length ? '' : ' is-empty') + '" data-group="' + esc(g.id) + '"><div class="ql-group-head"><h2>' + esc(g.name) + '</h2><span>' + items.length + '</span>'
         + '<button type="button" class="ql-group-add" data-action="add" data-id="' + esc(g.id) + '" aria-label="' + esc('添加入口到分组：' + g.name) + '"' + (disabled ? ' disabled' : '') + '><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg><span>添加入口</span></button>'
         + (managing ? '<div class="ql-group-actions">' + button('group-rename', g.id, '改名', disabled)
           + button('group-up', g.id, '前移', disabled || !!query || gi === 0) + button('group-down', g.id, '后移', disabled || !!query || gi === config.groups.length - 1)
@@ -541,7 +553,7 @@ const QuickLaunch = (() => {
     }
   }
   function inferDropPrefill(file) {
-    const target = file?.path || '';
+    const target = window.myIDE?.fs?.pathOfDroppedFile?.(file) || file?.path || '';
     if (!target) return null;
     const isApp = /\.(exe|com|lnk|bat|cmd)$/i.test(target);
     const hasExt = /\.[a-z0-9]{1,8}$/i.test(target);
@@ -555,10 +567,12 @@ const QuickLaunch = (() => {
     if (inited) return;
     inited = true;
     const root = document.createElement('section'); root.id = 'quick-launch-main'; root.className = 'hidden'; root.setAttribute('aria-label', '快速启动');
-    root.innerHTML = '<header class="ql-head"><div><h1>快速启动</h1><span id="ql-count"></span></div><button id="ql-back"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8H3m4-4L3 8l4 4"/></svg><span>返回编辑器</span></button></header>'
-      + '<div class="ql-controls"><div class="ql-search-wrap"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5l3 3"/></svg><input id="ql-search" type="search" placeholder="搜索名称、路径或网页…（/ 聚焦 · ↑↓ 选择 · ↵ 启动）" aria-label="搜索快速启动入口"><button type="button" id="ql-search-clear" class="ql-search-clear" tabindex="-1" aria-label="清空搜索" hidden><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg></button></div><button id="ql-add" data-focus="add" class="ql-primary" title="添加入口" aria-label="添加入口"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg><span>添加入口</span></button></div>'
-      + '<div class="ql-toolbar"><button id="ql-group-add">添加分组</button><button id="ql-manage" aria-pressed="false">管理</button><span class="ql-toolbar-sep" aria-hidden="true"></span><button id="ql-import">导入</button><button id="ql-export">导出</button><button id="ql-keys">快捷键</button><button id="ql-reload">重新加载</button></div>'
-      + '<div id="ql-filter-bar" class="ql-filter-bar" hidden></div>'
+    root.innerHTML = '<header class="ql-head">'
+      + '<div class="ql-head-left"><h1>快速启动</h1><span id="ql-count"></span></div>'
+      + '<div class="ql-search-wrap"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5l3 3"/></svg><input id="ql-search" type="search" placeholder="搜索名称、路径或网页…（/ 聚焦 · ↑↓ 选择 · ↵ 启动）" aria-label="搜索快速启动入口"><button type="button" id="ql-search-clear" class="ql-search-clear" tabindex="-1" aria-label="清空搜索" hidden><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg></button></div>'
+      + '<div class="ql-head-actions"><button id="ql-add" data-focus="add" class="ql-primary" title="添加入口" aria-label="添加入口"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg><span>添加入口</span></button><button id="ql-back"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8H3m4-4L3 8l4 4"/></svg><span>返回编辑器</span></button></div>'
+      + '</header>'
+      + '<div class="ql-sub-bar"><div id="ql-filter-bar" class="ql-filter-bar" hidden></div><div class="ql-toolbar"><button id="ql-manage" aria-pressed="false">管理</button><button id="ql-group-add">添加分组</button><span class="ql-toolbar-sep" aria-hidden="true"></span><button id="ql-import">导入</button><button id="ql-export">导出</button><button id="ql-keys">快捷键</button><button id="ql-reload">重新加载</button></div></div>'
       + '<p id="ql-results" class="ql-results"></p><div id="ql-groups"></div><p id="ql-status" role="status" aria-live="polite"></p>';
     q('content').append(root);
     q('ql-back').onclick = () => { window.App.backToEditor(); q('tool-quick-launch')?.focus(); };
@@ -579,7 +593,7 @@ const QuickLaunch = (() => {
     q('ql-search').addEventListener('compositionend', () => { composing = false; });
     q('ql-search').onkeydown = ev => {
       if (composing || ev.isComposing || ev.keyCode === 229) return;
-      const list = filtered();
+      const list = orderedVisible();
       if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
         if (!list.length) return;
         ev.preventDefault();

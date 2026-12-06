@@ -1,4 +1,4 @@
-/* 快速启动主区：遵循 Calm UI 明度分层、悬浮岛屿分组、多列紧凑磁贴网格与渐进披露 */
+/* 快速启动主区：双层顶栏、开放式无框分组、沉静浮岛磁贴网格与渐进披露 */
 #quick-launch-main {
   position: absolute; inset: 0; z-index: 41;
   display: flex; flex-direction: column; min-width: 0;
@@ -9,7 +9,7 @@
 #quick-launch-main button, .ql-dialog button {
   font: inherit; padding: .45em .85em;
   color: var(--text); background: var(--bg-panel);
-  border: 1px solid var(--btn-border); border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--btn-border); border-radius: var(--ui-radius, 6px); cursor: pointer;
   transition: background-color .12s, border-color .12s, color .12s;
 }
 #quick-launch-main button:hover:not(:disabled),
@@ -29,122 +29,127 @@
   color: var(--on-accent, #fff);
 }
 
-/* 顶部区域：紧凑单行头 + 柔底融合搜索栏 + 极轻工具栏 */
+/* 第 1 层：标题 + 计数微胶囊 | 居中融合搜索胶囊 | 主 CTA + 幽灵返回键 */
 .ql-head {
   display: flex; align-items: center; justify-content: space-between;
-  flex-wrap: wrap; gap: 10px;
-  padding: 16px 24px 10px; flex-shrink: 0;
+  flex-wrap: wrap; gap: 10px 14px;
+  padding: 14px 24px 10px; flex-shrink: 0;
 }
-.ql-head > div { display: flex; align-items: center; gap: 10px; }
-.ql-head h1 { font-size: 1.35em; font-weight: 600; margin: 0; color: var(--text-bright, var(--text)); letter-spacing: -.01em; }
+.ql-head-left { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+.ql-head h1 { font-size: 1.3em; font-weight: 600; margin: 0; color: var(--text-bright, var(--text)); letter-spacing: -.01em; }
 #ql-count {
   display: inline-flex; align-items: center; height: 20px; padding: 0 8px;
   border-radius: 99px; font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums;
   color: var(--text-dim); background: color-mix(in srgb, var(--text) 7%, transparent);
 }
-#ql-back {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap;
-  height: 28px; padding: 0 10px; font-size: 12px;
-  background: transparent; border-color: var(--ui-line); color: var(--text-dim);
-}
-#ql-back:hover:not(:disabled) { color: var(--text-bright); background: var(--bg-hover); }
-
-.ql-controls { display: flex; gap: 8px; padding: 0 24px; flex-shrink: 0; }
 .ql-search-wrap {
-  display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 36px;
-  padding: 0 10px 0 12px;
+  display: flex; align-items: center; gap: 8px;
+  flex: 1 1 200px; max-width: 340px; min-width: 0; height: 32px;
+  padding: 0 10px 0 12px; margin: 0 auto;
   background: color-mix(in srgb, var(--text) 4.5%, var(--bg-panel));
-  color: var(--text-dim); border: 1px solid var(--ui-line); border-radius: 8px;
+  color: var(--text-dim); border: 1px solid var(--border-pane); border-radius: 999px;
   transition: background-color .12s, border-color .12s, box-shadow .12s;
 }
-.ql-search-wrap:hover { background: color-mix(in srgb, var(--text) 6%, var(--bg-panel)); }
+.ql-search-wrap:hover { background: color-mix(in srgb, var(--text) 6.5%, var(--bg-panel)); }
 .ql-search-wrap:focus-within {
   background: var(--bg-input, var(--bg-panel));
-  border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent);
+  border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent);
 }
-.ql-search-wrap > svg { flex-shrink: 0; }
+.ql-search-wrap > svg { width: 14px; height: 14px; flex-shrink: 0; opacity: .78; }
 #ql-search {
   min-width: 0; flex: 1; width: 100%; height: 100%; padding: 0;
   background: transparent; color: var(--text-bright, var(--text));
-  border: none; outline: none; font: inherit;
+  border: none; outline: none; font: inherit; font-size: .94em;
 }
 #quick-launch-main #ql-search:focus-visible { outline: none; }
-#ql-search::placeholder { color: var(--text-dim); opacity: .78; }
+#ql-search::placeholder { color: var(--text-dim); opacity: .76; }
 #quick-launch-main .ql-search-clear {
   flex: none; display: inline-flex; align-items: center; justify-content: center;
-  width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px;
+  width: 20px; height: 20px; padding: 0; border: 0; border-radius: 999px;
   background: transparent; color: var(--text-dim);
 }
 #quick-launch-main .ql-search-clear[hidden] { display: none; }
 #quick-launch-main .ql-search-clear:hover { background: var(--bg-hover); color: var(--text-bright); }
-
+.ql-head-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 #ql-add {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  height: 36px; padding: 0 14px; border-radius: 8px; white-space: nowrap;
+  height: 30px; padding: 0 12px; border-radius: var(--ui-radius, 6px); white-space: nowrap; font-size: .95em;
+}
+#ql-back {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px; white-space: nowrap;
+  height: 30px; padding: 0 10px; font-size: 12px; border-radius: var(--ui-radius, 6px);
+  background: transparent; border-color: transparent; color: var(--text-dim);
+}
+#ql-back:hover:not(:disabled) {
+  color: var(--text-bright); background: var(--bg-hover); border-color: var(--border-pane);
 }
 
-.ql-toolbar {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 3px;
-  padding: 8px 24px 6px; flex-shrink: 0;
+/* 第 2 层：左侧分组筛选胶囊 + 右侧极轻量工具按钮组 */
+.ql-sub-bar {
+  display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: 8px 12px;
+  padding: 2px 24px 10px; border-bottom: 1px solid var(--border-pane); flex-shrink: 0;
 }
-.ql-toolbar-sep { width: 1px; height: 14px; margin: 0 4px; background: var(--ui-line); }
-#quick-launch-main .ql-toolbar button {
-  font-size: 12px; height: 26px; padding: 0 9px; border-radius: 6px;
-  border-color: transparent; background: transparent; color: var(--text-dim);
-}
-#quick-launch-main .ql-toolbar button:hover:not(:disabled) {
-  background: var(--bg-hover); color: var(--text-bright);
-}
-#quick-launch-main #ql-manage[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
-  color: var(--accent); font-weight: 500;
-}
-
-/* 分组快速筛选胶囊条 */
 .ql-filter-bar {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
-  padding: 2px 24px 10px; flex-shrink: 0;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0;
 }
 .ql-filter-bar[hidden] { display: none; }
 #quick-launch-main .ql-filter-pill {
-  display: inline-flex; align-items: center; gap: 6px;
+  display: inline-flex; align-items: center; gap: 5px;
   height: 24px; padding: 0 10px; border-radius: 99px; font-size: 12px;
-  background: color-mix(in srgb, var(--text) 4%, var(--bg-panel));
-  border: 1px solid var(--ui-line); color: var(--text-dim);
+  background: transparent; border: 1px solid var(--border-pane); color: var(--text-dim);
 }
 #quick-launch-main .ql-filter-pill:hover {
   background: var(--bg-hover); color: var(--text-bright);
 }
 #quick-launch-main .ql-filter-pill.active {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 34%, transparent);
   color: var(--accent); font-weight: 600;
 }
 .ql-filter-n { font-size: 11px; opacity: .75; font-variant-numeric: tabular-nums; }
 
+.ql-toolbar {
+  margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 2px;
+}
+.ql-toolbar-sep { width: 1px; height: 12px; margin: 0 4px; background: var(--border-pane); }
+#quick-launch-main .ql-toolbar button {
+  font-size: 12px; height: 24px; padding: 0 8px; border-radius: var(--ui-radius, 6px);
+  border-color: transparent; background: transparent; color: var(--text-dim); opacity: .82;
+}
+#quick-launch-main .ql-toolbar button:hover:not(:disabled) {
+  opacity: 1; background: var(--bg-hover); color: var(--text-bright);
+}
+#quick-launch-main #ql-manage[aria-pressed="true"] {
+  opacity: 1;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  color: var(--accent); font-weight: 500;
+}
+
 .ql-results {
-  margin: 0; padding: 4px 24px 8px; font-size: 12px;
+  margin: 0; padding: 6px 24px 8px; font-size: 12px;
   color: var(--text-dim); border-bottom: 1px solid var(--border-pane); flex-shrink: 0;
 }
 .ql-results:empty { display: none; }
 
-/* 悬浮岛屿式分组容器 + 组内多列磁贴网格 */
+/* 开放式无框分组分区 + 沉静浮岛磁贴网格 */
 #ql-groups {
   flex: 1; min-height: 0; overflow: auto;
-  padding: 6px 24px 22px;
-  display: flex; flex-direction: column; gap: 12px;
+  padding: 18px 24px 24px;
+  display: flex; flex-direction: column; gap: 22px;
 }
 .ql-group {
   min-width: 0; display: flex; flex-direction: column;
-  padding: 12px 14px 14px;
-  background: var(--bg-panel);
-  border: 1px solid var(--border-pane);
-  border-radius: 10px;
+  padding: 0; background: transparent; border: 0; border-radius: 0;
+}
+.ql-group + .ql-group {
+  padding-top: 20px;
+  border-top: 1px solid var(--border-pane);
 }
 .ql-group-head {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 .ql-group-head h2 {
   font-size: 13px; font-weight: 600; margin: 0;
@@ -158,28 +163,37 @@
 }
 #quick-launch-main .ql-group-add {
   margin-left: auto; display: inline-flex; align-items: center; gap: 4px;
-  height: 24px; padding: 0 8px; border-radius: 6px; font-size: 11.5px;
+  height: 24px; padding: 0 8px; border-radius: var(--ui-radius, 6px); font-size: 11.5px;
   background: transparent; border-color: transparent; color: var(--text-dim);
+  opacity: 0; pointer-events: none;
+  transition: opacity .14s ease, background-color .12s, color .12s, border-color .12s;
+}
+.ql-group-head:hover .ql-group-add,
+.ql-group:focus-within .ql-group-add,
+.ql-group.is-empty .ql-group-add,
+.ql-group:has(.ql-empty) .ql-group-add,
+#quick-launch-main.is-managing .ql-group-add {
+  opacity: 1; pointer-events: auto;
 }
 #quick-launch-main .ql-group-add:hover:not(:disabled) {
   background: var(--bg-hover); color: var(--text-bright);
-  border-color: var(--ui-line);
+  border-color: var(--border-pane);
 }
 .ql-group-actions {
   display: flex; flex-wrap: wrap; gap: 4px; width: 100%;
   padding-top: 4px;
 }
 #quick-launch-main .ql-group-actions button {
-  padding: 3px 8px; font-size: 11.5px; border-radius: 5px;
+  padding: 3px 8px; font-size: 11.5px; border-radius: var(--ui-radius, 6px);
 }
 
 .ql-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
-  align-content: start; gap: 8px; flex: 1; min-height: 0;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
+  align-content: start; gap: 10px; flex: 1; min-height: 0;
 }
 .ql-card {
-  position: relative; min-width: 0; border-radius: 8px;
+  position: relative; min-width: 0; border-radius: var(--ui-radius, 6px);
 }
 .ql-grip {
   display: flex; justify-content: flex-end; padding: 2px 4px;
@@ -188,26 +202,30 @@
 .ql-card[draggable="false"] .ql-grip { cursor: default; opacity: .5; }
 
 #quick-launch-main .ql-open {
-  display: grid; grid-template-columns: 32px minmax(0, 1fr);
+  display: grid; grid-template-columns: 34px minmax(0, 1fr);
   align-content: center; align-items: center;
-  width: 100%; min-height: 58px; text-align: left;
-  column-gap: 10px; row-gap: 2px;
-  padding: 9px 28px 9px 11px; border-radius: 8px;
-  background: color-mix(in srgb, var(--text) 3.5%, var(--bg-panel));
-  border: 1px solid color-mix(in srgb, var(--text) 7%, transparent);
+  width: 100%; min-height: 60px; text-align: left;
+  column-gap: 11px; row-gap: 2px;
+  padding: 10px 28px 10px 12px;
+  border-radius: var(--ui-radius, 6px);
+  background: var(--panel-strong, var(--bg-panel));
+  border: 1px solid var(--border-pane);
+  transition: transform .14s ease, background-color .14s ease, border-color .14s ease, box-shadow .14s ease;
 }
-#quick-launch-main .ql-open:hover:not(:disabled) {
-  background: var(--bg-hover);
-  border-color: color-mix(in srgb, var(--accent) 38%, var(--ui-line));
+#quick-launch-main .ql-open:hover:not(:disabled):not([aria-disabled="true"]) {
+  transform: translateY(-1.5px);
+  background: color-mix(in srgb, var(--panel-strong, var(--bg-panel)) 84%, var(--bg-hover));
+  border-color: color-mix(in srgb, var(--accent) 44%, var(--border-pane));
+  box-shadow: 0 5px 14px -6px rgba(0, 0, 0, .28);
 }
 .ql-card.ql-kb-sel .ql-open {
-  background: color-mix(in srgb, var(--accent) 12%, var(--bg-panel));
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel-strong, var(--bg-panel)));
   border-color: var(--accent) !important;
   box-shadow: inset 2px 0 0 var(--accent);
 }
 #quick-launch-main .ql-card-menu {
   position: absolute; top: 6px; right: 6px; z-index: 2;
-  width: 22px; height: 22px; padding: 0; border: none; border-radius: 5px;
+  width: 22px; height: 22px; padding: 0; border: none; border-radius: var(--ui-radius, 6px);
   background: transparent; color: var(--text-dim);
   display: inline-flex; align-items: center; justify-content: center;
   opacity: 0; transition: opacity .12s, background-color .12s, color .12s;
@@ -222,8 +240,8 @@
 .ql-icon {
   grid-column: 1; grid-row: 1 / 4;
   display: flex; align-items: center; justify-content: center;
-  width: 32px; height: 32px; border-radius: 7px;
-  background: color-mix(in srgb, var(--text) 5%, transparent);
+  width: 34px; height: 34px; border-radius: var(--ui-radius, 6px);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
   color: var(--accent); overflow: hidden;
 }
 .ql-icon svg.ic { width: 18px; height: 18px; }
@@ -231,7 +249,7 @@
 .ql-web-badge {
   display: flex; align-items: center; justify-content: center;
   width: 100%; height: 100%; font-size: 13px; font-weight: 700; letter-spacing: 0;
-  border-radius: 7px;
+  border-radius: var(--ui-radius, 6px);
 }
 .ql-tone-accent { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
 .ql-tone-green { background: color-mix(in srgb, var(--green, #4ec985) 16%, transparent); color: var(--green, #4ec985); }
@@ -240,30 +258,32 @@
 .ql-tone-cyan { background: color-mix(in srgb, #38bdf8 16%, transparent); color: #38bdf8; }
 
 .ql-name {
-  grid-column: 2; font-size: 12.5px; font-weight: 500;
+  grid-column: 2; font-size: 13px; font-weight: 500;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   line-height: 1.35; color: var(--text-bright, var(--text));
 }
 .ql-type {
   grid-column: 2; font-size: 11px; color: var(--text-dim); opacity: .82;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-family: ui-monospace, Consolas, "Segoe UI", sans-serif;
+  font-family: var(--font-mono, ui-monospace, Consolas, "Segoe UI", sans-serif);
 }
 .ql-key {
   grid-column: 2; justify-self: start; margin-top: 2px;
-  font-size: 10.5px; padding: 0 5px; height: 16px; line-height: 16px;
+  font-size: 10.5px; padding: 0 5px; height: 16px; line-height: 15px;
   border-radius: 4px; color: var(--text-dim);
-  background: color-mix(in srgb, var(--text) 7%, transparent);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  border: 1px solid var(--border-pane);
   max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .ql-card-actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 4px; }
-#quick-launch-main .ql-card-actions button { padding: 3px 4px; font-size: 11px; border-radius: 5px; }
+#quick-launch-main .ql-card-actions button { padding: 3px 4px; font-size: 11px; border-radius: var(--ui-radius, 6px); }
 
 .ql-empty {
   grid-column: 1 / -1; display: flex; flex-direction: column;
   align-items: center; justify-content: center; gap: 5px;
-  margin: 0; padding: 14px 10px; font-size: 12px; line-height: 1.5;
+  margin: 0; padding: 16px 12px; font-size: 12px; line-height: 1.5;
   text-align: center; color: var(--text-dim);
+  border: 1px dashed var(--border-pane); border-radius: var(--ui-radius, 6px);
 }
 .ql-empty > svg.ic { width: 22px; height: 22px; opacity: .45; }
 .ql-empty strong { font-weight: 500; color: var(--text); }
@@ -277,24 +297,35 @@
 }
 #ql-status:empty { display: none; }
 
-/* 对话框 */
+/* 对话框（含由 styles.css 迁入的 .ql-dialog-head） */
 .ql-dialog {
   position: fixed; inset: 0; margin: auto; box-sizing: border-box;
   height: fit-content; width: min(34em, calc(100vw - 3em));
   max-height: calc(100vh - 3em); overflow: auto;
-  color: var(--text); background: var(--bg-panel);
-  border: 1px solid var(--btn-border); border-radius: 10px;
+  color: var(--text); background: var(--panel-strong, var(--bg-panel));
+  border: 1px solid var(--border-pane); border-radius: var(--island-radius, 10px);
   padding: 1.3em 1.4em; font-size: var(--tool-font, 13px);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .35);
 }
 .ql-dialog::backdrop { background: rgb(0 0 0 / 50%); }
+.ql-dialog .ql-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 1em; }
+.ql-dialog .ql-dialog-head h2 { margin: 0; font-size: 1.15em; color: var(--md-heading, var(--text-bright, var(--text))); }
+.ql-dialog .ql-dialog-head .x {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--ui-radius, 5px);
+  background: transparent; color: var(--text-dim); cursor: pointer;
+}
+.ql-dialog .ql-dialog-head .x:hover { color: var(--red); background: var(--bg-hover); }
+.ql-dialog .ql-dialog-head .x svg.ic { width: 13px; height: 13px; }
 .ql-dialog h2 { font-size: 1.15em; margin: 0; color: var(--text-bright, var(--text)); }
 .ql-dialog fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .ql-dialog label { display: flex; flex-direction: column; gap: .38em; margin-bottom: .85em; font-size: .95em; }
 .ql-dialog input, .ql-dialog select {
   box-sizing: border-box; width: 100%; padding: .52em .65em;
   color: var(--text); background: var(--bg-input, var(--bg));
-  border: 1px solid var(--btn-border); border-radius: 6px; font: inherit;
+  border: 1px solid var(--btn-border); border-radius: var(--ui-radius, 6px); font: inherit;
 }
+.ql-dialog input:focus, .ql-dialog select:focus { outline: none; border-color: var(--accent); }
 .ql-input-row { display: flex; gap: .5em; align-items: center; }
 .ql-input-row input { flex: 1; min-width: 0; }
 .ql-input-row button { flex: none; white-space: nowrap; }
@@ -311,7 +342,7 @@
 .ql-import-row > span { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: .3em; overflow-wrap: anywhere; }
 .ql-import-row span span { color: var(--text-dim); font-size: .9em; }
 .ql-import-row input:disabled + span { opacity: .7; }
-.ql-entry-dialog form { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: min(40em, calc(100vh - 6em)); }
+.ql-entry-dialog form { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: auto; max-height: calc(100vh - 6em); }
 .ql-entry-dialog fieldset { min-height: 0; overflow: auto; padding: .15em; }
 .ql-arg-row { display: flex; gap: .5em; margin-bottom: .5em; }
 .ql-arg-row input { flex: 1; min-width: 0; }
@@ -322,18 +353,27 @@
 .set-key-confirm { position: fixed; inset: 0; margin: auto; height: fit-content; max-height: calc(100vh - 3em); overflow: auto; box-sizing: border-box; width: min(40em, calc(100vw - 3em)); z-index: 1; font-size: var(--tool-font, 13px); }
 .set-key-confirm .m-body { overflow-wrap: anywhere; }
 
-/* 狭窄主区适配：保证 780px + 18px 字号下无任何横向溢出 */
+@media (prefers-reduced-motion: reduce) {
+  #quick-launch-main .ql-open,
+  #quick-launch-main .ql-group-add,
+  #quick-launch-main .ql-card-menu { transition: none; }
+  #quick-launch-main .ql-open:hover:not(:disabled):not([aria-disabled="true"]) { transform: none; }
+}
+
+/* 中等与狭窄主区适配：保证 780px + 18px 字号下无任何横向溢出 */
+@container (max-width: 720px) {
+  .ql-search-wrap { order: 3; flex: 1 1 100%; max-width: none; margin: 0; }
+}
 @container (max-width: 520px) {
-  .ql-head { padding: 14px 16px 8px; gap: 8px; }
-  .ql-head > div { gap: 8px; }
+  .ql-head { padding: 12px 16px 8px; gap: 8px; }
+  .ql-head-left { gap: 8px; }
   .ql-head h1 { font-size: 1.15em; }
   #quick-launch-main #ql-back { font-size: .82em; padding: 0 8px; }
-  .ql-controls { padding: 0 16px; gap: 8px; }
-  #quick-launch-main #ql-add { width: 40px; padding: 0; flex-shrink: 0; }
+  #quick-launch-main #ql-add { padding: 0 9px; }
   #ql-add span { display: none; }
-  .ql-toolbar { padding: 8px 16px 4px; gap: 3px; }
-  .ql-filter-bar { padding: 2px 16px 8px; }
+  .ql-sub-bar { padding: 2px 16px 8px; gap: 6px; }
   .ql-results { padding: 4px 16px 6px; }
-  #ql-groups { padding: 8px 16px 16px; }
-  .ql-group { padding: 10px; }
+  #ql-groups { padding: 14px 16px 18px; gap: 18px; }
+  .ql-group + .ql-group { padding-top: 16px; }
+  #ql-status { padding: 6px 16px; }
 }

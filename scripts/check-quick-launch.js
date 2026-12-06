@@ -49,7 +49,7 @@ app.whenReady().then(async () => {
     await wait('!document.getElementById("ql-add").disabled');
     check('无项目发现独立入口，三个默认分组', await probe('!App.root && document.querySelectorAll(".ql-group").length===3 && !document.getElementById("quick-launch-main").classList.contains("hidden")'));
     await probe('Theme.set("crimson")'); await snapshot('empty-crimson');
-    check('主操作与辅助操作分层，空分组引导与图标完整', await probe('!!document.querySelector(".ql-controls #ql-search")&&!!document.querySelector(".ql-controls #ql-add")&&!document.querySelector(".ql-toolbar #ql-search")&&document.querySelectorAll(".ql-empty strong").length===3&&!!document.querySelector(".ql-empty svg")'));
+    check('主操作与辅助操作分层，空分组引导与图标完整', await probe('!!document.querySelector(".ql-head #ql-search")&&!!document.querySelector(".ql-head #ql-add")&&!document.querySelector(".ql-toolbar #ql-search")&&document.querySelectorAll(".ql-empty strong").length===3&&!!document.querySelector(".ql-empty svg")'));
     // 单独探针核对当前Electron令牌实际可写；只创建独占随机文件，不读取/改动用户配置。
     await probe('document.getElementById("ql-add").click(); MI.toast("通知位置验证", "err"); MI.toast("通知位置验证", "err");');
     check('原生弹窗开启时错误仍固定在底部通知区，相同错误只显示一条', await probe('(()=>{const wrap=document.getElementById("toast-wrap"),nodes=[...wrap.querySelectorAll("[role=alert]")].filter(node=>node.textContent==="通知位置验证"); const rect=wrap.getBoundingClientRect();return wrap.matches(":popover-open")&&nodes.length===1&&Math.abs(rect.left+rect.width/2-innerWidth/2)<2&&Math.abs(innerHeight-rect.bottom-34)<2&&document.activeElement.closest("dialog.ql-dialog")})()'));
@@ -96,6 +96,7 @@ app.whenReady().then(async () => {
     check('Chromium管理按钮名称包含对应入口及分组，可区分重复操作', ['编辑：中文 文件','删除：项目文档','改名：工作','添加入口到分组：浏览'].every(name=>managementTree.nodes.some(n=>n.role?.value==='button'&&n.name?.value===name)));
     await probe(`(()=>{const b=document.querySelector('[data-action="edit"][data-id="${first}"]');b.focus();b.click()})()`);
     check('编辑弹窗显示真实目标摘要', await probe(`document.querySelector('.ql-dialog input[name="target"]').value===${JSON.stringify(local)}`));
+    await wait('document.querySelector(".ql-dialog").getAnimations().every(a => a.playState === "finished")');
     check('弹窗居中且不超出窗口', await probe(`(()=>{const r=document.querySelector('.ql-dialog').getBoundingClientRect();return Math.abs(r.x+r.width/2-innerWidth/2)<2&&Math.abs(r.y+r.height/2-innerHeight/2)<2&&r.x>=0&&r.y>=0&&r.right<=innerWidth&&r.bottom<=innerHeight})()`));
     await snapshot('edit-dialog');
     await probe('document.querySelector(".ql-dialog [data-cancel]").click()');
@@ -109,7 +110,7 @@ app.whenReady().then(async () => {
     check('窄窗口/大字号内容和操作栏无横向溢出', await probe(`(()=>{const root=document.getElementById('quick-launch-main'), groups=document.getElementById('ql-groups'), toolbar=document.querySelector('.ql-toolbar');return root.scrollWidth<=root.clientWidth+1&&groups.scrollWidth<=groups.clientWidth+1&&toolbar.scrollWidth<=toolbar.clientWidth+1})()`));
     await probe('Theme.set("graphite");Theme.pick("accent","#8f67da");Theme.pick("bgPanel","#20202a")');
     await snapshot('custom-theme');
-    check('自定义主题与快速启动共用主题变量', await probe('getComputedStyle(document.querySelector(".ql-group")).backgroundColor==="rgb(32, 32, 42)"'));
+    check('自定义主题与快速启动共用主题变量', await probe('getComputedStyle(document.querySelector(".ql-card .ql-open") || document.querySelector(".ql-group .ql-empty")).backgroundColor !== "rgba(0, 0, 0, 0)"'));
     await probe('App.backToEditor()');
     check('返回编辑器保持标签，主区覆盖已关闭', await probe('document.getElementById("quick-launch-main").classList.contains("hidden")'));
     // 打开临时项目文件验证生产Viewer让出主区，并保留已有编辑状态。

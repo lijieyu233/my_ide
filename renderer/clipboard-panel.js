@@ -65,6 +65,7 @@ function rowIndexMap() {
 
 function syncSelectionUi() {
   const host = q('clip-list'); if (!host) return;
+  host.dataset.multi = selection.size > 1 ? '1' : '0';
   for (const node of host.querySelectorAll('[data-clip-id]')) {
     const on = selection.has(node.dataset.clipId);
     node.classList.toggle('selected', on);
@@ -611,6 +612,18 @@ async function pinSelection(picked) {
 
   function install() {
     if (initialized) return; initialized = true;
+    const filterHost = q('clip-filters');
+    if (filterHost && !filterHost.querySelector('.clip-filter-seg')) {
+      const seg = document.createElement('div');
+      seg.className = 'clip-filter-seg';
+      seg.setAttribute('role', 'tablist');
+      seg.setAttribute('aria-label', '条目类型筛选');
+      const filterButtons = [...filterHost.querySelectorAll('[data-clip-filter]')];
+      if (filterButtons.length) {
+        filterHost.insertBefore(seg, filterButtons[0]);
+        for (const btn of filterButtons) seg.append(btn);
+      }
+    }
     q('clip-search')?.addEventListener('input', event => { query = event.target.value; renderList(); });
     q('clip-filters')?.addEventListener('click', event => {
       const button = event.target.closest('[data-clip-filter]');

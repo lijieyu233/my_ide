@@ -14,6 +14,7 @@ const LaunchPanel = (() => {
   let collapsed = {};        // 分类折叠
   let timer = null, statusPoll = null;
   let inited = false;
+  let renderedEntryId = null;
   const operations = new Map(), outcomes = new Map();
   let statusSerial = 0, configSerial = 0, revision = 0, checkedAt = 0, statusError = '', configError = '';
   let batch = null, batchReport = null, configBusy = false, configLoading = false;
@@ -107,7 +108,7 @@ const LaunchPanel = (() => {
       q('lm-operation-retry').hidden = !(value && !value.ok); q('lm-operation-retry').disabled = !!pending || blockedConfig();
     } else q('lm-operation').hidden = true;
     for (const id of ['launch-start-all', 'launch-stop-all']) if (q(id)) q(id).disabled = !!batch || blockedConfig() || !!operations.size || !!statusError;
-    for (const id of ['launch-add', 'launch-import', 'launch-dialog-ok']) if (q(id)) q(id).disabled = blockedConfig() || !!operations.size;
+    for (const id of ['launch-add', 'launch-import', 'launch-dialog-ok', 'lm-empty-add']) if (q(id)) q(id).disabled = blockedConfig() || !!operations.size;
     document.querySelectorAll('.lp-keep').forEach(k => { k.disabled = blockedConfig(); });
     const parts = [configLoading && '正在读取配置，请等待', configError && '配置暂不可用', statusError && '状态暂不可用'];
     if (batch) parts.push('全部' + labels[batch.kind] + '：' + batch.done + '/' + batch.items.length + '，请等待');
@@ -387,7 +388,7 @@ const LaunchPanel = (() => {
       q('lm-log-query').addEventListener('compositionend', () => { composing = false; query(); });
       q('launch-main').addEventListener('keydown', ev => {
         if (blocked() || composing || ev.isComposing || ev.keyCode === 229) return;
-        if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'f') { ev.preventDefault(); ev.stopPropagation(); find(true); }
+        if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'f') { if (!current) return; ev.preventDefault(); ev.stopPropagation(); find(true); }
         else if (ev.key === 'Escape' && current && current.searchOpen) { ev.preventDefault(); ev.stopPropagation(); find(false); }
         else if (ev.key === 'Enter' && ev.target === q('lm-log-query')) { ev.preventDefault(); ev.stopPropagation(); move(ev.shiftKey ? -1 : 1); }
       });
@@ -449,20 +450,29 @@ const LaunchPanel = (() => {
     return { text, full, tone };
   }
 
+  function showStopAct(s, caps) {
+    return !!(s.alive || detectedRunning(s) || (caps.stop && !caps.start));
+  }
+
+  function closeEntryMore() {
+    const more = q('launch-main')?.querySelector('details.launch-entry-more');
+    if (more && more.open) more.open = false;
+  }
+
   function cardHtml(e) {
     const s = stOf(e.id);
     const sel = e.id === selectedId ? ' sel' : '';
     const run = detectedRunning(s) ? ' run' : '';
     const dot = detectedRunning(s) ? 'launch-dot on' : 'launch-dot';
     const url = resolvedOpenUrl(e), caps = capabilities(e), busy = operations.has(e.id) || configBusy;
-    const summary = cardStatus(e);
+    const summary = cardStatus(e), stopVisible = showStopAct(s, caps);
     return '<div class="launch-card' + run + sel + '" data-id="' + esc(e.id) + '" title="点击在右侧查看详情与日志">'
       + '<div class="launch-card-head">'
       + '<span class="' + dot + '"></span>'
       + '<span class="launch-nm" title="' + esc(e.name) + '">' + esc(e.name) + '</span>'
       + '<span class="launch-acts">'
-      + '<button class="vt-btn lp-btn act-idle' + (s.alive ? ' hide' : '') + '" data-act="start" title="启动"' + (busy || !caps.start ? ' disabled' : '') + '>' + ICO_PLAY + '</button>'
-      + '<button class="vt-btn lp-btn act-run' + (s.alive ? '' : ' hide') + '" data-act="stop" title="停止（须确认归属）"' + (busy || !caps.stop ? ' disabled' : '') + '>' + ICO_STOP + '</button>'
+      + '<button class="vt-btn lp-btn act-idle' + (stopVisible ? ' hide' : '') + '" data-act="start" title="启动"' + (busy || !caps.start ? ' disabled' : '') + '>' + ICO_PLAY + '</button>'
+      + '<button class="vt-btn lp-btn act-run' + (stopVisible ? '' : ' hide') + '" data-act="stop" title="停止（须确认归属）"' + (busy || !caps.stop ? ' disabled' : '') + '>' + ICO_STOP + '</button>'
       + (url ? '<button class="vt-btn lp-btn act-open" data-act="open" title="打开页面 ' + esc(url) + '">' + ICO_OPEN + '</button>' : '')
       + '</span></div><div class="launch-card-meta"><span class="launch-state" data-tone="' + summary.tone + '" title="' + esc(summary.full) + '">' + esc(summary.text) + '</span>'
       + (e.port ? '<span class="launch-port" title="端口 ' + Number(e.port) + '">:' + Number(e.port) + '</span>' : '')
@@ -481,8 +491,9 @@ const LaunchPanel = (() => {
       el.classList.toggle('run', detectedRunning(s));
       const bStart = el.querySelector('.act-idle'), bStop = el.querySelector('.act-run');
       const e = byId(id), caps = capabilities(e), busy = operations.has(id) || !!s.operation || configBusy;
-      if (bStart) { bStart.classList.toggle('hide', !!s.alive && !caps.start); bStart.disabled = busy || !caps.start; }
-      if (bStop) { bStop.classList.toggle('hide', !s.alive && !caps.stop); bStop.disabled = busy || !caps.stop; }
+      const stopVisible = showStopAct(s, caps);
+      if (bStart) { bStart.classList.toggle('hide', stopVisible); bStart.disabled = busy || !caps.start; }
+      if (bStop) { bStop.classList.toggle('hide', !stopVisible); bStop.disabled = busy || !caps.stop; }
       const summary = cardStatus(e), state = el.querySelector('.launch-state');
       state.textContent = summary.text; state.title = summary.full; state.dataset.tone = summary.tone;
     }
@@ -494,19 +505,42 @@ const LaunchPanel = (() => {
     const main = q('launch-main');
     if (!main || main.classList.contains('hidden')) return;
     const e = selectedId ? byId(selectedId) : null;
+    const nextEntryId = e ? e.id : null;
+    if (nextEntryId !== renderedEntryId) {
+      renderedEntryId = nextEntryId;
+      closeEntryMore();
+    }
     const name = q('lm-name'), port = q('lm-port'), dot = q('lm-dot'), meta = q('lm-meta');
     if (!e) {
+      if (!main.classList.contains('is-empty')) main.classList.add('is-empty');
       name.textContent = '—';
       port.textContent = '';
       dot.className = 'launch-dot';
-      meta.innerHTML = '<span class="launch-empty">从左侧选择一个终端，这里显示它的状态与日志。</span>';
-      delete meta.dataset.values;
+      const hasEntries = cfg.entries.length > 0;
+      const emptyKey = '__empty:' + (hasEntries ? cfg.entries[0].id : 'none');
+      if (meta.dataset.values !== emptyKey) {
+        meta.dataset.values = emptyKey;
+        meta.innerHTML = '<div class="launch-main-empty-card">'
+          + '<span class="launch-main-empty-ic" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9.5 9.5l5 2.5-5 2.5z"/></svg></span>'
+          + '<div class="launch-main-empty-title">' + (hasEntries ? '选择一个启动项' : '尚未配置启动项') + '</div>'
+          + '<div class="launch-main-empty-sub">' + (hasEntries ? '从左侧列表选择一个终端或脚本，查看状态、详情与实时日志。' : '添加常用服务、开发脚本或调试命令，集中管理启停与输出日志。') + '</div>'
+          + '<div class="launch-main-empty-acts">'
+          + (hasEntries
+            ? '<button id="lm-empty-first" type="button" class="lp-foot-btn primary">查看首个条目</button><button id="lm-empty-add" type="button" class="lp-foot-btn">新建启动项</button>'
+            : '<button id="lm-empty-add" type="button" class="lp-foot-btn primary">新建启动项</button>')
+          + '</div></div>';
+        const firstBtn = q('lm-empty-first');
+        if (firstBtn) firstBtn.onclick = () => { if (cfg.entries.length) selectEntry(cfg.entries[0].id, { refresh: false }); };
+        const addBtn = q('lm-empty-add');
+        if (addBtn) addBtn.onclick = () => openDialog(null);
+      }
       q('lm-log').textContent = '';
       logReader.show(null);
       for (const id of ['lm-start', 'lm-stop', 'lm-restart', 'lm-open', 'lm-edit', 'lm-del']) q(id).disabled = true;
       refreshOperationUI();
       return;
     }
+    if (main.classList.contains('is-empty')) main.classList.remove('is-empty');
     for (const id of ['lm-start', 'lm-stop', 'lm-restart', 'lm-open', 'lm-edit', 'lm-del']) q(id).disabled = false;
     const s = stOf(e.id);
     name.textContent = e.name;
@@ -840,9 +874,15 @@ const LaunchPanel = (() => {
     on('lm-stop', () => { const e = byId(selectedId); if (e) act(e, 'stop'); });
     on('lm-restart', () => { const e = byId(selectedId); if (e) act(e, 'restart'); });
     on('lm-open', () => { const e = byId(selectedId); if (e && resolvedOpenUrl(e)) L().openUrl(resolvedOpenUrl(e)); });
-    on('lm-edit', () => { const e = byId(selectedId); if (e) openDialog(e); });
-    on('lm-del', () => { if (selectedId) removeEntry(selectedId); });
+    on('lm-edit', () => { closeEntryMore(); const e = byId(selectedId); if (e) openDialog(e); });
+    on('lm-del', () => { closeEntryMore(); if (selectedId) removeEntry(selectedId); });
 
+    document.addEventListener('click', (ev) => {
+      if (!ev.target.closest('details.launch-entry-more')) closeEntryMore();
+    });
+
+    const form = q('launch-form');
+    if (form) form.addEventListener('submit', (ev) => { ev.preventDefault(); submitDialog(); });
     const ok = q('launch-dialog-ok');
     if (ok) ok.addEventListener('click', (ev) => { ev.preventDefault(); submitDialog(); });
     const closeDlg = () => {
