@@ -550,6 +550,7 @@ function createBwView(tabId) {
     else if (input.control && !input.alt && k === 'w') cmd = 'close-tab';
     else if (input.control && !input.alt && k === 'tab') cmd = input.shift ? 'previous-tab' : 'next-tab';
     else if (k === 'f11' && !input.control && !input.alt && !input.shift) cmd = 'fullscreen';
+    else if (k === 'f10' && !input.control && !input.alt && !input.shift) cmd = 'immersive';
     else if (k === 'escape' && browserFullscreen.active) cmd = 'exit-fullscreen';
     if (cmd) {
       ev.preventDefault();
@@ -598,13 +599,41 @@ function createBwView(tabId) {
   });
   return view;
 }
-ipcMain.handle('browser:view-open', (_e, url, tabId) => {
+let bwHideDesired = false;
+let bwActiveSnapshotRevision = 0;
+function applyBwBounds(view, rect) {
+  if (!view || !rect) return;
+  const z = mainWindow ? mainWindow.webContents.getZoomFactor() : 1;
+  view.setBounds({
+    x: Math.round(rect.x * z), y: Math.round(rect.y * z),
+    width: Math.max(0, Math.round(rect.width * z)), height: Math.max(0, Math.round(rect.height * z)),
+  });
+}
+ipcMain.handle('browser:view-open', (_e, url, tabId, bounds) => {
   try {
     if (!mainWindow || _e.sender !== mainWindow.webContents) return { error: '窗口不可用' };
     bwVisibilityRevision++;
+    bwHideDesired = false;
     const v = tabId ? browserTabViews.activate(tabId) : ensureBwView();
+    const cv = mainWindow.contentView;
+    if (Array.isArray(cv.children)) {
+      for (const child of [...cv.children]) {
+        if (child !== v && browserTabViews.owns(child)) {
+          try { cv.removeChildView(child); } catch {}
+        }
+      }
+    }
     bwView = v;
-    mainWindow.contentView.addChildView(v);
+    // 挂载前先写入当前占位矩形，防止复用视图携上次全屏或旧尺寸 bounds 闪现遮挡宿主 UI
+    if (bounds && Number.isFinite(bounds.x) && Number.isFinite(bounds.y) && Number.isFinite(bounds.width) && Number.isFinite(bounds.height) && bounds.width > 0 && bounds.height > 0) {
+      applyBwBounds(v, bounds);
+    }
+    const overlays = Array.isArray(cv.children) ? cv.children.filter(c => c !== v && !browserTabViews.owns(c)) : [];
+    cv.addChildView(v);
+    for (const ov of overlays) { try { cv.addChildView(ov); } catch {} }
+    if (typeof aiApprovalView !== 'undefined' && aiApprovalView && !aiApprovalView.webContents?.isDestroyed?.()) {
+      try { cv.addChildView(aiApprovalView); } catch {}
+    }
     if (url) {
       const revision = (bwNavigationRevision.get(v) || 0) + 1;
       bwNavigationRevision.set(v, revision);
@@ -637,37 +666,45 @@ ipcMain.handle('browser:view-bounds', (_e, rect) => {
   if (!bwView || !rect) return;
   // 渲染层上报的是 CSS 像素；宿主整窗缩放（Ctrl+=，zoomFactor≠1）时 CSS 像素≠窗口 DIP，
   // 不换算会让原生视图错位：偏移出占位区（左侧空白）甚至盖住侧栏/工具条（左侧按钮失效）
-  const z = mainWindow ? mainWindow.webContents.getZoomFactor() : 1;
-  bwView.setBounds({
-    x: Math.round(rect.x * z), y: Math.round(rect.y * z),
-    width: Math.max(0, Math.round(rect.width * z)), height: Math.max(0, Math.round(rect.height * z)),
-  });
+  applyBwBounds(bwView, rect);
 });
 ipcMain.handle('browser:view-hide', async (event, options) => {
   if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) return { ok: false };
-  const revision = ++bwVisibilityRevision, view = bwView;
-  let image = null, timer;
-  // 原生网页总在宿主HTML上方；弹窗期间以当前帧承接背景，实例和页面脚本继续保留。
-  // 加载中的页面可能还没有可截取的帧，直接让位，避免原生视图挡住弹窗。
-  if (options?.snapshot && view && !view.webContents.isDestroyed() && !view.webContents.isLoading()) {
-    try {
-      const capture = async () => {
-        // 隐藏窗口首次请求会唤醒合成器，却可能拿到空帧；下一帧才有实际画面。
-        for (let n = 0; n < 3; n++) {
-          if (view.webContents.isDestroyed() || revision !== bwVisibilityRevision) return null;
-          const shot = await view.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true });
-          if (!shot.isEmpty()) return shot;
-          await new Promise(resolve => setTimeout(resolve, 50));
-        }
-        return null;
-      };
-      const shot = await Promise.race([capture(), new Promise(resolve => { timer = setTimeout(() => resolve(null), 1500); })]);
-      if (shot && !shot.isEmpty()) image = shot.toDataURL();
-    } catch {} finally { clearTimeout(timer); }
+  const wantSnapshot = !!options?.snapshot;
+  const revision = ++bwVisibilityRevision;
+  bwHideDesired = true;
+  if (!wantSnapshot) {
+    bwView = null;
+    browserTabViews.detachAll(mainWindow.contentView);
+    return { ok: true, image: null };
   }
-  if (revision !== bwVisibilityRevision) return { ok: false, stale: true };
-  if (view && mainWindow) { try { mainWindow.contentView.removeChildView(view); } catch {} }
-  if (options?.snapshot && options.focus !== false && !mainWindow?.webContents.isFocused()) mainWindow?.webContents.focus();
+  const view = bwView || browserTabViews.active;
+  let image = null, timer;
+  bwActiveSnapshotRevision = revision;
+  // 原生网页总在宿主HTML上方；弹窗期间单次极短（<=120ms）非阻塞快照，拿不到直接让位。
+  if (view && !view.webContents.isDestroyed() && !view.webContents.isLoading()) {
+    try {
+      const captureOnce = async () => {
+        if (view.webContents.isDestroyed() || !bwHideDesired || revision !== bwVisibilityRevision) return null;
+        const shot = await view.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true });
+        return shot && !shot.isEmpty() ? shot : null;
+      };
+      const shot = await Promise.race([captureOnce(), new Promise(resolve => { timer = setTimeout(() => resolve(null), 120); })]);
+      if (shot && !shot.isEmpty()) image = shot.toDataURL();
+    } catch {} finally {
+      clearTimeout(timer);
+      if (bwActiveSnapshotRevision === revision) bwActiveSnapshotRevision = 0;
+    }
+  } else if (bwActiveSnapshotRevision === revision) {
+    bwActiveSnapshotRevision = 0;
+  }
+  if (!bwHideDesired) return { ok: false, stale: true };
+  if (revision === bwVisibilityRevision || bwActiveSnapshotRevision <= revision) {
+    bwView = null;
+    browserTabViews.detachAll(mainWindow.contentView);
+  }
+  if (revision !== bwVisibilityRevision) return { ok: false, stale: true, image: null };
+  if (options.focus !== false && !mainWindow?.webContents.isFocused()) mainWindow?.webContents.focus();
   return { ok: true, image };
 });
 ipcMain.handle('browser:view-nav', (_e, cmd) => {

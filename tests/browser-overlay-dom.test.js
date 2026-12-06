@@ -1,0 +1,430 @@
+const assert = require('assert/strict');
+const fs = require('fs');
+const path = require('path');
+const { JSDOM } = require('jsdom');
+const { createService } = require('../src/main/browser/browser-tab-views');
+const { createService: createToolShortcuts } = require('../src/main/browser/tool-shortcuts');
+
+const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+let passed = 0;
+
+function fixture(options = {}) {
+  const dom = new JSDOM(fs.readFileSync(path.join(__dirname, '../renderer/index.html'), 'utf8'), {
+    url: 'https://overlay.test',
+    runScripts: 'outside-only',
+    pretendToBeVisual: true,
+  });
+  const w = dom.window;
+  const d = w.document;
+  const calls = [];
+  let activeTool = options.initialTool ?? 'browser';
+  let collapsed = false;
+
+  w.MI = { toast() {} };
+  w.Theme = { current: () => 'crimson', isLight: () => false };
+  w.App = {
+    root: null,
+    getTool: () => activeTool,
+    showTool(name) {
+      if (activeTool === 'browser' && name !== 'browser') w.BrowserPanel.hide();
+      activeTool = name;
+      if (name === 'browser') w.BrowserPanel.show();
+    },
+    switchTool(name) { this.showTool(name); },
+    closeBrowser() { this.showTool('project'); },
+    setEditorCollapsed(next) {
+      collapsed = !!next;
+      d.body.classList.toggle('editor-collapsed', collapsed);
+      if (activeTool === 'browser') w.BrowserPanel.syncEditorVisibility();
+    },
+    toggleSidebar(next) { d.body.classList.toggle('sidebar-collapsed', next); },
+    toggleRightSidebar(next) { d.body.classList.toggle('rsb-collapsed', next); },
+    isEditorFullscreen: () => false,
+    setEditorFullscreen() {},
+  };
+  w.Modal = {
+    stack: [],
+    show(box) {
+      const mask = d.getElementById('modal-mask');
+      mask.classList.remove('hidden');
+      mask.append(box);
+      this.stack.push(box);
+    },
+    hide() {
+      this.stack.pop()?.remove();
+      if (!this.stack.length) d.getElementById('modal-mask').classList.add('hidden');
+    },
+    prompt: async () => '名称',
+    confirm: async () => true,
+  };
+  w.myIDE = {
+    browser: {
+      viewOpen: async (url, id, bounds) => {
+        calls.push({ op: 'open', url, id, bounds: bounds || null });
+        return { ok: true };
+      },
+      viewHide: async (opts) => {
+        calls.push({ op: 'hide', snapshot: !!opts?.snapshot });
+        return { ok: true, image: opts?.snapshot ? 'data:image/png;base64,AA==' : null };
+      },
+      viewBounds: rect => calls.push({ op: 'bounds', rect }),
+      viewNav: async command => calls.push({ op: 'nav', command }),
+      closeTabs: async ids => calls.push({ op: 'close', ids }),
+      selectTab: async id => calls.push({ op: 'select', id }),
+      setColorScheme: async () => ({ ok: true }),
+      onState() {},
+      onCmd: cb => { w.__browserCmd = cb; },
+      onNewTab() {},
+    },
+  };
+
+  w.eval(fs.readFileSync(path.join(__dirname, '../renderer/browser-tabs.js'), 'utf8'));
+  w.eval(fs.readFileSync(path.join(__dirname, '../renderer/browser.js'), 'utf8'));
+  w.BrowserPanel.init();
+
+  const viewEl = d.getElementById('browser-view');
+  const setViewRect = rect => {
+    Object.defineProperty(viewEl, 'getBoundingClientRect', {
+      value: () => ({ x: 0, y: 0, left: 0, top: 0, right: rect.width || 0, bottom: rect.height || 0, width: 0, height: 0, ...rect }),
+      configurable: true,
+    });
+  };
+  if (options.viewRect !== false) {
+    setViewRect(options.viewRect || { x: 240, y: 72, left: 240, top: 72, right: 1200, bottom: 820, width: 960, height: 748 });
+  }
+
+  return {
+    w,
+    d,
+    calls,
+    setTool: name => { activeTool = name; },
+    setViewRect,
+    q: sel => d.querySelector(sel),
+    close() { w.BrowserPanel.hide(); w.close(); },
+  };
+}
+
+async function test(name, fn) {
+  fn();
+  passed++;
+  console.log('ok ' + name);
+}
+
+async function testDom(name, fn, options) {
+  const f = fixture(options);
+  try {
+    await fn(f);
+    passed++;
+    console.log('ok ' + name);
+  } finally {
+    f.close();
+  }
+}
+
+(async () => {
+  await test('browserTabViews.detachAll() 一次性摘除多个遗留挂载视图并忽略已脱离视图', () => {
+    const removed = [];
+    const cv = {
+      children: [],
+      removeChildView(v) {
+        removed.push(v.id);
+        this.children = this.children.filter(item => item !== v);
+      },
+    };
+    const externalOverlay = { id: 'approval-view' };
+    const service = createService({
+      getWindow: () => ({ contentView: cv }),
+      createView: id => ({ id, webContents: { isDestroyed: () => false, close() {} } }),
+    });
+    const a = service.activate('tab-a');
+    const b = service.activate('tab-b');
+    const c = service.activate('tab-c');
+    // 模拟 bwView 失配导致池内多个视图及审批视图同时挂在 contentView 中
+    cv.children.push(a, b, c, externalOverlay);
+    assert.equal(service.owns(a), true);
+    assert.equal(service.owns(externalOverlay), false);
+
+    service.detachAll(cv);
+    assert.deepEqual(removed.sort(), ['tab-a', 'tab-b', 'tab-c']);
+    assert.deepEqual(cv.children, [externalOverlay], '仅摘除浏览器池内视图，不误伤审批视图');
+
+    // 再次调用 detachAll：已脱离视图应静默忽略，不抛错且不重复 removeChildView
+    const before = removed.length;
+    service.detachAll(cv);
+    assert.equal(removed.length, before);
+  });
+
+  await test('tool-shortcuts 白名单包含 tool-ai 与 ai-toggle', () => {
+    const service = createToolShortcuts();
+    const res = service.set([
+      { id: 'tool-ai', combos: ['ctrl+alt+a'] },
+      { id: 'ai-toggle', combos: ['alt+1'] },
+    ]);
+    assert.equal(res.ok, true);
+    assert.equal(service.match({ type: 'keyDown', key: 'a', control: true, alt: true }), 'tool-ai');
+    assert.equal(service.match({ type: 'keyDown', key: '1', alt: true }), 'ai-toggle');
+  });
+
+  await testDom('切走工具、切回编辑器、零尺寸与折叠状态均摘除视图并阻止 go()/presentTab() 挂载', async f => {
+    const { w, calls, setTool, setViewRect } = f;
+    w.BrowserPanel.show();
+    w.BrowserPanel.go('https://first.test');
+    await tick();
+
+    const firstOpen = calls.find(c => c.op === 'open');
+    assert(firstOpen, '正常状态允许挂载');
+    assert.deepEqual(JSON.parse(JSON.stringify(firstOpen.bounds)), { x: 240, y: 72, width: 960, height: 748 }, 'viewOpen 提前携带 #browser-view 矩形');
+
+    // 1. 切到其他工具（即使 visible 状态未同步清零，App.getTool() !== browser 也禁止挂载）
+    calls.length = 0;
+    setTool('project');
+    w.BrowserPanel.go('https://blocked-by-tool.test');
+    w.BrowserPanel.newTab('https://blocked-tab.test');
+    await tick();
+    assert.equal(calls.filter(c => c.op === 'open').length, 0, '非浏览器工具期间禁止 viewOpen');
+    assert(calls.some(c => c.op === 'hide' && c.snapshot === false), '检测到非浏览器工具时立即 0ms hide');
+
+    // 2. 切回编辑器（BrowserPanel.hide）后，go() / newTab() 只更新状态，绝不挂回前景
+    setTool('browser');
+    w.BrowserPanel.show();
+    calls.length = 0;
+    w.App.showTool('project');
+    assert(calls.some(c => c.op === 'hide' && c.snapshot === false), '切走浏览器触发非快照 hide');
+    calls.length = 0;
+    w.BrowserPanel.go('https://after-hide.test');
+    w.BrowserPanel.newTab('https://after-hide-2.test');
+    await tick();
+    assert.equal(calls.filter(c => c.op === 'open').length, 0, '面板隐藏后 go()/presentTab() 禁止 viewOpen');
+
+    // 3. 切回浏览器时自动挂载最新待访问页，且零宽/零高矩形禁止挂载
+    w.App.showTool('browser');
+    await tick();
+    assert.equal(calls.filter(c => c.op === 'open').length, 1);
+    assert.equal(calls.find(c => c.op === 'open').url, 'https://after-hide-2.test');
+
+    calls.length = 0;
+    setViewRect({ x: 0, y: 0, width: 0, height: 0 });
+    w.BrowserPanel.go('https://zero-rect.test');
+    await tick();
+    assert.equal(calls.filter(c => c.op === 'open').length, 0, '零尺寸容器禁止 viewOpen');
+    assert(calls.some(c => c.op === 'hide' && c.snapshot === false), '零尺寸时摘除已挂载视图');
+  });
+
+  await testDom('Modal、<dialog open>、#toolbar-more-pop、#theme-menu、.resize-drag-overlay 等浮层均隐藏并阻止挂载穿透', async f => {
+    const { w, d, calls, q } = f;
+    w.BrowserPanel.show();
+    w.BrowserPanel.go('https://base.test');
+    await tick();
+
+    const scenarios = [
+      {
+        name: '设置 Modal (#modal-mask)',
+        open() {
+          const box = d.createElement('div');
+          box.id = 'set-box';
+          w.Modal.show(box);
+        },
+        close() { w.Modal.hide(); },
+      },
+      {
+        name: '<dialog open>',
+        open() {
+          const dlg = d.createElement('dialog');
+          dlg.setAttribute('open', '');
+          d.body.append(dlg);
+          this._el = dlg;
+        },
+        close() { this._el.remove(); },
+      },
+      {
+        name: '#toolbar-more-pop',
+        open() { q('#toolbar-more-pop').hidden = false; },
+        close() { q('#toolbar-more-pop').hidden = true; },
+      },
+      {
+        name: '#theme-menu',
+        open() {
+          let menu = q('#theme-menu');
+          if (!menu) {
+            menu = d.createElement('div');
+            menu.id = 'theme-menu';
+            menu.hidden = true;
+            d.body.append(menu);
+          }
+          menu.hidden = false;
+        },
+        close() { q('#theme-menu').hidden = true; },
+      },
+      {
+        name: '.resize-drag-overlay',
+        open() {
+          const ov = d.createElement('div');
+          ov.className = 'resize-drag-overlay';
+          d.body.append(ov);
+          this._el = ov;
+        },
+        close() { this._el.remove(); },
+      },
+      {
+        name: '.git-float-menu',
+        open() {
+          const el = d.createElement('div');
+          el.className = 'git-float-menu';
+          d.body.append(el);
+          this._el = el;
+        },
+        close() { this._el.remove(); },
+      },
+      {
+        name: '#statusbar.sb-fonts-open',
+        open() { q('#statusbar').classList.add('sb-fonts-open'); },
+        close() { q('#statusbar').classList.remove('sb-fonts-open'); },
+      },
+      {
+        name: '.ai-reading-pop',
+        open() {
+          const el = d.createElement('div');
+          el.className = 'ai-reading-pop';
+          q('#ai-panel').append(el);
+          this._el = el;
+        },
+        close() { this._el.remove(); },
+      },
+    ];
+
+    for (let i = 0; i < scenarios.length; i++) {
+      const sc = scenarios[i];
+      calls.length = 0;
+      sc.open();
+      await tick();
+      assert(calls.some(c => c.op === 'hide'), sc.name + ' 打开时触发 viewHide');
+
+      const hidesAtOpen = calls.length;
+      const targetUrl = 'https://blocked-' + i + '.test';
+      w.BrowserPanel.go(targetUrl);
+      w.BrowserPanel.newTab('https://blocked-tab-' + i + '.test');
+      await tick();
+      assert.equal(calls.slice(hidesAtOpen).filter(c => c.op === 'open').length, 0, sc.name + ' 打开期间 go()/presentTab() 不得调用 viewOpen');
+
+      calls.length = 0;
+      sc.close();
+      await tick();
+      const opens = calls.filter(c => c.op === 'open');
+      assert.equal(opens.length, 1, sc.name + ' 关闭后应立即恢复挂载，实际 ' + opens.length);
+      assert.equal(opens[0].url, 'https://blocked-tab-' + i + '.test', sc.name + ' 关闭后加载最新目标地址');
+    }
+  });
+
+  await testDom('浮层已开着时切入浏览器，关闭浮层后能正确恢复显示（不黑屏）', async f => {
+    const { w, d, calls, q } = f;
+    // 先把一个网页存进活动标签并隐藏浏览器面板
+    w.BrowserPanel.show();
+    w.BrowserPanel.go('https://saved.test');
+    await tick();
+    w.App.showTool('project');
+    await tick();
+
+    // 在非浏览器页打开一个浮层（例如 #toolbar-more-pop 和 <dialog open> 依次测试）
+    calls.length = 0;
+    q('#toolbar-more-pop').hidden = false;
+    w.App.showTool('browser');
+    await tick();
+    assert.equal(calls.filter(c => c.op === 'open').length, 0, '带浮层切入浏览器时不立即挂载');
+
+    // 关闭浮层 → 必须恢复挂载，不能因为 presentTab 漏置 overlayHid 而黑屏
+    q('#toolbar-more-pop').hidden = true;
+    await tick();
+    assert.equal(calls.filter(c => c.op === 'open').length, 1, '关闭浮层后恢复显示（不黑屏）');
+
+    // 再测在浮层打开状态下切换标签（activateTab / presentTab）
+    const firstId = w.BrowserPanel.activeTabId;
+    w.BrowserPanel.newTab('https://second-tab.test');
+    const secondId = w.BrowserPanel.activeTabId;
+    await tick();
+
+    const dlg = d.createElement('dialog');
+    dlg.setAttribute('open', '');
+    d.body.append(dlg);
+    await tick();
+
+    calls.length = 0;
+    w.BrowserPanel.activateTab(firstId);
+    await tick();
+    assert.equal(calls.filter(c => c.op === 'open').length, 0, '浮层开着切标签也不挂载');
+    dlg.remove();
+    await tick();
+    assert.equal(calls.filter(c => c.op === 'open').length, 1, '关闭浮层后恢复显示切换后的标签');
+    assert.equal(w.BrowserPanel.activeTabId, firstId);
+    assert.notEqual(firstId, secondId);
+  });
+
+  await testDom('地址栏下拉选中/回车关闭 #bw-dd 并正常导航，F10 折叠态忽略，reveal 只挂载一次', async f => {
+    const { w, d, calls, q } = f;
+    w.BrowserPanel.show();
+    w.BrowserPanel.addHistory('https://hist.test', '历史页');
+    await tick();
+
+    // 模拟输入触发 #bw-dd 展开，然后按回车导航
+    const input = q('#bw-url');
+    input.value = 'hist';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    await tick();
+    assert(!q('#bw-dd').classList.contains('hidden'), '输入触发下拉建议');
+
+    calls.length = 0;
+    input.value = 'https://enter-from-dd.test';
+    input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await tick();
+    assert(q('#bw-dd').classList.contains('hidden'), '回车后关闭下拉');
+    assert.equal(calls.filter(c => c.op === 'open').length, 1, '从下拉回车仍正常挂载一次');
+
+    // editor-collapsed 状态下按 F10 不得把已隐藏的编辑区拉出
+    w.App.setEditorCollapsed(true);
+    await tick();
+    assert(d.body.classList.contains('editor-collapsed'));
+    d.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'F10', bubbles: true, cancelable: true }));
+    assert(d.body.classList.contains('editor-collapsed'), 'F10 在折叠态被忽略');
+    assert.equal(w.BrowserPanel.immersive, false);
+    w.__browserCmd?.('immersive');
+    assert.equal(w.BrowserPanel.immersive, false, '转发的 immersive 命令在折叠态同样忽略');
+    w.App.setEditorCollapsed(false);
+
+    // aiOperation('reveal') 不连续触发 3 次 viewOpen
+    w.App.showTool('project');
+    w.App.setEditorCollapsed(true);
+    calls.length = 0;
+    w.BrowserPanel.aiOperation('reveal', { url: 'https://reveal.test' });
+    await tick();
+    assert.equal(calls.filter(c => c.op === 'open').length, 1, 'reveal 只挂载一次 viewOpen');
+  });
+
+  await testDom('renderEmpty() 收藏胶囊升级为 badge+title+host，最近访问行含 .be-row-ic SVG 图标', async f => {
+    const { w, q } = f;
+    w.BrowserPanel.addHistory('https://example.org/docs', '文档示例');
+    w.BrowserPanel.show();
+    await tick();
+
+    const chips = [...q('#be-favs').querySelectorAll('.be-chip')];
+    assert(chips.length >= 5, '收藏胶囊存在');
+    const gh = chips.find(c => c.querySelector('.be-chip-title')?.textContent === 'GitHub');
+    assert(gh, '包含 .be-chip-title 为 GitHub 的紧凑卡片');
+    assert.equal(gh.querySelector('.be-chip-badge')?.textContent, 'G', '首字母微徽章');
+    assert.equal(gh.querySelector('.be-chip-host')?.textContent, 'github.com', '副域名展示');
+
+    const rows = [...q('#be-history').querySelectorAll('.be-row')];
+    assert.equal(rows.length, 1, '最近访问渲染 1 条');
+    assert(rows[0].querySelector('.be-row-ic svg.ic'), '最近访问行左侧含内联 SVG 图标');
+    assert.equal(rows[0].querySelector('.be-nm')?.textContent, '文档示例');
+    assert.equal(rows[0].querySelector('.be-host')?.textContent, 'example.org');
+
+    // 点击仍可正常导航
+    rows[0].click();
+    await tick();
+    assert.equal(w.BrowserPanel.url, 'https://example.org/docs');
+  });
+
+  console.log('浏览器遮挡与新标签页 DOM ' + passed + ' 通过 / 0 失败');
+})().catch(error => {
+  console.error(error.stack || error);
+  process.exitCode = 1;
+});

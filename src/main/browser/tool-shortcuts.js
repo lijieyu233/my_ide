@@ -1,6 +1,6 @@
 // 原生网页只接受宿主登记的工具和面板快捷键。
 const panelToggles = new Set(['toggle-sidebar', 'button:btn-editor-collapse', 'toggle-sidebar-right']);
-const allowed=new Set(['tool-sessions','tool-clipboard','tool-project','tool-outline','search-panel','commit-tool-window','tool-browser','tool-bookshelf','tool-remote','tool-db','tool-tasks','tool-launch','tool-quick-launch','git-log',...panelToggles]);
+const allowed=new Set(['tool-sessions','tool-clipboard','tool-project','tool-outline','search-panel','commit-tool-window','tool-browser','tool-bookshelf','tool-remote','tool-db','tool-tasks','tool-launch','tool-quick-launch','git-log','tool-ai','ai-toggle',...panelToggles]);
 function createService(){
  let keys=new Map();
  return {

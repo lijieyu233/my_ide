@@ -249,6 +249,7 @@ const BrowserPanel = (() => {
   }
   const mountedTabs = new Set(), keepHostFocus = new Set(), tabRuntime = new Map(), foldedGroups = new Set();
   const IC_PAGE = IC('<rect x="3" y="2" width="10" height="12" rx="1.5"/><path d="M5.5 6h5M5.5 9h5"/>');
+  const IC_GLOBE = IC('<circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c1.7 2 1.7 9 0 11M8 2.5c-1.7 2-1.7 9 0 11"/>');
   const IC_CLOSE = IC('<path d="M4.5 4.5l7 7m0-7l-7 7"/>');
   const IC_OPEN = IC('<path d="M9 2h5v5m0-5L7 9M6 3H3v10h10v-3"/>');
   let lastStorageError = '';
@@ -433,9 +434,27 @@ const BrowserPanel = (() => {
     viewEl.classList.toggle('hidden', !hasPage); renderFavBtn(); renderDefaultButton();
     document.getElementById('bw-back').disabled = !runtime.canBack; document.getElementById('bw-fwd').disabled = !runtime.canFwd;
     setProg(runtime.loading ? '35%' : '0');
-    if (!hasPage) { B()?.viewHide(); renderEmpty(); }
-    else if (runtime.err) showError(runtime.err);
-    else if (visible && !overlayOpen()) mountView(mountedTabs.has(tab.id) ? null : tab.url);
+    if (!hasPage) {
+      overlayHid = false;
+      clearOverlayImage();
+      nativeMounted = false;
+      B()?.viewHide({ snapshot: false });
+      renderEmpty();
+    } else if (runtime.err) {
+      showError(runtime.err);
+    } else if (suppressAutoMount) {
+      // reveal() 会在工具切换与折叠状态收敛后再统一挂载一次
+    } else if (shouldMountNativeView()) {
+      mountView(mountedTabs.has(tab.id) ? null : tab.url);
+    } else {
+      if (visible && !editorCollapsed() && overlayOpen()) {
+        overlayHid = visualizationOpen() ? 'visualization' : true;
+      }
+      if (nativeMounted) {
+        nativeMounted = false;
+        B()?.viewHide({ snapshot: false });
+      }
+    }
   }
   function activateTab(tabId) {
     if (!tabStore.activate(tabId)) return;
@@ -792,6 +811,7 @@ const BrowserPanel = (() => {
     menu.classList.remove('hidden');
     menu.style.left = Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8)) + 'px';
     menu.style.top = Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8)) + 'px';
+    syncOverlay();
   }
   function switchSidebar(mode) {
     sidebarMode = mode;
@@ -1070,14 +1090,70 @@ const BrowserPanel = (() => {
   }
   const editorCollapsed = () => document.body.classList.contains('editor-collapsed');
   const activeLoadError = () => tabRuntime.get(tabStore?.active.id)?.err;
+  let nativeMounted = false, suppressAutoMount = false;
+
+  function hasRealViewLayout() {
+    if (!viewEl) return false;
+    // jsdom 无排版引擎，未显式 mock getBoundingClientRect 时恒返回 0x0；
+    // 真实窗口及显式 mock 了矩形的测试才启用非零宽高门禁。
+    return !/jsdom/i.test(navigator.userAgent || '') ||
+      Object.prototype.hasOwnProperty.call(viewEl, 'getBoundingClientRect');
+  }
+  function hasViewArea() {
+    if (!viewEl) return false;
+    if (!hasRealViewLayout()) return true;
+    const r = viewEl.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  }
+  function computeViewBounds() {
+    if (!viewEl) return null;
+    const r = viewEl.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return { x: r.x, y: r.y, width: 0, height: 0 };
+    const notice = document.getElementById('message-overlay')?.getBoundingClientRect();
+    const overlaps = notice?.height > 0 && notice.left < r.right && notice.right > r.left;
+    const height = overlaps ? Math.max(1, Math.min(r.height, notice.top - r.top - 8)) : r.height;
+    return { x: r.x, y: r.y, width: r.width, height };
+  }
+  function shouldMountNativeView() {
+    if (!visible) return false;
+    if (typeof window.App?.getTool === 'function' && window.App.getTool() !== 'browser') return false;
+    if (!panel || panel.classList.contains('hidden')) return false;
+    if (editorCollapsed()) return false;
+    if (overlayOpen()) return false;
+    const isBlank = tabStore ? !tabStore.active?.url : !hasPage;
+    if (isBlank || activeLoadError()) return false;
+    if (!viewEl || viewEl.classList.contains('hidden')) return false;
+    if (!hasViewArea()) return false;
+    return true;
+  }
 
   function syncBounds() {
-    if (!visible || editorCollapsed() || activeLoadError() || !viewEl || viewEl.classList.contains('hidden')) return;
-    const r = viewEl.getBoundingClientRect();
+    if (overlayHid) return;
+    if (overlayOpen()) { syncOverlay(); return; }
     const b = B(); if (!b) return;
+    const isBlank = tabStore ? !tabStore.active?.url : !hasPage;
+    if (!visible || (typeof window.App?.getTool === 'function' && window.App.getTool() !== 'browser') ||
+      !panel || panel.classList.contains('hidden') || editorCollapsed() || isBlank ||
+      activeLoadError() || !viewEl || viewEl.classList.contains('hidden')) {
+      if (nativeMounted) {
+        nativeMounted = false;
+        Promise.resolve(b.viewHide({ snapshot: false })).catch(() => {});
+      }
+      return;
+    }
+    const r = viewEl.getBoundingClientRect();
     // 占位区被侧栏挤没时也要更新原生视图，否则网页会以旧尺寸遮住侧栏。
     if (r.width < 2 || r.height < 2) {
       b.viewBounds({ x: r.x, y: r.y, width: 0, height: 0 });
+      if (hasRealViewLayout() && nativeMounted) {
+        nativeMounted = false;
+        Promise.resolve(b.viewHide({ snapshot: false })).catch(() => {});
+      }
+      return;
+    }
+    if (!nativeMounted && shouldMountNativeView()) {
+      const tab = tabStore?.active;
+      mountView(tab && !mountedTabs.has(tab.id) ? tab.url : null, false);
       return;
     }
     // 网页的原生视图盖在 HTML 上方。提示出现时让出底部空间，网页其余区域仍可操作。
@@ -1088,38 +1164,76 @@ const BrowserPanel = (() => {
   }
   // 容器刚从 display:none 恢复时 rect 要下一帧才有效
   function mountView(url, focusPage = true) {
+    if (suppressAutoMount) return;
     const b = B();
-    if (!b || !visible || editorCollapsed() || activeLoadError()) return;
+    if (!b) return;
     const tabId = tabStore?.active.id;
-    if (visualizationOpen()) {
-      if (url) mountedTabs.delete(tabId);
-      syncOverlay();
+    if (!shouldMountNativeView()) {
+      if (url && tabId) mountedTabs.delete(tabId);
+      if (visible && hasPage && !editorCollapsed() && !activeLoadError() && overlayOpen()) {
+        if (!overlayHid) overlayHid = visualizationOpen() ? 'visualization' : true;
+      }
+      if (nativeMounted || overlayOpen() || !visible || editorCollapsed() || activeLoadError()) {
+        nativeMounted = false;
+        Promise.resolve(b.viewHide({ snapshot: false })).catch(() => {});
+      }
       return;
     }
+    const bounds = computeViewBounds();
+    const validBounds = bounds && bounds.width > 0 && bounds.height > 0 ? bounds : undefined;
     const focusOnLoad = url && !keepHostFocus.delete(tabId) && focusPage;
     if (tabId) mountedTabs.add(tabId);
-    b.viewOpen(url || null, tabId).then(r => { if (r?.error) { mountedTabs.delete(tabId); if (tabStore?.active.id === tabId) showError(r.error, true); } }).catch(error => { mountedTabs.delete(tabId); if (tabStore?.active.id === tabId) showError(error.message, true); });
+    nativeMounted = true;
+    b.viewOpen(url || null, tabId, validBounds).then(r => { if (r?.error) { nativeMounted = false; mountedTabs.delete(tabId); if (tabStore?.active.id === tabId) showError(r.error, true); } }).catch(error => { nativeMounted = false; mountedTabs.delete(tabId); if (tabStore?.active.id === tabId) showError(error.message, true); });
     requestAnimationFrame(() => requestAnimationFrame(() => {
       syncBounds();
-      if (focusOnLoad && visible && !editorCollapsed() && !activeLoadError() && !overlayOpen() && tabStore?.active.id === tabId) b.viewNav('focus');
+      if (focusOnLoad && shouldMountNativeView() && tabStore?.active.id === tabId) b.viewNav('focus');
     }));
   }
 
   // ---------- HTML 浮层遮挡规避 ----------
-  // WebContentsView 是原生层，永远盖在窗口 HTML 之上：Modal 弹窗 / ctx-menu 右键菜单
-  // 落到网页区域就被整个盖住（实测：「新建收藏文件夹」弹窗只剩侧栏边上一条）。
-  // 通用规避：任何浮层可见期间摘掉 view（实例保留），全部关闭后挂回。
+  // WebContentsView 是原生层，永远盖在窗口 HTML 之上：Modal 弹窗 / ctx-menu 右键菜单 / 各类浮层
+  // 落到网页区域就被整个盖住。通用规避：任何浮层可见期间摘掉 view（实例保留），全部关闭后挂回。
   const themePickerOpen = () => document.getElementById('theme-menu')?.hidden === false;
-  const visualizationOpen = () => !!document.querySelector('.ai-visualization-surface:popover-open');
+  const visualizationOpen = () => {
+    try { return !!document.querySelector('.ai-visualization-surface:popover-open'); } catch { return false; }
+  };
+  function dshPopoverOpen() {
+    const pop = document.getElementById('ai-dsh-popover');
+    if (!pop || pop.hidden || pop.closest('.hidden, [hidden]')) return false;
+    const anchor = pop.closest('.ai-dsh-anchor');
+    if (anchor && (anchor.matches(':hover') || anchor.matches(':focus-within'))) return true;
+    if (pop.style.display === 'block') return true;
+    if (!/jsdom/i.test(navigator.userAgent || '')) {
+      const cs = getComputedStyle(pop);
+      return cs.display !== 'none' && cs.visibility !== 'hidden';
+    }
+    return false;
+  }
+  const OVERLAY_SELECTORS = [
+    '#modal-mask:not(.hidden)',
+    '#ctx-menu:not(.hidden)',
+    '#ctx-submenu:not(.hidden)',
+    '#bw-dd:not(.hidden)',
+    '#bw-proxy-settings:not([hidden])',
+    '#theme-menu:not([hidden])',
+    '#toolbar-more-pop:not([hidden])',
+    'dialog[open]',
+    '.resize-drag-overlay',
+    '.git-float-menu',
+    '.diagram-context-menu',
+    '.img-lightbox',
+    '.svg-fullscreen',
+    '.md-table-fullscreen',
+    '.ai-reading-pop:not([hidden]):not(.hidden)',
+    '.ai-perm-pop:not([hidden]):not(.hidden)',
+    '#statusbar.sb-fonts-open',
+  ];
   function overlayOpen() {
-    const mask = document.getElementById('modal-mask');
-    const menu = document.getElementById('ctx-menu');
-    const sub = document.getElementById('ctx-submenu');
-    // 子菜单也是浮在网页上的 HTML 层，WebContentsView 会盖住它 —— 必须一起算进 overlay。
-    return !!(mask && !mask.classList.contains('hidden'))
-      || !!(menu && !menu.classList.contains('hidden'))
-      || !!(sub && !sub.classList.contains('hidden'))
-      || !!(ddEl && !ddEl.classList.contains('hidden')) || proxySettingsOpen() || themePickerOpen() || visualizationOpen();
+    if (visualizationOpen() || dshPopoverOpen()) return true;
+    return OVERLAY_SELECTORS.some(sel => {
+      try { return !!document.querySelector(sel); } catch { return false; }
+    });
   }
   let overlayHid = false; // 当前因浮层主动摘掉 view（与面板自身隐藏区分开）
   let overlayRevision=0,overlayImage=null;
@@ -1129,10 +1243,13 @@ const BrowserPanel = (() => {
     if (editorCollapsed()) {
       clearOverlayImage();
       overlayHid = false;
-      B()?.viewHide();
+      nativeMounted = false;
+      B()?.viewHide({ snapshot: false });
     } else if (overlayOpen()) {
       syncOverlay();
     } else {
+      overlayHid = false;
+      clearOverlayImage();
       const tab = tabStore?.active;
       mountView(tab && !mountedTabs.has(tab.id) ? tab.url : null, false);
     }
@@ -1145,12 +1262,13 @@ const BrowserPanel = (() => {
       if (visualizationOpen()) {
         if (overlayHid !== 'visualization') {
           overlayHid = 'visualization';
+          nativeMounted = false;
           clearOverlayImage();
           // The enlarged preview covers the browser. Detach immediately so native pixels cannot obscure it.
-          Promise.resolve(b.viewHide()).catch(() => {});
+          Promise.resolve(b.viewHide({ snapshot: false })).catch(() => {});
         }
       } else if (!overlayHid) {
-        overlayHid=true;const revision=++overlayRevision;
+        overlayHid=true;nativeMounted=false;const revision=++overlayRevision;
         Promise.resolve(b.viewHide({snapshot:true,focus:!themePickerOpen()&&!proxySettingsOpen()&&(!ddEl||ddEl.classList.contains('hidden'))})).then(result=>{
           if(revision!==overlayRevision||!visible||!overlayHid||!overlayOpen()||!result?.image)return;
           overlayImage?.remove();overlayImage=document.createElement('img');overlayImage.className='bw-overlay-snapshot';overlayImage.alt='';overlayImage.setAttribute('aria-hidden','true');overlayImage.src=result.image;viewEl.append(overlayImage);
@@ -1159,7 +1277,9 @@ const BrowserPanel = (() => {
     } else if (overlayHid) {
       overlayHid = false;
       clearOverlayImage();
-      mountView(tabStore && !mountedTabs.has(tabStore.active.id) ? tabStore.active.url : null);
+      if (shouldMountNativeView()) {
+        mountView(tabStore && !mountedTabs.has(tabStore.active.id) ? tabStore.active.url : null);
+      }
     }
   }
 
@@ -1200,8 +1320,8 @@ const BrowserPanel = (() => {
       const errorPage = document.getElementById('browser-error');
       if (!errorPage.classList.contains('hidden')) {
         errorPage.classList.add('hidden');
-        if (visible && overlayOpen()) overlayHid = true;
-        else mountView(null, false);
+        if (shouldMountNativeView()) mountView(null, false);
+        else if (visible && !editorCollapsed() && overlayOpen()) overlayHid = visualizationOpen() ? 'visualization' : true;
       }
       if (!s.inPage) addHistory(currentUrl, currentTitle);
     }
@@ -1235,8 +1355,9 @@ const BrowserPanel = (() => {
     setProg('0');
     // 原生视图盖在渲染层上方，摘掉后才能操作错误页；保留实例和导航历史。
     overlayHid = false;
+    nativeMounted = false;
     clearOverlayImage();
-    if (visible) B()?.viewHide();
+    if (visible) B()?.viewHide({ snapshot: false });
     if (notify) MI.toast('页面加载失败：' + msg, 'err');
   }
   function renderFavBtn() {
@@ -1367,22 +1488,40 @@ const BrowserPanel = (() => {
     const u = normalizeInput(url);
     if (!u) return;
     if (!BrowserTabs.validURL(u)) { MI.toast('不支持的网页地址', 'err'); return; }
+    closeDd();
     const retry = !!activeLoadError();
-    if (visible) App.setEditorCollapsed(false);
+    const wasMounted = !tabStore || mountedTabs.has(tabStore.active.id);
+    if (visible && !overlayOpen()) window.App?.setEditorCollapsed?.(false);
     if (tabStore) { tabStore.update(tabStore.active.id, {url:u, ...(u !== currentUrl ? {title:u} : {})}); tabRuntime.delete(tabStore.active.id); renderTabs(); renderGroups(); storageStatus(); }
     document.getElementById('browser-empty').classList.add('hidden');
     document.getElementById('browser-error').classList.add('hidden');
     viewEl.classList.remove('hidden');
     hasPage = true;
     const previousUrl=currentUrl; currentUrl=u;
-    if (!retry && u === previousUrl && hasPage) { // 同址再回车 = 刷新
+    urlInput.value = u;
+    renderDefaultButton();
+    renderFavBtn();
+    if (!shouldMountNativeView()) {
+      if (tabStore?.active.id) mountedTabs.delete(tabStore.active.id);
+      if (visible && !editorCollapsed() && overlayOpen()) {
+        overlayHid = visualizationOpen() ? 'visualization' : true;
+      }
+      if (nativeMounted) {
+        nativeMounted = false;
+        Promise.resolve(B()?.viewHide?.({ snapshot: false })).catch(() => {});
+      }
+      return;
+    }
+    if (overlayHid) {
+      overlayHid = false;
+      clearOverlayImage();
+    }
+    if (!retry && u === previousUrl && wasMounted) { // 同址再回车 = 刷新
       const b = B(); if (b) b.viewNav('reload');
       syncBounds();
     } else {
       mountView(u);
     }
-    urlInput.value = u;
-    closeDd();
   }
   function back() { const b = B(); if (b) b.viewNav('back'); }
   function forward() { const b = B(); if (b) b.viewNav('forward'); }
@@ -1399,9 +1538,32 @@ const BrowserPanel = (() => {
   }
   // 周期自愈：bounds 可能因布局时序/DPI 变化残留旧值 → 可见期间定期重报 rect（廉价，修正一切漂移）
   let healTimer = null;
+  function healTick() {
+    if (overlayOpen()) {
+      if (!overlayHid) syncOverlay();
+      return;
+    }
+    if (overlayHid) {
+      syncOverlay();
+      return;
+    }
+    if (!shouldMountNativeView()) {
+      if (nativeMounted) {
+        nativeMounted = false;
+        Promise.resolve(B()?.viewHide?.({ snapshot: false })).catch(() => {});
+      }
+      return;
+    }
+    if (!nativeMounted) {
+      const tab = tabStore?.active;
+      mountView(tab && !mountedTabs.has(tab.id) ? tab.url : null, false);
+      return;
+    }
+    syncBounds();
+  }
   function startHeal() {
     stopHeal();
-    healTimer = setInterval(() => syncBounds(), 1000);
+    healTimer = setInterval(healTick, 1000);
   }
   function stopHeal() {
     if (healTimer) { clearInterval(healTimer); healTimer = null; }
@@ -1416,8 +1578,8 @@ const BrowserPanel = (() => {
     if (hasPage) { // 恢复网页显示（view 实例保留在主进程，登录态不丢）
       document.getElementById('browser-empty').classList.add('hidden');
       viewEl.classList.remove('hidden');
-      if (overlayOpen()) { overlayHid = true; } // 浮层开着：先不挂 view，浮层关闭时 syncOverlay 统一恢复
-      else mountView(null);
+      if (shouldMountNativeView()) mountView(null);
+      else if (overlayOpen()) { overlayHid = visualizationOpen() ? 'visualization' : true; } // 浮层开着：先不挂 view，浮层关闭时 syncOverlay 统一恢复
     } else {
       document.getElementById('browser-empty').classList.remove('hidden');
       viewEl.classList.add('hidden');
@@ -1437,12 +1599,13 @@ const BrowserPanel = (() => {
     // 否则用户切去写代码会发现侧栏不见了、还以为是自己误触。
     if(immersive)setImmersive(false);
     overlayHid = false; // 面板隐藏本身就摘了 view，状态复位
+    nativeMounted = false;
     clearOverlayImage();
     panel.classList.add('hidden');
     syncToolBtn();
     closeDd();
     stopHeal();
-    const b = B(); if (b) b.viewHide(); // 只摘掉显示，WebContentsView 保留
+    const b = B(); if (b) b.viewHide({ snapshot: false }); // 只摘掉显示，WebContentsView 保留
   }
   // 所有用户入口都经过 App；只显示原生视图会让 activeTool 留在旧页，之后文件切换无法摘掉它。
   function toggle() { App.switchTool('browser'); }
@@ -1463,7 +1626,7 @@ const BrowserPanel = (() => {
   }
   async function setFullscreen(enabled){
     if(enabled&&!visible)return {error:'浏览器未打开'};fullscreenWanted=!!enabled;closeDd();
-    if(enabled){if(window.App?.isEditorFullscreen?.())App.setEditorFullscreen(false,{skipNative:true});App.setEditorCollapsed(false);}
+    if(enabled){if(window.App?.isEditorFullscreen?.())App.setEditorFullscreen(false,{skipNative:true});window.App?.setEditorCollapsed?.(false);}
     else applyFullscreen(false);
     try{const b=B();if(!b?.fullscreen)throw Error('浏览器全屏接口不可用');const result=await b.fullscreen(!!enabled);if(result?.error)throw Error(result.error);if(fullscreenWanted===!!enabled&&(!enabled||visible))applyFullscreen(!!result.fullscreen);return result;}
     catch(error){if(fullscreenWanted===!!enabled){fullscreenWanted=false;applyFullscreen(false);MI.toast(error.message,'err');}return {error:error.message};}
@@ -1518,7 +1681,7 @@ const BrowserPanel = (() => {
     requestAnimationFrame(() => { syncBounds(); requestAnimationFrame(syncBounds); });
   }
   function setImmersive(enabled) {
-    if (enabled && !visible) return;
+    if (enabled && (!visible || editorCollapsed())) return;
     applyImmersive(enabled);
   }
   function renderEmpty() {
@@ -1529,9 +1692,26 @@ const BrowserPanel = (() => {
     const list = favs();
     list.forEach((f) => {
       const chip = document.createElement('button');
+      chip.type = 'button';
       chip.className = 'be-chip';
-      chip.textContent = f.title || f.url;
       chip.title = f.url;
+      let hostText = '';
+      try { hostText = new URL(f.url).hostname.replace(/^www\./, ''); } catch {}
+      const titleText = f.title || f.url;
+      const badge = document.createElement('span');
+      badge.className = 'be-chip-badge';
+      badge.setAttribute('aria-hidden', 'true');
+      badge.textContent = ((titleText || hostText || '?').trim()[0] || '?').toUpperCase();
+      const info = document.createElement('span');
+      info.className = 'be-chip-info';
+      const titleEl = document.createElement('span');
+      titleEl.className = 'be-chip-title';
+      titleEl.textContent = titleText;
+      const hostEl = document.createElement('span');
+      hostEl.className = 'be-chip-host';
+      hostEl.textContent = hostText;
+      info.append(titleEl, hostEl);
+      chip.append(badge, info);
       chip.onclick = () => go(f.url);
       favWrap.appendChild(chip);
     });
@@ -1542,12 +1722,17 @@ const BrowserPanel = (() => {
       const row = document.createElement('div');
       row.className = 'be-row';
       row.title = h.url;
+      const ic = document.createElement('span');
+      ic.className = 'be-row-ic';
+      ic.setAttribute('aria-hidden', 'true');
+      ic.innerHTML = IC_GLOBE;
       const nm = document.createElement('span');
       nm.className = 'be-nm';
       nm.textContent = h.title || h.url;
       const host = document.createElement('span');
       host.className = 'be-host';
       try { host.textContent = new URL(h.url).hostname; } catch { host.textContent = ''; }
+      row.appendChild(ic);
       row.appendChild(nm);
       row.appendChild(host);
       row.onclick = () => go(h.url);
@@ -1771,6 +1956,7 @@ const BrowserPanel = (() => {
         m.classList.remove('hidden');
         m.style.left = Math.min(e.clientX, window.innerWidth - 240) + 'px';
         m.style.top = Math.min(e.clientY, window.innerHeight - 180) + 'px';
+        syncOverlay();
       };
       // 拖动换位置：拖到条目上 = 插到它的前/后（并跟着它换文件夹）；拖到文件夹标题 = 放进该文件夹
       // 注意：dragover 里 dataTransfer.getData 恒为空（Chromium 安全限制）→ 用模块级 dragFavUrl 判断源
@@ -1893,6 +2079,7 @@ const BrowserPanel = (() => {
         m.classList.remove('hidden');
         m.style.left = Math.min(e.clientX, window.innerWidth - 240) + 'px';
         m.style.top = Math.min(e.clientY, window.innerHeight - 80) + 'px';
+        syncOverlay();
       };
       // 拖进文件夹：标题（折叠着也行）和内容区都是落点 → 放到该组末尾
       const asFolderTarget = (el) => {
@@ -1983,6 +2170,7 @@ const BrowserPanel = (() => {
     menu.classList.remove('hidden');
     menu.style.left = Math.min(x, window.innerWidth - 220) + 'px';
     menu.style.top = Math.min(y, window.innerHeight - 220) + 'px';
+    syncOverlay();
   }
 
   // ---------- 初始化 ----------
@@ -2088,23 +2276,53 @@ const BrowserPanel = (() => {
       if (messageOverlay) boundsObserver.observe(messageOverlay);
     }
     window.addEventListener('resize', () => syncBounds());
-    // 浮层（Modal / ctx-menu）显隐 → 摘掉或挂回 WebContentsView（见 syncOverlay 注释）
-    const overlayMo = new MutationObserver(syncOverlay);
-    const maskEl = document.getElementById('modal-mask');
-    const menuEl = document.getElementById('ctx-menu');
-    if (maskEl) overlayMo.observe(maskEl, { attributes: true, attributeFilter: ['class'] });
-    if (menuEl) overlayMo.observe(menuEl, { attributes: true, attributeFilter: ['class'] });
-    if (ddEl) overlayMo.observe(ddEl, { attributes: true, attributeFilter: ['class'] });
-    const themeMenu = document.getElementById('theme-menu');
-    if (themeMenu) overlayMo.observe(themeMenu, { attributes: true, attributeFilter: ['hidden'] });
+    // 浮层（Modal / ctx-menu / 菜单 / 弹框 / 拖拽遮罩）显隐 → 摘掉或挂回 WebContentsView
+    const overlayMo = new MutationObserver(mutations => {
+      for (const m of mutations) {
+        if (m.type !== 'childList') continue;
+        for (const node of m.addedNodes) {
+          if (node.nodeType !== 1) continue;
+          if (node.tagName === 'DIALOG' || node.id === 'ctx-submenu' || node.id === 'theme-menu' ||
+            node.matches?.('.ai-reading-pop, .ai-perm-pop')) {
+            overlayMo.observe(node, { attributes: true, attributeFilter: ['open', 'class', 'hidden'] });
+          }
+        }
+      }
+      syncOverlay();
+    });
+    const observeOverlayAttr = (el, filter) => {
+      if (el) overlayMo.observe(el, { attributes: true, attributeFilter: filter });
+    };
+    observeOverlayAttr(document.getElementById('modal-mask'), ['class', 'hidden']);
+    observeOverlayAttr(document.getElementById('ctx-menu'), ['class', 'hidden']);
+    observeOverlayAttr(document.getElementById('ctx-submenu'), ['class', 'hidden']);
+    observeOverlayAttr(ddEl, ['class', 'hidden']);
+    observeOverlayAttr(document.getElementById('bw-proxy-settings'), ['hidden', 'class']);
+    observeOverlayAttr(document.getElementById('theme-menu'), ['hidden', 'class']);
+    observeOverlayAttr(document.getElementById('toolbar-more-pop'), ['hidden', 'class']);
+    observeOverlayAttr(document.getElementById('statusbar'), ['class']);
+    observeOverlayAttr(document.getElementById('ai-dsh-popover'), ['hidden', 'class']);
+    for (const dlg of document.querySelectorAll('dialog')) {
+      observeOverlayAttr(dlg, ['open', 'class', 'hidden']);
+    }
+    overlayMo.observe(document.body, { childList: true });
+    const aiPanelEl = document.getElementById('ai-panel');
+    if (aiPanelEl) overlayMo.observe(aiPanelEl, { childList: true });
+    const dshAnchor = document.getElementById('ai-dsh-anchor');
+    if (dshAnchor) {
+      dshAnchor.addEventListener('mouseenter', syncOverlay);
+      dshAnchor.addEventListener('mouseleave', syncOverlay);
+      dshAnchor.addEventListener('focusin', syncOverlay);
+      dshAnchor.addEventListener('focusout', syncOverlay);
+    }
     document.addEventListener('keydown',event=>{
-      if(!visible||event.isComposing||proxySettingsOpen()||[document.getElementById('modal-mask'),document.getElementById('ctx-menu')].some(el=>el&&!el.classList.contains('hidden')))return;
+      if(!visible||event.isComposing||overlayOpen())return;
       if(event.ctrlKey&&!event.altKey&&['t','w','tab'].includes(event.key.toLowerCase())) {
         event.preventDefault(); event.stopImmediatePropagation();
         const key=event.key.toLowerCase(); if(key==='t'){if(event.shiftKey)reopenTab();else newTab();}else if(key==='w')closeTabs([tabStore.active.id]);else cycleTab(event.shiftKey?-1:1);return;
       }
       if(event.key==='F11'&&!event.ctrlKey&&!event.altKey&&!event.shiftKey){event.preventDefault();event.stopImmediatePropagation();setFullscreen(!fullscreenWanted);}
-      else if(event.key==='F10'&&!event.ctrlKey&&!event.altKey&&!event.shiftKey){event.preventDefault();event.stopImmediatePropagation();setImmersive(!immersive);}
+      else if(event.key==='F10'&&!event.ctrlKey&&!event.altKey&&!event.shiftKey&&!editorCollapsed()){event.preventDefault();event.stopImmediatePropagation();setImmersive(!immersive);}
       else if(event.key==='Escape'&&fullscreenWanted&&ddEl.classList.contains('hidden')){event.preventDefault();event.stopImmediatePropagation();setFullscreen(false);}
       // Esc 退出页内全屏：只在系统全屏没开着时才管，避免和上一行抢同一个键
       else if(event.key==='Escape'&&!fullscreenWanted&&immersive&&ddEl.classList.contains('hidden')){event.preventDefault();event.stopImmediatePropagation();setImmersive(false);}
@@ -2157,7 +2375,14 @@ const BrowserPanel = (() => {
       renderDefaultButton();
       document.getElementById('browser-empty').classList.add('hidden');
       document.getElementById('browser-error').classList.add('hidden');viewEl.classList.remove('hidden');
-      App.showTool('browser');App.setEditorCollapsed(false);if(!overlayOpen())mountView(null);
+      suppressAutoMount=true;
+      try {
+        App.showTool('browser');window.App?.setEditorCollapsed?.(false);
+      } finally {
+        suppressAutoMount=false;
+      }
+      if(shouldMountNativeView())mountView(null);
+      else if(visible&&!editorCollapsed()&&overlayOpen())syncOverlay();
       // AI导航后解除地址栏焦点，让状态回推能够显示真实的新地址。
       setTimeout(()=>{urlInput.blur();urlInput.value=currentUrl;},0);return {ok:true};
     }

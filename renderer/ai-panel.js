@@ -23,6 +23,7 @@ const AiPanel = (() => {
     readingPop?.remove();readingPop = null;
     if(readingOutside){document.removeEventListener('pointerdown',readingOutside);readingOutside=null;}
     const trigger=document.getElementById('ai-reading-settings');trigger?.setAttribute('aria-expanded','false');
+    window.BrowserPanel?.syncOverlay?.();
     if(focus)trigger?.focus();
   }
   function toggleReadingSettings(event) {
@@ -31,6 +32,7 @@ const AiPanel = (() => {
     const box=document.createElement('div');box.className='ai-reading-pop';box.setAttribute('role','dialog');box.setAttribute('aria-label','AI 助手字号');
     box.innerHTML='<strong>AI 助手字号</strong><div class="ai-font-controls"><button id="ai-font-dec" type="button" aria-label="减小 AI 助手字号"><svg class="ic" style="margin:auto;width:12px;height:12px" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9"/></svg></button><output id="ai-font-value" aria-live="polite"></output><button id="ai-font-inc" type="button" aria-label="增大 AI 助手字号"><svg class="ic" style="margin:auto;width:12px;height:12px" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg></button><button id="ai-font-reset" type="button">重置</button></div><p>只调整对话和输入文字，不影响侧栏或编辑器。</p>';
     panel.appendChild(box);readingPop=box;applyAiFont(aiFontSize);
+    window.BrowserPanel?.syncOverlay?.();
     box.querySelector('#ai-font-dec').onclick=()=>applyAiFont(aiFontSize-1,true);
     box.querySelector('#ai-font-inc').onclick=()=>applyAiFont(aiFontSize+1,true);
     box.querySelector('#ai-font-reset').onclick=()=>applyAiFont(AI_FONT_DEFAULT,true);
@@ -8741,8 +8743,10 @@ const AiPanel = (() => {
       right = panel.getBoundingClientRect().right;
       // iframe 会截走鼠标移动与释放事件，覆盖层保证穿过预览区后仍能拖动和收尾。
       overlay = document.createElement('div');
+      overlay.className = 'resize-drag-overlay';
       overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;cursor:col-resize;';
       document.body.appendChild(overlay);
+      window.BrowserPanel?.syncOverlay?.();
     });
     // 双击复位（拖歪了有个确定性的退路）
     grip.addEventListener('dblclick', () => {
@@ -8757,6 +8761,7 @@ const AiPanel = (() => {
       if (!dragging) return;
       dragging = false;
       overlay?.remove(); overlay = null;
+      window.BrowserPanel?.syncOverlay?.();
       document.body.classList.remove('col-resizing');
       window.App.saveColumnWidths();
     });

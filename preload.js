@@ -368,7 +368,7 @@ contextBridge.exposeInMainWorld('myIDE', {
   },
   browser: {
     // WebContentsView 内置浏览器（主进程管理，规避 <webview> guest 视口高度同步失效）
-    viewOpen: (url, tabId) => ipcRenderer.invoke('browser:view-open', url, tabId),
+    viewOpen: (url, tabId, bounds) => ipcRenderer.invoke('browser:view-open', url, tabId, bounds),
     closeTabs: ids => ipcRenderer.invoke('browser:tab-close', ids),
     selectTab: id => ipcRenderer.invoke('browser:tab-select', id),
     onNewTab: cb => ipcRenderer.on('browser:new-tab', (_e, info) => cb(info)),
