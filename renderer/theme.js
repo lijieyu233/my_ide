@@ -4,7 +4,7 @@ const Theme = (() => {
   const A_KEY = 'myide-accent';        // 旧版单独强调色键（首次加载迁移后删除）
   const C_KEY = 'myide-custom-theme';  // 当前覆盖层颜色 JSON（用户主题激活时含其配色）
   const UT_KEY = 'myide-user-themes';  // 用户自定义主题列表 [{id, name, base, colors}]
-  // 内置 2 套经典深色主题 + 6 大视觉风格共 17 套子主题（合计 19 套）；未知主题回退 Codex
+  // 内置 2 套经典深色主题 + 7 大视觉风格共 20 套子主题（合计 22 套）；未知主题回退 Codex
   const DEFAULT = 'codex';
   const ORDER = [
     'codex', 'antigravity',
@@ -14,6 +14,7 @@ const Theme = (() => {
     'pixel-parchment', 'pixel-gameboy', 'pixel-arcade',
     'pop-lichtenstein', 'pop-warhol', 'pop-noir',
     'atom-googie', 'atom-vault', 'atom-phosphor',
+    'cyber-nightcity', 'cyber-ghost', 'cyber-2049',
   ];
   const NAMES = {
     codex: 'Codex',
@@ -35,6 +36,9 @@ const Theme = (() => {
     'atom-googie': '原子 · 太空搪瓷',
     'atom-vault': '原子 · 避难所蓝金',
     'atom-phosphor': '原子 · 阴极荧光',
+    'cyber-nightcity': '赛博 · 夜之城电光黄',
+    'cyber-ghost': '赛博 · 攻壳光学青',
+    'cyber-2049': '赛博 · 2049全息橘',
   };
   const CLS = Object.fromEntries(ORDER.map((id) => [id, 'theme-' + id]));
   const STYLE_CLS = {
@@ -44,6 +48,7 @@ const Theme = (() => {
     'pixel-parchment': 'style-pixel', 'pixel-gameboy': 'style-pixel', 'pixel-arcade': 'style-pixel',
     'pop-lichtenstein': 'style-pop', 'pop-warhol': 'style-pop', 'pop-noir': 'style-pop',
     'atom-googie': 'style-atom', 'atom-vault': 'style-atom', 'atom-phosphor': 'style-atom',
+    'cyber-nightcity': 'style-cyber', 'cyber-ghost': 'style-cyber', 'cyber-2049': 'style-cyber',
   };
   const GROUPS = [
     { id: 'builtin', label: '默认内置', ids: ['codex', 'antigravity'] },
@@ -53,6 +58,7 @@ const Theme = (() => {
     { id: 'pixel', label: '复古像素', ids: ['pixel-parchment', 'pixel-gameboy', 'pixel-arcade'] },
     { id: 'pop', label: '波普艺术', ids: ['pop-lichtenstein', 'pop-warhol', 'pop-noir'] },
     { id: 'atom', label: '原子朋克', ids: ['atom-googie', 'atom-vault', 'atom-phosphor'] },
+    { id: 'cyber', label: '赛博朋克', ids: ['cyber-nightcity', 'cyber-ghost', 'cyber-2049'] },
   ];
   const LIGHT = [
     'jelly-light',

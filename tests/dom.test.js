@@ -1960,7 +1960,7 @@ function assert_(cond, msg) { if (!cond) throw new Error(msg || 'assertion faile
     await tick();
   });
 
-  await okAsync('主题切换：内置 2 套深色与 6 大风格 17 套子主题循环切换，旧主题名自动回退 Codex', async () => {
+  await okAsync('主题切换：内置 2 套深色与 7 大风格 20 套子主题循环切换，旧主题名自动回退 Codex', async () => {
     const T = 'myide-theme';
     const cls = () => $(dom, 'body').className;
     // 默认主题为 Codex
@@ -1974,8 +1974,9 @@ function assert_(cond, msg) { if (!cond) throw new Error(msg || 'assertion faile
       'pixel-parchment', 'pixel-gameboy', 'pixel-arcade',
       'pop-lichtenstein', 'pop-warhol', 'pop-noir',
       'atom-googie', 'atom-vault', 'atom-phosphor',
+      'cyber-nightcity', 'cyber-ghost', 'cyber-2049',
     ];
-    assert_(JSON.stringify(g(dom, 'Theme.ORDER')) === JSON.stringify(expectedOrder), 'ORDER 应包含全部 19 套内置主题');
+    assert_(JSON.stringify(g(dom, 'Theme.ORDER')) === JSON.stringify(expectedOrder), 'ORDER 应包含全部 22 套内置主题');
     const lightIds = new Set([
       'jelly-light',
       'construct-red', 'construct-bauhaus',
@@ -1991,6 +1992,7 @@ function assert_(cond, msg) { if (!cond) throw new Error(msg || 'assertion faile
       ['pixel-', 'style-pixel'],
       ['pop-', 'style-pop'],
       ['atom-', 'style-atom'],
+      ['cyber-', 'style-cyber'],
     ];
     for (let i = 1; i <= expectedOrder.length; i++) {
       const id = expectedOrder[i % expectedOrder.length];
@@ -3738,12 +3740,14 @@ assert_(panel, 'CM6 搜索面板出现');
     assert_(!menu.hidden && trigger.getAttribute('aria-expanded') === 'true', '点击打开下拉');
     assert_(g(dom, 'Theme.current()') === 'codex', '打开下拉时主题未切换');
     assert_(menu.querySelector('[aria-checked=true]').dataset.theme === 'codex', '显示当前主题');
-    assert_(menu.querySelectorAll('.theme-menu-group').length === 8, '下拉菜单应渲染 7 个内置分组 + 1 个自定义主题分组');
-    assert_(menu.querySelectorAll('button[role="menuitemradio"]').length === 20, '下拉菜单应包含全部 19 套内置主题 + 1 套自定义主题');
+    assert_(menu.querySelectorAll('.theme-menu-group').length === 9, '下拉菜单应渲染 8 个内置分组 + 1 个自定义主题分组');
+    assert_(menu.querySelectorAll('button[role="menuitemradio"]').length === 23, '下拉菜单应包含全部 22 套内置主题 + 1 套自定义主题');
     const antigravity = menu.querySelector('[data-theme="antigravity"]');
     assert_(antigravity?.textContent === '反重力深色' && antigravity.querySelector('[data-theme-base="antigravity"]'), '反重力深色有独立主题色卡');
     const popItem = menu.querySelector('[data-theme="pop-warhol"]');
     assert_(popItem?.textContent === '波普 · 沃霍尔丝网' && popItem.querySelector('[data-theme-base="pop-warhol"]'), '波普 · 沃霍尔丝网有独立主题色卡');
+    const cyberItem = menu.querySelector('[data-theme="cyber-nightcity"]');
+    assert_(cyberItem?.textContent === '赛博 · 夜之城电光黄' && cyberItem.querySelector('[data-theme-base="cyber-nightcity"]'), '赛博 · 夜之城电光黄有独立主题色卡');
     // 方向键应跳过分组标题聚焦到下一个 menuitemradio
     menu.querySelector('[data-theme="antigravity"]').focus();
     dom.window.document.activeElement.dispatchEvent(new dom.window.KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true, cancelable:true}));
@@ -3770,14 +3774,14 @@ assert_(panel, 'CM6 搜索面板出现');
     await tick();
     assert_($(dom, '.theme-opt'), '主题选项出现');
     assert_($allIn($(dom, '#set-list'), '.theme-options').length === 1, '内置和自定义主题使用同一网格');
-    assert_($allIn($(dom, '#set-list'), '.theme-group-hd').length === 7, '设置页主题网格应包含 7 个风格分组标题');
+    assert_($allIn($(dom, '#set-list'), '.theme-group-hd').length === 8, '设置页主题网格应包含 8 个风格分组标题');
     assert_(!$(dom, '.set-cat[data-cat=theme]') && $(dom, '#set-title').textContent === '外观', '外观为唯一侧栏入口');
     const fontSize = $(dom, '#font-size-range');
     assert_(fontSize && $(dom, '#bg-pick') && $(dom, '#pet-enable'), '同页包含字号、背景和桌面玩宠');
     assert_($(dom, '#set-pet-fold') && $allIn($(dom, '#set-pet-gallery'), '.pet-card').length === 6, '设置页外观包含玩宠折叠卡与 6 个内置角色');
     const sel = $allIn(dom.window.document, '.theme-opt').find((b) => b.classList.contains('sel'));
     assert_(sel && sel.dataset.th === 'codex', '当前主题高亮: ' + (sel && sel.dataset.th));
-    // 应展示全部 19 张内置主题卡片
+    // 应展示全部 22 张内置主题卡片
     const ids = $allIn(dom.window.document, '.theme-opt').filter((b) => b.dataset.th).map((b) => b.dataset.th);
     const expectedIds = [
       'codex', 'antigravity',
@@ -3787,8 +3791,9 @@ assert_(panel, 'CM6 搜索面板出现');
       'pixel-parchment', 'pixel-gameboy', 'pixel-arcade',
       'pop-lichtenstein', 'pop-warhol', 'pop-noir',
       'atom-googie', 'atom-vault', 'atom-phosphor',
+      'cyber-nightcity', 'cyber-ghost', 'cyber-2049',
     ];
-    assert_(JSON.stringify(ids) === JSON.stringify(expectedIds), '内置主题应包含 19 套，实有 ' + ids.join(','));
+    assert_(JSON.stringify(ids) === JSON.stringify(expectedIds), '内置主题应包含 22 套，实有 ' + ids.join(','));
     for (const [id, wantStyle, wantLight] of [
       ['jelly-dark', 'style-jelly', false],
       ['construct-bauhaus', 'style-construct', true],
@@ -3796,6 +3801,8 @@ assert_(panel, 'CM6 搜索面板出现');
       ['pixel-gameboy', 'style-pixel', true],
       ['pop-warhol', 'style-pop', true],
       ['atom-phosphor', 'style-atom', false],
+      ['cyber-nightcity', 'style-cyber', false],
+      ['cyber-2049', 'style-cyber', false],
     ]) {
       click($allIn(dom.window.document, '.theme-opt').find((b) => b.dataset.th === id));
       await tick();

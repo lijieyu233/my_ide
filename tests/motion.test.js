@@ -104,7 +104,7 @@ function createFixture({ saved = {}, reducedMedia = false, withViewTransition = 
 }
 
 (async () => {
-  await test('motion.css 包含完整 Motion Token、6 大家族联动与三档降级规则', async () => {
+  await test('motion.css 包含完整 Motion Token、7 大家族联动与三档降级规则', async () => {
     const css = read('renderer/motion.css');
     assert(!css.startsWith('%TSD-Header'), '不应含绿盾密文头');
     assert(!css.includes('\uFFFD'), '不应含损坏字节');
@@ -126,6 +126,7 @@ function createFixture({ saved = {}, reducedMedia = false, withViewTransition = 
       'body.style-construct',
       'body.style-impress',
       'body.style-atom',
+      'body.style-cyber',
     ]) {
       assert(css.includes(styleCls), '缺少风格联动 ' + styleCls);
     }

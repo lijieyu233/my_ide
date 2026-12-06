@@ -4008,6 +4008,9 @@ body.theme-light-family #set-box {
 .set-mini-ide[data-theme-base="atom-googie"]       { --m-top: #d7e6df; --m-side: #eef5f0; --m-bg: #fdfaf2; --m-ac: #e84e36; --m-dim: #557471; border-radius: 8px; border-color: #173f3e; }
 .set-mini-ide[data-theme-base="atom-vault"]        { --m-top: #0f233d; --m-side: #153154; --m-bg: #1a3b63; --m-ac: #f5c227; --m-dim: #9ec0e6; border-radius: 8px; border-color: #6c9bd2; }
 .set-mini-ide[data-theme-base="atom-phosphor"]     { --m-top: #08110c; --m-side: #0e1b14; --m-bg: #12231a; --m-ac: #39ff88; --m-dim: #7ec29a; border-radius: 8px; border-color: #2ea865; }
+.set-mini-ide[data-theme-base="cyber-nightcity"]   { --m-top: #090b10; --m-side: #0f131d; --m-bg: #131926; --m-ac: #fcee0a; --m-dim: #7987a3; border-radius: 2px; border-color: #00f0ff; }
+.set-mini-ide[data-theme-base="cyber-ghost"]       { --m-top: #0a1114; --m-side: #0f1a1f; --m-bg: #132229; --m-ac: #00e5c3; --m-dim: #759994; border-radius: 2px; border-color: #00e5c3; }
+.set-mini-ide[data-theme-base="cyber-2049"]        { --m-top: #110d0c; --m-side: #181210; --m-bg: #201815; --m-ac: #ff6b2b; --m-dim: #9c8274; border-radius: 2px; border-color: #ff6b2b; }
 
 .bg-fit-opts {
   display: inline-flex; padding: 2px; border-radius: 8px;
@@ -4280,6 +4283,9 @@ details.set-fold[open] > summary .set-fold-chev { transform: rotate(90deg); }
 .set-theme-swatch[data-theme-base="atom-googie"]       { --swatch-bg: #fdfaf2; --swatch-accent: #e84e36; }
 .set-theme-swatch[data-theme-base="atom-vault"]        { --swatch-bg: #1a3b63; --swatch-accent: #f5c227; }
 .set-theme-swatch[data-theme-base="atom-phosphor"]     { --swatch-bg: #12231a; --swatch-accent: #39ff88; }
+.set-theme-swatch[data-theme-base="cyber-nightcity"]   { --swatch-bg: #131926; --swatch-accent: #fcee0a; border-radius: 0; border-color: #00f0ff; }
+.set-theme-swatch[data-theme-base="cyber-ghost"]       { --swatch-bg: #132229; --swatch-accent: #00e5c3; border-radius: 0; border-color: #00e5c3; }
+.set-theme-swatch[data-theme-base="cyber-2049"]        { --swatch-bg: #201815; --swatch-accent: #ff6b2b; border-radius: 0; border-color: #ff6b2b; }
 #set-list [id^="set-appearance-"] { scroll-margin-top: 16px; }
 .custom-theme-ctrl .ct-color::-webkit-color-swatch-wrapper { padding: 0; }
 .custom-theme-ctrl .ct-color::-webkit-color-swatch { border: 0; border-radius: 3px; }
@@ -4920,6 +4926,60 @@ body.theme-atom-phosphor {
   --syn-kw: #39ff88; --syn-str: #9ef7c0; --syn-num: #ffb833; --syn-com: #5b8f6f;
   --syn-var: #ff8e8e; --syn-fn: #52e5ff; --syn-def: #8affb8; --syn-type: #ffd166;
   --syn-prop: #7ee8fa; --syn-op: #39ff88; --syn-punct: #a3d9b8; --syn-tag: #ff757a; --syn-attr: #ffb833;
+}
+
+/* ---------- 18. 赛博朋克：夜之城 · 电光黄（深色） ---------- */
+body.theme-cyber-nightcity {
+  --bg: #131926; --bg-tabbar: #111622; --bg-panel: #0f131d; --bg-title: #090b10;
+  --bg-hover: #212b40; --bg-selected: #1c273b; --bg-input: #0b0e15;
+  --border: rgba(0, 240, 255, 0.24); --border-mid: #00f0ff;
+  --text: #c2cce0; --text-bright: #f0f4ff; --text-dim: #7987a3;
+  --accent: #fcee0a; --on-accent: #090b10; --cyber-edge: #00f0ff;
+  --cyber-glow: rgba(0, 240, 255, 0.18); --cyber-accent-glow: rgba(252, 238, 10, 0.28);
+  --green: #3be898; --red: #ff2a6d; --yellow: #fcee0a;
+  --btn-bg: #1a2233; --btn-border: rgba(0, 240, 255, 0.34); --btn-hover: #212b40;
+  --panel-strong: #0f131d; --menu-border: #00f0ff;
+  --code-bg: #0b0e15; --code-text: #00f0ff; --editor-text: #e6eefc; --num-dim: #6c7b99;
+  --md-title: #f0f4ff; --md-table-head: #1a2233;
+  --syn-kw: #ff2a6d; --syn-str: #3be898; --syn-num: #fcee0a; --syn-com: #6c7b99;
+  --syn-var: #ff8fb3; --syn-fn: #00f0ff; --syn-def: #fcee0a; --syn-type: #70f3ff;
+  --syn-prop: #a8b8e0; --syn-op: #00f0ff; --syn-punct: #9fb0cf; --syn-tag: #ff2a6d; --syn-attr: #fcee0a;
+}
+
+/* ---------- 19. 赛博朋克：攻壳 · 光学青（深色） ---------- */
+body.theme-cyber-ghost {
+  --bg: #132229; --bg-tabbar: #111e24; --bg-panel: #0f1a1f; --bg-title: #0a1114;
+  --bg-hover: #203742; --bg-selected: #1a333c; --bg-input: #0b1418;
+  --border: rgba(0, 229, 195, 0.24); --border-mid: #00e5c3;
+  --text: #bdd6d2; --text-bright: #ebfbf8; --text-dim: #759994;
+  --accent: #00e5c3; --on-accent: #081317; --cyber-edge: #00e5c3;
+  --cyber-glow: rgba(0, 229, 195, 0.18); --cyber-accent-glow: rgba(0, 229, 195, 0.28);
+  --green: #45e89a; --red: #ff4d6a; --yellow: #ffb020;
+  --btn-bg: #1a2d36; --btn-border: rgba(0, 229, 195, 0.34); --btn-hover: #203742;
+  --panel-strong: #0f1a1f; --menu-border: #00e5c3;
+  --code-bg: #0b1418; --code-text: #00e5c3; --editor-text: #def7f3; --num-dim: #678b86;
+  --md-title: #ebfbf8; --md-table-head: #1a2d36;
+  --syn-kw: #00e5c3; --syn-str: #74f0b5; --syn-num: #ffb020; --syn-com: #61827d;
+  --syn-var: #ff8e9e; --syn-fn: #5de8ff; --syn-def: #2ff5d7; --syn-type: #ffd166;
+  --syn-prop: #99e2d8; --syn-op: #00e5c3; --syn-punct: #9bc0ba; --syn-tag: #ff5c7a; --syn-attr: #ffb020;
+}
+
+/* ---------- 20. 赛博朋克：2049 · 全息橘（深色） ---------- */
+body.theme-cyber-2049 {
+  --bg: #201815; --bg-tabbar: #1c1512; --bg-panel: #181210; --bg-title: #110d0c;
+  --bg-hover: #342823; --bg-selected: #33221a; --bg-input: #140f0d;
+  --border: rgba(255, 107, 43, 0.26); --border-mid: #ff6b2b;
+  --text: #dec7ba; --text-bright: #fdf2eb; --text-dim: #9c8274;
+  --accent: #ff6b2b; --on-accent: #110d0c; --cyber-edge: #5ce1e6;
+  --cyber-glow: rgba(92, 225, 230, 0.16); --cyber-accent-glow: rgba(255, 107, 43, 0.30);
+  --green: #4ade80; --red: #ff3b5c; --yellow: #fbbf24;
+  --btn-bg: #2a201c; --btn-border: rgba(255, 107, 43, 0.36); --btn-hover: #342823;
+  --panel-strong: #181210; --menu-border: #ff6b2b;
+  --code-bg: #140f0d; --code-text: #5ce1e6; --editor-text: #fae8dd; --num-dim: #8a7063;
+  --md-title: #fdf2eb; --md-table-head: #2a201c;
+  --syn-kw: #ff6b2b; --syn-str: #6ee7b7; --syn-num: #fbbf24; --syn-com: #856b5e;
+  --syn-var: #ffa882; --syn-fn: #5ce1e6; --syn-def: #ff8e5c; --syn-type: #fcd34d;
+  --syn-prop: #9be8ec; --syn-op: #ff824d; --syn-punct: #bfa79b; --syn-tag: #ff4f6e; --syn-attr: #fbbf24;
 }
 
 /* ---------- 内置浏览器面板 ---------- */
@@ -8675,4 +8735,61 @@ body.style-atom :is(.tb-btn.primary, .ig-btn.primary, #ai-send) {
 body.style-atom :is(.tb-btn.primary, .ig-btn.primary, #ai-send):active:not(:disabled) {
   transform: translateY(1px);
   border-bottom-width: 2px;
+}
+
+/* ---------- 7. 赛博朋克 (style-cyber) ---------- */
+body.style-cyber {
+  --island-radius: 2px;
+  --ui-radius: 2px;
+}
+body.style-cyber #toolbar {
+  border-bottom: 1px solid var(--border);
+  box-shadow: inset 0 -1px 0 var(--cyber-glow, rgba(0, 240, 255, 0.18));
+}
+body.style-cyber #statusbar {
+  border-top: 1px solid var(--border);
+  box-shadow: inset 0 1px 0 var(--cyber-glow, rgba(0, 240, 255, 0.18));
+}
+body.style-cyber:not(.editor-fullscreen):not(.browser-fullscreen) :is(#sidebar, #content, #ai-panel) {
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  box-shadow: inset 0 1px 0 var(--cyber-glow, rgba(0, 240, 255, 0.18));
+}
+body.style-cyber :is(#sidebar #tree-head, #sidebar .panel-title, #tabbar, .ai-panel-header) {
+  border-bottom: 1px solid var(--border);
+}
+body.style-cyber :is(.proj-btn.active, #tool-strip .tool-btn.active, #tool-strip-right .tool-btn.active) {
+  background: var(--accent);
+  color: var(--on-accent);
+  border: 1px solid var(--accent);
+  box-shadow: 0 0 10px var(--cyber-accent-glow, rgba(252, 238, 10, 0.28));
+}
+body.style-cyber .tab.active {
+  border-top: 2px solid var(--accent);
+  box-shadow: inset 0 1px 0 var(--cyber-accent-glow, rgba(252, 238, 10, 0.28));
+}
+body.style-cyber :is(.tb-btn.primary, .ig-btn.primary, #ai-send) {
+  border-radius: 0;
+  border: 0;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+  clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
+  box-shadow: 0 0 12px var(--cyber-accent-glow, rgba(252, 238, 10, 0.28));
+}
+body.style-cyber :is(.tb-btn.primary, .ig-btn.primary, #ai-send):active:not(:disabled) {
+  transform: translateY(1px);
+  filter: brightness(0.95);
+}
+body.style-cyber .ai-msg.ai-user .ai-md {
+  border-radius: 2px;
+  border: 1px solid var(--border-mid);
+  box-shadow: inset 2px 0 0 var(--cyber-edge, var(--accent));
+}
+body.style-cyber .ai-input-box {
+  border-radius: 2px;
+  border: 1px solid var(--border-mid);
+}
+body.style-cyber .ai-input-box:focus-within {
+  box-shadow: 0 0 0 1px var(--cyber-edge, var(--accent)), 0 0 10px var(--cyber-glow, rgba(0, 240, 255, 0.18));
 }
