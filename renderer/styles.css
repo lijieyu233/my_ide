@@ -4678,7 +4678,7 @@ body.theme-jelly-dark {
 
 /* ---------- 3. 构成主义：先锋红黑（浅色） ---------- */
 body.theme-construct-red {
-  --bg: #faf5e8; --bg-tabbar: #efe8d7; --bg-panel: #f1eadc; --bg-title: #e5dcc5;
+  --bg: #faf5e8; --bg-tabbar: #eae2cf; --bg-panel: #f1eadc; --bg-title: #e5dcc5;
   --bg-hover: #e4dac2; --bg-selected: #f0d8ce; --bg-input: #fffdf8;
   --border: #121211; --border-mid: #5e584c;
   --text: #22201d; --text-bright: #121211; --text-dim: #5e584c;
@@ -8368,14 +8368,31 @@ body.style-jelly :is(.proj-btn.active, #tool-strip .tool-btn.active, #tool-strip
   box-shadow: 0 2px 6px color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
-/* ---------- 2. 构成主义 (style-construct：墨黑脊柱 + 先锋红块 + 锐角建筑网格) ---------- */
+/* ---------- 2. 构成主义 (style-construct：一体化墨黑外框 + 单线建筑网格 + 克制先锋红点睛) ---------- */
 body.style-construct {
   --island-radius: 0px;
   --ui-radius: 0px;
+  --seam: 2px;
+  --seam-color: var(--border);
+}
+body.style-construct.theme-construct-iron {
+  --seam-color: var(--border-mid);
+}
+body.style-construct:not(.editor-fullscreen):not(.browser-fullscreen) #main {
+  padding: 0;
+  background: var(--seam-color);
+}
+body.style-construct:not(.editor-fullscreen):not(.browser-fullscreen) :is(#sidebar, #content, #ai-panel) {
+  border: 0;
+  box-shadow: none;
+  border-radius: 0;
 }
 body.style-construct #toolbar {
   position: relative;
-  border-bottom: 2px solid var(--border);
+  padding-top: 3px;
+  border-bottom: 0;
+  background: var(--construct-rail-bg);
+  color: var(--construct-rail-fg);
 }
 body.style-construct #toolbar::before {
   content: '';
@@ -8383,34 +8400,59 @@ body.style-construct #toolbar::before {
   top: 0;
   left: 0;
   right: 0;
-  height: 4px;
+  height: 3px;
   background: var(--construct-bar);
   pointer-events: none;
   z-index: 3;
 }
-body.style-construct :is(.tb-btn, .vt-btn, .proj-btn, .tool-btn, .ctx-item, .tab, .sb-font-toggle) {
+body.style-construct :is(.tb-btn, .vt-btn, .proj-btn, .tool-btn, .ctx-item, .tab, .sb-font-toggle, .ai-panel-header button, .file-actions .vt-btn, .ai-md :not(pre) > code, .md-view :not(pre) > code, .ai-card-ic, #theme-menu, #ctx-menu, #toolbar-more-pop) {
   border-radius: 0;
 }
-body.style-construct .proj-btn:hover {
-  box-shadow: inset 0 -2px 0 var(--border);
+body.style-construct :is(#toolbar .proj-all, #toolbar .proj-all-n, #toolbar .proj-btn, #toolbar > .tb-btn, #toolbar .toolbar-more-wrap > .tb-btn, #toolbar .win-btns .tb-btn, #tool-strip-right .tool-btn) {
+  color: var(--construct-rail-dim);
+  border-radius: 0;
 }
-body.style-construct .proj-btn.active {
-  background: var(--construct-ink);
-  color: var(--construct-ink-fg);
+body.style-construct :is(#toolbar .proj-all:hover, #toolbar .proj-btn:hover, #toolbar > .tb-btn:hover, #toolbar > .tb-btn[aria-expanded="true"]:not(#btn-editor-collapse), #toolbar .toolbar-more-wrap > .tb-btn:hover, #toolbar .toolbar-more-wrap > .tb-btn[aria-expanded="true"], #toolbar .win-btns .tb-btn:hover, #tool-strip-right .tool-btn:hover) {
+  background: var(--construct-rail-hover);
+  color: var(--construct-rail-fg);
+}
+body.style-construct #toolbar .proj-all:hover .proj-all-n {
+  color: var(--accent);
+}
+body.style-construct #toolbar .tb-sep {
+  background: color-mix(in srgb, var(--construct-rail-fg) 24%, transparent);
+  opacity: 1;
+}
+body.style-construct #toolbar .win-btns .win-close:hover {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+body.style-construct #toolbar .proj-btn.active {
+  background: var(--bg);
+  color: var(--text-bright);
   font-weight: 700;
-  border: 1.5px solid var(--border);
-  border-left: 4px solid var(--accent);
+  border: 0;
+  box-shadow: inset 0 -3px 0 var(--accent);
+}
+body.style-construct.theme-construct-iron #toolbar .proj-btn.active {
+  background: #f2ece0;
+  color: #121211;
+}
+body.style-construct :is(#tool-strip-right .tool-btn.active, #btn-editor-collapse[aria-expanded="false"]) {
+  background: var(--accent);
+  color: var(--on-accent);
+  border: 0;
 }
 body.style-construct #tool-strip {
   background: var(--construct-rail-bg);
-  border-right: 2px solid var(--border);
-  margin: -2px 0 -4px;
-  padding: 6px 3px;
+  border-right: 0;
+  margin: 0;
+  padding: 4px 2px;
 }
 body.style-construct #tool-strip .tool-btn {
   color: var(--construct-rail-dim);
-  margin: 2px 2px;
-  border: 1px solid transparent;
+  margin: 2px;
+  border: 0;
 }
 body.style-construct #tool-strip .tool-btn svg.ic {
   opacity: 0.92;
@@ -8418,69 +8460,44 @@ body.style-construct #tool-strip .tool-btn svg.ic {
 body.style-construct #tool-strip .tool-btn:hover {
   background: var(--construct-rail-hover);
   color: var(--construct-rail-fg);
-  border-color: color-mix(in srgb, var(--construct-rail-fg) 26%, transparent);
 }
 body.style-construct #tool-strip .tool-btn.active {
   background: var(--accent);
   color: var(--on-accent);
-  border-color: var(--accent);
+  border: 0;
 }
 body.style-construct #tool-strip .tool-btn.active::before {
   display: none;
 }
-body.style-construct #tool-strip-right .tool-btn.active {
-  background: var(--accent);
-  color: var(--on-accent);
-  border: 1.5px solid var(--border);
-}
-body.style-construct:not(.editor-fullscreen):not(.browser-fullscreen) :is(#sidebar, #content, #ai-panel) {
-  border: 2px solid var(--border);
-  box-shadow: none;
-  border-radius: 0;
-}
 body.style-construct :is(#sidebar #tree-head, #sidebar .panel-title, #sidebar .git-head, #sidebar #db-side-bar, #sidebar #tasks-filter-bar, #sidebar #outline-filter, #sidebar #panel-search .sr-head, #tabbar, .ai-panel-header) {
-  border-bottom: 2px solid var(--border);
-}
-body.style-construct .ai-panel-header {
-  background: var(--bg-panel);
+  background: var(--bg-tabbar);
+  border-bottom: 1.5px solid var(--seam-color);
   border-radius: 0;
-  border-left: 4px solid var(--accent);
 }
-body.style-construct #tree-head .tree-views .vt-btn.active {
-  background: var(--construct-ink);
-  color: var(--construct-ink-fg);
-  font-weight: 700;
-  box-shadow: inset 0 -3px 0 var(--accent);
-}
-body.style-construct .tree-search-wrap input[type="text"] {
-  border-radius: 0;
-  border: 1.5px solid var(--border-mid);
-  background: var(--bg-input);
-}
-body.style-construct .tree-search-wrap input[type="text"]:focus {
-  border-color: var(--accent);
-}
-body.style-construct .tree-row.selected {
-  background: var(--bg-selected);
-  box-shadow: inset 4px 0 0 var(--accent);
-}
-body.style-construct .tree-row.selected::before {
-  width: 4px;
-  background: var(--accent);
+body.style-construct #tab-scroll {
+  padding-inline-start: 0;
 }
 body.style-construct .tab {
+  height: var(--head-h);
+  margin: 0;
+  padding: 0 10px;
   border-right: 1px solid color-mix(in srgb, var(--border) 22%, transparent);
 }
 body.style-construct .tab.active {
-  background: var(--construct-ink);
-  color: var(--construct-ink-fg);
+  background: var(--bg);
+  color: var(--text-bright);
   font-weight: 700;
-  border: 1.5px solid var(--border);
+  border: 0;
   border-top: 3px solid var(--accent);
+  border-right: 1.5px solid var(--seam-color);
   box-shadow: none;
 }
+body.style-construct .tab + .tab.active {
+  border-left: 1.5px solid var(--seam-color);
+  margin-left: -1px;
+}
 body.style-construct .tab.active :is(.tclose, .tpath) {
-  color: var(--construct-ink-fg);
+  color: var(--text-bright);
 }
 body.style-construct .tab.active .tclose:hover {
   background: var(--accent);
@@ -8489,14 +8506,55 @@ body.style-construct .tab.active .tclose:hover {
 body.style-construct .tab.active .tic {
   color: var(--accent);
 }
-body.theme-construct-bauhaus .tab.active .tic {
-  color: #f5c43d;
+body.style-construct :is(#tree-head .tree-views, .file-actions .md-mode-seg) {
+  border-radius: 0;
+  padding: 0;
+  gap: 0;
+  border: 1.5px solid var(--seam-color);
+  background: var(--bg-input);
+}
+body.style-construct :is(#tree-head .tree-views .vt-btn, .file-actions .md-mode-seg .vt-btn) {
+  border-radius: 0;
+  border: 0;
+  border-right: 1px solid color-mix(in srgb, var(--seam-color) 35%, transparent);
+  margin: 0;
+}
+body.style-construct :is(#tree-head .tree-views .vt-btn:last-child, .file-actions .md-mode-seg .vt-btn:last-child) {
+  border-right: 0;
+}
+body.style-construct :is(#tree-head .tree-views .vt-btn.active, .file-actions .md-mode-seg .vt-btn.active) {
+  background: var(--construct-ink);
+  color: var(--construct-ink-fg);
+  font-weight: 700;
+  box-shadow: none;
+}
+body.style-construct.theme-construct-iron :is(#tree-head .tree-views .vt-btn.active, .file-actions .md-mode-seg .vt-btn.active) {
+  background: #f2ece0;
+  color: #121211;
+}
+body.style-construct :is(.tree-search-wrap input[type="text"], .ai-input-box) {
+  border-radius: 0;
+  border: 1.5px solid var(--seam-color);
+  border-left: 4px solid var(--seam-color);
+  background: var(--bg-input);
+  box-shadow: none;
+}
+body.style-construct :is(.tree-search-wrap input[type="text"]:focus, .ai-input-box:focus-within) {
+  border-color: var(--seam-color);
+  border-left-color: var(--accent);
+}
+body.style-construct .tree-row.selected {
+  background: var(--bg-selected);
+  box-shadow: inset 4px 0 0 var(--accent);
+}
+body.style-construct .tree-row.selected::before {
+  content: none;
 }
 body.style-construct :is(.tb-btn.primary, .ig-btn.primary, #ai-send) {
   border-radius: 0;
   background: var(--accent);
   color: var(--on-accent);
-  border: 2px solid var(--border);
+  border: 1.5px solid var(--border);
   box-shadow: 2px 2px 0 var(--style-shadow, var(--border));
 }
 body.style-construct :is(.tb-btn.primary, .ig-btn.primary, #ai-send):hover:not(:disabled) {
@@ -8507,35 +8565,33 @@ body.style-construct :is(.tb-btn.primary, .ig-btn.primary, #ai-send):active:not(
   transform: translate(1px, 1px);
   box-shadow: 1px 1px 0 var(--style-shadow, var(--border));
 }
+body.style-construct.theme-construct-iron :is(.tb-btn.primary, .ig-btn.primary, #ai-send) {
+  border-color: #f2ece0;
+}
 body.style-construct .ai-msg.ai-user .ai-md {
   border-radius: 0;
-  border: 1.5px solid var(--border);
+  border: 1.5px solid var(--seam-color);
   border-left: 4px solid var(--accent);
-  background: var(--bg-selected);
-  box-shadow: 3px 3px 0 var(--style-shadow, var(--border));
+  background: var(--bg-tabbar);
+  color: var(--text-bright);
+  box-shadow: none;
 }
 body.style-construct .ai-input-bar {
   border-radius: 0;
 }
-body.style-construct .ai-input-box {
-  border-radius: 0;
-  border: 2px solid var(--border);
-  border-left: 4px solid var(--border);
-  background: var(--bg-input);
-}
-body.style-construct .ai-input-box:focus-within {
-  border-color: var(--border);
-  border-left-color: var(--accent);
-}
 body.style-construct #statusbar {
   background: var(--construct-rail-bg);
   color: var(--construct-rail-dim);
-  border-top: 2px solid var(--accent);
+  border-top: 2px solid var(--seam-color);
 }
 body.style-construct #statusbar :is(#sb-info, #sb-info b) {
   color: var(--construct-rail-fg);
 }
-body.style-construct #statusbar #sb-branch:not(:empty) {
+body.style-construct #statusbar #sb-branch {
+  color: var(--construct-rail-dim);
+  padding: 0 4px;
+}
+body.style-construct #statusbar #sb-branch.clickable {
   background: var(--accent);
   color: var(--on-accent);
   font-weight: 700;
@@ -8543,7 +8599,7 @@ body.style-construct #statusbar #sb-branch:not(:empty) {
   margin-right: 4px;
 }
 body.style-construct #statusbar :is(.sb-d, .sb-sep) {
-  background: color-mix(in srgb, var(--construct-rail-fg) 28%, transparent);
+  background: color-mix(in srgb, var(--construct-rail-fg) 26%, transparent);
 }
 body.style-construct #statusbar .sb-font-toggle {
   color: var(--construct-rail-fg);
@@ -8552,17 +8608,6 @@ body.style-construct #statusbar .sb-font-toggle:hover,
 body.style-construct #statusbar .sb-font-toggle[aria-expanded="true"] {
   background: var(--accent);
   color: var(--on-accent);
-}
-body.theme-construct-iron:not(.editor-fullscreen):not(.browser-fullscreen) :is(#sidebar, #content, #ai-panel) {
-  border-color: var(--border-mid);
-}
-body.theme-construct-iron :is(.proj-btn.active, .tab.active) {
-  border-color: var(--border-mid);
-  border-top-color: var(--accent);
-  border-left-color: var(--accent);
-}
-body.theme-construct-iron :is(.tb-btn.primary, .ig-btn.primary, #ai-send) {
-  border-color: #f2ece0;
 }
 
 /* ---------- 3. 印象派 (style-impress) ---------- */
