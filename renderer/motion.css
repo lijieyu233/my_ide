@@ -1,0 +1,642 @@
+/* ==========================================================================
+   MyIDE 全局操作动效系统（Calm Motion）
+   理念：短、脆、有空间因果、不打扰编辑正文；全量走合成层与 CSS 变量。
+   ========================================================================== */
+
+:root {
+  --dur-instant: 80ms;
+  --dur-fast: 130ms;
+  --dur-normal: 185ms;
+  --dur-slow: 240ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-spring: cubic-bezier(0.34, 1.35, 0.64, 1);
+  --ease-press: cubic-bezier(0.2, 0, 0, 1);
+  --motion-shift: 6px;
+  --motion-panel-shift: 10px;
+  --motion-scale-in: 0.97;
+  --motion-press-scale: 0.96;
+}
+
+/* ---------- 6 大主题风格家族动效气质联动 ---------- */
+body.style-jelly {
+  --ease-out: cubic-bezier(0.22, 1.22, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.48, 0.64, 1);
+  --motion-press-scale: 0.94;
+}
+
+body.style-pop {
+  --dur-fast: 115ms;
+  --dur-normal: 165ms;
+  --ease-out: cubic-bezier(0.2, 1.16, 0.38, 1);
+  --motion-press-scale: 0.95;
+}
+
+body.style-pixel {
+  --dur-instant: 45ms;
+  --dur-fast: 85ms;
+  --dur-normal: 120ms;
+  --dur-slow: 160ms;
+  --ease-out: steps(3, end);
+  --ease-spring: steps(3, end);
+  --motion-press-scale: 0.97;
+}
+
+body.style-construct {
+  --dur-fast: 110ms;
+  --dur-normal: 160ms;
+  --ease-out: cubic-bezier(0.14, 0.9, 0.24, 1);
+}
+
+body.style-impress {
+  --dur-fast: 155ms;
+  --dur-normal: 220ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body.style-atom {
+  --dur-fast: 125ms;
+  --dur-normal: 175ms;
+  --ease-out: cubic-bezier(0.18, 0.95, 0.28, 1);
+}
+
+/* ---------- 三档动效控制（标准 / 精简 / 关闭） ---------- */
+body.motion-reduced {
+  --dur-instant: 60ms;
+  --dur-fast: 100ms;
+  --dur-normal: 120ms;
+  --dur-slow: 140ms;
+  --motion-shift: 0px;
+  --motion-panel-shift: 0px;
+  --motion-scale-in: 1;
+  --motion-press-scale: 1;
+}
+
+body.motion-off,
+body.motion-off *,
+body.motion-off *::before,
+body.motion-off *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* 拖拽分屏/分隔条时关闭过渡，确保跟手无滞后 */
+body.motion-resizing #sidebar,
+body.motion-resizing #ai-panel,
+body.motion-resizing #git-log-panel,
+body.motion-resizing #sidebar-resizer,
+body.motion-resizing #ai-resize,
+body.motion-resizing #gl-resizer,
+body.gl-resizing #git-log-panel {
+  transition: none !important;
+  animation: none !important;
+}
+
+/* ---------- P0：轻量按键触感（低特异性 :where，不覆盖风格家族自定义按压） ---------- */
+:where(
+  .tb-btn,
+  .proj-btn,
+  .proj-all,
+  #tool-strip .tool-btn,
+  #tool-strip-right .tool-btn,
+  .ed-actions button,
+  .vt-btn,
+  .tclose,
+  #ai-send,
+  .set-cat,
+  .m-btn,
+  .nm-btn,
+  .mi-motion-opt
+) {
+  transition:
+    transform var(--dur-instant) var(--ease-press),
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out);
+}
+
+:where(
+  .tb-btn,
+  .proj-btn,
+  .proj-all,
+  #tool-strip .tool-btn,
+  #tool-strip-right .tool-btn,
+  .ed-actions button,
+  .vt-btn,
+  .tclose,
+  #ai-send,
+  .set-cat,
+  .m-btn,
+  .nm-btn,
+  .mi-motion-opt
+):active:not(:disabled):not(.dragging):not(.tool-dragging) {
+  transform: scale(var(--motion-press-scale));
+}
+
+/* ---------- P0：活动栏与设置导航滑动指示条 ---------- */
+#tool-strip {
+  position: relative;
+}
+
+#tool-strip.mi-ind-ready::after {
+  content: '';
+  position: absolute;
+  left: -3px;
+  top: 0;
+  width: 2px;
+  height: var(--tool-ind-h, 16px);
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+  opacity: var(--tool-ind-o, 0);
+  transform: translateY(var(--tool-ind-y, 0px));
+  transition:
+    transform var(--dur-normal) var(--ease-out),
+    height var(--dur-normal) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out);
+}
+
+/* 启用滑动条后隐藏按钮静态 ::before，避免双条冲突并保持强焦点总数 = 1 */
+#tool-strip.mi-ind-ready .tool-btn.active::before {
+  content: none;
+}
+
+#tool-sidebar svg,
+#tool-sidebar-r svg {
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.set-side {
+  position: relative;
+}
+
+.set-side.mi-ind-ready::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 2.5px;
+  height: var(--set-ind-h, 18px);
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+  opacity: var(--set-ind-o, 0);
+  transform: translate(var(--set-ind-x, 10px), var(--set-ind-y, 0px));
+  transition:
+    transform var(--dur-normal) var(--ease-out),
+    height var(--dur-normal) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out);
+}
+
+.set-side.mi-ind-ready .set-cat.active::before {
+  content: none;
+}
+
+#set-list.mi-cat-swap {
+  animation: mi-panel-in var(--dur-fast) var(--ease-out);
+}
+
+/* ---------- P0：弹出菜单、气泡与 Modal 栈入场 ---------- */
+#ctx-menu:not(.hidden) {
+  transform-origin: var(--ctx-origin, top left);
+  animation: mi-pop-in var(--dur-fast) var(--ease-out);
+}
+
+#theme-menu:not([hidden]),
+#toolbar-more-pop:not([hidden]),
+#tree-hide-menu:not([hidden]) {
+  transform-origin: top right;
+  animation: mi-pop-in var(--dur-fast) var(--ease-out);
+}
+
+.ai-perm-pop,
+.ai-ctx-pop,
+.ai-reading-pop:not(.hidden) {
+  transform-origin: bottom center;
+  animation: mi-pop-up var(--dur-fast) var(--ease-out);
+}
+
+.reader-setting-popover:not([hidden]),
+.reader-more-menu:not([hidden]),
+.reader-context-menu:not([hidden]),
+.remote-file-menu,
+.remote-ops-menu:not(.hidden) {
+  transform-origin: top center;
+  animation: mi-pop-in var(--dur-fast) var(--ease-out);
+}
+
+#modal-mask:not(.hidden) {
+  animation: mi-mask-in var(--dur-fast) var(--ease-out);
+}
+
+#modal-mask > #command-box,
+#modal-mask > #qo-box {
+  animation: mi-palette-in var(--dur-fast) var(--ease-out);
+}
+
+#modal-mask > .modal-panel:not(.modal-confirm):not(#command-box):not(#qo-box) {
+  animation: mi-modal-in var(--dur-normal) var(--ease-out);
+}
+
+.ql-dialog[open],
+.remote-ops-dlg-mask:not(.hidden) {
+  animation: mi-modal-in var(--dur-normal) var(--ease-out);
+}
+
+/* ---------- P0：静默成功微反馈（Calm Feedback） ---------- */
+.file-actions-path.copied .file-actions-copy,
+.path-copy.copied,
+.cm-md-copybtn.mi-copied,
+.code-copy.mi-copied,
+.ai-copy.mi-copied {
+  animation: mi-check-pop var(--dur-normal) var(--ease-spring);
+  color: var(--green);
+}
+
+.tab-state:not(:empty) {
+  animation: mi-dot-pop var(--dur-fast) var(--ease-spring);
+}
+
+.tab.mi-saved-flash {
+  animation: mi-saved-ring 420ms var(--ease-out);
+}
+
+/* ---------- P1：侧栏 / 底栏 / 子视图空间流转（冷启动后启用） ---------- */
+body.motion-ready:not(.sidebar-collapsed) #sidebar {
+  animation: mi-slide-right var(--dur-normal) var(--ease-out);
+}
+
+body.motion-ready:not(.rsb-collapsed) #ai-panel:not(.hidden) {
+  animation: mi-slide-left var(--dur-normal) var(--ease-out);
+}
+
+body.motion-ready #git-log-panel:not(.hidden) {
+  animation: mi-slide-up var(--dur-normal) var(--ease-out);
+}
+
+body.motion-ready #sidebar > [id^="panel-"]:not(.hidden) {
+  animation: mi-panel-in var(--dur-fast) var(--ease-out);
+}
+
+body.motion-ready :is(
+  #browser-panel,
+  #remote-main,
+  #db-panel,
+  #tasks-dag-panel,
+  #launch-main,
+  #clipboard-main,
+  #quick-launch-main,
+  #bookshelf-main
+):not(.hidden) {
+  animation: mi-view-in var(--dur-normal) var(--ease-out);
+}
+
+body.motion-ready .remote-drawer-mask:not(.hidden) {
+  animation: mi-mask-in var(--dur-fast) var(--ease-out);
+}
+
+body.motion-ready .remote-drawer-mask:not(.hidden) .remote-drawer {
+  animation: mi-drawer-in var(--dur-normal) var(--ease-out);
+}
+
+/* 标签入场与分屏热区形变 */
+.tab.mi-tab-enter {
+  animation: mi-tab-in var(--dur-fast) var(--ease-out);
+}
+
+.editor-tab-drop {
+  animation: mi-drop-in var(--dur-fast) var(--ease-out);
+  transition:
+    left var(--dur-fast) var(--ease-out),
+    top var(--dur-fast) var(--ease-out),
+    width var(--dur-fast) var(--ease-out),
+    height var(--dur-fast) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out);
+}
+
+/* 折叠区与树箭头 */
+details.set-fold[open] > .set-fold-body,
+details.ai-tool[open] > .ai-tool-body,
+details.ai-tool-group[open] > .ai-tool-group-items {
+  animation: mi-fold-in var(--dur-fast) var(--ease-out);
+}
+
+.tree-arrow,
+.outline-arrow {
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+/* ---------- P2：主题 View Transition、AI 面板、卡片与 Toast ---------- */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 2;
+}
+
+.ai-msg.mi-msg-enter {
+  animation: mi-msg-in var(--dur-normal) var(--ease-out);
+}
+
+.ai-tool[data-state="completed"] .ai-tool-st.ok,
+.ai-tool[data-state="failed"] .ai-tool-st.err {
+  animation: mi-check-pop var(--dur-normal) var(--ease-spring);
+}
+
+#ai-message-latest:not([hidden]) {
+  animation: mi-float-in var(--dur-fast) var(--ease-out);
+}
+
+:where(.ql-card .ql-open, .shelf-card, .remote-ov-card) {
+  transition:
+    transform var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out);
+}
+
+:where(.ql-card .ql-open, .shelf-card, .remote-ov-card):hover {
+  transform: translateY(-2px);
+}
+
+:where(.ql-card .ql-open, .shelf-card, .remote-ov-card):active {
+  transform: translateY(0) scale(0.985);
+}
+
+.toast {
+  transition:
+    opacity var(--dur-normal) var(--ease-in),
+    transform var(--dur-normal) var(--ease-in);
+}
+
+.toast.toast-out {
+  opacity: 0;
+  transform: translateY(var(--motion-shift)) scale(0.97);
+  pointer-events: none;
+}
+
+/* ---------- 外观设置页「操作动效」分段卡片 ---------- */
+.mi-motion-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px;
+  border-radius: var(--ui-radius);
+  border: 1px solid var(--btn-border);
+  background: var(--bg-panel);
+  max-width: 100%;
+}
+
+.mi-motion-opt {
+  appearance: none;
+  border: 0;
+  border-radius: max(2px, calc(var(--ui-radius) - 2px));
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  padding: 4px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mi-motion-opt:hover {
+  color: var(--text-bright);
+  background: var(--bg-hover);
+}
+
+.mi-motion-opt.active {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 500;
+}
+
+/* ---------- Keyframes 集合 ---------- */
+@keyframes mi-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(-1 * var(--motion-shift))) scale(var(--motion-scale-in));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes mi-pop-up {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-shift)) scale(var(--motion-scale-in));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes mi-mask-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes mi-palette-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(-1 * var(--motion-panel-shift))) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes mi-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-shift)) scale(var(--motion-scale-in));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes mi-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(var(--motion-shift) * 0.5));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes mi-view-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-shift));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes mi-slide-right {
+  from {
+    opacity: 0;
+    transform: translateX(calc(-1 * var(--motion-panel-shift)));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes mi-slide-left {
+  from {
+    opacity: 0;
+    transform: translateX(var(--motion-panel-shift));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes mi-slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-panel-shift));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes mi-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes mi-tab-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(-1 * var(--motion-shift) * 0.6)) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes mi-drop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes mi-fold-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(-1 * var(--motion-shift) * 0.5));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes mi-check-pop {
+  0% {
+    transform: scale(0.8);
+  }
+  55% {
+    transform: scale(1.14);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes mi-dot-pop {
+  0% {
+    transform: scale(0.4);
+  }
+  60% {
+    transform: scale(1.2);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes mi-saved-ring {
+  0% {
+    box-shadow: inset 0 0 0 1px var(--green);
+  }
+  100% {
+    box-shadow: inset 0 0 0 1px transparent;
+  }
+}
+
+@keyframes mi-msg-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-shift));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes mi-float-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-shift)) scale(var(--motion-scale-in));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

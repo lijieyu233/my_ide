@@ -1791,14 +1791,15 @@ MI.toast = function (msg, type, opts) {
   wrap.appendChild(t);
   while (wrap.childElementCount > 5) wrap.firstChild.remove();
   const duration = hasAction ? 7200 : (isError ? 4800 : 2200);
-  setTimeout(() => { t.style.opacity = '0'; t.style.transition = 'opacity .3s'; }, duration);
+  const exitDelay = document.body?.classList?.contains('motion-off') ? 20 : 260;
+  setTimeout(() => { t.classList.add('toast-out'); }, duration);
   setTimeout(() => {
     t.remove();
     if (!wrap.childElementCount && wrap.hasAttribute('popover')) {
-      wrap.hidePopover();
+      try { wrap.hidePopover(); } catch {}
       wrap.removeAttribute('popover');
     }
-  }, duration + 400);
+  }, duration + exitDelay);
   return t;
 };
 
