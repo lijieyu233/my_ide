@@ -200,6 +200,15 @@ async function test(name,fn){const f=fixture();try{await fn(f);passed++;console.
   assert(!ai.classList.contains('tool-hidden'),'恢复后按钮回来');
   q('#tool-sidebar-r').dispatchEvent(new w.MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:10,clientY:10}));
   assert(!q('#ctx-menu').classList.contains('hidden'),'右侧栏开关右键可选');
+  assert(ai.getAttribute('aria-label')==='AI 助手'&&ai.title.includes('alt+1')&&ai.getAttribute('aria-keyshortcuts').includes('Alt+1'),'右侧 AI 按钮同步快捷键与可读属性');
+ });
+ await test('styles.css：#tool-sidebar-r .sr-only 不覆盖 #tool-ai，且各视觉风格均含 #btn-editor-collapse 高亮',async ()=>{
+  const css=read('styles.css');
+  assert(css.includes('#tool-strip-right .tool-btn.sr-only'),'包含右侧隐藏按钮降维规则');
+  for(const family of ['theme-antigravity','style-jelly','style-construct','style-pixel','style-pop','style-atom','style-cyber']){
+   const m=css.match(new RegExp(`body\\.${family}[^\\n]*#btn-editor-collapse`));
+   assert(m,`${family} 应同步包含 #btn-editor-collapse 激活高亮`);
+  }
  });
  await test('玩宠不能让开右侧工具条的点击区（否则右键落到宠物菜单）',async ()=>{
   // 这是纯样式约束：玩宠是 fixed 定位的浮层，右侧工具条是 38px 宽的竖条贴在窗口最右。

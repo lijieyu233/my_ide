@@ -39,7 +39,7 @@
   <!-- 右侧工具窗口条（整合进顶栏右侧布局组，去掉窗口右侧 38px 独苗竖条） -->
   <div id="tool-strip-right" title="右侧工具窗口">
     <button id="tool-sidebar-r" class="tool-btn sr-only" title="收起 / 展开右侧栏 (Alt+`)"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8L6 12.5"/></svg></button>
-    <button id="tool-ai" class="tool-btn" title="AI 助手 (Alt+1 / Ctrl+8)"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.4 1.8l1.1 2.9 2.9 1.1-2.9 1.1-1.1 2.9-1.1-2.9L2.4 5.8l2.9-1.1z"/><path d="M11.9 9l.65 1.75L14.3 11.4l-1.75.65L11.9 13.8l-.65-1.75L9.5 11.4l1.75-.65z"/></svg></button>
+    <button id="tool-ai" class="tool-btn" title="AI 助手 (Alt+1 / Ctrl+8)" aria-label="AI 助手" aria-expanded="false"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.4 1.8l1.1 2.9 2.9 1.1-2.9 1.1-1.1 2.9-1.1-2.9L2.4 5.8l2.9-1.1z"/><path d="M11.9 9l.65 1.75L14.3 11.4l-1.75.65L11.9 13.8l-.65-1.75L9.5 11.4l1.75-.65z"/></svg></button>
   </div>
   <button id="btn-settings" class="tb-btn tb-ic" title="设置 (Ctrl+Alt+S)" aria-label="设置"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.6 4.9h10.8M2.6 11.1h10.8"/><circle cx="6.3" cy="4.9" r="1.7"/><circle cx="9.9" cy="11.1" r="1.7"/></svg></button>
   <div class="toolbar-more-wrap">
@@ -327,20 +327,25 @@
       <div class="bw-tab-strip"><button id="bw-tab-prev" class="bw-tab-action bw-tab-scroll" title="向左滚动标签" aria-label="向左滚动标签" hidden><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 4L6 8l4 4"/></svg></button><div id="bw-tabs" role="tablist" aria-label="网页标签"></div><button id="bw-tab-next" class="bw-tab-action bw-tab-scroll" title="向右滚动标签" aria-label="向右滚动标签" hidden><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg></button><button id="bw-tab-new" class="bw-tab-action" title="新标签页 (Ctrl+T)" aria-label="新标签页"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button><button id="bw-tab-menu" class="bw-tab-action" title="标签操作" aria-label="标签操作" aria-haspopup="menu"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg></button></div>
       <div id="bw-save-status" role="status" hidden></div>
       <div class="browser-toolbar">
-        <button id="bw-back" class="vt-btn" title="后退 (Alt+←)" aria-label="后退"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8H3.5M7 4.2L3.2 8 7 11.8"/></svg></button>
-        <button id="bw-fwd" class="vt-btn" title="前进 (Alt+→)" aria-label="前进"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9.5M9 4.2L12.8 8 9 11.8"/></svg></button>
-        <button id="bw-reload" class="vt-btn" title="刷新 (Ctrl+R / F5)" aria-label="刷新"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 3.2v3.2H9.8"/></svg></button>
-        <button id="bw-home" class="vt-btn" title="主页（必应搜索）" aria-label="主页"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 7.5L8 2.8l5.5 4.7M4.2 6.5v6.8h2.6V9.6h2.4v3.7h2.6V6.5"/></svg></button>
+        <div class="bw-nav-group">
+          <button id="bw-back" class="vt-btn" title="后退 (Alt+←)" aria-label="后退"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8H3.5M7 4.2L3.2 8 7 11.8"/></svg></button>
+          <button id="bw-fwd" class="vt-btn" title="前进 (Alt+→)" aria-label="前进"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9.5M9 4.2L12.8 8 9 11.8"/></svg></button>
+          <button id="bw-reload" class="vt-btn" title="刷新 (Ctrl+R / F5)" aria-label="刷新"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 3.2v3.2H9.8"/></svg></button>
+          <button id="bw-home" class="vt-btn" title="主页（必应搜索）" aria-label="主页"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 7.5L8 2.8l5.5 4.7M4.2 6.5v6.8h2.6V9.6h2.4v3.7h2.6V6.5"/></svg></button>
+        </div>
         <div class="browser-url">
           <input id="bw-url" type="text" placeholder="输入网址或搜索关键词，回车打开…" spellcheck="false" autocomplete="off">
           <button id="bw-fav" class="bw-fav-btn" title="收藏 / 取消收藏当前页"><span class="sr-only">☆</span><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l1.85 3.75 4.14.6-3 2.92.71 4.13L8 11.45 4.3 13.4l.71-4.13-3-2.92 4.14-.6z"/></svg></button>
         </div>
-        <button id="bw-proxy" type="button" class="vt-btn" title="浏览器代理" aria-label="浏览器代理" aria-haspopup="dialog" aria-expanded="false" aria-controls="bw-proxy-settings"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 5h10M3 11h10"/><circle cx="6" cy="5" r="1.8" fill="var(--bg-panel)"/><circle cx="10" cy="11" r="1.8" fill="var(--bg-panel)"/></svg></button>
-        <button id="bw-dark" class="vt-btn" title="网页深色模式"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 9.8A5.5 5.5 0 0 1 6.2 2.8a5.5 5.5 0 1 0 7 7z"/></svg></button>
-        <button id="bw-immersive" class="vt-btn" title="页内全屏：收起左右侧边栏，让网页占满宽度 (F10)" aria-label="页内全屏" aria-pressed="false"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.4 3.2v9.6M13.6 3.2v9.6"/><path d="M5.8 8h4.4M5.8 8l1.5-1.5M5.8 8l1.5 1.5M10.2 8l-1.5-1.5M10.2 8l-1.5 1.5"/></svg></button>
-        <button id="bw-fullscreen" class="vt-btn" title="浏览器全屏 (F11)" aria-label="浏览器全屏" aria-pressed="false"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2H2v4m8-4h4v4M2 10v4h4m8-4v4h-4"/></svg></button>
-        <button id="bw-open-default" class="vt-btn" title="用默认浏览器打开" aria-label="用默认浏览器打开" disabled><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M9 2h5v5m0-5L7 9M6 3H3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-3"/></svg></button>
-        <button id="bw-close" class="vt-btn" title="关闭内置浏览器" aria-label="关闭内置浏览器"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6"/></svg></button>
+        <div class="bw-act-group">
+          <button id="bw-proxy" type="button" class="vt-btn" title="浏览器代理" aria-label="浏览器代理" aria-haspopup="dialog" aria-expanded="false" aria-controls="bw-proxy-settings"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 5h10M3 11h10"/><circle cx="6" cy="5" r="1.8" fill="var(--bg-panel)"/><circle cx="10" cy="11" r="1.8" fill="var(--bg-panel)"/></svg></button>
+          <button id="bw-dark" class="vt-btn" title="网页深色模式"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 9.8A5.5 5.5 0 0 1 6.2 2.8a5.5 5.5 0 1 0 7 7z"/></svg></button>
+          <button id="bw-immersive" class="vt-btn" title="页内全屏：收起左右侧边栏，让网页占满宽度 (F10)" aria-label="页内全屏" aria-pressed="false"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.4 3.2v9.6M13.6 3.2v9.6"/><path d="M5.8 8h4.4M5.8 8l1.5-1.5M5.8 8l1.5 1.5M10.2 8l-1.5-1.5M10.2 8l-1.5 1.5"/></svg></button>
+          <button id="bw-fullscreen" class="vt-btn" title="浏览器全屏 (F11)" aria-label="浏览器全屏" aria-pressed="false"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2H2v4m8-4h4v4M2 10v4h4m8-4v4h-4"/></svg></button>
+          <button id="bw-open-default" class="vt-btn" title="用默认浏览器打开" aria-label="用默认浏览器打开" disabled><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M9 2h5v5m0-5L7 9M6 3H3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-3"/></svg></button>
+          <span class="bw-toolbar-sep" aria-hidden="true"></span>
+          <button id="bw-close" class="vt-btn" title="关闭内置浏览器" aria-label="关闭内置浏览器"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6"/></svg></button>
+        </div>
         <div id="bw-dd" class="bw-dd hidden"></div>
         <form id="bw-proxy-settings" class="bw-proxy-settings" role="dialog" aria-labelledby="bw-proxy-title" hidden>
           <div class="bw-proxy-title" id="bw-proxy-title">浏览器代理</div>
@@ -377,13 +382,21 @@
             <button id="bw-err-retry" class="tb-btn big"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 3.2v3.2H9.8"/></svg>重试</button>
           </div>
           <div id="browser-empty">
-            <div class="be-icon"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.8"/><path d="M2.2 8h11.6M8 2.2c1.9 2.1 1.9 9.5 0 11.6M8 2.2c-1.9 2.1-1.9 9.5 0 11.6"/></svg></div>
-            <div class="be-title">内置浏览器</div>
-            <div class="be-sub">在 IDE 内直接浏览网页，标签与登录状态自动保留</div>
-            <div class="be-section">收藏</div>
-            <div class="be-chips" id="be-favs"></div>
-            <div class="be-section">最近访问</div>
-            <div class="be-list" id="be-history"></div>
+            <div class="be-container">
+              <div class="be-hero">
+                <div class="be-icon"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.8"/><path d="M2.2 8h11.6M8 2.2c1.9 2.1 1.9 9.5 0 11.6M8 2.2c-1.9 2.1-1.9 9.5 0 11.6"/></svg></div>
+                <div class="be-title">内置浏览器</div>
+                <div class="be-sub">在 KiraKira 内直接浏览网页，标签与登录状态自动保留</div>
+              </div>
+              <div class="be-group">
+                <div class="be-section">收藏</div>
+                <div class="be-chips" id="be-favs"></div>
+              </div>
+              <div class="be-group">
+                <div class="be-section">最近访问</div>
+                <div class="be-list" id="be-history"></div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -396,7 +409,7 @@
           <span class="clip-identity-icon"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.6" y="2.6" width="8.8" height="11" rx="1.4"/><path d="M6.2 2.6V1.8h3.6v.8"/><path d="M6 6h4M6 8.6h4M6 11.2h2.4"/></svg></span>
           <div>
             <div class="clip-title-line"><strong>剪贴板历史</strong><button id="clip-watch" class="clip-watch" data-on="1" title="点击暂停采集">监听中</button></div>
-            <span class="clip-sub">自动保存复制过的文字与图片；只在 MyIDE 运行时采集</span>
+            <span class="clip-sub">自动保存复制过的文字与图片；仅在 KiraKira 运行时采集</span>
           </div>
         </div>
         <div class="clip-toolbar-actions">
@@ -433,7 +446,7 @@
         <div class="remote-toolbar-actions"><button id="remote-connect" class="tb-btn" disabled><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg>连接</button><button id="remote-disconnect" class="tb-btn" disabled>断开</button><button id="remote-new-terminal" class="tb-btn remote-primary" disabled><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4l4 4-4 4M9 12h4"/></svg>新终端</button></div>
       </div>
       <div class="remote-workspace-bar"><div class="remote-tabs"><button id="remote-tab-terminal" class="tb-btn active"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4l4 4-4 4M9 12h4"/></svg>终端</button><button id="remote-tab-files" class="tb-btn"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h4l1.5 2H14v7H2z"/></svg>文件</button><button id="remote-tab-overview" class="tb-btn"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 13V7M6 13V3M10 13V9M14 13V5"/></svg>概览</button></div><div id="remote-notice" role="status" aria-live="polite"></div><label class="remote-session-picker"><span>连接会话</span><select id="remote-sessions" aria-label="连接会话"><option value="">尚未连接</option></select></label></div>
-      <div id="remote-terminal-area"><div id="remote-terminal-tabs"></div><div id="remote-terminal-panes"><div id="remote-terminal-empty" aria-hidden="true"></div></div><div class="remote-terminal-footer"><span>SSH · xterm-256color</span><span>复制 <kbd>Ctrl Shift C</kbd> &nbsp; 粘贴 <kbd>Ctrl Shift V</kbd></span></div></div>
+      <div id="remote-terminal-area"><div id="remote-terminal-tabs"></div><div id="remote-terminal-panes"><div id="remote-terminal-empty"></div></div><div class="remote-terminal-footer"><span>SSH · xterm-256color</span><span>复制 <kbd>Ctrl Shift C</kbd> &nbsp; 粘贴 <kbd>Ctrl Shift V</kbd></span></div></div>
       <div id="remote-files" class="hidden"></div>
       <div id="remote-overview" class="hidden"></div>
       <details id="remote-transfers"><summary><span class="remote-queue-title">传输队列 <span id="remote-transfer-count">0</span></span><span id="remote-transfer-summary">尚无传输</span><button id="remote-clear-transfers" class="vt-btn">清理已完成项</button></summary><div id="remote-transfer-jobs"><div class="remote-empty">上传或下载后在此查看进度。</div></div></details>

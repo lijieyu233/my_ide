@@ -32,7 +32,7 @@ window.ToolStrip = (() => {
   // 那个按钮点了完全没反应（剪贴板历史就是这样漏掉的 —— 我加按钮时只改了
   // index.html 和 app.js 的 ALL_TOOLS，忘了这里，真实点击走不通）。
   const actions={sessions:'tool-sessions',project:'tool-project',outline:'tool-outline',search:'search-panel',git:'commit-tool-window',browser:'tool-browser',bookshelf:'tool-bookshelf',remote:'tool-remote',clipboard:'tool-clipboard',db:'tool-db',tasks:'tool-tasks',launch:'tool-launch','quick-launch':'tool-quick-launch',log:'git-log'};
-  const browserActions = [...Object.values(actions), ...Object.values(panelActions)];
+  const browserActions = [...Object.values(actions), ...Object.values(panelActions), ...Object.values(rightActions), 'ai-toggle'];
   // 右侧工具条（AI 助手等右侧停靠工具）的按钮与动作。左右两条是同一套交互：
   // 右键设快捷键、拖拽排序、隐藏。之前只给左侧做了这些，右侧只有两个裸按钮，
   // 右键毫无反应 —— 用户截图里问的就是这个。
@@ -219,11 +219,17 @@ window.ToolStrip = (() => {
 
   function syncKeys() {
     const bindings=new Map(Shortcuts.bindings().map(binding=>[binding.id,binding]));
-    for(const [name,id] of Object.entries(actions)) {
-      const button=document.getElementById('tool-'+name),binding=bindings.get(id);if(!button||!binding)continue;
-      button.title=labels[name]+'（'+(binding.effectiveCombos.join(' / ')||'未设置快捷键')+'）';button.setAttribute('aria-label',labels[name]);
-      button.setAttribute('aria-keyshortcuts',binding.effectiveCombos.map(combo=>combo.split('+').map(key=>({ctrl:'Control',alt:'Alt',shift:'Shift'})[key]||key).join('+')).join(' '));
-    }
+    const syncButtons = (map, labelMap, prefix) => {
+      for (const [name, id] of Object.entries(map)) {
+        const button = document.getElementById(prefix + name), binding = bindings.get(id);
+        if (!button || !binding) continue;
+        button.title = labelMap[name] + '（' + (binding.effectiveCombos.join(' / ') || '未设置快捷键') + '）';
+        button.setAttribute('aria-label', labelMap[name]);
+        button.setAttribute('aria-keyshortcuts', binding.effectiveCombos.map(combo => combo.split('+').map(key => ({ ctrl: 'Control', alt: 'Alt', shift: 'Shift' })[key] || key).join('+')).join(' '));
+      }
+    };
+    syncButtons(actions, labels, 'tool-');
+    syncButtons(rightActions, rightLabels, 'tool-');
     syncPanelTitles();
     void syncBrowserToolKeys(browserActions.map(id => ({
       id, combos: Shortcuts.effectiveKeys(id).filter(combo => /^(?:ctrl\+|alt\+)|^f(?:[1-9]|1[0-2])$/.test(combo)),

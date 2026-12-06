@@ -2923,6 +2923,7 @@ function assert_(cond, msg) { if (!cond) throw new Error(msg || 'assertion faile
     assert_($allIn(menu, '.ctx-item').some((x) => x.textContent.includes('隐藏桌面玩宠')), '菜单含隐藏桌面玩宠项');
     assert_($allIn(menu, '.ctx-item').some((x) => x.textContent.includes('星音')), '菜单含星音角色项');
     assert_($allIn(menu, '.ctx-item').some((x) => x.textContent.includes('奶油星喵')), '菜单含奶油星喵角色项');
+    assert_($allIn(menu, '.ctx-item').some((x) => x.textContent.includes('阿比盖尔')), '菜单含阿比盖尔角色项');
     assert_($allIn(menu, '.ctx-item').some((x) => x.textContent.includes('番茄钟')), '菜单含番茄钟项');
     dom.window.document.body.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
     await tick();
@@ -3778,7 +3779,7 @@ assert_(panel, 'CM6 搜索面板出现');
     assert_(!$(dom, '.set-cat[data-cat=theme]') && $(dom, '#set-title').textContent === '外观', '外观为唯一侧栏入口');
     const fontSize = $(dom, '#font-size-range');
     assert_(fontSize && $(dom, '#bg-pick') && $(dom, '#pet-enable'), '同页包含字号、背景和桌面玩宠');
-    assert_($(dom, '#set-pet-fold') && $allIn($(dom, '#set-pet-gallery'), '.pet-card').length === 3, '设置页外观包含玩宠折叠卡与 3 个内置角色包');
+    assert_($(dom, '#set-pet-fold') && $allIn($(dom, '#set-pet-gallery'), '.pet-card').length === 4, '设置页外观包含玩宠折叠卡与 4 个内置角色包');
     const sel = $allIn(dom.window.document, '.theme-opt').find((b) => b.classList.contains('sel'));
     assert_(sel && sel.dataset.th === 'codex', '当前主题高亮: ' + (sel && sel.dataset.th));
     // 应展示全部 22 张内置主题卡片
@@ -5543,7 +5544,7 @@ assert_(panel, 'CM6 搜索面板出现');
     assert_(sbItems.length === 5, '侧栏收藏列表渲染 5 个默认收藏, got ' + sbItems.length);
     const chips = $allIn($(dom, '#be-favs'), '.be-chip');
     assert_(chips.length === 5, '默认收藏 5 个, got ' + chips.length);
-    assert_(chips.some((c) => c.textContent === 'GitHub'), '默认收藏含 GitHub');
+    assert_(chips.some((c) => (c.querySelector('.be-chip-title') || c).textContent === 'GitHub'), '默认收藏含 GitHub');
     // 切回项目工具：收藏面板让位（主区浏览器面板同时收起）
     click($(dom, '#tool-project'));
     await tick();
@@ -6425,6 +6426,41 @@ assert_(panel, 'CM6 搜索面板出现');
     assert_(!panel.classList.contains('hidden'), '重复按显示快捷键保持面板打开');
     assert_(dom.window.App.getTool() === currentTool, '当前工作区保持不变');
     click($(dom, '#ai-close'));
+  });
+
+  await okAsync('任务3：无项目启动态同步、#tool-ai 开与关及 #btn-editor-collapse 图标/状态/log 联动', async () => {
+    const d = makeDom(), w = d.window;
+    w.localStorage.setItem('myide-ai-open', '1');
+    try {
+      await loadApp(d);
+      const aiBtn = $(d, '#tool-ai');
+      const ecBtn = $(d, '#btn-editor-collapse');
+      const panel = $(d, '#ai-panel');
+      assert_(aiBtn.classList.contains('active') && aiBtn.getAttribute('aria-expanded') === 'true', '无项目启动恢复 myide-ai-open=1 且同步 aria-expanded');
+      assert_(!panel.classList.contains('hidden'), '无项目启动即显示 AI 面板');
+      assert_(ecBtn.getAttribute('aria-expanded') === 'true' && !ecBtn.disabled && ecBtn.dataset.collapseIcon === 'in', '编辑区展开态图标为 in 且可点击');
+      click(ecBtn);
+      assert_(d.window.document.body.classList.contains('editor-collapsed'), '点击编辑区折叠按钮收起编辑区');
+      assert_(ecBtn.classList.contains('active') && ecBtn.getAttribute('aria-expanded') === 'false' && ecBtn.dataset.collapseIcon === 'out', '收起后图标切为 out 且带 active 与 aria-expanded=false');
+      click(ecBtn);
+      assert_(!d.window.document.body.classList.contains('editor-collapsed') && !ecBtn.classList.contains('active') && ecBtn.dataset.collapseIcon === 'in', '再次点击恢复编辑区展开与图标');
+      // 在 Git 日志（底部面板）激活时，编辑区仍可收起/展开
+      w.App.showTool('log');
+      assert_(!ecBtn.disabled, 'Git 日志仅占底部时允许收起编辑区');
+      click(ecBtn);
+      assert_(d.window.document.body.classList.contains('editor-collapsed'), 'Git 日志激活时也能收起编辑区');
+      click(ecBtn);
+      w.App.switchTool('log');
+      // 左右栏均关时禁用且提示明确原因
+      w.App.toggleSidebar(true);
+      click(aiBtn);
+      assert_(panel.classList.contains('hidden') && !aiBtn.classList.contains('active') && aiBtn.getAttribute('aria-expanded') === 'false', '再次点击 #tool-ai 干净关闭');
+      assert_(ecBtn.disabled && ecBtn.title.includes('需先展开左侧栏或 AI 面板'), '无左右栏可留驻时禁用并说明原因');
+      click(aiBtn);
+      assert_(!panel.classList.contains('hidden') && aiBtn.classList.contains('active') && !ecBtn.disabled, '再次点击 #tool-ai 展开并解锁编辑区折叠');
+    } finally {
+      d.window.close();
+    }
   });
 
   await okAsync('AI 回复链接可右键打开文件、定位项目树目录、打开网页或复制地址', async () => {

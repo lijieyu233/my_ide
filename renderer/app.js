@@ -22,6 +22,7 @@ const App = (() => {
       box.classList.add('modal-panel');
       mask.appendChild(box);
       Modal.stack.push(box);
+      window.BrowserPanel?.syncOverlay?.();
     },
     hide() {
       const top = Modal.stack.pop();
@@ -29,6 +30,7 @@ const App = (() => {
       if (!Modal.stack.length) mask.classList.add('hidden');
       // 拥有键盘/焦点资源的面板也可能被外部关闭；由面板释放，避免遗留监听。
       top?.onModalHide?.();
+      window.BrowserPanel?.syncOverlay?.();
     },
     confirm(title, text, opts = {}) {
       return new Promise((resolve) => {
@@ -234,7 +236,8 @@ const App = (() => {
   let editorCollapsed = false;
 
   // 主区工具窗口的实际开/关（browser/log 各自管理内部状态与按钮高亮）
-  function applyToolChange(prev, next) {
+  function applyToolChange(prev, next, skipSame = false) {
+    if (skipSame && prev === next) return;
     if (prev !== 'launch' && next === 'launch') window.LaunchPanel?.refresh();
     if(prev==='bookshelf')window.Bookshelf?.hide();
     if(next==='bookshelf')window.Bookshelf?.show();
@@ -335,6 +338,10 @@ const App = (() => {
   }
   function showAi() {
     if (isAiVisible()) return;
+    // 浏览器处于页内全屏（隐藏了左右栏）时显式开启 AI，先退出页内全屏以免退出时反关 AI。
+    if (activeTool === 'browser' && window.BrowserPanel?.immersive) {
+      window.BrowserPanel.setImmersive(false);
+    }
     // 右侧栏收起时保留了 AI 的打开状态，显式打开要同时解除收起。
     if (isRightSidebarCollapsed()) setRightSidebarCollapsed(false);
     setAiOpen(true);
@@ -380,7 +387,7 @@ const App = (() => {
     sideCollapsed = keepSessions && sessionSidebar.collapsed;
     // AI 右侧面板独立记忆（全局）
     if (!sessionSidebar) try { aiOpen = localStorage.getItem('myide-ai-open') === '1'; } catch {}
-    applyToolChange(prev, at);
+    applyToolChange(prev, at, true);
     renderToolStrip();
   }
 
@@ -453,6 +460,7 @@ const App = (() => {
     }
     window.AiPanel?.onPageChange?.();
     window.Viewer?.refreshSelectionStatus?.();
+    if (activeTool !== 'browser' && window.BrowserPanel?.visible) window.BrowserPanel.hide();
   }
 
   // ---------- 工具窗口字号（侧栏面板 / 提交对话框 / Git 日志共用 --tool-font）----------
@@ -509,6 +517,9 @@ const App = (() => {
     renderToolStrip();
   }
 
+  const EDITOR_COLLAPSE_SVG_IN = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.2"/><path d="M5.5 3v10M10.5 3v10M6.8 6.6 8 8l-1.2 1.4M9.2 6.6 8 8l1.2 1.4"/></svg>';
+  const EDITOR_COLLAPSE_SVG_OUT = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.2"/><path d="M5.5 3v10M10.5 3v10M7.8 6.6 6.6 8l1.2 1.4M8.2 6.6 9.4 8l-1.2 1.4"/></svg>';
+
   function syncEditorLayout() {
     const body = document.body;
     const left = !sideCollapsed && !body.classList.contains('sidebar-collapsed');
@@ -521,7 +532,8 @@ const App = (() => {
       button.setAttribute('aria-label', (expanded ? '收起' : '展开') + label);
     }
     const wasCollapsed = body.classList.contains('editor-collapsed');
-    const centerTool = ['db', 'remote', 'clipboard', 'launch', 'log', 'quick-launch', 'bookshelf'].includes(activeTool) ||
+    // Git 日志（log）仅占 #content 底部 42%，上方仍为编辑区，允许与编辑区一起收起。
+    const centerTool = ['db', 'remote', 'clipboard', 'launch', 'quick-launch', 'bookshelf'].includes(activeTool) ||
       (activeTool === 'tasks' && window.Tasks?.view === 'dag');
     const canCollapse = (left || right) && !centerTool;
     if (!canCollapse) editorCollapsed = false;
@@ -532,9 +544,18 @@ const App = (() => {
     const button = document.getElementById('btn-editor-collapse');
     if (button) {
       button.disabled = !canCollapse;
+      button.classList.toggle('active', editorCollapsed);
       button.setAttribute('aria-expanded', String(!editorCollapsed));
-      button.title = editorCollapsed ? '展开编辑区' : '收起编辑区';
-      button.setAttribute('aria-label', button.title);
+      const label = !canCollapse
+        ? (centerTool ? '当前工具面板占用主区，暂不支持收起编辑区' : '需先展开左侧栏或 AI 面板才能收起编辑区')
+        : (editorCollapsed ? '展开编辑区' : '收起编辑区');
+      button.title = label;
+      button.setAttribute('aria-label', label);
+      const wantSvg = editorCollapsed ? EDITOR_COLLAPSE_SVG_OUT : EDITOR_COLLAPSE_SVG_IN;
+      if (button.dataset.collapseIcon !== (editorCollapsed ? 'out' : 'in')) {
+        button.dataset.collapseIcon = editorCollapsed ? 'out' : 'in';
+        button.innerHTML = wantSvg;
+      }
     }
     window.ToolStrip?.syncPanelTitles?.();
   }
@@ -1175,6 +1196,7 @@ const App = (() => {
         else {
           root = null;
           if(window.Bookshelf?.visible)Bookshelf.refresh();
+          if (activeTool === 'browser') backToEditor();
           window.BrowserPanel?.setProject?.(null);
           Viewer.syncEmptyState?.();
           MI.activeRoot = null;
@@ -1498,8 +1520,12 @@ const App = (() => {
     }
     // 窗口缩小后 flex 会按比例收缩。开始拖动时以当前实际宽度为准，避免旧的宽度偏好让分隔线偏离鼠标。
     if (other && getComputedStyle(other).display !== 'none') other.style.width = other.getBoundingClientRect().width + 'px';
-    const fixed = ['tool-strip', 'sidebar-resizer'].reduce((sum, key) => sum + (document.getElementById(key)?.getBoundingClientRect().width || 0), 0);
-    const available = (document.getElementById('main')?.clientWidth || window.innerWidth) - fixed - (other?.getBoundingClientRect().width || 0);
+    const mainEl = document.getElementById('main');
+    const mainStyle = mainEl ? getComputedStyle(mainEl) : null;
+    const mainPad = (parseFloat(mainStyle?.paddingLeft) || 0) + (parseFloat(mainStyle?.paddingRight) || 0);
+    const aiGap = other && other.id === 'ai-panel' && getComputedStyle(other).display !== 'none' ? (parseFloat(getComputedStyle(other).marginLeft) || 0) : 0;
+    const fixed = ['tool-strip', 'sidebar-resizer'].reduce((sum, key) => sum + (document.getElementById(key)?.getBoundingClientRect().width || 0), 0) + mainPad + aiGap;
+    const available = (mainEl?.clientWidth || window.innerWidth) - fixed - (other?.getBoundingClientRect().width || 0);
     target.style.width = Math.max(0, Math.min(requested, available)) + 'px';
   }
   function saveColumnWidths() {
@@ -1538,14 +1564,17 @@ const App = (() => {
       e.preventDefault();
       resizer.classList.add('dragging');
       const overlay = document.createElement('div');
+      overlay.className = 'resize-drag-overlay';
       overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;cursor:col-resize;';
       document.body.appendChild(overlay);
+      window.BrowserPanel?.syncOverlay?.();
       const left = sidebar.getBoundingClientRect().left || 0;
       // 拖动过程只改样式；localStorage 是同步磁盘 IO，放 mousemove 里会掉帧卡顿
       const apply = (x) => resizeColumn('sidebar', x - left);
       const onMove = (ev) => apply(ev.clientX);
       const onUp = () => {
         overlay.remove();
+        window.BrowserPanel?.syncOverlay?.();
         resizer.classList.remove('dragging');
         document.removeEventListener('mousemove', onMove);
         document.removeEventListener('mouseup', onUp);
@@ -1646,6 +1675,7 @@ const App = (() => {
       const setMoreOpen = (open) => {
         morePop.hidden = !open;
         moreBtn.setAttribute('aria-expanded', String(open));
+        window.BrowserPanel?.syncOverlay?.();
       };
       moreBtn.onclick = (e) => {
         e.stopPropagation();
@@ -1678,6 +1708,7 @@ const App = (() => {
       const setFontsOpen = (open) => {
         statusBar.classList.toggle('sb-fonts-open', open);
         fontToggle.setAttribute('aria-expanded', String(open));
+        window.BrowserPanel?.syncOverlay?.();
       };
       fontToggle.onclick = (e) => {
         e.stopPropagation();
@@ -1743,6 +1774,8 @@ const App = (() => {
     loadProjects();
     renderProjectBar();
     renderEmptyRecent(); // 启动即无项目时，空状态的「最近项目」列表也要有内容
+    try { aiOpen = localStorage.getItem('myide-ai-open') === '1'; } catch {}
+    renderToolStrip();
     // 首次启动（从未打开过项目）内容区必须显示启动页：空状态的可见性由 renderView 统一维护
     if (window.Viewer && Viewer.renderActive) Viewer.renderActive();
     const startupIntent = projectIntent;
