@@ -1,0 +1,442 @@
+/* study.css —— 学习工作台侧栏（视频播放 / B 站联动 / 同步字幕流 / AI 快捷入口） */
+
+#panel-study {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-panel);
+  color: var(--text);
+  font-size: var(--tool-font, 13px);
+}
+
+#panel-study.hidden {
+  display: none;
+}
+
+.study-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px 6px 10px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.study-head-title {
+  font-weight: 600;
+  color: var(--text-bright);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.study-head-acts {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.study-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.study-seg {
+  display: inline-flex;
+  background: var(--bg-input);
+  border-radius: 6px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.study-seg-btn {
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background .12s, color .12s;
+}
+
+.study-seg-btn:hover {
+  color: var(--text-bright);
+}
+
+.study-seg-btn.active {
+  background: var(--bg-hover);
+  color: var(--text-bright);
+  font-weight: 500;
+}
+
+.study-artifact-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.study-mini-btn {
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-input);
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  transition: background .12s, border-color .12s, color .12s;
+}
+
+.study-mini-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-mid);
+  color: var(--text-bright);
+}
+
+.study-mini-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.study-mini-btn.accent {
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg-input));
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  color: var(--text-bright);
+}
+
+.study-mini-btn.accent:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+/* ---------- 视频来源区 ---------- */
+.study-source-box {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.study-url-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.study-url-input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+  outline: none;
+}
+
+.study-url-input:focus {
+  border-color: var(--accent);
+}
+
+.study-video-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #0a0c10;
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.study-video-wrap.dragover {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+#study-video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: none;
+  background: #000;
+}
+
+#study-video.ready {
+  display: block;
+}
+
+.study-video-empty {
+  padding: 12px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-dim);
+  font-size: 11.5px;
+}
+
+.study-video-empty.hidden {
+  display: none;
+}
+
+.study-bili-card {
+  padding: 9px 10px;
+  border-radius: 6px;
+  background: var(--bg-input);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.study-bili-card.hidden,
+.study-video-wrap.hidden {
+  display: none;
+}
+
+.study-bili-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-bright);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.study-bili-meta {
+  font-size: 11px;
+  color: var(--text-dim);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.study-bili-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+/* ---------- 进度与播放控制 ---------- */
+.study-player-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.study-timeline {
+  width: 100%;
+  margin: 0;
+  height: 14px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.study-ctrl-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.study-ctrl-left,
+.study-ctrl-right {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.study-time {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- AI 快捷联动区 ---------- */
+.study-ai-bar {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--bg-input) 45%, var(--bg-panel));
+}
+
+.study-ai-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.study-ai-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-dim);
+  cursor: pointer;
+  margin-left: auto;
+  user-select: none;
+}
+
+.study-ai-opt input {
+  accent-color: var(--accent);
+  margin: 0;
+}
+
+/* ---------- 同步字幕流 ---------- */
+.study-sub-head {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.study-sub-meta {
+  font-size: 11px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.study-sub-search {
+  width: 112px;
+  height: 23px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+  outline: none;
+}
+
+.study-sub-search:focus {
+  border-color: var(--accent);
+}
+
+.study-sub-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 5px 6px 12px;
+}
+
+.study-sub-empty {
+  padding: 18px 10px;
+  text-align: center;
+  color: var(--text-dim);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.study-cue {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 5px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background .1s;
+}
+
+.study-cue:hover {
+  background: var(--bg-hover);
+}
+
+.study-cue.active {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.study-cue-ts {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  padding-top: 2px;
+  flex-shrink: 0;
+}
+
+.study-cue-txt {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.study-cue.active .study-cue-txt {
+  color: var(--text-bright);
+  font-weight: 500;
+}
+
+.study-cue-acts {
+  opacity: 0;
+  display: inline-flex;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.study-cue:hover .study-cue-acts,
+.study-cue:focus-within .study-cue-acts {
+  opacity: 1;
+}
+
+.study-cue-act {
+  border: 0;
+  border-radius: 4px;
+  padding: 1px 5px;
+  background: var(--bg-input);
+  color: var(--text-bright);
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.study-cue-act:hover {
+  background: var(--accent);
+  color: #fff;
+}
+
+.study-status-bar {
+  padding: 4px 8px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-dim);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-shrink: 0;
+}

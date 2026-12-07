@@ -9772,6 +9772,34 @@ const AiPanel = (() => {
     return true;
   }
 
+  // 学习工作台快捷提问：把当前视频帧截图（dataURL）+ ±45s 字幕上下文注入 DSH / Antigravity / Codex / 标准助手
+  function askWithStudyContext({ prompt, imageDataUrl = '', attachment = null, autoSend = true } = {}) {
+    const v = String(prompt || '').trim();
+    if (!v) return false;
+    if (window.App && App.showAi) App.showAi();
+    if (attachment && typeof attachment.path === 'string' && typeof attachment.content === 'string') {
+      try {
+        addCtx({ path: attachment.path, content: attachment.content.slice(0, MAX_CTX), isDir: false, special: 'study' });
+      } catch {}
+    }
+    if (imageDataUrl && /^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(imageDataUrl)) {
+      if (pendingImages.length < 4) {
+        pendingImages.push(imageDataUrl);
+        renderImages();
+      }
+    }
+    const el2 = document.getElementById('ai-input');
+    if (el2) {
+      el2.value = v;
+      try { autoGrowInput(); } catch {}
+      el2.focus();
+    }
+    if (autoSend && !busy && !rejectDshSend()) {
+      send();
+    }
+    return true;
+  }
+
   // 自我切换必须等工具结果已记录/回送；否则主进程会撤销发起这次操作的任务。
   async function aiAfterResult(call,context,perform){
     const run=currentRun,own=run?.status==='active'&&run.identity.requestId===context.requestId;
@@ -9843,6 +9871,6 @@ const AiPanel = (() => {
   };
   const __testParked = () => ({ backgroundRuns: backgroundRuns.size, currentRun: currentRun ? currentRun.status : null });
 
-  return {aiAfterResult,aiState,aiInspect,aiControl,dshView,syncSessionSidebar,onProjectsChange:refreshHistInPlace, init, syncVisible, getConfig, setConfig, PROVIDERS, providerOf, ask, followActive, unfollowActive, pathsMoved, loadPerms, savePerms, sessionPerm, fromEditor, loadProjectRules, showCtxBreakdown, runNeedsConfirm, writeNeedsConfirm, dangerousCmd, pathAllowed, permWrite, permRun, syncPermBtn, beforeProjectChange, onEditorProjectChange, onProjectChange, onPageChange, __testBeginRun, __testRun, __testFinish, __testInjectDshRun, __testParked };
+  return {aiAfterResult,aiState,aiInspect,aiControl,dshView,syncSessionSidebar,onProjectsChange:refreshHistInPlace, init, syncVisible, getConfig, setConfig, PROVIDERS, providerOf, ask, askWithStudyContext, followActive, unfollowActive, pathsMoved, loadPerms, savePerms, sessionPerm, fromEditor, loadProjectRules, showCtxBreakdown, runNeedsConfirm, writeNeedsConfirm, dangerousCmd, pathAllowed, permWrite, permRun, syncPermBtn, beforeProjectChange, onEditorProjectChange, onProjectChange, onPageChange, __testBeginRun, __testRun, __testFinish, __testInjectDshRun, __testParked };
 })();
 window.AiPanel = AiPanel;

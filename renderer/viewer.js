@@ -2487,6 +2487,11 @@ const Viewer = (() => {
 
   // 渲染态链接点击（Ctrl+点击）→ 外链浏览器 / 本地相对路径打开
   function openMdLink(tab, href) {
+    const studyMatch = /^(?:#study-seek=|study:\/\/seek\/)(\d+(?:\.\d+)?)/i.exec(String(href || '').trim());
+    if (studyMatch) {
+      window.StudyPanel?.seekFromLink?.(Number(studyMatch[1]));
+      return;
+    }
     if (/^(https?:|mailto:)/i.test(href)) {
       if (window.myIDE && window.myIDE.shell) window.myIDE.shell.openExternal(href);
       return;

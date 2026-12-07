@@ -226,8 +226,8 @@ const App = (() => {
   // activeTool：project/outline/git/tasks/db/browser/log 七选一（null=全收起）
   // sideTool：browser/log 激活期间侧栏保留的面板（project/outline/git/tasks 四选一）
   // aiOpen：AI 右侧面板独立开关——不与左侧任何工具互斥（可边看项目树边对话）
-  const ALL_TOOLS = ['project', 'sessions', 'outline', 'search', 'git', 'tasks', 'launch', 'db', 'remote', 'clipboard', 'browser', 'log', 'quick-launch', 'bookshelf'];
-  const SIDE_TOOLS = ['project', 'sessions', 'outline', 'search', 'git', 'tasks', 'launch'];
+  const ALL_TOOLS = ['project', 'sessions', 'outline', 'search', 'git', 'tasks', 'launch', 'db', 'remote', 'clipboard', 'browser', 'study', 'log', 'quick-launch', 'bookshelf'];
+  const SIDE_TOOLS = ['project', 'sessions', 'outline', 'search', 'git', 'tasks', 'launch', 'study'];
   let activeTool = 'project';
   let sideTool = 'project';
   let sideCollapsed = false; // 侧栏面板是否收起（project/outline 再点收起时置位）
@@ -407,11 +407,12 @@ const App = (() => {
     if (['db', 'remote', 'browser'].includes(sidebarTool)) sidePanel = sidebarTool;
     // 每个工具窗口独占侧栏。曾把大纲挂在项目树下面做成上下分栏，
     // 用户反馈"下面的大纲去掉"→ 已撤（大纲仍是独立工具窗口，见 #panel-outline）。
-    for (const t of ['project', 'sessions', 'outline', 'search', 'git', 'tasks', 'launch', 'db', 'remote', 'browser']) {
+    for (const t of ['project', 'sessions', 'outline', 'search', 'git', 'tasks', 'launch', 'study', 'db', 'remote', 'browser']) {
       const p = document.getElementById('panel-' + t);
       if (p) p.classList.toggle('hidden', sideCollapsed || sidePanel !== t);
     }
     syncSidebarScrollHint();
+    window.StudyPanel?.syncVisible?.(!sideCollapsed && sidePanel === 'study' && !document.body.classList.contains('sidebar-collapsed'));
     const projectPanelVisible = !sideCollapsed && sidePanel === 'project' && !document.body.classList.contains('sidebar-collapsed');
     if (projectPanelVisible && !lastProjectPanelVisible) requestAnimationFrame(() => window.Tree?.scrollSelectedIntoView?.());
     lastProjectPanelVisible = projectPanelVisible;
@@ -635,7 +636,7 @@ const App = (() => {
   // 独立工具主区会遮住编辑器；侧栏搜索/大纲仍属于项目工作区。
   function getPageContext() {
     const names = { project:'项目', sessions:'会话', outline:'大纲', search:'搜索', git:'Git', tasks:'任务',
-      launch:'启动面板', db:'数据库', remote:'远程服务器', browser:'内置浏览器', log:'Git 日志', 'quick-launch':'快速启动',bookshelf:'书架' };
+      launch:'启动面板', study:'学习工作台', db:'数据库', remote:'远程服务器', browser:'内置浏览器', log:'Git 日志', 'quick-launch':'快速启动',bookshelf:'书架' };
     const independent = ['tasks','launch','db','remote','clipboard','browser','quick-launch','bookshelf'].includes(activeTool);
     const book=window.Viewer?.activeTab;
     if(!independent&&book?.reader)return {id:'reader',name:'阅读器',tool:activeTool||'project',toolName:'阅读目录',projectContext:false,reader:{title:book.readerInfo?.title||book.name,kind:book.readerInfo?.kind||null}};
@@ -1198,6 +1199,7 @@ const App = (() => {
           if(window.Bookshelf?.visible)Bookshelf.refresh();
           if (activeTool === 'browser') backToEditor();
           window.BrowserPanel?.setProject?.(null);
+          window.StudyPanel?.onProjectChange?.(null);
           Viewer.syncEmptyState?.();
           MI.activeRoot = null;
           Tree.setRoot(null);
@@ -1445,6 +1447,7 @@ const App = (() => {
     root = p;
     window.Bookshelf?.projectChanged?.();
     window.BrowserPanel?.setProject?.(p);
+    window.StudyPanel?.onProjectChange?.(p);
     Viewer.syncEmptyState?.();
     MI.activeRoot = p;
     MI.log('INFO', 'app', '打开项目: ' + p);
@@ -1728,6 +1731,7 @@ const App = (() => {
     document.getElementById('tool-bookshelf').onclick = () => switchTool('bookshelf');
     if (window.GitLog) document.getElementById('tool-log').onclick = () => switchTool('log');
     if (window.BrowserPanel) { BrowserPanel.init(); document.getElementById('tool-browser').onclick = () => switchTool('browser'); }
+    if (window.StudyPanel) { StudyPanel.init(); const sb = document.getElementById('tool-study'); if (sb) sb.onclick = () => switchTool('study'); }
     if (window.DbPanel) { DbPanel.init(); document.getElementById('tool-db').onclick = () => switchTool('db'); }
     if (window.RemotePanel) { RemotePanel.init(); document.getElementById('tool-remote').onclick = () => switchTool('remote'); }
     // 剪贴板历史：按钮的 onclick 都在这里逐个绑定，漏一行按钮就点不动。

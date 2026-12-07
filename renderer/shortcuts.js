@@ -354,7 +354,7 @@ Shortcuts.register('next-tab', { desc: '切换到下一个标签', keys: ['ctrl+
 // 工具条按钮要能「点」，靠这里注册 + tool-strip.js 的 actions 映射。
 // 两边少一处按钮就是死的（剪贴板历史最初只加了 HTML 与 ALL_TOOLS，
 // 这两处都漏了，真实点击完全没反应 —— 端到端直接调 showTool 才没暴露）。
-for (const [id, name, label] of [['tool-bookshelf','bookshelf','书架'],['tool-remote','remote','远程服务器'],['tool-clipboard','clipboard','剪贴板历史'],['tool-launch','launch','启动面板']]) {
+for (const [id, name, label] of [['tool-study','study','学习工作台'],['tool-bookshelf','bookshelf','书架'],['tool-remote','remote','远程服务器'],['tool-clipboard','clipboard','剪贴板历史'],['tool-launch','launch','启动面板']]) {
   Shortcuts.register(id,{desc:'工具窗口：'+label,keys:[],palette:true,category:'工作台',run:()=>App.showTool(name)});
 }
 Shortcuts.register('tool-sessions', { desc: '工具窗口：会话', keys: [], palette: true, category: '工作台', aliases: ['sessions', '会话导航'], run: () => App.showTool('sessions') });
@@ -509,4 +509,10 @@ Shortcuts.register('pet-peek', { desc: '桌面玩宠：贴边隐藏 / 探出', k
   isEnabled: () => !!window.Pet || '桌面玩宠未加载', run: () => window.Pet.togglePeek() });
 Shortcuts.register('pet-settings', { desc: '桌面玩宠：外观与联动设置', keys: [], palette: true, category: '工作台', aliases: ['pet settings', '玩宠设置'],
   isEnabled: () => !!(window.Pet && window.Settings) || '桌面玩宠设置未加载', run: () => window.Pet.openSettings() });
+Shortcuts.register('study-ask-segment', { desc: '学习工作台：携带当前视频片段追问 AI', keys: [], palette: true, category: '工作台', aliases: ['study ask', '问这一段', '学习追问'],
+  isEnabled: () => !!window.StudyPanel || '学习工作台未加载', run: () => { App.showTool('study'); window.StudyPanel.askAi('explain'); } });
+Shortcuts.register('study-capture-frame', { desc: '学习工作台：截取当前视频帧插入笔记', keys: [], palette: true, category: '工作台', aliases: ['study frame', '视频截帧', '截帧插笔记'],
+  isEnabled: () => !!window.StudyPanel || '学习工作台未加载', run: () => { App.showTool('study'); window.StudyPanel.insertFrameIntoNotes(); } });
+Shortcuts.register('study-import-video', { desc: '学习工作台：导入本地学习视频', keys: [], palette: true, category: '工作台', aliases: ['study video', '导入视频', '本地视频'],
+  isEnabled: () => !!window.StudyPanel || '学习工作台未加载', run: () => { App.showTool('study'); window.StudyPanel.importLocalVideo(); } });
 Shortcuts.register('command-palette', { desc: '查找命令', keys: ['ctrl+shift+p'], run: () => CommandPalette.open() });

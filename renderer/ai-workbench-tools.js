@@ -9,7 +9,7 @@
     definitions[name]={name,module,description,kind,project,reads,parameters:{...object(fields),required}};
   }
   tool('ui_state','ui','读取当前页面、项目、标签、面板、焦点、弹窗与可用操作；结果含模块操作快照。');
-  tool('workbench_state','ui','读取指定模块实际状态与操作快照；用于project等无独立state工具的模块。',{'module!':choice('ui','project','editor','markdown','translation','launch','remote','quick-launch','git','tasks','database','settings','ai','reader')});
+  tool('workbench_state','ui','读取指定模块实际状态与操作快照；用于project等无独立state工具的模块。',{'module!':choice('ui','project','editor','markdown','translation','launch','remote','quick-launch','git','tasks','database','settings','ai','reader','study')});
   tool('ui_selection','ui','读取当前编辑器、网页或终端选区；不读取密码输入。');
   tool('ui_dialogs','ui','读取当前应用弹窗与真实按钮ID，不读取秘密输入；AI权限审批页不能由此批准。');
   tool('ui_dialog_action','ui','使用最新弹窗快照点击确切按钮，或取消顶层弹窗；不允许批准AI自身权限。',{'operation!':choice('click','cancel'),'button':id},'write');
@@ -26,6 +26,11 @@
   tool('reader_notes','reader','分页读取当前工作区书籍的摘录、阅读笔记和章节总结；kind=note包含有正文的原文笔记及独立笔记，原文笔记仍保留kind=excerpt及同一ID；返回reader模块快照。',{offset:integer(),limit:integer(1,10),kind:choice('all','excerpt','note','summary'),query:str(200)});
   tool('reader_note_write','reader','按reader_notes快照保存或删除当前书籍的阅读笔记、摘录与章节总结；note为空新建，提供note只更新给定字段，保存到工作区且不改原书。摘录附属笔记使用save并将body置空来清除；remove删除整条摘录及附属笔记。',{'operation!':choice('save','remove'),note:id,kind:choice('excerpt','note','summary'),title:str(120),body:str(10000),quote:str(4000)},'write');
   tool('reader_control','reader','使用reader_state快照翻页、跳转章节、重新读取磁盘书籍、设置阅读外观或增删书签；不会改写书籍。',{'operation!':choice('goto','next','previous','reload','preferences','bookmark_add','bookmark_remove'),index:integer(0,9999),bookmark:id,fontSize:integer(12,36),lineHeight:{type:'number',minimum:1.2,maximum:2.6},width:integer(320,1400),theme:choice('paper','dark','system'),fontFamily:choice('serif','sans','song','kai','fang'),direction:choice('ltr','rtl')},'write');
+  tool('study_state','study','读取学习工作台当前视频来源、标题、播放秒数、总时长、当前字幕句、笔记与字幕缓存路径；返回study模块快照。');
+  tool('study_transcript','study','按时间区间(from/to 秒)或关键词分页读取学习工作台的同步字幕流；支持只读切片避免塞爆上下文。',{from:{type:'number',minimum:0,maximum:86400},to:{type:'number',minimum:0,maximum:86400},query:str(200),offset:integer(),limit:integer(1,120)});
+  tool('study_capture_frame','study','截取学习工作台当前视频画面并保存到项目 .study/frames/ 目录，返回相对路径与当前时间戳。',{save:bool});
+  tool('study_seek','study','使用study_state快照将学习工作台视频跳转到指定秒数，可选是否暂停。',{'seconds!':{type:'number',minimum:0,maximum:86400},pause:bool},'write');
+  tool('study_open_artifact','study','使用study_state快照在编辑区打开或新建项目内学习产物（如 notes.md、*.drawio、*.html）。',{'path!':str(1024)},'write',true);
   tool('translation_state','translation','读取独立翻译配置、厂商预设、语言与任务；只返回Key是否已配置。',{job:id});
   tool('translation_start','translation','翻译指定文本或当前选区，可指定语言、独立配置与模型；立即返回任务ID，通过translation_state查结果。',{text,source:str(100),target:str(100),profile:id,model:id,show:bool},'run');
   tool('translation_job','translation','取消、重试翻译任务、复制已完成译文，或打开翻译面板。',{'operation!':choice('cancel','retry','copy','open'),'job':id,'text':text},'write');
@@ -82,7 +87,7 @@
       for(const k of schema.required||[])if(!Object.hasOwn(value,k))throw Error(key+'缺少字段 '+k);
     }
   }
-  const enabledModules=new Set(['ui','project','editor','markdown','translation','launch','remote','quick-launch','git','tasks','database','settings','ai','reader']);
+  const enabledModules=new Set(['ui','project','editor','markdown','translation','launch','remote','quick-launch','git','tasks','database','settings','ai','reader','study']);
   for(const [name,d] of Object.entries(definitions))if(!enabledModules.has(d.module))delete definitions[name];
   const has=name=>Object.hasOwn(definitions,name),effect=call=>definitions[call.name].reads.includes(call.args.operation)?null:definitions[call.name].kind;
   function validateCall(call){try{check(call.args,definitions[call.name].parameters);if(JSON.stringify(call.args).length>512*1024)throw Error('参数超过512KiB');return Object.freeze({id:call.id,name:call.name,args:JSON.parse(JSON.stringify(call.args))});}catch(error){error.code='INVALID_TOOL_ARGS';throw error;}}

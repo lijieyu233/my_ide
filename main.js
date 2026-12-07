@@ -134,6 +134,98 @@ async function antigravityEnvironment(cfg = {}) {
   } catch {}
   return process.env;
 }
+function buildAntigravityStudyMcpTools() {
+  const studyToolDefs = [
+    {
+      name: 'study_state',
+      description: 'Read MyIDE Study Workbench state (video mode, title, current playback seconds, duration, active subtitle cue, notes & transcript cache paths).',
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    },
+    {
+      name: 'study_transcript',
+      description: 'Read sliced timestamped transcript cues from MyIDE Study Workbench by time range (from/to seconds) or keyword query.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          from: { type: 'number', minimum: 0, maximum: 86400 },
+          to: { type: 'number', minimum: 0, maximum: 86400 },
+          query: { type: 'string', maxLength: 200 },
+          offset: { type: 'integer', minimum: 0 },
+          limit: { type: 'integer', minimum: 1, maximum: 120 },
+        },
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    },
+    {
+      name: 'study_capture_frame',
+      description: 'Capture current video frame in MyIDE Study Workbench and save PNG to .study/frames/, returning relative path and timestamp.',
+      inputSchema: {
+        type: 'object',
+        properties: { save: { type: 'boolean' } },
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    },
+    {
+      name: 'study_seek',
+      description: 'Seek MyIDE Study Workbench video player to target seconds (optional pause boolean).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          seconds: { type: 'number', minimum: 0, maximum: 86400 },
+          pause: { type: 'boolean' },
+        },
+        required: ['seconds'],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    },
+    {
+      name: 'study_open_artifact',
+      description: 'Open or create a project-relative study artifact (.md, .drawio, .html) inside MyIDE editor pane.',
+      inputSchema: {
+        type: 'object',
+        properties: { path: { type: 'string', minLength: 1, maxLength: 1024 } },
+        required: ['path'],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    },
+  ];
+  const needsSnapshot = new Set(['study_seek', 'study_open_artifact']);
+  return studyToolDefs.map(def => ({
+    definition: Object.freeze(def),
+    async execute(args, scope, active) {
+      const contents = mainWindow?.webContents;
+      const check = () => {
+        if (!active() || !contents || contents.isDestroyed() || aiOwners.engine(contents.id, scope) !== 'antigravity') {
+          throw Error('Antigravity 学习工作台调用已失效');
+        }
+        const run = aiRuns.assert(aiOwners.owner(contents.id, scope), scope);
+        if (run.antigravityScope?.projectId !== scope.projectId || run.antigravityScope?.workspaceRoot !== scope.workspaceRoot) {
+          throw Error('Antigravity 学习工作台归属已变化');
+        }
+      };
+      check();
+      const context = { ...scope, rootId: scope.workspaceRoot || scope.rootId || '' };
+      let finalArgs = { ...(args || {}) };
+      if (needsSnapshot.has(def.name) && !finalArgs.snapshot) {
+        const obs = await contents.executeJavaScript('AiWorkbench.observe("study").catch(e=>({__err:e.message}))');
+        check();
+        if (!obs?.snapshot) throw Error(obs?.__err || '无法读取学习工作台快照');
+        finalArgs.snapshot = obs.snapshot;
+      }
+      const call = AiToolContract.validate({ id: 'agy-' + def.name, name: def.name, args: finalArgs });
+      const payload = { call, context };
+      const res = await contents.executeJavaScript('AiWorkbench.dispatch("operate",' + JSON.stringify(payload) + ').catch(e=>({__workbenchError:true,error:e.message,errorCode:e.code}))');
+      check();
+      if (res?.__workbenchError) throw Object.assign(Error(res.error), { code: res.errorCode });
+      return res;
+    },
+  }));
+}
 const antigravityProjectMcp = require('./src/main/antigravity/antigravity-project-mcp').createProjectMcp({
   async projectTree(scope, active) {
     const contents = mainWindow?.webContents;
@@ -151,6 +243,7 @@ const antigravityProjectMcp = require('./src/main/antigravity/antigravity-projec
     const proof = aiProjectTools.prepare(call, scope);
     return aiProjectTools.execute(proof, () => { check(); proof.verify(); });
   },
+  extraTools: buildAntigravityStudyMcpTools(),
 });
 const cliAntigravityHost = require('./src/main/antigravity/antigravity-shared-host').createSharedHost({
   stateDirectory: () => path.join(process.env.LOCALAPPDATA || app.getPath('userData'), 'MyIDE', 'antigravity-cli'),
@@ -836,6 +929,111 @@ ipcMain.handle('fs:pickImage', async () => {
   });
   if (r.canceled || !r.filePaths.length) return null;
   return r.filePaths[0];
+});
+
+// ---------- 学习工作台 IPC（本地视频/字幕选择 + B 站内置浏览器联动）----------
+const studyBiliSubtitles = require('./src/main/browser/browser-subtitles').createService();
+function isBiliWebContents(wc) {
+  if (!wc || wc.isDestroyed()) return false;
+  try {
+    const u = new URL(wc.getURL());
+    return ['www.bilibili.com', 'bilibili.com', 'm.bilibili.com'].includes(u.hostname);
+  } catch { return false; }
+}
+ipcMain.handle('study:pick-video', async () => {
+  const r = await dialog.showOpenDialog(mainWindow, {
+    title: '选择学习视频',
+    filters: [{ name: '视频文件', extensions: ['mp4', 'webm', 'mkv', 'mov', 'm4v'] }],
+    properties: ['openFile'],
+  });
+  if (r.canceled || !r.filePaths.length) return null;
+  return r.filePaths[0];
+});
+ipcMain.handle('study:pick-subtitle', async () => {
+  const r = await dialog.showOpenDialog(mainWindow, {
+    title: '选择字幕文件',
+    filters: [{ name: '字幕文件', extensions: ['srt', 'vtt', 'json', 'txt'] }],
+    properties: ['openFile'],
+  });
+  if (r.canceled || !r.filePaths.length) return null;
+  return r.filePaths[0];
+});
+ipcMain.handle('study:bili-state', async (event) => {
+  if (event.sender !== mainWindow?.webContents) return { ok: false, error: '窗口不可用' };
+  const wc = bwView?.webContents;
+  if (!isBiliWebContents(wc)) return { ok: false, error: '内置浏览器当前未打开 B 站视频页' };
+  try {
+    const info = await wc.executeJavaScript(`(() => {
+      const v = document.querySelector('video');
+      return {
+        currentTime: v && Number.isFinite(v.currentTime) ? v.currentTime : 0,
+        duration: v && Number.isFinite(v.duration) ? v.duration : 0,
+        paused: v ? !!v.paused : true,
+        hasVideo: !!v,
+      };
+    })()`, true);
+    return { ok: true, url: wc.getURL(), title: wc.getTitle() || '', ...info };
+  } catch (e) {
+    return { ok: false, error: '读取 B 站播放状态失败：' + (e?.message || e) };
+  }
+});
+ipcMain.handle('study:bili-seek', async (event, seconds, pause) => {
+  if (event.sender !== mainWindow?.webContents) return { ok: false, error: '窗口不可用' };
+  const wc = bwView?.webContents;
+  if (!isBiliWebContents(wc)) return { ok: false, error: '内置浏览器当前未打开 B 站视频页' };
+  const target = Math.max(0, Number(seconds) || 0);
+  const pauseArg = typeof pause === 'boolean' ? pause : null;
+  try {
+    const res = await wc.executeJavaScript(`((sec, p) => {
+      const v = document.querySelector('video');
+      if (!v) return { ok: false, error: '页面中未检测到播放器' };
+      const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : sec;
+      v.currentTime = Math.max(0, Math.min(dur, sec));
+      if (p === true) v.pause();
+      else if (p === false) v.play().catch(() => {});
+      return { ok: true, currentTime: v.currentTime, duration: dur, paused: !!v.paused };
+    })(${JSON.stringify(target)}, ${JSON.stringify(pauseArg)})`, true);
+    return res;
+  } catch (e) {
+    return { ok: false, error: '控制 B 站播放器失败：' + (e?.message || e) };
+  }
+});
+ipcMain.handle('study:bili-subtitles', async (event, url, language) => {
+  if (event.sender !== mainWindow?.webContents) return { ok: false, error: '窗口不可用' };
+  const wc = bwView?.webContents;
+  if (!wc || wc.isDestroyed()) return { ok: false, error: '请先打开内置浏览器并登录 B 站' };
+  const verify = () => {
+    if (!mainWindow || mainWindow.isDestroyed() || wc.isDestroyed()) throw Error('浏览器页面已关闭');
+  };
+  try {
+    const first = await studyBiliSubtitles.read(wc, { ...(url ? { url } : {}), ...(language ? { language } : {}) }, verify);
+    let fullText = first.text || '';
+    let cur = first;
+    while (cur.hasMore && cur.snapshot && Number.isInteger(cur.nextCursor)) {
+      cur = await studyBiliSubtitles.read(wc, { snapshot: cur.snapshot, cursor: cur.nextCursor }, verify);
+      fullText += cur.text || '';
+    }
+    const cues = [];
+    for (const line of fullText.split(/\r?\n/)) {
+      const m = /^\[([0-9.]+)\s*→\s*([0-9.]+)\]\s*(.+)$/.exec(line.trim());
+      if (m) cues.push({ from: Number(m[1]), to: Number(m[2]), text: m[3].trim() });
+    }
+    return { ok: true, video: first.video, language: first.language, languages: first.languages, cues, text: fullText };
+  } catch (e) {
+    return { ok: false, error: e?.message || '提取 B 站字幕失败', errorCode: e?.code };
+  }
+});
+ipcMain.handle('study:bili-capture', async (event) => {
+  if (event.sender !== mainWindow?.webContents) return { ok: false, error: '窗口不可用' };
+  const wc = bwView?.webContents;
+  if (!isBiliWebContents(wc)) return { ok: false, error: '内置浏览器当前未打开 B 站视频页' };
+  try {
+    const img = await wc.capturePage();
+    const size = img.getSize();
+    return { ok: true, dataUrl: img.toDataURL(), width: size.width, height: size.height };
+  } catch (e) {
+    return { ok: false, error: '截取 B 站画面失败：' + (e?.message || e) };
+  }
 });
 
 // 通用文件选择（数据库工具选 SQLite 文件等）

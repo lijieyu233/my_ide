@@ -12,12 +12,24 @@ const scopeKey = scope => JSON.stringify([scope.projectId, scope.workspaceRoot, 
 const identityMatches = (a, b) => a?.requestId === b.requestId && a.generation === b.generation && a.round === b.round;
 const protocols = new Set(['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']);
 
-function createProjectMcp({ projectTree }) {
+function createProjectMcp({ projectTree, extraTools = [], maxCalls } = {}) {
   const sessions = new Map();
   const tokens = new Map();
   let server;
   let starting;
   let disposed = false;
+
+  const callLimit = Number.isInteger(maxCalls) && maxCalls > 0 ? maxCalls : (extraTools.length ? 16 : 4);
+  const toolRegistry = new Map();
+  toolRegistry.set(name, {
+    definition,
+    strictEmptyArgs: true,
+    execute: (_args, scope, active) => projectTree(scope, active),
+  });
+  for (const item of extraTools || []) {
+    if (!item?.definition?.name || typeof item.execute !== 'function') continue;
+    toolRegistry.set(item.definition.name, item);
+  }
 
   async function serve(request, response) {
     const finish = (status, body) => {
@@ -37,7 +49,7 @@ function createProjectMcp({ projectTree }) {
     try {
       for await (const chunk of request) {
         size += chunk.length;
-        if (size > 16384) return finish(413);
+        if (size > 65536) return finish(413);
         chunks.push(chunk);
       }
       const rpc = JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -51,29 +63,40 @@ function createProjectMcp({ projectTree }) {
         capabilities: { tools: {} },
       });
       if (rpc.method === 'ping') return reply({});
-      if (rpc.method === 'tools/list') return reply({ tools: [definition] });
-      if (rpc.method !== 'tools/call' || rpc.params?.name !== name) {
+      if (rpc.method === 'tools/list') return reply({ tools: [...toolRegistry.values()].map(t => t.definition) });
+      const toolEntry = rpc.method === 'tools/call' ? toolRegistry.get(rpc.params?.name) : null;
+      if (!toolEntry) {
         return finish(200, { jsonrpc: '2.0', id: rpc.id, error: { code: -32601, message: 'Unsupported MCP operation' } });
       }
       const params = rpc.params.arguments;
-      if (params !== undefined && (!params || typeof params !== 'object' || Array.isArray(params) || Object.keys(params).length)) {
+      if (params !== undefined && (!params || typeof params !== 'object' || Array.isArray(params))) {
+        return finish(200, { jsonrpc: '2.0', id: rpc.id, error: { code: -32602, message: 'Tool arguments must be an object' } });
+      }
+      if (toolEntry.strictEmptyArgs && params && Object.keys(params).length) {
         return finish(200, { jsonrpc: '2.0', id: rpc.id, error: { code: -32602, message: 'Project tree accepts no parameters' } });
       }
+      if (typeof toolEntry.validateArgs === 'function') {
+        try {
+          toolEntry.validateArgs(params || {});
+        } catch (err) {
+          return finish(200, { jsonrpc: '2.0', id: rpc.id, error: { code: -32602, message: err?.message || 'Invalid tool parameters' } });
+        }
+      }
       const active = entry.active;
-      const reject = () => reply({ isError: true, content: [{ type: 'text', text: '当前 Antigravity 轮次未获准读取项目树' }] });
-      if (!active || !active.permits || active.calls >= 4) return reject();
+      const reject = (msg) => reply({ isError: true, content: [{ type: 'text', text: msg || '当前 Antigravity 轮次未获准调用工作台工具' }] });
+      if (!active || !active.permits || active.calls >= callLimit) return reject();
       active.permits--;
       active.calls++;
       let result;
       try {
-        result = await projectTree(active.scope, () => entry.active === active && tokens.get(entry.token) === entry);
-      } catch {
-        return reject();
+        result = await toolEntry.execute(params || {}, active.scope, () => entry.active === active && tokens.get(entry.token) === entry);
+      } catch (err) {
+        return reject(err?.message);
       }
       if (entry.active !== active || tokens.get(entry.token) !== entry) return reject();
       const output = JSON.stringify(result);
-      if (typeof output !== 'string' || Buffer.byteLength(output) > 128 * 1024) {
-        return reply({ isError: true, content: [{ type: 'text', text: '项目树超出显示预算' }] });
+      if (typeof output !== 'string' || Buffer.byteLength(output) > 256 * 1024) {
+        return reply({ isError: true, content: [{ type: 'text', text: '工作台工具输出超出显示预算' }] });
       }
       reply({ content: [{ type: 'text', text: output }] });
     } catch {
@@ -124,16 +147,25 @@ function createProjectMcp({ projectTree }) {
 
   function matchesPermission(scope, generation, tool) {
     const entry = sessions.get(scopeKey(scope));
-    return entry?.generation === generation && !!entry.active && identityMatches(entry.active.scope, scope) &&
-      tool?.kind === 'other' && tool.title === 'Run mcp_' + entry.alias + '_' + name &&
-      typeof tool.toolCallId === 'string' && typeof tool.rawInput?.toolSummary === 'string' &&
-      Object.keys(tool.rawInput).length === 1;
+    if (entry?.generation !== generation || !entry.active || !identityMatches(entry.active.scope, scope)) return false;
+    if (tool?.kind !== 'other' || typeof tool.toolCallId !== 'string') return false;
+    const prefix = 'Run mcp_' + entry.alias + '_';
+    if (typeof tool.title !== 'string' || !tool.title.startsWith(prefix)) return false;
+    const toolName = tool.title.slice(prefix.length);
+    const registered = toolRegistry.get(toolName);
+    if (!registered) return false;
+    if (registered.strictEmptyArgs) {
+      return typeof tool.rawInput?.toolSummary === 'string' && Object.keys(tool.rawInput).length === 1;
+    }
+    const raw = tool.rawInput;
+    if (raw && typeof raw === 'object' && ['command', 'cmd', 'script'].some(k => Object.hasOwn(raw, k))) return false;
+    return true;
   }
 
   function permit(scope, generation) {
     const entry = sessions.get(scopeKey(scope));
     if (entry?.generation !== generation || !entry.active || !identityMatches(entry.active.scope, scope)) return false;
-    if (entry.active.permits >= 4 || entry.active.calls >= 4) return false;
+    if (entry.active.permits >= callLimit || entry.active.calls >= callLimit) return false;
     entry.active.permits++;
     return true;
   }

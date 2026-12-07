@@ -3,6 +3,14 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('myIDE', {
   reader: Object.fromEntries(['open','page','resource','close','workspace','workspaceSave','notesRead','notesSave'].map(op=>[op,(...args)=>ipcRenderer.invoke('reader:'+op,...args)])),
+  study: {
+    pickVideo: () => ipcRenderer.invoke('study:pick-video'),
+    pickSubtitle: () => ipcRenderer.invoke('study:pick-subtitle'),
+    biliState: () => ipcRenderer.invoke('study:bili-state'),
+    biliSeek: (seconds, pause) => ipcRenderer.invoke('study:bili-seek', seconds, pause),
+    biliSubtitles: (url, language) => ipcRenderer.invoke('study:bili-subtitles', url, language),
+    biliCapture: () => ipcRenderer.invoke('study:bili-capture'),
+  },
   htmlPreview: {
     open: request => ipcRenderer.invoke('html-preview:open',request),
     close: id => ipcRenderer.invoke('html-preview:close',id),
