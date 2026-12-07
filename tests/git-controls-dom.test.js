@@ -171,5 +171,48 @@ async function test(name, run) {
     await fixes[1].onclick();
     assert.equal(proxyFixed.url, 'http://134.175.67.86:3000', '点击设为直连调用 setHostDirectProxy');
   });
+  await test('提交分节支持可拖拽手风琴分栏：收起自动贴底、多节展开可拖高度并持久化与双击均分', async ({ w, q }) => {
+    w.myIDE.git.status = async () => ({
+      isRepo: true, root: 'C:/repo', branch: 'dev', completeness: 'complete',
+      changed: [
+        { file: 'src/a.txt', status: 'modified' },
+        { file: 'docs/u1.md', status: 'added' },
+        { file: 'docs/u2.md', status: 'added' },
+      ],
+    });
+    await w.GitPanel.refresh({ force: true });
+    await tick();
+    const list = q('#commit-list');
+    assert(list.classList.contains('has-split-secs'), '启用手风琴分栏布局');
+    const secChanges = list.querySelector('.git-sec-wrap[data-sec-key="changes"]');
+    const secUntracked = list.querySelector('.git-sec-wrap[data-sec-key="untracked"]');
+    assert(secChanges && secUntracked, '存在更改与未跟踪两个分节');
+
+    // 两节都展开时，中间出现可拖拽分割线
+    let sash = list.querySelector('.git-sec-sash.resizable');
+    assert(sash && sash.getAttribute('role') === 'separator', '双节展开时分割线可拖拽');
+
+    // 模拟布局高度后拖拽分割线：更改拉高、未跟踪变窄并持久化权重
+    secChanges.getBoundingClientRect = () => ({ height: 200 });
+    secUntracked.getBoundingClientRect = () => ({ height: 200 });
+    sash.dispatchEvent(new w.MouseEvent('mousedown', { button: 0, clientY: 200, bubbles: true, cancelable: true }));
+    w.dispatchEvent(new w.MouseEvent('mousemove', { clientY: 280, bubbles: true }));
+    w.dispatchEvent(new w.MouseEvent('mouseup', { clientY: 280, bubbles: true }));
+    const saved = JSON.parse(w.localStorage.getItem('myide-git-sec-weights') || '{}');
+    assert(saved.changes > saved.untracked, '向下拖拽后更改权重高于未跟踪: ' + JSON.stringify(saved));
+
+    // 双击分割线恢复均分
+    sash.dispatchEvent(new w.MouseEvent('dblclick', { bubbles: true }));
+    const resetSaved = JSON.parse(w.localStorage.getItem('myide-git-sec-weights') || '{}');
+    assert.equal(resetSaved.changes, 1, '双击恢复更改权重均分');
+    assert.equal(resetSaved.untracked, 1, '双击恢复未跟踪权重均分');
+
+    // 收起未跟踪后，未跟踪贴底（flex: 0 0 auto），仅剩更改吃满空间且分割线不可拖
+    secUntracked.querySelector('.git-sec-title').click();
+    await tick();
+    assert(secUntracked.classList.contains('is-collapsed'), '点击标题收起未跟踪');
+    assert.equal(secUntracked.style.flex, '0 0 auto', '收起分节只占标题行高度贴底');
+    assert(!list.querySelector('.git-sec-sash.resizable'), '仅单节展开时隐藏可拖拽手柄');
+  });
   console.log('Git操作入口 ' + passed + ' 通过 / 0 失败');
 })().catch(error => { console.error(error.stack); process.exitCode = 1; });

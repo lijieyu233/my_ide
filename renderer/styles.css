@@ -1885,6 +1885,34 @@ body.theme-light-family #panel-git { color-scheme: light; }
 #cd-dirty { color: var(--text-dim); font-size: 11px; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; padding: 0 2px; }
 .cd-files { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 #commit-list { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+#commit-list.has-split-secs { overflow: hidden; }
+#commit-list.has-split-secs > .git-sec-wrap {
+  display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+  margin-top: 0; padding-top: 0; border-top: 0;
+}
+#commit-list.has-split-secs > .git-sec-wrap:not(.is-collapsed) { min-height: 72px; }
+#commit-list.has-split-secs > .git-sec-wrap.is-collapsed { flex: 0 0 auto; min-height: 0; }
+#commit-list.has-split-secs > .git-sec-wrap > .git-sec-title { flex-shrink: 0; position: static; }
+#commit-list.has-split-secs > .git-sec-wrap > .git-sec-body {
+  flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin;
+}
+.git-sec-sash {
+  height: 1px; flex: 0 0 1px; position: relative;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+.git-sec-sash.resizable::before {
+  content: ""; position: absolute; left: 0; right: 0; top: -4px; bottom: -4px;
+  cursor: row-resize; z-index: 4;
+}
+.git-sec-sash.resizable::after {
+  content: ""; position: absolute; left: 50%; top: -1px; transform: translateX(-50%);
+  width: 32px; height: 3px; border-radius: 999px;
+  background: var(--accent); opacity: 0; pointer-events: none;
+  transition: opacity .14s ease;
+}
+.git-sec-sash.resizable:hover::after,
+.git-sec-sash.dragging::after { opacity: 1; }
+.git-sec-sash.dragging { background: var(--accent); }
 .cd-msgbox {
   flex-shrink: 0; border-top: 1px solid var(--border-pane);
   padding: 8px 10px 10px; background: var(--bg-panel);

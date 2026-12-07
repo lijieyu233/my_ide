@@ -1294,6 +1294,8 @@ const GitPanel = (() => {
     if(toolbarHost&&!toolbarHost.querySelector('.git-cp-bar'))toolbarHost.replaceChildren(buildToolbar());
     refreshBusy(!!refreshActive);
     const oldList=document.getElementById('commit-list'),scroll=oldList?.scrollTop||0,selected=oldList?.querySelector('.git-file.sel')?.dataset.file;
+    const oldBodyScrolls=new Map();
+    if(oldList)for(const w of oldList.querySelectorAll('.git-sec-wrap')){const k=w.dataset.secKey,b=w.querySelector('.git-sec-body');if(k&&b&&b.scrollTop)oldBodyScrolls.set(k,b.scrollTop);}
     // 旧目录复选框不能继续留在登记表，否则刷新次数越多，三态计算越慢且保留整棵旧DOM。
     checkNodes=[];
     filesEl.innerHTML = '';
@@ -1354,9 +1356,11 @@ const GitPanel = (() => {
     }
     // 显示选项关掉「忽略的文件」时**不挂这个节点**（真隐藏，不是折叠）——用户 2026-09-27 明确要求
     if (showIgnored) list.appendChild(renderIgnoredSection());
+    syncSectionSplitLayout(list);
     updateCheckUI();
     syncCleanClass();
     list.scrollTop=scroll;
+    for(const w of list.querySelectorAll('.git-sec-wrap')){const prev=oldBodyScrolls.get(w.dataset.secKey);const b=w.querySelector('.git-sec-body');if(prev&&b)b.scrollTop=prev;}
     if(selected)for(const row of list.querySelectorAll('.git-file'))if(row.dataset.file===selected)row.classList.add('sel');
     gitSelIdx = -1; // 结构改变后重新建立键盘位置
     // ⚠ 必须在**这里**量（列表已挂到 DOM，Range 才量得到文字宽度）：
@@ -1369,6 +1373,7 @@ const GitPanel = (() => {
     const wrap = document.createElement('div');
     const collapsed = secCollapsed.ignored !== false; // 默认收起
     wrap.className = 'git-sec-wrap is-ignored' + (collapsed ? ' is-collapsed' : '');
+    wrap.dataset.secKey = 'ignored';
     const head = document.createElement('div');
     head.className = 'git-sec-title';
     const caret = document.createElement('span');
@@ -1443,6 +1448,7 @@ const GitPanel = (() => {
       caret.innerHTML = caretHtml(!now);
       secCollapsed.ignored = !now;
       saveSecCollapse(secCollapsed);
+      syncSectionSplitLayout(wrap.parentElement);
       if (now) fill();
     };
     head.onclick = (e) => { if (e.target === cb) return; toggle(); };
@@ -2843,7 +2849,9 @@ const GitPanel = (() => {
   // ---------- 分节（更改 / 未进行版本管理的文件）：标题行三态复选框 + 展开收起 ----------
   function renderSection(sec) {
     const wrap = document.createElement('div');
-    wrap.className = 'git-sec-wrap' + (sec.readonly ? ' is-ro' : '');
+    const isCollapsed = !!secCollapsed[sec.key];
+    wrap.className = 'git-sec-wrap' + (sec.readonly ? ' is-ro' : '') + (isCollapsed ? ' is-collapsed' : '');
+    wrap.dataset.secKey = sec.key;
     const head = document.createElement('div');
     head.className = 'git-sec-title' + (sec.readonly ? ' ro' : '');
     const caret = document.createElement('span');
@@ -2930,9 +2938,11 @@ const GitPanel = (() => {
         updateCheckUI();
       }
       body.style.display = now ? '' : 'none';
+      wrap.classList.toggle('is-collapsed', !now);
       caret.innerHTML = caretHtml(!now);
       secCollapsed[sec.key] = !now;
       saveSecCollapse(secCollapsed);
+      syncSectionSplitLayout(wrap.parentElement);
       if (now && !groupByDir) applyFlatNameCol(body);
     };
     head.onclick = (e) => { if (e.target.type === 'checkbox') return; toggle(); };
@@ -3018,6 +3028,99 @@ const GitPanel = (() => {
     try { localStorage.setItem(GIT_SEC_KEY, JSON.stringify(map)); } catch {}
   }
   const secCollapsed = loadSecCollapse();
+
+  // 分节高度权重（VS Code 式可拖拽手风琴分栏）：收起节贴底占 1 行，展开节按权重分摊剩余高度并各自独立滚动
+  const GIT_SEC_WEIGHTS_KEY = 'myide-git-sec-weights';
+  const DEFAULT_SEC_WEIGHTS = { changes: 1.2, untracked: 1, staged: 0.8, ignored: 0.7 };
+  function loadSecWeights() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(GIT_SEC_WEIGHTS_KEY) || '{}');
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch { return {}; }
+  }
+  function saveSecWeights(map) {
+    try { localStorage.setItem(GIT_SEC_WEIGHTS_KEY, JSON.stringify(map)); } catch {}
+  }
+  const secWeights = loadSecWeights();
+  function secWeightOf(key) {
+    const v = Number(secWeights[key]);
+    if (Number.isFinite(v) && v >= 0.15 && v <= 20) return v;
+    return DEFAULT_SEC_WEIGHTS[key] || 1;
+  }
+
+  // 同步 #commit-list 的手风琴分栏布局与可拖拽分割线
+  function syncSectionSplitLayout(list) {
+    if (!list) return;
+    for (const old of [...list.querySelectorAll(':scope > .git-sec-sash')]) old.remove();
+    const wraps = [...list.querySelectorAll(':scope > .git-sec-wrap')];
+    if (!wraps.length) {
+      list.classList.remove('has-split-secs');
+      return;
+    }
+    list.classList.add('has-split-secs');
+    const isOpen = (w) => !w.classList.contains('is-collapsed');
+    wraps.forEach((w) => {
+      const key = w.dataset.secKey || '';
+      w.style.flex = isOpen(w) ? `${secWeightOf(key)} 1 0px` : '0 0 auto';
+    });
+    for (let idx = 1; idx < wraps.length; idx++) {
+      const hasAboveOpen = wraps.slice(0, idx).some(isOpen);
+      const hasBelowOpen = wraps.slice(idx).some(isOpen);
+      const canResize = hasAboveOpen && hasBelowOpen;
+      const sash = document.createElement('div');
+      sash.className = 'git-sec-sash' + (canResize ? ' resizable' : '');
+      sash.dataset.sashIndex = String(idx);
+      if (canResize) {
+        sash.setAttribute('role', 'separator');
+        sash.setAttribute('aria-orientation', 'horizontal');
+        sash.title = '上下拖动调整分节高度，双击恢复均分';
+        sash.ondblclick = () => {
+          wraps.forEach((w) => {
+            if (isOpen(w) && w.dataset.secKey) secWeights[w.dataset.secKey] = 1;
+          });
+          saveSecWeights(secWeights);
+          syncSectionSplitLayout(list);
+        };
+        sash.onmousedown = (e) => {
+          if (e.button !== 0) return;
+          e.preventDefault();
+          const above = [...wraps.slice(0, idx)].reverse().find(isOpen);
+          const below = wraps.slice(idx).find(isOpen);
+          if (!above || !below) return;
+          const keyA = above.dataset.secKey || ('sec-' + idx + 'a');
+          const keyB = below.dataset.secKey || ('sec-' + idx + 'b');
+          const startY = e.clientY;
+          const rectA = above.getBoundingClientRect().height;
+          const rectB = below.getBoundingClientRect().height;
+          const total = rectA + rectB;
+          if (total <= 0) return;
+          const sumWeight = secWeightOf(keyA) + secWeightOf(keyB);
+          const minH = Math.min(72, Math.floor(total / 2));
+          sash.classList.add('dragging');
+          document.body.style.cursor = 'row-resize';
+          const onMove = (ev) => {
+            const dy = ev.clientY - startY;
+            const nextA = Math.max(minH, Math.min(total - minH, rectA + dy));
+            const nextB = total - nextA;
+            secWeights[keyA] = Math.max(0.15, sumWeight * (nextA / total));
+            secWeights[keyB] = Math.max(0.15, sumWeight * (nextB / total));
+            above.style.flex = `${secWeights[keyA]} 1 0px`;
+            below.style.flex = `${secWeights[keyB]} 1 0px`;
+          };
+          const onUp = () => {
+            sash.classList.remove('dragging');
+            document.body.style.cursor = '';
+            window.removeEventListener('mousemove', onMove);
+            window.removeEventListener('mouseup', onUp);
+            saveSecWeights(secWeights);
+          };
+          window.addEventListener('mousemove', onMove);
+          window.addEventListener('mouseup', onUp);
+        };
+      }
+      list.insertBefore(sash, wraps[idx]);
+    }
+  }
 
   // ---------- 视图偏好：分组方式（按目录 / 平铺）· 内嵌预览开关 · 目录展开状态 ----------
   const GIT_UI_KEY = 'myide-git-ui';
