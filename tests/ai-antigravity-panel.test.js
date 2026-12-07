@@ -601,5 +601,148 @@ async function test(name,fn){const f=fixture();fixtures.push(f);await fn(f);pass
   assert(f.inputs.some(e=>e.action.kind==='prioritize'&&e.action.itemId==='q-b'),'空闲暂停态点第 2 条先 prioritize 置顶并恢复队列');
   assert.equal(f.calls[2].context.antigravityQueueItemId,'q-b','立刻派发被选中的第 2 条待发消息');
  });
+ await test('无工程态切到 Antigravity 不触发报错与桌宠错误气泡，打开本地项目后自动跟随新工程并恢复连接',async f=>{
+  const f2=f.spawn({root:''});
+  const doc=f2.w.document;
+  f2.w.App.getPageContext=()=>f2.w.App.root?{id:'project',name:'项目',projectContext:true}:{id:'welcome',name:'欢迎页',projectContext:false};
+  f2.w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});
+  const origToast=f2.w.MI.toast;
+  f2.w.MI.toast=(text,type)=>{origToast(text,type);return {text,type};};
+  f2.w.eval(fs.readFileSync(path.join(__dirname,'../renderer/pet.js'),'utf8'));
+  f2.w.Pet.hook();
+  f2.w.Pet.setPetOn(true);
+  f2.w.Pet.setMood('idle');
+  f2.w.Pet.hideBubble();
+
+  const rejectEmptyRoot=async(cfg)=>{
+   if(!cfg?.rootId)return {ok:false,errorCode:'INVALID_ANTIGRAVITY_WORKSPACE',error:'请选择本地项目目录'};
+  };
+  const origOpt=f2.w.myIDE.ai.antigravityOptions;
+  f2.w.myIDE.ai.antigravityOptions=async(cfg,id,apply)=>{
+   const bad=await rejectEmptyRoot(cfg);if(bad){f2.options.push({cfg,id,apply});return bad;}
+   return origOpt(cfg,id,apply);
+  };
+  const origConn=f2.w.myIDE.ai.antigravityConnect;
+  f2.w.myIDE.ai.antigravityConnect=async(cfg,target)=>{
+   const bad=await rejectEmptyRoot(cfg);if(bad)return bad;
+   return origConn(cfg,target);
+  };
+  const origHist=f2.w.myIDE.ai.antigravityHistory;
+  f2.w.myIDE.ai.antigravityHistory=async(cfg,target)=>{
+   const bad=await rejectEmptyRoot(cfg);if(bad){f2.history.push({cfg,target});return bad;}
+   return origHist(cfg,target);
+  };
+
+  // 1) 无工程态切到 Antigravity，再调整权限切到 full-access，不应产生任何 err toast 或桌宠 error 气泡
+  const engine=doc.getElementById('ai-engine');
+  engine.value='antigravity';
+  await engine.onchange();
+  await tick();
+  assert.equal(f2.options.length,0,'无工程态不向主进程发 antigravityOptions');
+  assert.equal(f2.notices.filter(n=>n.type==='err').length,0,'无工程切入不弹错误 toast');
+  assert.notEqual(f2.w.Pet.getState().mood,'error','无工程切入不触发桌宠 error 状态');
+  assert.equal(doc.getElementById('pet-bubble')?.classList.contains('show')||false,false,'无工程切入不触发桌宠报错气泡');
+  assert.equal(doc.getElementById('ai-dsh-info').textContent,'未打开工程');
+  assert.equal(doc.getElementById('ai-dsh-anchor').dataset.tone,'idle');
+  assert.equal(doc.getElementById('ai-session-origin').textContent,'欢迎页');
+
+  doc.getElementById('ai-perm').click();
+  await until(()=>doc.querySelector('[data-set="antigravityPermission:full-access"]'));
+  doc.querySelector('[data-set="antigravityPermission:full-access"]').click();
+  await until(()=>f2.antigravityPermission==='full-access');
+  await tick();
+  assert.equal(f2.notices.filter(n=>n.type==='err').length,0,'无工程调权限不触发重连错误 toast');
+  assert.notEqual(f2.w.Pet.getState().mood,'error','无工程调权限不触发桌宠 error 气泡');
+
+  // 2) 无工程下即便输入框留有草稿，打开左侧项目后仍必须跟随新工程并刷新连接状态
+  f2.type('还没打开工程时打的草稿');
+  f2.w.AiPanel.beforeProjectChange('C:/fixture/A');
+  f2.w.App.root='C:/fixture/A';
+  f2.w.AiPanel.onPageChange();
+  f2.w.AiPanel.onEditorProjectChange();
+  await until(()=>f2.w.AiPanel.aiState().dshState==='ready');
+  assert.equal(f2.w.AiPanel.dshView().rootId,'C:/fixture/A','打开本地项目后不再被空字符串遮蔽');
+  assert.equal(doc.getElementById('ai-session-origin').textContent,'A','不再残留「会话工程 · 未打开工程」');
+  assert.match(doc.getElementById('ai-dsh-info').textContent,/已连接/);
+  assert.equal(f2.notices.filter(n=>n.type==='err').length,0,'整个过程无误报 err toast');
+  assert.notEqual(f2.w.Pet.getState().mood,'error','整个过程无桌宠报错气泡');
+ });
+ await test('空会话恢复、后台完成记录恢复与跨项目切换均不锁死空工程路径且保持既有会话',async f=>{
+  // 1) 冷启动时 active 指向空工程旧会话，打开项目 A 后不锁死且不误报历史恢复错
+  const f2=f.spawn({
+   root:'',
+   storage:{
+    'myide-ai-cfg':JSON.stringify({engine:'antigravity'}),
+    'myide-ai-sessions::antigravity:active':'antigravity:stale-empty',
+   },
+  });
+  f2.w.App.getPageContext=()=>f2.w.App.root?{id:'project',name:'项目',projectContext:true}:{id:'welcome',name:'欢迎页',projectContext:false};
+  f2.w.AiPanel.syncVisible(true);
+  await tick();
+  assert.equal(f2.history.length,0,'无工程态不请求 antigravityHistory');
+  assert.equal(f2.notices.filter(n=>n.type==='err').length,0,'无工程冷启动不触发 err toast');
+  f2.w.AiPanel.beforeProjectChange('C:/fixture/A');
+  f2.w.App.root='C:/fixture/A';
+  f2.w.AiPanel.onEditorProjectChange();
+  await until(()=>f2.w.AiPanel.aiState().dshState==='ready');
+  assert.equal(f2.w.AiPanel.dshView().rootId,'C:/fixture/A');
+  assert.equal(f2.w.document.getElementById('ai-session-origin').textContent,'A');
+
+  // 2) restoreBackgroundRun 遇到空 rootId 后台记录时，不能将 '' 锁进 conversationRoot 遮蔽后续切入的 Antigravity
+  const f3=f.spawn({root:''});
+  f3.w.App.getPageContext=()=>f3.w.App.root?{id:'project',name:'项目',projectContext:true}:{id:'welcome',name:'欢迎页',projectContext:false};
+  f3.w.myIDE.ai.dshOptions=async()=>({ok:true,configOptions:[]});
+  f3.w.myIDE.ai.dshSessions=async()=>({ok:true,items:[],workspaces:[]});
+  f3.w.myIDE.ai.dshHistory=async()=>({ok:true,turns:[]});
+  f3.w.myIDE.ai.dshBind=async()=>({ok:true,canContinue:true});
+  await f3.w.AiPanel.setConfig({engine:'dsh'});
+  await until(()=>f3.w.AiPanel.aiState().dshState==='ready');
+  f3.type('欢迎页 DSH 后台任务');
+  f3.enter();
+  await until(()=>f3.calls.length===1);
+  f3.w.AiPanel.beforeProjectChange('C:/fixture/A');
+  f3.w.App.root='C:/fixture/A';
+  f3.w.AiPanel.onEditorProjectChange();
+  await until(()=>f3.w.AiPanel.dshView().rootId==='C:/fixture/A');
+  f3.finish(0,{text:'空工程后台完成'});
+  await until(()=>!f3.w.document.getElementById('ai-background-status')?.classList.contains('hidden'));
+  f3.w.document.querySelector('#ai-background-status button').click();
+  await tick();
+  await f3.w.AiPanel.setConfig({engine:'antigravity'});
+  await until(()=>f3.w.AiPanel.aiState().dshState==='ready');
+  assert.equal(f3.w.AiPanel.dshView().rootId,'C:/fixture/A','restoreBackgroundRun 不得把空 rootId 锁死遮蔽已打开工程');
+  assert.equal(f3.w.document.getElementById('ai-session-origin').textContent,'A');
+
+  // 3) 跨项目切工程不中断既有会话，切回原工程后解除会话工程前缀
+  f3.type('工程 A 草稿');
+  f3.w.AiPanel.beforeProjectChange('C:/fixture/B');
+  f3.w.App.root='C:/fixture/B';
+  f3.w.AiPanel.onEditorProjectChange();
+  assert.equal(f3.w.document.getElementById('ai-session-origin').textContent,'会话工程 · A');
+  assert.equal(f3.w.AiPanel.dshView().rootId,'C:/fixture/A');
+  assert.equal(f3.w.document.getElementById('ai-input').value,'工程 A 草稿');
+
+  f3.w.AiPanel.beforeProjectChange('C:/fixture/A');
+  f3.w.App.root='C:/fixture/A';
+  f3.w.AiPanel.onEditorProjectChange();
+  assert.equal(f3.w.document.getElementById('ai-session-origin').textContent,'A','切回原工程后解除会话工程前缀');
+  assert.equal(f3.w.AiPanel.dshView().rootId,'C:/fixture/A');
+  assert.equal(f3.w.document.getElementById('ai-input').value,'工程 A 草稿');
+
+  // 4) 工作区菜单新建会话遇到仅含 rootDir（无 roots/path）的 project 时也能正确解析并跟随工程
+  f3.items=[{sessionId:'s-a1',cwd:'C:/fixture/A',rootDir:'C:/fixture/A',title:'A组会话',updatedAt:1796200000000,readOnly:false}];
+  f3.w.myIDE.ai.antigravitySessions=async()=>({ok:true,items:f3.items,projects:[{id:'p-rootdir',title:'只有rootDir',rootDir:'C:/fixture/A'}]});
+  f3.w.document.getElementById('panel-sessions').classList.remove('hidden');
+  f3.w.AiPanel.syncSessionSidebar(true);
+  await until(()=>f3.w.document.querySelector('[data-id="antigravity:s-a1"]'));
+  const groupHead=f3.w.document.querySelector('.ai-hist-group[data-root="C:/fixture/A"] .ai-hist-group-head');
+  groupHead.dispatchEvent(new f3.w.MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}));
+  const newItem=[...f3.w.document.querySelectorAll('#ctx-menu [role="menuitem"]')].find(el=>el.textContent.trim()==='新建会话');
+  assert(newItem,'工作区右键菜单包含新建会话');
+  newItem.click();
+  await until(()=>f3.w.AiPanel.aiState().dshState==='ready');
+  assert.equal(f3.w.AiPanel.dshView().rootId,'C:/fixture/A');
+  assert.equal(f3.w.document.getElementById('ai-session-origin').textContent,'A');
+ });
  console.log('Antigravity renderer: '+passed+' passed');
 })().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>fixtures.forEach(f=>f.close()));
