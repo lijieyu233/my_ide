@@ -33,6 +33,19 @@ function qid(type, name) {
   const n = String(name).replace(/"/g, '""');
   return type === 'mysql' ? '`' + String(name).replace(/`/g, '``') + '`' : '"' + n + '"';
 }
+function parsePgTable(name) {
+  const s = String(name || '');
+  const dot = s.indexOf('.');
+  if (dot > 0 && dot < s.length - 1) return { schema: s.slice(0, dot), table: s.slice(dot + 1) };
+  return { schema: 'public', table: s };
+}
+function qtable(type, name) {
+  if (type === 'postgres') {
+    const p = parsePgTable(name);
+    return qid('postgres', p.schema) + '.' + qid('postgres', p.table);
+  }
+  return qid(type, name);
+}
 
 function typeOf(id) {
   const c = conns.get(id);
@@ -116,8 +129,19 @@ async function tables(id) {
     return rows.map((r) => ({ name: r.name, approx: Number(r.approx) || null }));
   }
   if (c.type === 'postgres') {
-    const r = await pgRun(c, "SELECT relname AS name, GREATEST(n_live_tup, 0) AS approx FROM pg_stat_user_tables WHERE schemaname = 'public' ORDER BY relname", []);
-    return r.rows.map((x) => ({ name: x.name, approx: Number(x.approx) || null }));
+    const r = await pgRun(
+      c,
+      "SELECT schemaname, relname AS name, GREATEST(n_live_tup, 0) AS approx " +
+      "FROM pg_stat_user_tables " +
+      "WHERE schemaname NOT IN ('pg_catalog', 'information_schema') " +
+      "ORDER BY CASE WHEN schemaname = 'public' THEN 0 ELSE 1 END, schemaname, relname",
+      []
+    );
+    return r.rows.map((x) => ({
+      name: x.schemaname && x.schemaname !== 'public' ? x.schemaname + '.' + x.name : x.name,
+      schema: x.schemaname || 'public',
+      approx: Number(x.approx) || null,
+    }));
   }
   const res = c.sqlite.exec("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name");
   return (res[0] ? res[0].values : []).map((v) => ({ name: v[0] }));
@@ -133,6 +157,7 @@ async function columns(id, table) {
     return rows.map((r) => ({ name: r.name, type: r.type, pk: r.ck === 'PRI', extra: r.extra || '' }));
   }
   if (c.type === 'postgres') {
+    const pgT = parsePgTable(table);
     const r = await pgRun(c,
       "SELECT c.column_name AS name, c.data_type AS type, c.column_default AS extra, " +
       "  CASE WHEN tc.constraint_type = 'PRIMARY KEY' THEN 1 ELSE 0 END AS pk " +
@@ -140,8 +165,8 @@ async function columns(id, table) {
       "LEFT JOIN information_schema.key_column_usage kcu " +
       "  ON kcu.table_schema = c.table_schema AND kcu.table_name = c.table_name AND kcu.column_name = c.column_name " +
       "LEFT JOIN information_schema.table_constraints tc " +
-      "  ON tc.constraint_name = kcu.constraint_name AND tc.constraint_type = 'PRIMARY KEY' " +
-      "WHERE c.table_schema = 'public' AND c.table_name = ? ORDER BY c.ordinal_position", [table]);
+      "  ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = c.table_schema AND tc.constraint_type = 'PRIMARY KEY' " +
+      "WHERE c.table_schema = ? AND c.table_name = ? ORDER BY c.ordinal_position", [pgT.schema, pgT.table]);
     return r.rows.map((x) => ({ name: x.name, type: x.type, pk: Number(x.pk) > 0, extra: x.extra || '' }));
   }
   const res = c.sqlite.exec('PRAGMA table_info(' + qid('sqlite', table) + ')');
@@ -188,12 +213,13 @@ async function erSchema(id) {
     for (const r of rows) rels.push({ from: r.t, fromCol: r.col, to: r.rt, toCol: r.rcol });
   } else if (c.type === 'postgres') {
     const r = await pgRun(c,
-      "SELECT tc.table_name AS t, kcu.column_name AS col, ccu.table_name AS rt, ccu.column_name AS rcol " +
+      "SELECT tc.table_schema AS ts, tc.table_name AS t, kcu.column_name AS col, ccu.table_schema AS rts, ccu.table_name AS rt, ccu.column_name AS rcol " +
       "FROM information_schema.table_constraints tc " +
-      "JOIN information_schema.key_column_usage kcu ON tc.constraint_name = kcu.constraint_name " +
-      "JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = tc.constraint_name " +
-      "WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = 'public'", []);
-    for (const x of r.rows) rels.push({ from: x.t, fromCol: x.col, to: x.rt, toCol: x.rcol });
+      "JOIN information_schema.key_column_usage kcu ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema " +
+      "JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = tc.constraint_name AND ccu.constraint_schema = tc.table_schema " +
+      "WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema NOT IN ('pg_catalog', 'information_schema')", []);
+    const qual = (s, t) => (s && s !== 'public' ? s + '.' + t : t);
+    for (const x of r.rows) rels.push({ from: qual(x.ts, x.t), fromCol: x.col, to: qual(x.rts, x.rt), toCol: x.rcol });
   } else {
     for (const t of tbs) {
       const res = c.sqlite.exec('PRAGMA foreign_key_list(' + qid('sqlite', t.name) + ')');
@@ -211,13 +237,13 @@ async function erSchema(id) {
   };
 }
 
-// ---------- EXPLAIN 执行计划（SELECT 语句前面加 EXPLAIN；SQLite 用 QUERY PLAN 形式） ----------
+// ---------- EXPLAIN 执行计划（SQLite 用 EXPLAIN QUERY PLAN；MySQL / PostgreSQL 用 EXPLAIN） ----------
 async function explain(id, sql) {
   const c = typeOf(id);
   const s = String(sql || '').trim().replace(/;+\s*$/, '');
   if (!s) throw new Error('SQL 为空');
   if (!/^SELECT\b/i.test(s)) throw new Error('EXPLAIN 仅支持 SELECT 语句');
-  const plan = c.type === 'mysql' ? 'EXPLAIN ' + s : 'EXPLAIN QUERY PLAN ' + s;
+  const plan = c.type === 'sqlite' ? 'EXPLAIN QUERY PLAN ' + s : 'EXPLAIN ' + s;
   const r = await query(id, plan, []);
   return r; // { columns, rows, ok: 'select' }
 }
@@ -271,48 +297,73 @@ async function query(id, sql, params) {
   return { ...packResult(res[0].columns, res[0].values), ok: 'select' };
 }
 
-// ---------- 分页读表 ----------
+// ---------- 分页读表（支持列排序与参数化关键词筛选） ----------
 // 无显式主键的 SQLite 表额外带出 rowid（__rid），供编辑/删除定位行
-async function selectTable(id, table, page, size) {
+async function selectTable(id, table, page, size, opts = {}) {
   const c = typeOf(id);
   const p = Math.max(1, Number(page) || 1);
   const s = Math.min(500, Math.max(1, Number(size) || 50));
-  let cols = await columns(id, table);
+  const cols = await columns(id, table);
+  const colNames = cols.map((x) => x.name);
   const pkCols = cols.filter((x) => x.pk).map((x) => x.name);
   const useRowid = c.type === 'sqlite' && !pkCols.length;
+  const tbl = qtable(c.type, table);
 
-  let sql, params;
-  if (c.type === 'mysql') {
-    sql = 'SELECT * FROM ' + qid('mysql', table) + ' LIMIT ? OFFSET ?';
-    params = [s, (p - 1) * s];
-  } else if (c.type === 'postgres') {
-    sql = 'SELECT * FROM ' + qid('postgres', table) + ' LIMIT ? OFFSET ?';
-    params = [s, (p - 1) * s];
-  } else {
-    sql = 'SELECT ' + (useRowid ? 'rowid AS __rid, ' : '') + '* FROM ' + qid('sqlite', table) + ' LIMIT ? OFFSET ?';
-    params = [s, (p - 1) * s];
+  // 参数化关键词筛选（仅允许白名单列名，防 SQL 注入）
+  const filterText = typeof opts?.filterText === 'string' ? opts.filterText.trim() : '';
+  const filterCol = typeof opts?.filterCol === 'string' && colNames.includes(opts.filterCol) ? opts.filterCol : '';
+  let whereSql = '';
+  const whereParams = [];
+  if (filterText && colNames.length) {
+    const targetCols = filterCol ? [filterCol] : colNames;
+    const likeExpr = (col) => {
+      if (c.type === 'postgres') return 'CAST(' + qid('postgres', col) + ' AS TEXT) ILIKE ?';
+      if (c.type === 'mysql') return 'CAST(' + qid('mysql', col) + ' AS CHAR) LIKE ?';
+      return 'LOWER(CAST(' + qid('sqlite', col) + ' AS TEXT)) LIKE LOWER(?)';
+    };
+    whereSql = ' WHERE (' + targetCols.map(likeExpr).join(' OR ') + ')';
+    const pattern = '%' + filterText + '%';
+    for (let i = 0; i < targetCols.length; i++) whereParams.push(pattern);
   }
+
+  // 列排序（仅允许白名单列名 + ASC/DESC）
+  const sortCol = typeof opts?.sortCol === 'string' && colNames.includes(opts.sortCol) ? opts.sortCol : '';
+  const sortDir = String(opts?.sortDir || '').toLowerCase() === 'desc' ? 'DESC' : 'ASC';
+  const orderSql = sortCol ? ' ORDER BY ' + qid(c.type, sortCol) + ' ' + sortDir : '';
+
+  const selectCols = useRowid ? 'rowid AS __rid, *' : '*';
+  const sql = 'SELECT ' + selectCols + ' FROM ' + tbl + whereSql + orderSql + ' LIMIT ? OFFSET ?';
+  const params = [...whereParams, s, (p - 1) * s];
   const r = await query(id, sql, params);
 
   let total = 0;
-  const cnt = await query(id, 'SELECT COUNT(*) AS c FROM ' + qid(c.type, table));
+  const cnt = await query(id, 'SELECT COUNT(*) AS c FROM ' + tbl + whereSql, whereParams);
   if (cnt.rows && cnt.rows.length) total = Number(cnt.rows[0].c);
-  return { ...r, total, page: p, size: s, pk: useRowid ? ['__rid'] : pkCols };
+  return {
+    ...r,
+    total,
+    page: p,
+    size: s,
+    pk: useRowid ? ['__rid'] : pkCols,
+    sortCol: sortCol || null,
+    sortDir: sortCol ? sortDir.toLowerCase() : null,
+    filtered: !!filterText,
+  };
 }
 
 // ---------- 行级写操作（表格内增删改） ----------
 async function updateCell(id, table, pk, pkVals, col, val) {
   const c = typeOf(id);
-  const where = pk.map((k, i) => qid(c.type, k) + ' = ?').join(' AND ');
-  const sql = 'UPDATE ' + qid(c.type, table) + ' SET ' + qid(c.type, col) + ' = ? WHERE ' + where;
+  const where = pk.map((k) => qid(c.type, k) + ' = ?').join(' AND ');
+  const sql = 'UPDATE ' + qtable(c.type, table) + ' SET ' + qid(c.type, col) + ' = ? WHERE ' + where;
   return query(id, sql, [val, ...pkVals]);
 }
 
 async function deleteRows(id, table, pk, pkRows) {
   const c = typeOf(id);
   for (const vals of pkRows) {
-    const where = pk.map((k, i) => qid(c.type, k) + ' = ?').join(' AND ');
-    await query(id, 'DELETE FROM ' + qid(c.type, table) + ' WHERE ' + where, vals);
+    const where = pk.map((k) => qid(c.type, k) + ' = ?').join(' AND ');
+    await query(id, 'DELETE FROM ' + qtable(c.type, table) + ' WHERE ' + where, vals);
   }
   return { ok: true, affected: pkRows.length };
 }
@@ -320,7 +371,7 @@ async function deleteRows(id, table, pk, pkRows) {
 async function insertRow(id, table, cols, vals) {
   const c = typeOf(id);
   const ph = cols.map(() => '?').join(', ');
-  const sql = 'INSERT INTO ' + qid(c.type, table) + ' (' + cols.map((x) => qid(c.type, x)).join(', ') + ') VALUES (' + ph + ')';
+  const sql = 'INSERT INTO ' + qtable(c.type, table) + ' (' + cols.map((x) => qid(c.type, x)).join(', ') + ') VALUES (' + ph + ')';
   return query(id, sql, vals);
 }
 
@@ -328,7 +379,7 @@ async function insertRow(id, table, cols, vals) {
 async function tableDdl(id, table) {
   const c = typeOf(id);
   if (c.type === 'mysql') {
-    const [rows] = await c.mysql.query('SHOW CREATE TABLE ' + qid('mysql', table));
+    const [rows] = await c.mysql.query('SHOW CREATE TABLE ' + qtable('mysql', table));
     return { ddl: (rows[0] && rows[0]['Create Table']) || '' };
   }
   if (c.type === 'postgres') {
@@ -339,7 +390,7 @@ async function tableDdl(id, table) {
       (x.extra && /^nextval\(/i.test(x.extra) ? ' GENERATED BY DEFAULT AS IDENTITY' : ''));
     const pk = cols.filter((x) => x.pk).map((x) => qid('postgres', x.name));
     if (pk.length) lines.push('  PRIMARY KEY (' + pk.join(', ') + ')');
-    return { ddl: 'CREATE TABLE ' + qid('postgres', table) + ' (\n' + lines.join(',\n') + '\n);' };
+    return { ddl: 'CREATE TABLE ' + qtable('postgres', table) + ' (\n' + lines.join(',\n') + '\n);' };
   }
   const res = c.sqlite.exec('SELECT sql FROM sqlite_master WHERE type IN (\'table\',\'view\') AND name = ' + qid('sqlite', table));
   return { ddl: res[0] ? String(res[0].values[0][0] || '') : '' };
@@ -374,7 +425,7 @@ async function exportCsv(id, table, filePath, format) {
   let total = 0;
   const colQ = () => cols.map((x) => qid(c.type, x)).join(', ');
   for (;;) {
-    const r = await query(id, 'SELECT * FROM ' + qid(c.type, table) + ' LIMIT ? OFFSET ?', [PAGE, (page - 1) * PAGE]);
+    const r = await query(id, 'SELECT * FROM ' + qtable(c.type, table) + ' LIMIT ? OFFSET ?', [PAGE, (page - 1) * PAGE]);
     if (!cols) {
       cols = r.columns || [];
       if (fmt === 'csv') out.push('\ufeff' + cols.map(csvCell).join(',')); // BOM：Excel 直开不乱码
@@ -384,7 +435,7 @@ async function exportCsv(id, table, filePath, format) {
     for (const row of r.rows) {
       if (fmt === 'csv') out.push(cols.map((k) => csvCell(row[k])).join(','));
       else if (fmt === 'json') out.push(JSON.stringify(row) + ',\n');
-      else out.push('INSERT INTO ' + qid(c.type, table) + ' (' + colQ() + ') VALUES (' + cols.map((k) => sqlLiteral(row[k])).join(', ') + ');\n');
+      else out.push('INSERT INTO ' + qtable(c.type, table) + ' (' + colQ() + ') VALUES (' + cols.map((k) => sqlLiteral(row[k])).join(', ') + ');\n');
     }
     total += r.rows.length;
     if (r.rows.length < PAGE) break;
@@ -466,7 +517,7 @@ async function importCsv(id, table, filePath) {
   if (c.type === 'postgres') {
     const BATCH = 100;
     const oneRow = '(' + cols.map(() => '?').join(', ') + ')';
-    const head = 'INSERT INTO ' + qid('postgres', table) + ' (' + cols.map((x) => qid('postgres', x)).join(', ') + ') VALUES ';
+    const head = 'INSERT INTO ' + qtable('postgres', table) + ' (' + cols.map((x) => qid('postgres', x)).join(', ') + ') VALUES ';
     const dataRows = rows.slice(1).map((r) => cols.map((_, j) => (r[j] === '' ? null : r[j])));
     for (let i = 0; i < dataRows.length; i += BATCH) {
       const chunk = dataRows.slice(i, i + BATCH);
@@ -509,4 +560,4 @@ function registerIpc() {
   ipcMain.handle('db:importCsv', wrap(importCsv));
 }
 
-module.exports={registerIpc,configuration:id=>({...typeOf(id).config}),configurationForProfile:profile=>{const c=[...conns.values()].filter(c=>c.config.id===profile).at(-1);if(!c)throw Error('请先重新连接指定数据库配置');return {...c.config};},async reload(id){const c=typeOf(id);if(c.type==='sqlite'){c.sqlite.close();c.sqlite=new (await getSQL()).Database(fs.readFileSync(c.file));}}};
+module.exports={registerIpc,connect,close,tables,columns,selectTable,query,updateCell,deleteRows,insertRow,tableDdl,erSchema,explain,parsePgTable,qtable,configuration:id=>({...typeOf(id).config}),configurationForProfile:profile=>{const c=[...conns.values()].filter(c=>c.config.id===profile).at(-1);if(!c)throw Error('请先重新连接指定数据库配置');return {...c.config};},async reload(id){const c=typeOf(id);if(c.type==='sqlite'){c.sqlite.close();c.sqlite=new (await getSQL()).Database(fs.readFileSync(c.file));}}};

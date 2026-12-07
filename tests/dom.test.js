@@ -6956,6 +6956,125 @@ assert_(panel, 'CM6 搜索面板出现');
     await g(dom, 'App.switchTool("project")');
   });
 
+  await okAsync('数据库 P0 增强：表搜索/FTS 分组、排序筛选、全选、值检查器与右键菜单', async () => {
+    const dbApi = dom.window.myIDE.db;
+    const origTables = dbApi.tables;
+    const origSelect = dbApi.select;
+    const origUpdate = dbApi.updateCell;
+    const selectLog = [];
+    const updateLog = [];
+    const rowsFixture = [
+      { id: 1, title: '配置项', content: '{"env":"prod","retry":3}' },
+      { id: 2, title: '普通文本', content: 'short text' },
+    ];
+    try {
+      dbApi.tables = async () => ({
+        ok: true,
+        data: [
+          { name: 'memories', approx: 34 },
+          { name: 'hook_state', approx: 2 },
+          { name: 'memories_fts' },
+          { name: 'memories_fts_data' },
+        ],
+      });
+      dbApi.select = async (id, table, p, sz, opts) => {
+        selectLog.push({ table, p, sz, opts });
+        return { ok: true, data: { columns: ['id', 'title', 'content'], rows: rowsFixture, total: 2, pk: ['id'] } };
+      };
+      dbApi.updateCell = async (id, table, pkCols, pkVals, col, val) => {
+        updateLog.push({ table, pkCols, pkVals, col, val });
+        return { ok: true };
+      };
+
+      await g(dom, 'App.switchTool("db")');
+      await tick();
+      click($(dom, '#db-tables-refresh'));
+      await tick(); await tick();
+
+      // 1. FTS 影子表自动折叠至「内部 / 索引表」分组
+      const bizItems = $allIn($(dom, '#db-tables'), '.db-table-item');
+      assert_(bizItems.length === 2, '默认仅展开 2 张业务表, got ' + bizItems.length);
+      const itToggle = $(dom, '#db-tables .db-internal-toggle');
+      assert_(itToggle && itToggle.textContent.includes('2'), '内部/索引表折叠头显示 2 张影子表');
+      click(itToggle);
+      await tick();
+      assert_($allIn($(dom, '#db-tables'), '.db-table-item').length === 4, '点击展开后显示全部 4 张表');
+
+      // 2. 表搜索实时过滤
+      const tf = $(dom, '#db-table-filter');
+      tf.value = 'hook';
+      tf.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      await tick();
+      const filteredTables = $allIn($(dom, '#db-tables'), '.db-table-item');
+      assert_(filteredTables.length === 1 && filteredTables[0].dataset.table === 'hook_state', '搜索过滤仅匹配 hook_state');
+      click($(dom, '#db-table-filter-clear'));
+      await tick();
+
+      // 3. 打开 memories → 列头点击排序 + 筛选栏 + 全选 + 列宽手柄
+      const memItem = $allIn($(dom, '#db-tables'), '.db-table-item').find((x) => x.dataset.table === 'memories');
+      click(memItem);
+      await tick(); await tick();
+      assert_($(dom, '#db-data .db-col-resizer'), '列头包含列宽拖拽手柄');
+
+      const titleTh = $allIn($(dom, '#db-data'), 'th.db-sortable').find((x) => x.dataset.col === 'title');
+      click(titleTh);
+      await tick(); await tick();
+      assert_(selectLog[selectLog.length - 1].opts?.sortCol === 'title' && selectLog[selectLog.length - 1].opts?.sortDir === 'asc', '首次点列头升序');
+      const titleTh2 = $allIn($(dom, '#db-data'), 'th.db-sortable').find((x) => x.dataset.col === 'title');
+      assert_(titleTh2.querySelector('.db-sort-ind')?.textContent === '▲', '升序箭头显示');
+      click(titleTh2);
+      await tick(); await tick();
+      assert_(selectLog[selectLog.length - 1].opts?.sortDir === 'desc', '再次点列头降序');
+
+      // 快捷筛选
+      $(dom, '#db-filter-col').value = 'title';
+      const fi = $(dom, '#db-filter-text');
+      fi.value = '配置';
+      click($(dom, '#db-filter-apply'));
+      await tick(); await tick();
+      const lastSel = selectLog[selectLog.length - 1];
+      assert_(lastSel.opts?.filterCol === 'title' && lastSel.opts?.filterText === '配置', '快捷筛选透传 filterCol/filterText');
+      assert_($(dom, '#db-data .db-active-pill'), '已筛选徽标显示');
+
+      // 全选本页复选框
+      const cbAll = $(dom, '#db-cb-all');
+      cbAll.checked = true;
+      cbAll.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+      await tick();
+      assert_($allIn($(dom, '#db-data'), 'tbody tr.sel').length === 2, '全选高亮所有数据行');
+
+      // 4. 双击 JSON 单元格打开右侧检查器 → JSON 格式化 → 保存写回
+      const jsonTd = $allIn($(dom, '#db-data'), 'tbody td').find((td) => td.dataset.col === 'content' && td.textContent.includes('prod'));
+      assert_(jsonTd, '找到 JSON 单元格');
+      jsonTd.dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true }));
+      await tick();
+      const insp = $(dom, '#db-data .db-inspector');
+      assert_(insp && insp.querySelector('.db-insp-badge')?.textContent === 'JSON', 'JSON 单元格弹出右侧检查器并标记 JSON');
+      click(insp.querySelector('#db-insp-fmt'));
+      await tick();
+      const ta = insp.querySelector('.db-insp-editor');
+      assert_(ta.value.includes('\n  "env": "prod"'), '点击格式化输出缩进 JSON');
+      click(insp.querySelector('#db-insp-save'));
+      await tick(); await tick();
+      assert_(updateLog.length === 1 && updateLog[0].col === 'content' && updateLog[0].val.includes('\n  "env": "prod"'), '保存修改触发 updateCell');
+
+      // 5. 单元格右键菜单
+      const anyTd = $allIn($(dom, '#db-data'), 'tbody td').find((td) => td.dataset.col === 'title');
+      anyTd.dispatchEvent(new dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 120 }));
+      await tick();
+      const menuLabels = $$(dom, '#ctx-menu .ctx-item').map((el) => el.textContent);
+      assert_(menuLabels.includes('查看 / 编辑完整值') && menuLabels.includes('复制为 INSERT SQL') && menuLabels.includes('设为 NULL'), '单元格右键菜单含完整操作项');
+      $(dom, '#ctx-menu').classList.add('hidden');
+    } finally {
+      dbApi.tables = origTables;
+      dbApi.select = origSelect;
+      dbApi.updateCell = origUpdate;
+      click($(dom, '#db-tables-refresh'));
+      await tick();
+      await g(dom, 'App.switchTool("project")');
+    }
+  });
+
   // ==================== 任务工具窗口（侧栏清单 + 主区 DAG，Ctrl+9） ====================
   const TK_FILE = P + '/.myide/tasks.json';
   const TK_KEY = 'myide-tasks:' + P;

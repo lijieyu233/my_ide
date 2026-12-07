@@ -29,6 +29,9 @@ window.DbPanel = (() => {
     copy: ic('<rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1"/><path d="M10.5 5.5V3.8a.8.8 0 0 0-.8-.8H3.8a.8.8 0 0 0-.8.8v5.9a.8.8 0 0 0 .8.8h1.7"/>'),
     grid: ic('<rect x="2.5" y="2.5" width="4.5" height="4.5" rx=".8"/><rect x="9" y="2.5" width="4.5" height="4.5" rx=".8"/><rect x="2.5" y="9" width="4.5" height="4.5" rx=".8"/><rect x="9" y="9" width="4.5" height="4.5" rx=".8"/>'),
     fit: ic('<path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/>'),
+    search: ic('<circle cx="7" cy="7" r="4.4"/><path d="M10.4 10.4L14 14"/>'),
+    inspect: ic('<rect x="2.2" y="2.6" width="11.6" height="10.8" rx="1.4"/><path d="M9.6 2.6v10.8"/>'),
+    braces: ic('<path d="M6 3.2C4.7 3.2 4.4 4 4.4 5v1.6c0 .8-.5 1.4-1.2 1.4.7 0 1.2.6 1.2 1.4V11c0 1 .3 1.8 1.6 1.8M10 3.2c1.3 0 1.6.8 1.6 1.8v1.6c0 .8.5 1.4 1.2 1.4-.7 0-1.2.6-1.2 1.4V11c0 1-.3 1.8-1.6 1.8"/>'),
   };
 
   // ---------- 状态 ----------
@@ -42,6 +45,14 @@ window.DbPanel = (() => {
   let selRows = new Set(); // 选中的行索引（本页内）
   let tab = 'data';      // data | sql
   let sqlText = '';
+  let allTables = [];
+  let tableFilter = '';
+  let internalTablesOpen = false;
+  let sortCol = '', sortDir = '';
+  let filterCol = '', filterText = '';
+  let colWidths = Object.create(null); // table -> { col -> px }
+  let lastGridData = null;
+  let inspector = { open: false, ri: -1, col: '' };
 
   const LS_KEY = 'myide-db-conns';
   function loadConns() {
@@ -201,6 +212,12 @@ window.DbPanel = (() => {
     connId = r.id;
     connCfg = cfg;
     page = 1; curTable = null; selRows.clear();
+    allTables = []; tableFilter = ''; internalTablesOpen = false;
+    sortCol = ''; sortDir = ''; filterCol = ''; filterText = '';
+    lastGridData = null; inspector = { open: false, ri: -1, col: '' };
+    const tf = document.getElementById('db-table-filter');
+    if (tf) tf.value = '';
+    document.getElementById('db-table-filter-clear')?.classList.add('hidden');
     schema = { tables: [], cols: {} }; // SQL 补全缓存随连接重置
     renderConnBar();
     renderTables();
@@ -209,6 +226,12 @@ window.DbPanel = (() => {
   async function doDisconnect() {
     if (connId) await call('close', connId);
     connId = null; connCfg = null; curTable = null;
+    allTables = []; tableFilter = ''; internalTablesOpen = false;
+    sortCol = ''; sortDir = ''; filterCol = ''; filterText = '';
+    lastGridData = null; inspector = { open: false, ri: -1, col: '' };
+    const tf = document.getElementById('db-table-filter');
+    if (tf) tf.value = '';
+    document.getElementById('db-table-filter-clear')?.classList.add('hidden');
     schema = { tables: [], cols: {} };
     if (erOnMove) { window.removeEventListener('mousemove', erOnMove); erOnMove = null; }
     if (erOnUp) { window.removeEventListener('mouseup', erOnUp); erOnUp = null; }
@@ -218,62 +241,213 @@ window.DbPanel = (() => {
     renderConnBar();
   }
 
-  // ---------- 表列表 ----------
+  // ---------- 表列表（支持搜索过滤 + SQLite FTS/内部表自动分组 + 右键菜单） ----------
+  const isInternalTable = (name) => /(_fts(_(config|data|docsize|idx|content))?|^sqlite_)/i.test(String(name || ''));
+
+  function showDbCtxMenu(x, y, items) {
+    const menu = document.getElementById('ctx-menu');
+    if (!menu) return;
+    window.App?.resetCtxMenu?.();
+    menu.innerHTML = '';
+    for (const it of items) {
+      if (it.sep) {
+        const s = document.createElement('div');
+        s.className = 'ctx-sep';
+        menu.appendChild(s);
+        continue;
+      }
+      const d = document.createElement('div');
+      d.className = 'ctx-item' + (it.danger ? ' danger' : '');
+      d.textContent = it.label;
+      d.onclick = () => { menu.classList.add('hidden'); it.run(); };
+      menu.appendChild(d);
+    }
+    menu.classList.remove('hidden');
+    const mw = menu.offsetWidth || 180, mh = menu.offsetHeight || 160;
+    menu.style.left = Math.max(8, Math.min(x, window.innerWidth - mw - 8)) + 'px';
+    menu.style.top = Math.max(8, Math.min(y, window.innerHeight - mh - 8)) + 'px';
+  }
+
+  function paintTableList() {
+    const el = document.getElementById('db-tables');
+    if (!el) return;
+    el.innerHTML = '';
+    if (!allTables.length) {
+      el.innerHTML = dbEmptyHtml('数据库中没有表', '可执行 CREATE TABLE 或切换连接');
+      return;
+    }
+    const q = tableFilter.trim().toLowerCase();
+    const matched = q ? allTables.filter((t) => t.name.toLowerCase().includes(q)) : allTables;
+    if (!matched.length) {
+      el.innerHTML = dbEmptyHtml('未找到匹配的数据表', '尝试清空或更换搜索关键词');
+      return;
+    }
+    const biz = [], internal = [];
+    for (const t of matched) {
+      if (isInternalTable(t.name)) internal.push(t);
+      else biz.push(t);
+    }
+    const makeRow = (t) => {
+      const row = document.createElement('div');
+      row.className = 'db-table-item' + (t.name === curTable ? ' active' : '');
+      row.dataset.table = t.name;
+      row.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.4" y="2.6" width="11.2" height="10.8" rx="1.4"/><path d="M2.4 6.2h11.2M6.8 6.2v7.2"/></svg>';
+      const nm = document.createElement('span');
+      nm.className = 'db-table-name';
+      nm.textContent = t.name;
+      row.appendChild(nm);
+      if (t.approx != null) {
+        const cnt = document.createElement('span');
+        cnt.className = 'db-table-approx';
+        cnt.textContent = String(t.approx);
+        row.appendChild(cnt);
+      }
+      row.title = t.name + (t.approx != null ? '（约 ' + t.approx + ' 行）' : '');
+      row.onclick = () => openTable(t.name);
+      row.oncontextmenu = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        showDbCtxMenu(e.clientX, e.clientY, [
+          { label: '打开数据', run: () => openTable(t.name) },
+          { label: '查看结构 (DDL)', run: () => { curTable = t.name; switchTab('ddl'); } },
+          { sep: true },
+          { label: '复制表名', run: () => { MI.copyText(t.name); MI.toast('已复制表名 ' + t.name, 'ok'); } },
+          { label: '导出为 CSV', run: () => { curTable = t.name; exportCsv('csv'); } },
+          { label: '刷新表列表', run: () => renderTables() },
+        ]);
+      };
+      return row;
+    };
+
+    const primaryList = biz.length ? biz : internal;
+    primaryList.forEach((t) => el.appendChild(makeRow(t)));
+
+    if (biz.length && internal.length) {
+      const open = !!q || internalTablesOpen;
+      const head = document.createElement('button');
+      head.type = 'button';
+      head.className = 'db-internal-toggle' + (open ? ' open' : '');
+      head.innerHTML = '<span class="db-it-caret">' + (open ? '▾' : '▸') + '</span><span>内部 / 索引表</span><span class="db-it-cnt">' + internal.length + '</span>';
+      head.onclick = () => {
+        internalTablesOpen = !open;
+        paintTableList();
+      };
+      el.appendChild(head);
+      if (open) {
+        const grp = document.createElement('div');
+        grp.className = 'db-internal-group';
+        internal.forEach((t) => grp.appendChild(makeRow(t)));
+        el.appendChild(grp);
+      }
+    }
+  }
+
   async function renderTables() {
     if (!connId) return;
     const el = document.getElementById('db-tables');
     el.innerHTML = dbEmptyHtml('正在加载表列表…');
     const list = await call('tables', connId);
-    if (!list) { el.replaceChildren(); return; }
-    el.innerHTML = '';
-    if (!list.length) { el.innerHTML = dbEmptyHtml('数据库中没有表', '可执行 CREATE TABLE 或切换连接'); return; }
-    list.forEach((t) => {
-      const row = document.createElement('div');
-      row.className = 'db-table-item' + (t.name === curTable ? ' active' : '');
-      row.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.4" y="2.6" width="11.2" height="10.8" rx="1.4"/><path d="M2.4 6.2h11.2M6.8 6.2v7.2"/></svg>';
-      row.appendChild(document.createTextNode(t.name));
-      row.title = t.name + (t.approx != null ? '（约 ' + t.approx + ' 行）' : '');
-      row.onclick = () => openTable(t.name);
-      el.appendChild(row);
-    });
+    if (!list) { allTables = []; el.replaceChildren(); return; }
+    allTables = list;
+    paintTableList();
   }
 
   // ---------- 打开表（数据页） ----------
   async function openTable(name) {
     curTable = name;
     page = 1;
+    sortCol = '';
+    sortDir = '';
+    filterCol = '';
+    filterText = '';
     selRows.clear();
+    inspector = { open: false, ri: -1, col: '' };
     switchTab('data');
     document.querySelectorAll('#db-tables .db-table-item').forEach((row) => {
-      row.classList.toggle('active', row.textContent === name);
+      row.classList.toggle('active', row.dataset.table === name);
     });
     await loadData();
+  }
+
+  function currentSelectOpts() {
+    const opts = {};
+    if (sortCol) { opts.sortCol = sortCol; opts.sortDir = sortDir || 'asc'; }
+    if (filterText.trim()) {
+      opts.filterText = filterText.trim();
+      if (filterCol) opts.filterCol = filterCol;
+    }
+    return opts;
   }
 
   async function loadData() {
     if (!connId || !curTable) return;
     const el = document.getElementById('db-data');
-    el.innerHTML = '<div class="db-hint">加载中…</div>';
-    const r = await call('select', connId, curTable, page, pageSize);
+    if (!lastGridData || lastGridData.table !== curTable) {
+      el.innerHTML = '<div class="db-hint">加载中…</div>';
+    }
+    const opts = currentSelectOpts();
+    const hasOpts = Object.keys(opts).length > 0;
+    const r = hasOpts
+      ? await call('select', connId, curTable, page, pageSize, opts)
+      : await call('select', connId, curTable, page, pageSize);
     if (!r) { el.replaceChildren(); return; }
     curCols = (r.columns || []).filter((c) => c !== '__rid').map((c) => ({ name: c }));
     curPk = r.pk || [];
     total = Number(r.total) || 0;
+    lastGridData = { table: curTable, columns: r.columns || [], rows: r.rows || [] };
+    if (inspector.open && (inspector.ri < 0 || inspector.ri >= lastGridData.rows.length || !lastGridData.columns.includes(inspector.col))) {
+      inspector.ri = lastGridData.rows.length ? 0 : -1;
+      inspector.col = curCols[0]?.name || '';
+    }
     renderGrid(r);
+  }
+
+  function sqlValLiteral(v) {
+    if (v === null || v === undefined) return 'NULL';
+    if (typeof v === 'number' || typeof v === 'bigint') return String(v);
+    return "'" + String(v).replace(/'/g, "''") + "'";
+  }
+
+  function rowToInsertSql(table, cols, row) {
+    const q = (n) => (connCfg?.type === 'mysql' ? '`' + String(n).replace(/`/g, '``') + '`' : '"' + String(n).replace(/"/g, '""') + '"');
+    const cleanCols = cols.filter((c) => c !== '__rid');
+    return 'INSERT INTO ' + q(table) + ' (' + cleanCols.map(q).join(', ') + ') VALUES (' + cleanCols.map((c) => sqlValLiteral(row[c])).join(', ') + ');';
+  }
+
+  function tryParseJson(v) {
+    if (typeof v !== 'string') return null;
+    const s = v.trim();
+    if (!s || (s[0] !== '{' && s[0] !== '[')) return null;
+    try { return JSON.parse(s); } catch { return null; }
+  }
+
+  function openInspector(ri, col, focusEditor = false) {
+    inspector = { open: true, ri, col };
+    if (lastGridData) renderGrid({ columns: lastGridData.columns, rows: lastGridData.rows });
+    if (focusEditor) {
+      const ta = document.querySelector('#db-data .db-insp-editor');
+      if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+    }
   }
 
   function renderGrid(r) {
     const el = document.getElementById('db-data');
     el.innerHTML = '';
+    const visCols = (r.columns || []).filter((c) => c !== '__rid');
+    const widths = colWidths[curTable] || (colWidths[curTable] = Object.create(null));
+
     // 表头信息 + 行操作
     const head = document.createElement('div');
     head.className = 'db-grid-bar';
+    const filterBadge = filterText.trim() ? `<span class="db-active-pill">已筛选</span>` : '';
     head.innerHTML = `
       <span class="db-grid-title">${escapeHtml(curTable)}</span>
       <span class="db-grid-sub">${total} 行 · 主键：${escapeHtml(curPk.filter((k) => k !== '__rid').join(', ')) || '（无，按 rowid 定位）'}</span>
+      ${filterBadge}
       <span class="spacer"></span>
       <button type="button" class="vt-btn" id="db-add-row" title="插入一行（表单填写）">${IC.plus} 行</button>
       <button type="button" class="vt-btn" id="db-del-row" title="删除勾选的行">${IC.minus} 行</button>
+      <button type="button" class="vt-btn${inspector.open ? ' active' : ''}" id="db-toggle-insp" title="展开/收起右侧长文本与 JSON 值检查器">${IC.inspect} 详情</button>
       <button type="button" class="vt-btn" id="db-import-csv" title="从 CSV 文件导入数据（首行须为表头）">${IC.imp} 导入</button>
       <button type="button" class="vt-btn" id="db-export-csv" title="导出当前表全部数据为 CSV（Excel 直开）">${IC.exp} CSV</button>
       <button type="button" class="vt-btn" id="db-export-json" title="导出为 JSON 数组文件">${IC.exp} JSON</button>
@@ -281,21 +455,134 @@ window.DbPanel = (() => {
       <button type="button" class="vt-btn" id="db-refresh" title="刷新当前页" aria-label="刷新当前页">${IC.refresh}</button>`;
     el.appendChild(head);
 
-    // 网格
+    // 快捷筛选栏（按列 / 全列关键词过滤 + 一键重置）
+    const fbar = document.createElement('div');
+    fbar.className = 'db-filter-bar';
+    fbar.innerHTML = `
+      <select id="db-filter-col" aria-label="筛选列" title="选择筛选列">
+        <option value="">全部列</option>
+        ${visCols.map((c) => `<option value="${escapeHtml(c)}" ${c === filterCol ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
+      </select>
+      <span class="db-filter-input-wrap">
+        ${IC.search}
+        <input id="db-filter-text" type="text" value="${escapeHtml(filterText)}" placeholder="按关键词筛选当前表…（Enter 查询，Esc 清空）" spellcheck="false" autocomplete="off" aria-label="筛选关键词">
+      </span>
+      <button type="button" class="vt-btn" id="db-filter-apply">筛选</button>
+      ${(filterText.trim() || sortCol) ? '<button type="button" class="vt-btn" id="db-filter-reset" title="清空筛选与排序">重置</button>' : ''}`;
+    el.appendChild(fbar);
+
+    // 主体分栏：左侧数据网格 + 右侧可选长文本/JSON 检查器
+    const split = document.createElement('div');
+    split.className = 'db-data-split';
     const wrap = document.createElement('div');
     wrap.className = 'db-grid-wrap';
+
+    let cbAll = null;
+    const syncCbAll = () => {
+      if (!cbAll) return;
+      const n = r.rows.length;
+      cbAll.checked = n > 0 && selRows.size === n;
+      cbAll.indeterminate = selRows.size > 0 && selRows.size < n;
+    };
+
     if (!r.rows.length) {
-      wrap.innerHTML = '<div class="db-hint">表中没有数据（点击右上「行」插入）</div>';
+      wrap.innerHTML = filterText.trim()
+        ? '<div class="db-hint">当前筛选条件下没有匹配数据（点击上方「重置」查看全部）</div>'
+        : '<div class="db-hint">表中没有数据（点击右上「行」插入）</div>';
     } else {
       const table = document.createElement('table');
       table.className = 'db-grid';
       const thead = document.createElement('thead');
       const hr = document.createElement('tr');
-      hr.innerHTML = '<th class="db-cb">' + IC.checkSm + '</th>';
+      const thCb = document.createElement('th');
+      thCb.className = 'db-cb';
+      cbAll = document.createElement('input');
+      cbAll.type = 'checkbox';
+      cbAll.id = 'db-cb-all';
+      cbAll.title = '全选 / 取消本页所有行';
+      cbAll.setAttribute('aria-label', '全选本页');
+      cbAll.onchange = () => {
+        selRows.clear();
+        if (cbAll.checked) r.rows.forEach((_, i) => selRows.add(i));
+        tbody.querySelectorAll('tr').forEach((tr, i) => {
+          const on = selRows.has(i);
+          tr.classList.toggle('sel', on);
+          const c = tr.querySelector('.db-cb input');
+          if (c) c.checked = on;
+        });
+        syncCbAll();
+      };
+      thCb.appendChild(cbAll);
+      hr.appendChild(thCb);
+
       (r.columns || []).forEach((c) => {
         const th = document.createElement('th');
-        th.textContent = c;
+        th.dataset.col = c;
         if (curPk.includes(c)) th.classList.add('db-pk');
+        if (c !== '__rid') th.classList.add('db-sortable');
+        if (widths[c]) { th.style.width = widths[c] + 'px'; th.style.maxWidth = widths[c] + 'px'; }
+        const label = document.createElement('span');
+        label.className = 'db-th-label';
+        label.textContent = c;
+        th.appendChild(label);
+        if (sortCol === c && sortDir) {
+          th.dataset.sortDir = sortDir;
+          const ind = document.createElement('span');
+          ind.className = 'db-sort-ind';
+          ind.textContent = sortDir === 'asc' ? '▲' : '▼';
+          th.appendChild(ind);
+        }
+        if (c !== '__rid') {
+          th.title = '点击按 ' + c + ' 排序（升序 / 降序 / 取消）；拖动右缘调整列宽';
+          th.onclick = (e) => {
+            if (e.target.closest('.db-col-resizer')) return;
+            if (sortCol !== c) { sortCol = c; sortDir = 'asc'; }
+            else if (sortDir === 'asc') { sortDir = 'desc'; }
+            else { sortCol = ''; sortDir = ''; }
+            page = 1;
+            selRows.clear();
+            loadData();
+          };
+          const resizer = document.createElement('span');
+          resizer.className = 'db-col-resizer';
+          resizer.title = '拖动调整列宽，双击恢复默认';
+          resizer.onclick = (e) => e.stopPropagation();
+          resizer.ondblclick = (e) => {
+            e.stopPropagation();
+            delete widths[c];
+            renderGrid(r);
+          };
+          resizer.onmousedown = (e) => {
+            if (e.button !== 0) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const startX = e.clientX;
+            const startW = th.getBoundingClientRect().width || 120;
+            const colIdx = [...hr.children].indexOf(th);
+            resizer.classList.add('dragging');
+            document.body.style.cursor = 'col-resize';
+            const applyW = (w) => {
+              const px = Math.max(56, Math.min(960, Math.round(w)));
+              widths[c] = px;
+              th.style.width = px + 'px';
+              th.style.maxWidth = px + 'px';
+              for (const tr of tbody.rows) {
+                const cell = tr.cells[colIdx];
+                if (cell) { cell.style.width = px + 'px'; cell.style.maxWidth = px + 'px'; }
+              }
+            };
+            const onMove = (ev) => applyW(startW + (ev.clientX - startX));
+            const onUp = () => {
+              resizer.classList.remove('dragging');
+              document.body.style.cursor = '';
+              window.removeEventListener('mousemove', onMove);
+              window.removeEventListener('mouseup', onUp);
+            };
+            window.addEventListener('mousemove', onMove);
+            window.addEventListener('mouseup', onUp);
+          };
+          th.appendChild(resizer);
+        }
         hr.appendChild(th);
       });
       thead.appendChild(hr);
@@ -314,31 +601,176 @@ window.DbPanel = (() => {
           e.stopPropagation();
           cb.checked ? selRows.add(ri) : selRows.delete(ri);
           tr.classList.toggle('sel', cb.checked);
+          syncCbAll();
         };
         td.appendChild(cb);
         tr.appendChild(td);
         (r.columns || []).forEach((c) => {
           const t = document.createElement('td');
+          t.dataset.col = c;
+          if (widths[c]) { t.style.width = widths[c] + 'px'; t.style.maxWidth = widths[c] + 'px'; }
           const v = row[c];
-          t.textContent = v === null || v === undefined ? 'NULL' : String(v);
+          const strVal = v === null || v === undefined ? 'NULL' : String(v);
+          t.textContent = strVal;
           if (v === null || v === undefined) t.classList.add('db-null');
+          if (inspector.open && inspector.ri === ri && inspector.col === c) t.classList.add('db-cell-active');
           if (c !== '__rid') {
-            t.ondblclick = () => editCell(t, row, c);
+            t.onclick = (e) => {
+              e.stopPropagation();
+              if (inspector.open) {
+                inspector.ri = ri;
+                inspector.col = c;
+                renderGrid(r);
+              } else {
+                const on = !selRows.has(ri);
+                on ? selRows.add(ri) : selRows.delete(ri);
+                tr.classList.toggle('sel', on);
+                cb.checked = on;
+                syncCbAll();
+              }
+            };
+            t.ondblclick = (e) => {
+              e.stopPropagation();
+              // 长文本 / 多行 / JSON 直接在右侧检查器展开编辑，避免单行 input 挤成一条缝
+              if (typeof v === 'string' && (v.length > 80 || v.includes('\n') || tryParseJson(v) !== null)) {
+                openInspector(ri, c, true);
+              } else {
+                editCell(t, row, c);
+              }
+            };
+            t.oncontextmenu = (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              showDbCtxMenu(e.clientX, e.clientY, [
+                { label: '查看 / 编辑完整值', run: () => openInspector(ri, c, true) },
+                { sep: true },
+                { label: '复制单元格值', run: () => { MI.copyText(v === null || v === undefined ? '' : String(v)); MI.toast('已复制单元格值', 'ok'); } },
+                { label: '复制整行 (JSON)', run: () => {
+                  const clean = {};
+                  visCols.forEach((k) => { clean[k] = row[k]; });
+                  MI.copyText(JSON.stringify(clean, null, 2));
+                  MI.toast('已复制整行 JSON', 'ok');
+                } },
+                { label: '复制为 INSERT SQL', run: () => { MI.copyText(rowToInsertSql(curTable, r.columns || [], row)); MI.toast('已复制 INSERT 语句', 'ok'); } },
+                { sep: true },
+                { label: '设为 NULL', danger: true, run: async () => {
+                  const pkVals = curPk.map((k) => (k === '__rid' ? row.__rid : row[k]));
+                  const res = await call('updateCell', connId, curTable, curPk, pkVals, c, null);
+                  if (res) loadData();
+                } },
+              ]);
+            };
           }
           tr.appendChild(t);
         });
-        tr.onclick = () => { // 单击整行切换勾选（简单直觉），双击单元格仍可编辑
+        tr.onclick = () => {
           const on = !selRows.has(ri);
           on ? selRows.add(ri) : selRows.delete(ri);
           tr.classList.toggle('sel', on);
-          tr.querySelector('.db-cb input').checked = on;
+          cb.checked = on;
+          syncCbAll();
         };
         tbody.appendChild(tr);
       });
       table.appendChild(tbody);
       wrap.appendChild(table);
+      syncCbAll();
     }
-    el.appendChild(wrap);
+    split.appendChild(wrap);
+
+    // 右侧值检查器与多行/JSON 编辑器抽屉
+    if (inspector.open) {
+      const panel = document.createElement('aside');
+      panel.className = 'db-inspector';
+      const hasRow = inspector.ri >= 0 && inspector.ri < r.rows.length && inspector.col;
+      if (!hasRow) {
+        panel.innerHTML = `
+          <div class="db-insp-head">
+            <strong>单元格详情</strong>
+            <button type="button" class="vt-btn db-insp-close" title="关闭详情面板" aria-label="关闭详情面板">${IC.close}</button>
+          </div>
+          <div class="db-hint">点击左侧任意单元格查看或编辑完整内容</div>`;
+        panel.querySelector('.db-insp-close').onclick = () => { inspector.open = false; renderGrid(r); };
+      } else {
+        const row = r.rows[inspector.ri];
+        const col = inspector.col;
+        const rawVal = row[col];
+        let isNull = rawVal === null || rawVal === undefined;
+        const parsedJson = tryParseJson(rawVal);
+        const pkSummary = curPk.map((k) => (k === '__rid' ? 'rowid=' + row.__rid : k + '=' + row[k])).join(', ');
+        panel.innerHTML = `
+          <div class="db-insp-head">
+            <span class="db-insp-col" title="${escapeHtml(col)}">${escapeHtml(col)}</span>
+            ${pkSummary ? `<span class="db-insp-pk" title="${escapeHtml(pkSummary)}">${escapeHtml(pkSummary)}</span>` : ''}
+            ${parsedJson !== null ? '<span class="db-insp-badge">JSON</span>' : ''}
+            <button type="button" class="vt-btn db-insp-close" title="关闭详情面板" aria-label="关闭详情面板">${IC.close}</button>
+          </div>
+          <div class="db-insp-bar">
+            ${parsedJson !== null ? `<button type="button" class="vt-btn" id="db-insp-fmt" title="格式化 JSON 文本">${IC.braces} 格式化</button>` : ''}
+            <button type="button" class="vt-btn${isNull ? ' active' : ''}" id="db-insp-null" title="切换为 SQL NULL">NULL</button>
+            <button type="button" class="vt-btn" id="db-insp-copy" title="复制当前值">${IC.copy} 复制</button>
+            <button type="button" class="vt-btn" id="db-insp-copy-row" title="复制整行 JSON">整行</button>
+          </div>
+          <textarea class="db-insp-editor" spellcheck="false" aria-label="单元格完整内容"></textarea>
+          <div class="db-insp-foot">
+            <span class="db-insp-meta"></span>
+            <button type="button" class="vt-btn" id="db-insp-reset">还原</button>
+            <button type="button" class="tb-btn m-ok" id="db-insp-save" title="Ctrl+Enter 保存">保存修改</button>
+          </div>`;
+        const ta = panel.querySelector('.db-insp-editor');
+        const meta = panel.querySelector('.db-insp-meta');
+        const nullBtn = panel.querySelector('#db-insp-null');
+        const syncMeta = () => {
+          meta.textContent = isNull ? 'NULL' : `${ta.value.length} 字符 · Ctrl+Enter 保存`;
+          ta.disabled = isNull;
+          ta.placeholder = isNull ? '当前值为 NULL（取消上方 NULL 按钮即可输入）' : '输入单元格内容…';
+          nullBtn.classList.toggle('active', isNull);
+        };
+        ta.value = isNull ? '' : String(rawVal);
+        syncMeta();
+        ta.oninput = syncMeta;
+        nullBtn.onclick = () => { isNull = !isNull; syncMeta(); if (!isNull) ta.focus(); };
+        const fmtBtn = panel.querySelector('#db-insp-fmt');
+        if (fmtBtn) {
+          fmtBtn.onclick = () => {
+            const p = tryParseJson(ta.value);
+            if (p !== null) { ta.value = JSON.stringify(p, null, 2); isNull = false; syncMeta(); }
+            else MI.toast('当前内容不是合法 JSON', 'err');
+          };
+        }
+        panel.querySelector('#db-insp-copy').onclick = () => {
+          MI.copyText(isNull ? '' : ta.value);
+          MI.toast('已复制单元格内容', 'ok');
+        };
+        panel.querySelector('#db-insp-copy-row').onclick = () => {
+          const clean = {};
+          visCols.forEach((k) => { clean[k] = row[k]; });
+          MI.copyText(JSON.stringify(clean, null, 2));
+          MI.toast('已复制整行 JSON', 'ok');
+        };
+        panel.querySelector('#db-insp-reset').onclick = () => {
+          isNull = rawVal === null || rawVal === undefined;
+          ta.value = isNull ? '' : String(rawVal);
+          syncMeta();
+        };
+        const doSave = async () => {
+          const nextVal = isNull ? null : ta.value;
+          const pkVals = curPk.map((k) => (k === '__rid' ? row.__rid : row[k]));
+          const res = await call('updateCell', connId, curTable, curPk, pkVals, col, nextVal);
+          if (!res) return;
+          MI.toast('已更新 ' + col, 'ok');
+          await loadData();
+        };
+        panel.querySelector('#db-insp-save').onclick = doSave;
+        ta.onkeydown = (e) => {
+          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); doSave(); }
+          if (e.key === 'Escape') { e.preventDefault(); inspector.open = false; renderGrid(r); }
+        };
+        panel.querySelector('.db-insp-close').onclick = () => { inspector.open = false; renderGrid(r); };
+      }
+      split.appendChild(panel);
+    }
+    el.appendChild(split);
 
     // 分页
     const pages = Math.max(1, Math.ceil(total / pageSize));
@@ -356,7 +788,31 @@ window.DbPanel = (() => {
       <span class="db-pg-total">共 ${total} 行</span>`;
     el.appendChild(bar);
 
-    // 事件
+    // 事件绑定
+    const applyFilter = () => {
+      filterCol = fbar.querySelector('#db-filter-col').value;
+      filterText = fbar.querySelector('#db-filter-text').value;
+      page = 1;
+      selRows.clear();
+      loadData();
+    };
+    fbar.querySelector('#db-filter-apply').onclick = applyFilter;
+    fbar.querySelector('#db-filter-col').onchange = () => { if (fbar.querySelector('#db-filter-text').value.trim()) applyFilter(); };
+    fbar.querySelector('#db-filter-text').onkeydown = (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); applyFilter(); }
+      if (e.key === 'Escape' && (filterText || e.target.value)) {
+        e.preventDefault();
+        filterCol = ''; filterText = ''; page = 1; selRows.clear(); loadData();
+      }
+    };
+    const resetBtn = fbar.querySelector('#db-filter-reset');
+    if (resetBtn) {
+      resetBtn.onclick = () => {
+        filterCol = ''; filterText = ''; sortCol = ''; sortDir = '';
+        page = 1; selRows.clear(); loadData();
+      };
+    }
+
     const go = (p) => { page = Math.min(Math.max(1, p), pages); selRows.clear(); loadData(); };
     bar.querySelector('#db-pg-first').onclick = () => go(1);
     bar.querySelector('#db-pg-prev').onclick = () => go(page - 1);
@@ -367,6 +823,14 @@ window.DbPanel = (() => {
     head.querySelector('#db-refresh').onclick = () => loadData();
     head.querySelector('#db-del-row').onclick = deleteSelected;
     head.querySelector('#db-add-row').onclick = insertRowForm;
+    head.querySelector('#db-toggle-insp').onclick = () => {
+      if (inspector.open) {
+        inspector.open = false;
+        renderGrid(r);
+      } else {
+        openInspector(r.rows.length ? 0 : -1, visCols[0] || '');
+      }
+    };
     head.querySelector('#db-export-csv').onclick = () => exportCsv('csv');
     head.querySelector('#db-export-json').onclick = () => exportCsv('json');
     head.querySelector('#db-export-sql').onclick = () => exportCsv('sql');
@@ -408,10 +872,12 @@ window.DbPanel = (() => {
     if (!selRows.size) { MI.toast('先勾选要删除的行', 'err'); return; }
     const ok = await Modal.confirm('删除行', '确定删除选中的 ' + selRows.size + ' 行？\n此操作不可撤销。');
     if (!ok) return;
-    // 重新取当前页数据拿主键值（渲染时只存了行内容；重查一次最可靠）
-    const r = await call('select', connId, curTable, page, pageSize);
-    if (!r) return;
-    const pkRows = [...selRows].map((ri) => curPk.map((k) => (k === '__rid' ? r.rows[ri].__rid : r.rows[ri][k])));
+    // 沿用当前筛选/排序页数据取主键值，避免排序或筛选态下删错行
+    const rows = (lastGridData && lastGridData.table === curTable && lastGridData.rows) || [];
+    const pkRows = [...selRows]
+      .filter((ri) => rows[ri])
+      .map((ri) => curPk.map((k) => (k === '__rid' ? rows[ri].__rid : rows[ri][k])));
+    if (!pkRows.length) return;
     const res = await call('deleteRows', connId, curTable, curPk, pkRows);
     if (!res) return;
     selRows.clear();
@@ -1080,6 +1546,33 @@ window.DbPanel = (() => {
       if (e.target.value === 'new') connForm(-1);
     };
     document.getElementById('db-tables-refresh').onclick = () => { if (connId) renderTables(); };
+    const tfInput = document.getElementById('db-table-filter');
+    const tfClear = document.getElementById('db-table-filter-clear');
+    if (tfInput) {
+      tfInput.oninput = () => {
+        tableFilter = tfInput.value;
+        tfClear?.classList.toggle('hidden', !tableFilter);
+        if (connId) paintTableList();
+      };
+      tfInput.onkeydown = (e) => {
+        if (e.key === 'Escape' && tfInput.value) {
+          e.preventDefault();
+          tfInput.value = '';
+          tableFilter = '';
+          tfClear?.classList.add('hidden');
+          if (connId) paintTableList();
+        }
+      };
+    }
+    if (tfClear) {
+      tfClear.onclick = () => {
+        if (tfInput) tfInput.value = '';
+        tableFilter = '';
+        tfClear.classList.add('hidden');
+        if (connId) paintTableList();
+        tfInput?.focus();
+      };
+    }
     document.getElementById('db-tab-data').onclick = () => switchTab('data');
     document.getElementById('db-tab-ddl').onclick = () => switchTab('ddl');
     document.getElementById('db-tab-er').onclick = () => switchTab('er');

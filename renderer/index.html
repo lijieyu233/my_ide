@@ -183,6 +183,13 @@
         <select id="db-conn-select" title="已保存的连接"></select>
         <button id="db-connect-btn" class="vt-btn" title="连接 / 断开">连接</button>
       </div>
+      <div id="db-table-filter-wrap">
+        <span class="db-tf-box">
+          <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.4"/><path d="M10.4 10.4L14 14"/></svg>
+          <input id="db-table-filter" type="text" placeholder="搜索数据表…" spellcheck="false" autocomplete="off" aria-label="搜索数据表">
+          <button id="db-table-filter-clear" type="button" class="vt-btn hidden" title="清空搜索" aria-label="清空搜索"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg></button>
+        </span>
+      </div>
       <div class="db-side-head">数据表</div>
       <div id="db-tables"><div class="db-hint sb-empty"><svg class="ic sb-empty-ic" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 1.1 2.24 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.24 2 5 2s5-.9 5-2"/></svg><div class="sb-empty-title">尚未连接数据库</div><div class="sb-empty-sub">连接后此处显示表列表</div></div></div>
     </div>

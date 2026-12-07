@@ -399,7 +399,7 @@ contextBridge.exposeInMainWorld('myIDE', {
     close: (id) => ipcRenderer.invoke('db:close', id),
     tables: (id) => ipcRenderer.invoke('db:tables', id),
     columns: (id, table) => ipcRenderer.invoke('db:columns', id, table),
-    select: (id, table, page, size) => ipcRenderer.invoke('db:select', id, table, page, size),
+    select: (id, table, page, size, opts) => ipcRenderer.invoke('db:select', id, table, page, size, opts),
     query: (id, sql, params) => ipcRenderer.invoke('db:query', id, sql, params),
     updateCell: (id, table, pk, pkVals, col, val) => ipcRenderer.invoke('db:updateCell', id, table, pk, pkVals, col, val),
     deleteRows: (id, table, pk, pkRows) => ipcRenderer.invoke('db:deleteRows', id, table, pk, pkRows),
