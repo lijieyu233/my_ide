@@ -396,9 +396,13 @@ contextBridge.exposeInMainWorld('myIDE', {
   db: {
     // 数据库工具（MySQL / SQLite）：cfg 含密码，只在主进程内存中流转
     connect: (cfg) => ipcRenderer.invoke('db:connect', cfg),
+    test: (cfg) => ipcRenderer.invoke('db:test', cfg),
     close: (id) => ipcRenderer.invoke('db:close', id),
+    reload: (id) => ipcRenderer.invoke('db:reload', id),
+    encryptSecret: (plain) => ipcRenderer.invoke('db:encryptSecret', plain),
     tables: (id) => ipcRenderer.invoke('db:tables', id),
     columns: (id, table) => ipcRenderer.invoke('db:columns', id, table),
+    indexes: (id, table) => ipcRenderer.invoke('db:indexes', id, table),
     select: (id, table, page, size, opts) => ipcRenderer.invoke('db:select', id, table, page, size, opts),
     query: (id, sql, params) => ipcRenderer.invoke('db:query', id, sql, params),
     updateCell: (id, table, pk, pkVals, col, val) => ipcRenderer.invoke('db:updateCell', id, table, pk, pkVals, col, val),
@@ -408,6 +412,7 @@ contextBridge.exposeInMainWorld('myIDE', {
     er: (id) => ipcRenderer.invoke('db:er', id),
     explain: (id, sql) => ipcRenderer.invoke('db:explain', id, sql),
     exportCsv: (id, table, filePath, format) => ipcRenderer.invoke('db:exportCsv', id, table, filePath, format),
+    exportRows: (filePath, format, columns, rows, tableName) => ipcRenderer.invoke('db:exportRows', filePath, format, columns, rows, tableName),
     importCsv: (id, table, filePath) => ipcRenderer.invoke('db:importCsv', id, table, filePath),
   },
 });

@@ -32,6 +32,9 @@ window.DbPanel = (() => {
     search: ic('<circle cx="7" cy="7" r="4.4"/><path d="M10.4 10.4L14 14"/>'),
     inspect: ic('<rect x="2.2" y="2.6" width="11.6" height="10.8" rx="1.4"/><path d="M9.6 2.6v10.8"/>'),
     braces: ic('<path d="M6 3.2C4.7 3.2 4.4 4 4.4 5v1.6c0 .8-.5 1.4-1.2 1.4.7 0 1.2.6 1.2 1.4V11c0 1 .3 1.8 1.6 1.8M10 3.2c1.3 0 1.6.8 1.6 1.8v1.6c0 .8.5 1.4 1.2 1.4-.7 0-1.2.6-1.2 1.4V11c0 1-.3 1.8-1.6 1.8"/>'),
+    bookmark: ic('<path d="M4 2.6h8a.8.8 0 0 1 .8.8v10.2L8 10.6l-4.8 3V3.4a.8.8 0 0 1 .8-.8z"/>'),
+    lock: ic('<rect x="3.5" y="7.2" width="9" height="6.2" rx="1.2"/><path d="M5.5 7.2V5.4a2.5 2.5 0 0 1 5 0v1.8"/>'),
+    code: ic('<path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5M8.8 3.2l-1.6 9.6"/>'),
   };
 
   // ---------- 状态 ----------
@@ -99,8 +102,8 @@ window.DbPanel = (() => {
     sel.appendChild(o);
     const st = document.getElementById('db-status');
     if (connId) {
-      st.textContent = '已连接：' + connLabel(connCfg);
-      st.className = 'db-st db-st-on';
+      st.textContent = (connCfg?.readOnly ? '只读：' : '已连接：') + connLabel(connCfg);
+      st.className = 'db-st db-st-on' + (connCfg?.readOnly ? ' db-st-ro' : '');
     } else {
       st.textContent = conns.length ? '未连接' : '尚无保存的连接';
       st.className = 'db-st';
@@ -114,14 +117,51 @@ window.DbPanel = (() => {
     return c.type === 'sqlite' ? (c.name || c.file) : (c.name || (c.user + '@' + c.host));
   }
 
-  // ---------- 连接表单（新建 / 编辑） ----------
+  // 解析连接串（postgres:// / mysql:// / sqlite:///）自动填充表单
+  function parseConnUri(uri) {
+    const raw = String(uri || '').trim();
+    if (!raw) return null;
+    if (/^sqlite:/i.test(raw)) {
+      const file = decodeURIComponent(raw.replace(/^sqlite:\/\//i, '').replace(/^\/([a-zA-Z]:)/, '$1'));
+      return { type: 'sqlite', file };
+    }
+    try {
+      const u = new URL(raw);
+      const proto = u.protocol.replace(/:$/, '').toLowerCase();
+      let type = '';
+      if (proto === 'postgres' || proto === 'postgresql') type = 'postgres';
+      else if (proto === 'mysql' || proto === 'mysql2') type = 'mysql';
+      else return null;
+      const sslMode = (u.searchParams.get('sslmode') || u.searchParams.get('ssl') || '').toLowerCase();
+      const ssl = ['require', 'verify-ca', 'verify-full', 'true', '1'].includes(sslMode);
+      return {
+        type,
+        host: u.hostname || '127.0.0.1',
+        port: Number(u.port) || (type === 'postgres' ? 5432 : 3306),
+        user: decodeURIComponent(u.username || ''),
+        password: decodeURIComponent(u.password || ''),
+        database: decodeURIComponent((u.pathname || '').replace(/^\//, '')),
+        ssl,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  // ---------- 连接表单（新建 / 编辑：支持连接串解析、SSL、只读保护与测试连接） ----------
   function connForm(idx) {
-    const c = idx >= 0 ? { ...conns[idx] } : { type: 'sqlite', name: '', host: '127.0.0.1', port: 3306, user: 'root', password: '', database: '', file: '' };
+    const c = idx >= 0 ? { ...conns[idx] } : { type: 'sqlite', name: '', host: '127.0.0.1', port: 3306, user: 'root', password: '', database: '', file: '', ssl: false, readOnly: false, createIfMissing: false };
+    const hasEncPwd = typeof c.password === 'string' && c.password.startsWith('enc:');
     const box = document.createElement('div');
     box.className = 'db-conn-form';
     box.innerHTML = `
       <div class="m-head">${idx >= 0 ? '编辑连接' : '新建连接'} <button type="button" class="x" id="dbf-x" aria-label="关闭">${IC.close}</button></div>
       <div class="m-body">
+        <label class="m-label">快速导入连接串（可选）</label>
+        <div class="dbf-row">
+          <input id="dbf-uri" type="text" placeholder="postgres://user:pass@host:5432/db?sslmode=require">
+          <button type="button" class="tb-btn" id="dbf-parse-uri" title="解析并自动填充下方字段">解析</button>
+        </div>
         <label class="m-label">类型</label>
         <select id="dbf-type">
           <option value="sqlite">SQLite（本地文件）</option>
@@ -136,16 +176,21 @@ window.DbPanel = (() => {
             <input id="dbf-file" type="text" placeholder="D:\\data\\notes.db">
             <button type="button" class="tb-btn" id="dbf-pick" title="浏览…" aria-label="浏览">${IC.folder}</button>
           </div>
+          <label class="dbf-check"><input type="checkbox" id="dbf-create"> 文件不存在时自动新建空库</label>
         </div>
         <div id="dbf-mysql" class="hidden">
           <label class="m-label">主机</label><input id="dbf-host" type="text">
           <label class="m-label">端口</label><input id="dbf-port" type="number">
           <label class="m-label">用户</label><input id="dbf-user" type="text">
-          <label class="m-label">密码</label><input id="dbf-pass" type="password">
+          <label class="m-label">密码</label><input id="dbf-pass" type="password" placeholder="${hasEncPwd ? '（已加密保存，留空保持不变）' : ''}">
           <label class="m-label">数据库</label><input id="dbf-db" type="text">
+          <label class="dbf-check"><input type="checkbox" id="dbf-ssl"> 启用 SSL / TLS 加密连接</label>
         </div>
+        <label class="dbf-check"><input type="checkbox" id="dbf-readonly"> 只读模式（阻止写入/删除，防止误改生产库）</label>
+        <div id="dbf-test-msg" class="dbf-test-msg hidden"></div>
       </div>
       <div class="m-foot">
+        <button type="button" class="tb-btn" id="dbf-test" style="margin-right:auto">测试连接</button>
         <button class="tb-btn m-cancel" id="dbf-cancel">取消</button>
         <button class="tb-btn m-ok" id="dbf-save">保存并连接</button>
       </div>`;
@@ -166,29 +211,85 @@ window.DbPanel = (() => {
     $('#dbf-name').value = c.name || '';
     $('#dbf-file').value = c.file || '';
     $('#dbf-host').value = c.host || '';
-    $('#dbf-port').value = c.port || 3306;
+    $('#dbf-port').value = c.port || (c.type === 'postgres' ? 5432 : 3306);
     $('#dbf-user').value = c.user || '';
-    $('#dbf-pass').value = c.password || '';
+    $('#dbf-pass').value = hasEncPwd ? '' : (c.password || '');
     $('#dbf-db').value = c.database || '';
+    $('#dbf-ssl').checked = !!c.ssl;
+    $('#dbf-readonly').checked = !!c.readOnly;
+    $('#dbf-create').checked = !!c.createIfMissing;
+
+    const collectCfg = async (forSave) => {
+      const rawPwd = $('#dbf-pass').value;
+      let password = rawPwd === '' && hasEncPwd ? c.password : rawPwd;
+      if (forSave && password && !password.startsWith('enc:') && B() && typeof B().encryptSecret === 'function') {
+        try {
+          const er = await B().encryptSecret(password);
+          if (er && er.ok && er.data) password = er.data;
+        } catch {}
+      }
+      const type = $('#dbf-type').value;
+      return {
+        ...(c.id ? { id: c.id } : {}),
+        type,
+        name: $('#dbf-name').value.trim(),
+        file: $('#dbf-file').value.trim(),
+        host: $('#dbf-host').value.trim(),
+        port: Number($('#dbf-port').value) || (type === 'postgres' ? 5432 : 3306),
+        user: $('#dbf-user').value.trim(),
+        password,
+        database: $('#dbf-db').value.trim(),
+        ssl: !!$('#dbf-ssl').checked,
+        readOnly: !!$('#dbf-readonly').checked,
+        createIfMissing: !!$('#dbf-create').checked,
+      };
+    };
+
+    $('#dbf-parse-uri').onclick = () => {
+      const parsed = parseConnUri($('#dbf-uri').value);
+      if (!parsed) { MI.toast('无法识别连接串，请检查格式（如 postgres:// 或 mysql://）', 'err'); return; }
+      $('#dbf-type').value = parsed.type;
+      syncType();
+      if (parsed.type === 'sqlite') {
+        $('#dbf-file').value = parsed.file || '';
+      } else {
+        $('#dbf-host').value = parsed.host || '127.0.0.1';
+        $('#dbf-port').value = parsed.port || (parsed.type === 'postgres' ? 5432 : 3306);
+        $('#dbf-user').value = parsed.user || '';
+        $('#dbf-pass').value = parsed.password || '';
+        $('#dbf-db').value = parsed.database || '';
+        $('#dbf-ssl').checked = !!parsed.ssl;
+      }
+      MI.toast('已解析连接串并填充表单', 'ok');
+    };
     $('#dbf-pick').onclick = async () => {
       const r = await window.myIDE.fs.pickFile('选择 SQLite 数据库文件',
         [{ name: 'SQLite 数据库', extensions: ['db', 'sqlite', 'sqlite3', 'db3'] }, { name: '所有文件', extensions: ['*'] }]);
       if (r) $('#dbf-file').value = r;
     };
+    $('#dbf-test').onclick = async () => {
+      const cfg = await collectCfg(false);
+      const msg = $('#dbf-test-msg');
+      msg.className = 'dbf-test-msg';
+      msg.textContent = '正在测试连接…';
+      if (cfg.type === 'sqlite' && !cfg.file) { msg.className = 'dbf-test-msg err'; msg.textContent = '请先填写 SQLite 文件路径'; return; }
+      if ((cfg.type === 'mysql' || cfg.type === 'postgres') && !cfg.database) { msg.className = 'dbf-test-msg err'; msg.textContent = '请先填写数据库名'; return; }
+      const b = B();
+      if (!b || typeof b.test !== 'function') { msg.className = 'dbf-test-msg err'; msg.textContent = '当前环境不支持测试连接'; return; }
+      const r = await b.test(cfg);
+      if (r && r.ok) {
+        msg.className = 'dbf-test-msg ok';
+        msg.textContent = '连接成功 · ' + (r.data?.serverInfo || cfg.type) + '（' + (r.data?.latencyMs ?? 0) + ' ms）';
+      } else {
+        msg.className = 'dbf-test-msg err';
+        msg.textContent = '连接失败：' + ((r && r.error) || '未知错误');
+      }
+    };
     const done = () => Modal.hide();
     $('#dbf-cancel').onclick = done;
     $('#dbf-x').onclick = done;
     $('#dbf-save').onclick = async () => {
-      const cfg = {
-        type: $('#dbf-type').value,
-        name: $('#dbf-name').value.trim(),
-        file: $('#dbf-file').value.trim(),
-        host: $('#dbf-host').value.trim(),
-        port: Number($('#dbf-port').value) || 3306,
-        user: $('#dbf-user').value.trim(),
-        password: $('#dbf-pass').value,
-        database: $('#dbf-db').value.trim(),
-      };
+      const cfg = await collectCfg(true);
       if (cfg.type === 'sqlite' && !cfg.file) { MI.toast('请填写 SQLite 文件路径', 'err'); return; }
       if ((cfg.type === 'mysql' || cfg.type === 'postgres') && !cfg.database) { MI.toast('请填写数据库名', 'err'); return; }
       if (!cfg.name) cfg.name = cfg.type === 'sqlite' ? pathBase(cfg.file) : (cfg.user + '@' + cfg.host + '/' + cfg.database);
@@ -437,18 +538,20 @@ window.DbPanel = (() => {
     const widths = colWidths[curTable] || (colWidths[curTable] = Object.create(null));
 
     // 表头信息 + 行操作
+    const isRo = !!(connCfg && connCfg.readOnly);
     const head = document.createElement('div');
     head.className = 'db-grid-bar';
     const filterBadge = filterText.trim() ? `<span class="db-active-pill">已筛选</span>` : '';
+    const roBadge = isRo ? `<span class="db-ro-pill" title="只读连接已阻止写入">${IC.lock} 只读</span>` : '';
     head.innerHTML = `
       <span class="db-grid-title">${escapeHtml(curTable)}</span>
       <span class="db-grid-sub">${total} 行 · 主键：${escapeHtml(curPk.filter((k) => k !== '__rid').join(', ')) || '（无，按 rowid 定位）'}</span>
-      ${filterBadge}
+      ${roBadge}${filterBadge}
       <span class="spacer"></span>
-      <button type="button" class="vt-btn" id="db-add-row" title="插入一行（表单填写）">${IC.plus} 行</button>
-      <button type="button" class="vt-btn" id="db-del-row" title="删除勾选的行">${IC.minus} 行</button>
+      <button type="button" class="vt-btn" id="db-add-row" title="插入一行（表单填写）"${isRo ? ' disabled' : ''}>${IC.plus} 行</button>
+      <button type="button" class="vt-btn" id="db-del-row" title="删除勾选的行"${isRo ? ' disabled' : ''}>${IC.minus} 行</button>
       <button type="button" class="vt-btn${inspector.open ? ' active' : ''}" id="db-toggle-insp" title="展开/收起右侧长文本与 JSON 值检查器">${IC.inspect} 详情</button>
-      <button type="button" class="vt-btn" id="db-import-csv" title="从 CSV 文件导入数据（首行须为表头）">${IC.imp} 导入</button>
+      <button type="button" class="vt-btn" id="db-import-csv" title="从 CSV 文件导入数据（首行须为表头）"${isRo ? ' disabled' : ''}>${IC.imp} 导入</button>
       <button type="button" class="vt-btn" id="db-export-csv" title="导出当前表全部数据为 CSV（Excel 直开）">${IC.exp} CSV</button>
       <button type="button" class="vt-btn" id="db-export-json" title="导出为 JSON 数组文件">${IC.exp} JSON</button>
       <button type="button" class="vt-btn" id="db-export-sql" title="导出为 SQL INSERT 语句（可重放）">${IC.exp} SQL</button>
@@ -631,9 +734,9 @@ window.DbPanel = (() => {
             };
             t.ondblclick = (e) => {
               e.stopPropagation();
-              // 长文本 / 多行 / JSON 直接在右侧检查器展开编辑，避免单行 input 挤成一条缝
-              if (typeof v === 'string' && (v.length > 80 || v.includes('\n') || tryParseJson(v) !== null)) {
-                openInspector(ri, c, true);
+              // 只读模式或长文本 / 多行 / JSON 直接在右侧检查器展开查看/编辑
+              if (isRo || (typeof v === 'string' && (v.length > 80 || v.includes('\n') || tryParseJson(v) !== null))) {
+                openInspector(ri, c, !isRo);
               } else {
                 editCell(t, row, c);
               }
@@ -721,10 +824,14 @@ window.DbPanel = (() => {
         const meta = panel.querySelector('.db-insp-meta');
         const nullBtn = panel.querySelector('#db-insp-null');
         const syncMeta = () => {
-          meta.textContent = isNull ? 'NULL' : `${ta.value.length} 字符 · Ctrl+Enter 保存`;
+          meta.textContent = isRo ? '只读模式（仅查看）' : (isNull ? 'NULL' : `${ta.value.length} 字符 · Ctrl+Enter 保存`);
           ta.disabled = isNull;
+          ta.readOnly = isRo;
           ta.placeholder = isNull ? '当前值为 NULL（取消上方 NULL 按钮即可输入）' : '输入单元格内容…';
           nullBtn.classList.toggle('active', isNull);
+          nullBtn.disabled = isRo;
+          panel.querySelector('#db-insp-save').disabled = isRo;
+          panel.querySelector('#db-insp-reset').disabled = isRo;
         };
         ta.value = isNull ? '' : String(rawVal);
         syncMeta();
@@ -965,6 +1072,299 @@ window.DbPanel = (() => {
     return { from: word.from, options };
   }
 
+  // ---------- SQL 查询多标签 / 格式化 / 收藏 / 多语句执行 ----------
+  const SQL_TABS_KEY = 'myide-db-sql-tabs';
+  const SNIP_KEY = 'myide-db-sql-snippets';
+  let sqlTabs = [{ id: 'q1', title: '查询 1', sql: '' }];
+  let activeSqlTabId = 'q1';
+  let sqlTabSeq = 2;
+
+  function loadSqlTabs() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(SQL_TABS_KEY) || 'null');
+      if (Array.isArray(saved) && saved.length) {
+        sqlTabs = saved.slice(0, 12).map((t, i) => ({
+          id: String(t.id || ('q' + (i + 1))),
+          title: String(t.title || ('查询 ' + (i + 1))),
+          sql: String(t.sql || ''),
+        }));
+        activeSqlTabId = sqlTabs[0].id;
+        sqlTabSeq = sqlTabs.length + 1;
+        sqlText = sqlTabs[0].sql;
+        return;
+      }
+    } catch {}
+    sqlTabs = [{ id: 'q1', title: '查询 1', sql: sqlText || '' }];
+    activeSqlTabId = 'q1';
+    sqlTabSeq = 2;
+  }
+  function saveSqlTabs() {
+    try { localStorage.setItem(SQL_TABS_KEY, JSON.stringify(sqlTabs)); } catch {}
+  }
+  function activeSqlTab() {
+    return sqlTabs.find((t) => t.id === activeSqlTabId) || sqlTabs[0];
+  }
+  function paintSqlTabBar() {
+    const bar = document.getElementById('db-sql-tabs');
+    if (!bar) return;
+    bar.innerHTML = '';
+    for (const t of sqlTabs) {
+      const el = document.createElement('div');
+      el.className = 'db-sql-tab' + (t.id === activeSqlTabId ? ' active' : '');
+      el.dataset.tid = t.id;
+      const lbl = document.createElement('span');
+      lbl.className = 'db-sql-tab-title';
+      lbl.textContent = t.title;
+      lbl.title = '双击重命名标签';
+      el.appendChild(lbl);
+      if (sqlTabs.length > 1) {
+        const cls = document.createElement('button');
+        cls.type = 'button';
+        cls.className = 'db-sql-tab-x';
+        cls.title = '关闭标签';
+        cls.setAttribute('aria-label', '关闭标签');
+        cls.textContent = '×';
+        cls.onclick = (e) => {
+          e.stopPropagation();
+          closeSqlTab(t.id);
+        };
+        el.appendChild(cls);
+      }
+      el.onclick = () => selectSqlTab(t.id);
+      lbl.ondblclick = (e) => {
+        e.stopPropagation();
+        const inp = document.createElement('input');
+        inp.type = 'text';
+        inp.className = 'db-sql-tab-rename';
+        inp.value = t.title;
+        lbl.replaceWith(inp);
+        inp.focus();
+        inp.select();
+        const commit = () => {
+          const v = inp.value.trim();
+          if (v) { t.title = v.slice(0, 28); saveSqlTabs(); }
+          paintSqlTabBar();
+        };
+        inp.onkeydown = (ev) => {
+          ev.stopPropagation();
+          if (ev.key === 'Enter') { ev.preventDefault(); commit(); }
+          if (ev.key === 'Escape') { ev.preventDefault(); paintSqlTabBar(); }
+        };
+        inp.onblur = commit;
+      };
+      bar.appendChild(el);
+    }
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.id = 'db-sql-tab-add';
+    addBtn.className = 'vt-btn';
+    addBtn.title = '新建 SQL 查询标签';
+    addBtn.setAttribute('aria-label', '新建 SQL 查询标签');
+    addBtn.innerHTML = IC.plus;
+    addBtn.onclick = () => addSqlTab('', '');
+    bar.appendChild(addBtn);
+  }
+  function selectSqlTab(tid) {
+    const cur = activeSqlTab();
+    if (cur) cur.sql = sqlText;
+    const next = sqlTabs.find((t) => t.id === tid);
+    if (!next) return;
+    activeSqlTabId = next.id;
+    setSql(next.sql);
+    saveSqlTabs();
+    paintSqlTabBar();
+  }
+  function addSqlTab(initialSql = '', title = '') {
+    const cur = activeSqlTab();
+    if (cur) cur.sql = sqlText;
+    const id = 'q' + (sqlTabSeq++) + '_' + Date.now().toString(36).slice(-3);
+    const t = { id, title: title || ('查询 ' + (sqlTabs.length + 1)), sql: initialSql };
+    sqlTabs.push(t);
+    activeSqlTabId = id;
+    setSql(initialSql);
+    saveSqlTabs();
+    paintSqlTabBar();
+  }
+  function closeSqlTab(tid) {
+    if (sqlTabs.length <= 1) return;
+    const idx = sqlTabs.findIndex((t) => t.id === tid);
+    if (idx < 0) return;
+    sqlTabs.splice(idx, 1);
+    if (activeSqlTabId === tid) {
+      const next = sqlTabs[Math.max(0, idx - 1)];
+      activeSqlTabId = next.id;
+      setSql(next.sql);
+    }
+    saveSqlTabs();
+    paintSqlTabBar();
+  }
+
+  // 零依赖 SQL 格式化器（保护字符串字面量与注释，关键子句自动换行缩进）
+  function formatSql(input) {
+    const src = String(input || '');
+    if (!src.trim()) return '';
+    const tokens = [];
+    let i = 0;
+    while (i < src.length) {
+      const ch = src[i];
+      if (ch === "'" || ch === '"' || ch === '`') {
+        const q = ch;
+        let j = i + 1;
+        while (j < src.length) {
+          if (src[j] === '\\') { j += 2; continue; }
+          if (src[j] === q) {
+            if (src[j + 1] === q) { j += 2; continue; }
+            j++; break;
+          }
+          j++;
+        }
+        tokens.push({ lit: true, text: src.slice(i, j) });
+        i = j;
+      } else if (ch === '-' && src[i + 1] === '-') {
+        const nl = src.indexOf('\n', i);
+        const end = nl < 0 ? src.length : nl;
+        tokens.push({ lit: true, text: '\n' + src.slice(i, end).trim() + '\n' });
+        i = end;
+      } else if (ch === '/' && src[i + 1] === '*') {
+        const end = src.indexOf('*/', i + 2);
+        const stop = end < 0 ? src.length : end + 2;
+        tokens.push({ lit: true, text: src.slice(i, stop) });
+        i = stop;
+      } else {
+        let j = i + 1;
+        while (j < src.length && !`'"\``.includes(src[j]) && !(src[j] === '-' && src[j + 1] === '-') && !(src[j] === '/' && src[j + 1] === '*')) j++;
+        tokens.push({ lit: false, text: src.slice(i, j) });
+        i = j;
+      }
+    }
+    const KW_RE = /\b(select|from|where|left\s+outer\s+join|right\s+outer\s+join|full\s+outer\s+join|left\s+join|right\s+join|inner\s+join|cross\s+join|join|on|group\s+by|order\s+by|having|limit|offset|union\s+all|union|insert\s+into|values|update|set|delete\s+from|create\s+table|drop\s+table|alter\s+table|distinct|as|and|or|not|is\s+not\s+null|is\s+null|in|like|ilike|between|case|when|then|else|end|asc|desc|null)\b/gi;
+    const NL_CLAUSES = /\s*\b(FROM|WHERE|LEFT OUTER JOIN|RIGHT OUTER JOIN|FULL OUTER JOIN|LEFT JOIN|RIGHT JOIN|INNER JOIN|CROSS JOIN|JOIN|GROUP BY|ORDER BY|HAVING|LIMIT|OFFSET|UNION ALL|UNION|SET|VALUES)\b/g;
+    const out = tokens.map((tk) => {
+      if (tk.lit) return tk.text;
+      let s = tk.text.replace(/[ \t\r\n]+/g, ' ');
+      s = s.replace(KW_RE, (m) => m.replace(/\s+/g, ' ').toUpperCase());
+      s = s.replace(NL_CLAUSES, '\n$1');
+      s = s.replace(/\s+\b(AND|OR)\b/g, '\n  $1');
+      s = s.replace(/;\s*/g, ';\n\n');
+      return s;
+    }).join('');
+    return out.split('\n').map((l) => l.replace(/[ \t]+$/g, '')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  // 按分号拆多条 SQL（跳过字符串字面量与注释中的分号）
+  function splitSqlStatements(sql) {
+    const src = String(sql || '');
+    const list = [];
+    let start = 0;
+    let i = 0;
+    while (i < src.length) {
+      const ch = src[i];
+      if (ch === "'" || ch === '"' || ch === '`') {
+        const q = ch;
+        i++;
+        while (i < src.length) {
+          if (src[i] === '\\') { i += 2; continue; }
+          if (src[i] === q) {
+            if (src[i + 1] === q) { i += 2; continue; }
+            i++; break;
+          }
+          i++;
+        }
+      } else if (ch === '-' && src[i + 1] === '-') {
+        const nl = src.indexOf('\n', i);
+        i = nl < 0 ? src.length : nl + 1;
+      } else if (ch === '/' && src[i + 1] === '*') {
+        const end = src.indexOf('*/', i + 2);
+        i = end < 0 ? src.length : end + 2;
+      } else if (ch === ';') {
+        const stmt = src.slice(start, i).trim();
+        if (stmt) list.push(stmt);
+        start = i + 1;
+        i++;
+      } else {
+        i++;
+      }
+    }
+    const tail = src.slice(start).trim();
+    if (tail) list.push(tail);
+    return list;
+  }
+
+  // ---------- 收藏 SQL 片段（localStorage 持久化） ----------
+  function loadSnippets() {
+    try { return JSON.parse(localStorage.getItem(SNIP_KEY) || '[]'); } catch { return []; }
+  }
+  function saveSnippets(list) {
+    try { localStorage.setItem(SNIP_KEY, JSON.stringify(list.slice(0, 100))); } catch {}
+  }
+  function openSnippets() {
+    const box = document.createElement('div');
+    box.id = 'db-snip-box';
+    const cur = currentSql();
+    const defaultName = cur ? cur.replace(/\s+/g, ' ').slice(0, 28) : '';
+    box.innerHTML = `
+      <div class="m-head">SQL 收藏片段 <button type="button" class="x" id="dbs-x" aria-label="关闭">${IC.close}</button></div>
+      <div class="m-body">
+        <div class="db-snip-save-row">
+          <input id="dbs-name" type="text" placeholder="片段名称（保存当前 SQL）" value="${escapeHtml(defaultName)}">
+          <button type="button" class="tb-btn m-ok" id="dbs-add">收藏当前 SQL</button>
+        </div>
+        <input id="dbs-search" type="text" placeholder="搜索已收藏片段…" style="margin-top:8px">
+        <div id="dbs-list" class="db-snip-list"></div>
+      </div>`;
+    Modal.show(box);
+    box.querySelector('#dbs-x').onclick = () => Modal.hide();
+    const paint = () => {
+      const q = (box.querySelector('#dbs-search').value || '').trim().toLowerCase();
+      const all = loadSnippets();
+      const list = q ? all.filter((x) => x.name.toLowerCase().includes(q) || x.sql.toLowerCase().includes(q)) : all;
+      const el = box.querySelector('#dbs-list');
+      el.innerHTML = '';
+      if (!list.length) {
+        el.innerHTML = '<div class="db-hint" style="padding:18px 8px">暂无收藏片段</div>';
+        return;
+      }
+      list.forEach((it) => {
+        const row = document.createElement('div');
+        row.className = 'qh-item db-snip-item';
+        const short = it.sql.replace(/\s+/g, ' ').slice(0, 96);
+        row.innerHTML = `<span class="db-snip-title">${escapeHtml(it.name)}</span>
+          <span class="qh-sql">${escapeHtml(short)}</span>
+          <button type="button" class="vt-btn db-snip-newtab" title="在新标签中打开">新标签</button>
+          <button type="button" class="vt-btn db-snip-del" title="删除片段" aria-label="删除片段">${IC.close}</button>`;
+        row.onclick = () => {
+          setSql(it.sql);
+          Modal.hide();
+          if (tab !== 'sql') switchTab('sql');
+        };
+        row.querySelector('.db-snip-newtab').onclick = (e) => {
+          e.stopPropagation();
+          addSqlTab(it.sql, it.name);
+          Modal.hide();
+          if (tab !== 'sql') switchTab('sql');
+        };
+        row.querySelector('.db-snip-del').onclick = (e) => {
+          e.stopPropagation();
+          saveSnippets(loadSnippets().filter((x) => x.id !== it.id));
+          paint();
+        };
+        el.appendChild(row);
+      });
+    };
+    box.querySelector('#dbs-search').oninput = paint;
+    box.querySelector('#dbs-add').onclick = () => {
+      const sql = currentSql();
+      if (!sql) { MI.toast('当前 SQL 为空，无法收藏', 'err'); return; }
+      const name = box.querySelector('#dbs-name').value.trim() || sql.replace(/\s+/g, ' ').slice(0, 28);
+      const list = loadSnippets();
+      list.unshift({ id: 's' + Date.now().toString(36), name, sql, ts: Date.now() });
+      saveSnippets(list);
+      MI.toast('已收藏 SQL 片段：' + name, 'ok');
+      paint();
+    };
+    paint();
+  }
+
   // ---------- 查询历史（localStorage 持久化，上限 50 条） ----------
   const HIST_KEY = 'myide-db-sql-history';
   function loadHistory() {
@@ -992,14 +1392,65 @@ window.DbPanel = (() => {
   }
   function setSql(text) {
     sqlText = text;
+    const t = activeSqlTab();
+    if (t) { t.sql = text; saveSqlTabs(); }
     if (sqlCm) sqlCm.setValue(text);
     else { const ta = document.getElementById('db-sql-input'); if (ta) ta.value = text; }
   }
 
-  // 结果表格渲染（runSql / EXPLAIN 共用）
-  function renderRows(out, r) {
+  function openSqlCellDetail(col, val) {
+    const parsed = tryParseJson(val);
+    const display = val === null || val === undefined ? 'NULL' : (parsed !== null ? JSON.stringify(parsed, null, 2) : String(val));
+    const box = document.createElement('div');
+    box.className = 'db-cell-modal';
+    box.innerHTML = `
+      <div class="m-head">${escapeHtml(col)}${parsed !== null ? ' <span class="db-insp-badge">JSON</span>' : ''} <button type="button" class="x" id="dbcm-x" aria-label="关闭">${IC.close}</button></div>
+      <div class="m-body"><pre class="db-ddl-pre" style="max-height:380px;margin:0"></pre></div>
+      <div class="m-foot">
+        <button type="button" class="tb-btn" id="dbcm-copy">${IC.copy} 复制</button>
+        <button type="button" class="tb-btn m-ok" id="dbcm-ok">关闭</button>
+      </div>`;
+    box.querySelector('pre').textContent = display;
+    Modal.show(box);
+    box.querySelector('#dbcm-x').onclick = () => Modal.hide();
+    box.querySelector('#dbcm-ok').onclick = () => Modal.hide();
+    box.querySelector('#dbcm-copy').onclick = () => { MI.copyText(display); MI.toast('已复制单元格内容', 'ok'); };
+  }
+
+  async function exportQueryResult(r, fmt) {
+    const b = B();
+    if (!b || typeof b.exportRows !== 'function') { MI.toast('当前环境不支持导出查询结果', 'err'); return; }
+    const ext = fmt === 'json' ? 'json' : 'csv';
+    const name = fmt === 'json' ? 'JSON 文件' : 'CSV 文件';
+    const file = await window.myIDE.fs.pickSave('导出查询结果 (' + ext.toUpperCase() + ')', 'query_result.' + ext,
+      [{ name, extensions: [ext] }, { name: '所有文件', extensions: ['*'] }]);
+    if (!file) return;
+    const res = await call('exportRows', file, ext, r.columns || [], r.rows || [], curTable || 'query_result');
+    if (res) MI.toast('已导出 ' + res.rows + ' 行到 ' + res.file, 'ok');
+  }
+
+  // 结果表格渲染（runSql / EXPLAIN 共用，含耗时、导出与双击详情）
+  function renderRows(out, r, showMeta = false) {
     out.innerHTML = '';
-    if (!r.rows.length) { out.innerHTML = '<div class="db-hint">无结果行</div>'; return; }
+    if (showMeta) {
+      const meta = document.createElement('div');
+      meta.className = 'db-sql-res-bar';
+      const ms = r.elapsedMs != null ? ` · 耗时 ${r.elapsedMs} ms` : '';
+      meta.innerHTML = `<span class="db-grid-sub">${r.rows.length} 行${ms}</span>
+        <span class="spacer"></span>
+        ${r.rows.length ? `<button type="button" class="vt-btn" id="db-res-csv" title="将当前查询结果导出为 CSV">${IC.exp} CSV</button>
+        <button type="button" class="vt-btn" id="db-res-json" title="将当前查询结果导出为 JSON">${IC.exp} JSON</button>` : ''}`;
+      out.appendChild(meta);
+      meta.querySelector('#db-res-csv')?.addEventListener('click', () => exportQueryResult(r, 'csv'));
+      meta.querySelector('#db-res-json')?.addEventListener('click', () => exportQueryResult(r, 'json'));
+    }
+    if (!r.rows.length) {
+      const hint = document.createElement('div');
+      hint.className = 'db-hint';
+      hint.textContent = '无结果行';
+      out.appendChild(hint);
+      return;
+    }
     const table = document.createElement('table');
     table.className = 'db-grid';
     const thead = document.createElement('thead');
@@ -1015,12 +1466,17 @@ window.DbPanel = (() => {
         const v = row[c];
         td.textContent = v === null || v === undefined ? 'NULL' : String(v);
         if (v == null) td.classList.add('db-null');
+        td.title = '双击查看完整内容';
+        td.ondblclick = () => openSqlCellDetail(c, v);
         tr.appendChild(td);
       });
       tbody.appendChild(tr);
     });
     table.appendChild(tbody);
-    out.appendChild(table);
+    const wrap = document.createElement('div');
+    wrap.className = 'db-grid-wrap';
+    wrap.appendChild(table);
+    out.appendChild(wrap);
     if (r.rows.length > 1000) {
       const more = document.createElement('div');
       more.className = 'db-hint';
@@ -1051,7 +1507,7 @@ window.DbPanel = (() => {
     renderRows(grid, r);
   }
 
-  // 历史弹窗：点击条目载入编辑器，Ctrl 重跑
+  // 历史弹窗：点击条目载入编辑器
   function openHistory() {
     const h = loadHistory();
     const box = document.createElement('div');
@@ -1067,7 +1523,7 @@ window.DbPanel = (() => {
     const closeBtn = box.querySelector('#qh-x');
     if (closeBtn) closeBtn.onclick = () => Modal.hide();
     const list = box.querySelector('#qh-list');
-    h.forEach((it, idx) => {
+    h.forEach((it) => {
       const d = document.createElement('div');
       d.className = 'qh-item' + (it.ok ? '' : ' qh-err');
       d.title = '点击载入编辑器';
@@ -1091,17 +1547,26 @@ window.DbPanel = (() => {
   function renderSql() {
     const el = document.getElementById('db-sql');
     el.innerHTML = `
+      <div id="db-sql-tabs" class="db-sql-tabs"></div>
       <div class="db-sql-bar">
-        <span class="db-sql-hint">Ctrl+Enter 运行 · 选中片段仅执行选中部分 · 输入表名/列名有补全</span>
+        <span class="db-sql-hint">Ctrl+Enter 运行 · 选中片段仅执行选中部分 · 支持 ; 分隔多语句</span>
         <span class="spacer"></span>
+        <button type="button" class="vt-btn" id="db-sql-format" title="格式化 SQL 语句">${IC.code} 格式化</button>
+        <button type="button" class="vt-btn" id="db-sql-snippets" title="收藏与复用常用 SQL 片段">${IC.bookmark} 收藏</button>
         <button type="button" class="vt-btn" id="db-sql-explain" title="执行计划（对当前 SELECT 跑 EXPLAIN）">${IC.bolt} EXPLAIN</button>
         <button type="button" class="vt-btn" id="db-sql-history" title="查询历史（最近 50 条，点击载入）">${IC.history} 历史</button>
         <button type="button" class="vt-btn" id="db-sql-run" title="运行 SQL (Ctrl+Enter)">${IC.play} 运行</button>
         <button type="button" class="vt-btn" id="db-sql-clear" title="清空" aria-label="清空">${IC.close}</button>
       </div>
       <div id="db-sql-input-wrap" class="db-sql-input-wrap"></div>
-      <div id="db-sql-result" class="db-grid-wrap"><div class="db-hint">运行 SQL 后结果在此显示</div></div>`;
+      <div id="db-sql-result" class="db-sql-result"><div class="db-hint">运行 SQL 后结果在此显示</div></div>`;
+    paintSqlTabBar();
     const wrap = el.querySelector('#db-sql-input-wrap');
+    const syncText = (v) => {
+      sqlText = v;
+      const t = activeSqlTab();
+      if (t) { t.sql = v; saveSqlTabs(); }
+    };
     if (window.CodeEditor) {
       sqlCm = CodeEditor.create({
         parent: wrap,
@@ -1109,7 +1574,7 @@ window.DbPanel = (() => {
         ext: 'sql',
         completions: sqlComplete,
         onRun: () => runSql(),
-        onChange: (v) => { sqlText = v; },
+        onChange: syncText,
       });
     } else {
       // CM6 未加载时回退 textarea（无补全，功能可用）
@@ -1119,56 +1584,135 @@ window.DbPanel = (() => {
       ta.spellcheck = false;
       ta.placeholder = 'SELECT * FROM ...';
       ta.value = sqlText || '';
-      ta.addEventListener('input', () => { sqlText = ta.value; });
+      ta.addEventListener('input', () => syncText(ta.value));
       ta.addEventListener('keydown', (e) => {
         if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); runSql(); }
       });
       wrap.appendChild(ta);
     }
     el.querySelector('#db-sql-run').onclick = runSql;
+    el.querySelector('#db-sql-format').onclick = () => {
+      const f = formatSql(currentSql() || sqlText);
+      if (!f) return;
+      setSql(f);
+      MI.toast('已格式化 SQL', 'ok');
+    };
+    el.querySelector('#db-sql-snippets').onclick = openSnippets;
     el.querySelector('#db-sql-explain').onclick = runExplain;
     el.querySelector('#db-sql-history').onclick = openHistory;
     el.querySelector('#db-sql-clear').onclick = () => setSql('');
   }
 
+  function renderMultiResults(out, results) {
+    out.innerHTML = '';
+    const tabBar = document.createElement('div');
+    tabBar.className = 'db-sql-res-tabs';
+    const body = document.createElement('div');
+    body.className = 'db-sql-res-body';
+    let curIdx = results.length - 1;
+    const show = (idx) => {
+      curIdx = idx;
+      tabBar.querySelectorAll('.db-sql-res-tab').forEach((b, i) => b.classList.toggle('active', i === curIdx));
+      const item = results[curIdx];
+      if (!item) return;
+      if (item.error) {
+        body.innerHTML = `<div class="db-hint db-err">语句 ${curIdx + 1} 执行失败：${escapeHtml(item.error)}</div>`;
+      } else if (item.res.ok === 'write') {
+        const ms = item.res.elapsedMs != null ? ` · ${item.res.elapsedMs} ms` : '';
+        body.innerHTML = '<div class="db-hint">执行成功' + (item.res.affected != null ? '（影响 ' + item.res.affected + ' 行' + (item.res.insertId ? '，ID=' + item.res.insertId : '') + ms + '）' : '') + '</div>';
+      } else {
+        renderRows(body, item.res, true);
+      }
+    };
+    results.forEach((it, i) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'db-sql-res-tab' + (it.error ? ' err' : '');
+      const tag = it.error ? '失败' : (it.res.ok === 'write' ? `写 ${it.res.affected ?? 0}` : `${it.res.rows.length} 行`);
+      const ms = it.res?.elapsedMs != null ? ` · ${it.res.elapsedMs}ms` : '';
+      btn.textContent = `语句 ${i + 1} (${tag}${ms})`;
+      btn.title = it.sql;
+      btn.onclick = () => show(i);
+      tabBar.appendChild(btn);
+    });
+    out.appendChild(tabBar);
+    out.appendChild(body);
+    show(curIdx);
+  }
+
   async function runSql() {
     if (!connId) { MI.toast('先连接数据库', 'err'); return; }
-    const sql = currentSql();
-    if (!sql) { MI.toast('SQL 为空', 'err'); return; }
+    const rawSql = currentSql();
+    if (!rawSql) { MI.toast('SQL 为空', 'err'); return; }
+    const stmts = splitSqlStatements(rawSql);
+    if (!stmts.length) { MI.toast('SQL 为空', 'err'); return; }
     const out = document.getElementById('db-sql-result');
     out.innerHTML = '<div class="db-hint">执行中…</div>';
-    const r = await call('query', connId, sql, []);
-    saveHistoryEntry(sql, !!r);
-    if (!r) { out.replaceChildren(); return; }
-    if (r.ok === 'write') {
-      out.innerHTML = '<div class="db-hint">执行成功' + (r.affected != null ? '（影响 ' + r.affected + ' 行' + (r.insertId ? '，ID=' + r.insertId : '') + '）' : '') + '</div>';
+    if (stmts.length === 1) {
+      const r = await call('query', connId, stmts[0], []);
+      saveHistoryEntry(rawSql, !!r);
+      if (!r) { out.replaceChildren(); return; }
+      if (r.ok === 'write') {
+        const ms = r.elapsedMs != null ? '，耗时 ' + r.elapsedMs + ' ms' : '';
+        out.innerHTML = '<div class="db-hint">执行成功' + (r.affected != null ? '（影响 ' + r.affected + ' 行' + (r.insertId ? '，ID=' + r.insertId : '') + ms + '）' : '') + '</div>';
+        return;
+      }
+      renderRows(out, r, true);
       return;
     }
-    renderRows(out, r);
+    const results = [];
+    let allOk = true;
+    for (const stmt of stmts) {
+      const b = B();
+      const raw = b ? await b.query(connId, stmt, []) : { ok: false, error: '数据库服务不可用' };
+      if (!raw || !raw.ok) {
+        allOk = false;
+        const errMsg = (raw && raw.error) || '未知错误';
+        results.push({ sql: stmt, error: errMsg });
+        MI.toast('语句 ' + results.length + ' 错误：' + errMsg, 'err');
+        break;
+      }
+      results.push({ sql: stmt, res: raw.data });
+    }
+    saveHistoryEntry(rawSql, allOk);
+    renderMultiResults(out, results);
   }
 
   function escapeHtml(s) {
     return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
 
-  // ---------- 结构标签页（列定义 + DDL） ----------
+  // ---------- 结构标签页（列定义 + 索引 + 外键 + DDL + 模板 SQL 生成） ----------
   async function renderDdl() {
     const el = document.getElementById('db-ddl');
     if (!connId || !curTable) { el.innerHTML = '<div class="db-hint">选择左侧表查看结构</div>'; return; }
     el.innerHTML = '<div class="db-hint">加载中…</div>';
-    const [cols, ddl] = await Promise.all([
+    const b = B();
+    const fetchIdx = b && typeof b.indexes === 'function'
+      ? b.indexes(connId, curTable).then((r) => (r && r.ok ? r.data : null)).catch(() => null)
+      : Promise.resolve(null);
+    const [cols, ddl, idxData] = await Promise.all([
       call('columns', connId, curTable),
       call('ddl', connId, curTable),
+      fetchIdx,
     ]);
     if (!cols) { el.replaceChildren(); return; }
+    const indexes = (idxData && idxData.indexes) || [];
+    const fks = (idxData && idxData.foreignKeys) || [];
     el.innerHTML = '';
     const head = document.createElement('div');
     head.className = 'db-grid-bar';
     head.innerHTML = `<span class="db-grid-title">${escapeHtml(curTable)}</span>
-      <span class="db-grid-sub">${cols.length} 列 · ${cols.filter((c) => c.pk).length} 个主键列</span>
+      <span class="db-grid-sub">${cols.length} 列 · ${cols.filter((c) => c.pk).length} 个主键列${indexes.length ? ' · ' + indexes.length + ' 索引' : ''}${fks.length ? ' · ' + fks.length + ' 外键' : ''}</span>
       <span class="spacer"></span>
+      <button type="button" class="vt-btn" id="db-ddl-gen-select" title="在 SQL 编辑器中生成 SELECT 模板">生成 SELECT</button>
+      <button type="button" class="vt-btn" id="db-ddl-gen-insert" title="在 SQL 编辑器中生成 INSERT 模板">生成 INSERT</button>
       <button type="button" class="vt-btn" id="db-ddl-copy" title="复制 CREATE 语句">${IC.copy} 复制 DDL</button>`;
     el.appendChild(head);
+
+    const scroll = document.createElement('div');
+    scroll.className = 'db-ddl-scroll';
+
     const table = document.createElement('table');
     table.className = 'db-grid';
     table.innerHTML = '<thead><tr><th>列名</th><th>类型</th><th>主键</th><th>备注</th></tr></thead>';
@@ -1186,15 +1730,68 @@ window.DbPanel = (() => {
     });
     table.appendChild(tbody);
     const wrap = document.createElement('div');
-    wrap.className = 'db-grid-wrap';
+    wrap.className = 'db-ddl-sec';
     wrap.appendChild(table);
-    el.appendChild(wrap);
+    scroll.appendChild(wrap);
+
+    if (indexes.length) {
+      const sec = document.createElement('div');
+      sec.className = 'db-ddl-sec';
+      sec.innerHTML = `<div class="db-ddl-sec-title">索引 (${indexes.length})</div>`;
+      const itbl = document.createElement('table');
+      itbl.className = 'db-grid';
+      itbl.innerHTML = '<thead><tr><th>索引名</th><th>唯一</th><th>包含列</th></tr></thead>';
+      const ibody = document.createElement('tbody');
+      indexes.forEach((ix) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${escapeHtml(ix.name)}</td><td>${ix.unique ? '<span class="db-insp-badge">UNIQUE</span>' : '否'}</td><td>${escapeHtml((ix.columns || []).join(', '))}</td>`;
+        ibody.appendChild(tr);
+      });
+      itbl.appendChild(ibody);
+      sec.appendChild(itbl);
+      scroll.appendChild(sec);
+    }
+
+    if (fks.length) {
+      const sec = document.createElement('div');
+      sec.className = 'db-ddl-sec';
+      sec.innerHTML = `<div class="db-ddl-sec-title">外键 (${fks.length})</div>`;
+      const ftbl = document.createElement('table');
+      ftbl.className = 'db-grid';
+      ftbl.innerHTML = '<thead><tr><th>本表列</th><th>引用表</th><th>引用列</th></tr></thead>';
+      const fbody = document.createElement('tbody');
+      fks.forEach((fk) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${escapeHtml(fk.column)}</td><td>${escapeHtml(fk.refTable)}</td><td>${escapeHtml(fk.refColumn)}</td>`;
+        fbody.appendChild(tr);
+      });
+      ftbl.appendChild(fbody);
+      sec.appendChild(ftbl);
+      scroll.appendChild(sec);
+    }
+
     const pre = document.createElement('pre');
     pre.className = 'db-ddl-pre';
     pre.textContent = (ddl && ddl.ddl) || '（无 DDL）';
-    el.appendChild(pre);
+    scroll.appendChild(pre);
+    el.appendChild(scroll);
+
+    const q = (n) => (connCfg?.type === 'mysql' ? '`' + String(n).replace(/`/g, '``') + '`' : '"' + String(n).replace(/"/g, '""') + '"');
+    head.querySelector('#db-ddl-gen-select').onclick = () => {
+      const sql = 'SELECT ' + cols.map((c) => q(c.name)).join(', ') + '\nFROM ' + q(curTable) + '\nLIMIT 100;';
+      addSqlTab(sql, '查 ' + curTable);
+      switchTab('sql');
+    };
+    head.querySelector('#db-ddl-gen-insert').onclick = () => {
+      const nonAuto = cols.filter((c) => !(c.pk && /auto_increment|nextval/i.test(c.extra || '')));
+      const list = nonAuto.length ? nonAuto : cols;
+      const sql = 'INSERT INTO ' + q(curTable) + ' (' + list.map((c) => q(c.name)).join(', ') + ')\nVALUES (' + list.map((c) => ':' + c.name).join(', ') + ');';
+      addSqlTab(sql, '插 ' + curTable);
+      switchTab('sql');
+    };
     head.querySelector('#db-ddl-copy').onclick = () => {
       MI.copyText((ddl && ddl.ddl) || '');
+      MI.toast('已复制 DDL', 'ok');
     };
   }
 
@@ -1208,6 +1805,7 @@ window.DbPanel = (() => {
     dragging: null,    // {table, dx, dy} 节点拖拽
     panning: null,     // {x,y} 画布平移
     highlight: null,   // hover/选中的表名（高亮其连线）
+    hideInternal: true, // 默认隐藏 SQLite FTS 影子表
   };
   let erOnMove = null, erOnUp = null;
 
@@ -1288,15 +1886,28 @@ window.DbPanel = (() => {
     });
   }
 
+  function erVisibleData() {
+    const raw = ER.data || { tables: [], relations: [] };
+    if (!ER.hideInternal) return raw;
+    const biz = raw.tables.filter((t) => !isInternalTable(t.name));
+    const tables = biz.length ? biz : raw.tables;
+    const names = new Set(tables.map((t) => t.name));
+    return { tables, relations: raw.relations.filter((r) => names.has(r.from) && names.has(r.to)) };
+  }
+
   function erDraw(el) {
-    const d = ER.data;
+    const raw = ER.data;
+    const d = erVisibleData();
+    const internalCount = raw.tables.filter((t) => isInternalTable(t.name)).length;
     el.innerHTML = '';
     // 工具栏
     const bar = document.createElement('div');
     bar.className = 'er-bar';
     bar.innerHTML = `
-      <span class="db-grid-sub">${d.tables.length} 张表 · ${d.relations.length} 个外键关系 · 拖动表节点调整布局 · 滚轮缩放 · 空白处拖动平移</span>
+      <span class="db-grid-sub">${d.tables.length} 张表 · ${d.relations.length} 个外键关系 · 拖动表节点调整布局 · 滚轮缩放</span>
       <span class="spacer"></span>
+      ${internalCount ? `<button type="button" class="vt-btn${ER.hideInternal ? ' active' : ''}" id="er-toggle-internal" title="切换是否隐藏内部/FTS 索引表">${ER.hideInternal ? '已隐藏 ' + internalCount + ' 内部表' : '显示内部表'}</button>` : ''}
+      <button type="button" class="vt-btn" id="er-export-svg" title="导出 ER 图为 SVG 矢量文件">${IC.exp} SVG</button>
       <button type="button" class="vt-btn" id="er-relayout" title="重新自动布局（清除手动位置）">${IC.grid} 自动布局</button>
       <button type="button" class="vt-btn" id="er-fit" title="缩放到适合窗口">${IC.fit} 适应窗口</button>
       <button type="button" class="vt-btn" id="er-zoom-in" title="放大" aria-label="放大">${IC.plus}</button>
@@ -1438,6 +2049,26 @@ window.DbPanel = (() => {
       openTable(node.dataset.table);
     };
 
+    bar.querySelector('#er-toggle-internal')?.addEventListener('click', () => {
+      ER.hideInternal = !ER.hideInternal;
+      erDraw(el);
+    });
+    bar.querySelector('#er-export-svg')?.addEventListener('click', async () => {
+      const svg = getSvg();
+      if (!svg) return;
+      const clone = svg.cloneNode(true);
+      clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+      const style = document.createElementNS('http://www.w3.org/2000/svg', 'style');
+      style.textContent = '.er-node rect{fill:#1e222a;stroke:#4b5563;stroke-width:1.2}.er-title{fill:#f3f4f6;font:bold 12px sans-serif}.er-col{fill:#cbd5e1;font:11px monospace}.er-col.pk{fill:#60a5fa;font-weight:bold}.er-more{fill:#94a3b8;font:10px sans-serif}.er-edge{fill:none;stroke:#64748b;stroke-width:1.5}';
+      clone.insertBefore(style, clone.firstChild);
+      const xml = '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(clone);
+      const file = await window.myIDE?.fs?.pickSave?.('导出 ER 图 (SVG)', (connCfg?.name || 'schema') + '-er.svg',
+        [{ name: 'SVG 矢量图', extensions: ['svg'] }]);
+      if (!file) return;
+      const wr = await window.myIDE?.fs?.write?.(file, xml);
+      if (wr && wr.ok === false) MI.toast('导出 SVG 失败：' + wr.error, 'err');
+      else MI.toast('已导出 ER 图到 ' + file, 'ok');
+    });
     bar.querySelector('#er-relayout').onclick = () => { erAutoLayout(); ER.scale = 1; ER.pan = { x: ER.PAD, y: ER.PAD }; draw(); };
     bar.querySelector('#er-zoom-in').onclick = () => { ER.scale = Math.min(3, ER.scale * 1.2); draw(); };
     bar.querySelector('#er-zoom-out').onclick = () => { ER.scale = Math.max(0.2, ER.scale / 1.2); draw(); };
@@ -1514,6 +2145,7 @@ window.DbPanel = (() => {
   // ---------- 初始化 ----------
   function init() {
     loadConns();
+    loadSqlTabs();
 
     document.getElementById('db-close').onclick = () => App.switchTool('db'); // 已激活 → 收起
     document.getElementById('db-connect-btn').onclick = () => {

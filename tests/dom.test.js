@@ -7075,6 +7075,120 @@ assert_(panel, 'CM6 搜索面板出现');
     }
   });
 
+  await okAsync('数据库 P1+P2：连接串/测试连接、SQL 多标签/格式化/收藏/多语句、DDL 索引与 ER 过滤导出', async () => {
+    const dbApi = dom.window.myIDE.db;
+    const origQuery = dbApi.query;
+    const origTest = dbApi.test;
+    const origIndexes = dbApi.indexes;
+    const origEr = dbApi.er;
+    const savedCE = dom.window.CodeEditor;
+    const ranSqls = [];
+    let testedCfg = null;
+    try {
+      dbApi.test = async (cfg) => { testedCfg = cfg; return { ok: true, data: { serverInfo: 'PostgreSQL 16', latencyMs: 14 } }; };
+      dbApi.indexes = async () => ({
+        ok: true,
+        data: {
+          indexes: [{ name: 'idx_users_name', unique: true, columns: ['name'] }],
+          foreignKeys: [{ column: 'org_id', refTable: 'orgs', refColumn: 'id' }],
+        },
+      });
+      dbApi.query = async (id, sql) => {
+        ranSqls.push(sql);
+        return { ok: true, data: { ok: 'select', columns: ['v'], rows: [{ v: ranSqls.length }], elapsedMs: 3 } };
+      };
+      dbApi.er = async () => ({
+        ok: true,
+        data: {
+          tables: [
+            { name: 'users', columns: [{ name: 'id', type: 'INTEGER', pk: true }] },
+            { name: 'users_fts', columns: [{ name: 'body', type: 'TEXT', pk: false }] },
+          ],
+          relations: [],
+        },
+      });
+
+      await g(dom, 'App.switchTool("db")');
+      await tick();
+
+      // 1. 连接表单：解析连接串 + SSL + 测试连接
+      $(dom, '#db-conn-select').value = 'new';
+      $(dom, '#db-conn-select').dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+      await tick();
+      $(dom, '#dbf-uri').value = 'postgres://alice:pw123@db.local:5433/prod?sslmode=require';
+      click($(dom, '#dbf-parse-uri'));
+      await tick();
+      assert_($(dom, '#dbf-type').value === 'postgres', 'URI 自动切换为 postgres');
+      assert_($(dom, '#dbf-host').value === 'db.local' && $(dom, '#dbf-port').value === '5433', 'URI 解析主机与端口');
+      assert_($(dom, '#dbf-db').value === 'prod' && $(dom, '#dbf-ssl').checked, 'URI 解析数据库与 SSL');
+      click($(dom, '#dbf-test'));
+      await tick(); await tick();
+      assert_(testedCfg && testedCfg.ssl === true, '测试连接传递 SSL 配置');
+      assert_($(dom, '#dbf-test-msg').textContent.includes('连接成功'), '测试连接显示成功与延迟');
+      click($(dom, '#dbf-cancel'));
+      await tick();
+
+      // 2. DDL 结构页：渲染索引/外键 + 一键生成 SELECT 跳转 SQL 新标签
+      const items = $allIn($(dom, '#db-tables'), '.db-table-item');
+      if (items.length) { click(items[0]); await tick(); await tick(); }
+      click($(dom, '#db-tab-ddl'));
+      await tick(); await tick();
+      assert_($(dom, '#db-ddl').textContent.includes('idx_users_name'), 'DDL 页显示索引');
+      assert_($(dom, '#db-ddl').textContent.includes('orgs'), 'DDL 页显示外键');
+
+      // 切到回退 textarea 模式以测试 SQL 多标签 / 格式化 / 收藏 / 多语句
+      dom.window.CodeEditor = undefined;
+      const oldWrap = $(dom, '#db-sql-input-wrap');
+      if (oldWrap) oldWrap.remove();
+      click($(dom, '#db-ddl-gen-select'));
+      await tick(); await tick();
+      assert_(!$(dom, '#db-sql').classList.contains('hidden'), '生成 SELECT 后自动切到 SQL 标签');
+      assert_($allIn($(dom, '#db-sql-tabs'), '.db-sql-tab').length >= 2, '生成 SELECT 新建独立查询标签');
+
+      // 3. SQL 格式化 + 收藏片段 + 多语句执行
+      const ta = $(dom, '#db-sql-input');
+      ta.value = "select id, name from users where id = 1 and name like 'a;b'; select 2;";
+      ta.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      click($(dom, '#db-sql-format'));
+      await tick();
+      assert_(ta.value.includes('SELECT id, name\nFROM users\nWHERE'), 'SQL 格式化关键子句换行大写且保护引号内分号');
+
+      click($(dom, '#db-sql-snippets'));
+      await tick();
+      $(dom, '#dbs-name').value = '常用用户查询';
+      click($(dom, '#dbs-add'));
+      await tick();
+      assert_($(dom, '#dbs-list').textContent.includes('常用用户查询'), '收藏片段保存并列出');
+      click($(dom, '#dbs-x'));
+      await tick();
+
+      ranSqls.length = 0;
+      click($(dom, '#db-sql-run'));
+      await tick(); await tick(); await tick();
+      assert_(ranSqls.length === 2, '分号拆跑 2 条 SQL（跳过引号内分号）, got ' + ranSqls.length);
+      assert_($allIn($(dom, '#db-sql-result'), '.db-sql-res-tab').length === 2, '多语句展示 2 个结果切换标签');
+      assert_($(dom, '#db-sql-result #db-res-csv') && $(dom, '#db-sql-result #db-res-json'), '查询结果支持导出 CSV / JSON');
+
+      // 4. ER 图默认隐藏 FTS 内部表并提供切换按钮 + 导出 SVG 按钮
+      click($(dom, '#db-tab-er'));
+      await tick(); await tick(); await tick();
+      assert_($allIn($(dom, '#db-er'), 'g.er-node').length === 1, 'ER 图默认隐藏 users_fts 内部表');
+      assert_($(dom, '#er-export-svg'), 'ER 图包含导出 SVG 按钮');
+      click($(dom, '#er-toggle-internal'));
+      await tick();
+      assert_($allIn($(dom, '#db-er'), 'g.er-node').length === 2, '切换显示内部表后展示全部 2 节点');
+      click($(dom, '#er-toggle-internal'));
+      await tick();
+    } finally {
+      dom.window.CodeEditor = savedCE;
+      dbApi.query = origQuery;
+      dbApi.test = origTest;
+      dbApi.indexes = origIndexes;
+      dbApi.er = origEr;
+      await g(dom, 'App.switchTool("project")');
+    }
+  });
+
   // ==================== 任务工具窗口（侧栏清单 + 主区 DAG，Ctrl+9） ====================
   const TK_FILE = P + '/.myide/tasks.json';
   const TK_KEY = 'myide-tasks:' + P;
