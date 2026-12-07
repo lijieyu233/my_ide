@@ -1419,6 +1419,16 @@ function createService(options = {}) {
       else if (action.kind === 'resume') {
         if (queue.items.some(item => ['unknown', 'submitting', 'accepted'].includes(item.state)) || data.sessions[storeKey]?.unknown) throw error('Antigravity 存在待核对提交，不能自动继续队列', 'AGY_SUBMISSION_UNKNOWN');
         queue.paused = false;
+      } else if (action.kind === 'prioritize') {
+        if (queue.items.some(item => ['unknown', 'submitting', 'accepted'].includes(item.state)) || data.sessions[storeKey]?.unknown) throw error('Antigravity 存在待核对提交，请先核对后再发送', 'AGY_SUBMISSION_UNKNOWN');
+        const idx = queue.items.findIndex(item => item.id === action.itemId && item.state === 'queued');
+        if (idx < 0) throw error('只能立即发送尚未派发的 Antigravity 消息', 'AGY_QUEUE_STATE');
+        const [targetItem] = queue.items.splice(idx, 1);
+        const firstQueuedIdx = queue.items.findIndex(item => item.state === 'queued');
+        if (firstQueuedIdx < 0) queue.items.push(targetItem);
+        else queue.items.splice(firstQueuedIdx, 0, targetItem);
+        queue.paused = false;
+        queueNotified.delete(targetItem.id);
       } else if (['edit', 'remove'].includes(action.kind)) {
         const item = queue.items.find(item => item.id === action.itemId);
         const sessionActive = [...runs.values()].some(run => (run.storeKey || run.info?.key) === storeKey);

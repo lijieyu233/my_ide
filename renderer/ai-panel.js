@@ -217,7 +217,11 @@ const AiPanel = (() => {
     if (run.stream) Promise.resolve(window.myIDE.ai.finish(run.stream.context)).catch(() => {});
     if (!backgroundView && ['codex','codex-cli','antigravity'].includes(run.engine)) void refreshNativeQueue(true);
     if (!backgroundView && run.engine==='antigravity') void refreshAntigravityOptions();
-    if(run.engine==='antigravity'&&status==='completed')queueMicrotask(()=>dispatchAntigravityQueue(run));
+    const agySendNowId=run.engine==='antigravity'?run.antigravitySendNowItemId:'';
+    if(agySendNowId){run.antigravitySendNowItemId='';if(agyPendingSendNow?.itemId===agySendNowId)agyPendingSendNow=null;}
+    if(run.engine==='antigravity'&&(status==='completed'||(agySendNowId&&['cancelled','incomplete','failed'].includes(status)&&!run.antigravityUnknown))){
+      queueMicrotask(()=>dispatchAntigravityQueue(run,agySendNowId));
+    }
     if (!backgroundView) refreshHistInPlace();
     reconcileDshAfterOwn(run).catch(() => {});
   }
@@ -8936,9 +8940,51 @@ const AiPanel = (() => {
     catch(error){if(key===antigravityStateKey())MI.toast(error.message,'err');}
     finally{nativeInputPending=false;renderNativeInputUI();}
   }
+  let agyPendingSendNow=null;
+  async function sendAntigravityQueueNow(item) {
+    const target=nativeInputTarget(),key=antigravityStateKey();
+    if(!target||!item||nativeInputPending||dshSessionAccess?.unknown)return;
+    const isCurrentRunning=busy&&currentRun?.engine==='antigravity'&&currentRun.status==='active';
+    const isDetachedRunning=!busy&&(!!agyDetachedRun||!!agyBgActivity);
+    if(isCurrentRunning&&currentRun.antigravityStopping)return;
+    if(isDetachedRunning&&agyDetachedRun?.stopping)return;
+    const queue=nativeQueueSource();
+    const queuedItems=(queue?.items||[]).filter(entry=>['queued','pending'].includes(entry.state||'queued'));
+    const needPrioritize=!!queue?.paused||queuedItems[0]?.id!==item.id;
+    nativeInputPending=true;
+    agyPendingSendNow={key,itemId:item.id};
+    renderNativeInputUI();
+    try{
+      if(needPrioritize){
+        const result=await window.myIDE.ai.antigravityInput({...getConfig(),...dshView()},target,{kind:'prioritize',itemId:item.id});
+        if(!result?.ok)throw Error(result?.error||'无法准备立即发送');
+        if(key===antigravityStateKey()&&result.queue)antigravityQueues.set(key,result.queue);
+      }
+      if(key!==antigravityStateKey())return;
+      if(busy&&currentRun?.engine==='antigravity'&&currentRun.status==='active'){
+        currentRun.antigravitySendNowItemId=item.id;
+        stopRun();
+        return;
+      }
+      if(!busy&&(agyDetachedRun||agyBgActivity)){
+        stopVisibleRun();
+        return;
+      }
+      agyPendingSendNow=null;
+      await dispatchAntigravityQueueCurrent(null,null,item.id);
+    }catch(error){
+      if(agyPendingSendNow?.itemId===item.id)agyPendingSendNow=null;
+      if(key===antigravityStateKey())MI.toast(error.message||'立即发送失败','err');
+    }finally{
+      nativeInputPending=false;
+      renderNativeInputUI();
+    }
+  }
   function renderAntigravityInputUI(b) {
     const actions=document.getElementById('ai-running-input-actions'),queueButton=document.getElementById('ai-queue-submit'),steerButton=document.getElementById('ai-steer-submit');
-    const target=nativeInputTarget(),queue=nativeQueueSource(),running=b&&currentRun?.engine==='antigravity';
+    const target=nativeInputTarget(),queue=nativeQueueSource(),running=b&&currentRun?.engine==='antigravity',key=antigravityStateKey();
+    const anyRunning=running||!!agyDetachedRun||!!agyBgActivity;
+    const stopping=!!currentRun?.antigravityStopping||!!agyDetachedRun?.stopping;
     if(inputEl)inputEl.placeholder='发送消息，@ 引用文件，/ 使用命令';
     actions?.classList.toggle('hidden',!running);actions?.querySelector('span')?.classList.add('hidden');
     if(queueButton){queueButton.hidden=false;queueButton.classList.toggle('hidden',!antigravityCap('queue'));queueButton.textContent='排队';queueButton.title='本轮正常结束后，按顺序发送到原会话';queueButton.disabled=!target||!hasInputDraft()||nativeInputPending||currentRun?.antigravityStopping;}
@@ -8951,23 +8997,24 @@ const AiPanel = (() => {
     const add=(row,label,kind,item,disabled=false)=>{const button=document.createElement('button');button.className='ai-queue-action';button.type='button';button.textContent=label;button.dataset.queueAction=kind;button.disabled=disabled||nativeInputPending||!target;button.onclick=()=>updateAntigravityQueue(item,kind);row.append(button);};
     if(reconcile)add(head,'放弃未确认输入','reconcile');else add(head,queue?.paused?'继续待发':'暂停待发',queue?.paused?'resume':'pause');
     const refresh=document.createElement('button');refresh.type='button';refresh.className='ai-queue-action';refresh.textContent='刷新';refresh.onclick=()=>refreshAntigravityQueue(false);head.append(refresh);box.append(head);
-    for(const item of visibleItems){const row=document.createElement('div');row.className='ai-queue-item';row.dataset.queueId=item.id;const mode=document.createElement('span');mode.className='ai-queue-mode';mode.textContent=['submitting','unknown','accepted'].includes(item.state)?'待核对':item.state==='failed'?'发送失败':'下一轮';const text=document.createElement('span');text.className='ai-queue-text';text.textContent=item.text||item.message?._text||'（图片或附件）';text.title=text.textContent;row.append(mode,text);if(!['submitting','unknown','accepted','completed','failed'].includes(item.state)){add(row,'编辑','edit',item);add(row,'撤回','remove',item);}else if(item.state==='failed'||(item.state==='unknown'&&!dshSessionAccess?.unknown)){add(row,'移除','remove',item);}box.append(row);}
+    for(const item of visibleItems){const row=document.createElement('div');row.className='ai-queue-item';row.dataset.queueId=item.id;const mode=document.createElement('span');mode.className='ai-queue-mode';mode.textContent=['submitting','unknown','accepted'].includes(item.state)?'待核对':item.state==='failed'?'发送失败':'下一轮';const text=document.createElement('span');text.className='ai-queue-text';text.textContent=item.text||item.message?._text||'（图片或附件）';text.title=text.textContent;row.append(mode,text);if(!['submitting','unknown','accepted','completed','failed'].includes(item.state)){const sendNow=document.createElement('button');sendNow.className='ai-queue-action ai-queue-send-now';sendNow.type='button';sendNow.dataset.queueAction='sendNow';const isSendingThis=agyPendingSendNow?.key===key&&agyPendingSendNow?.itemId===item.id;sendNow.textContent=isSendingThis?'发送中…':'立即发送';sendNow.title=anyRunning?'停止当前轮次并立即发送这条消息':'立即发送这条待发消息';sendNow.disabled=nativeInputPending||!target||reconcile||stopping||!!(agyPendingSendNow&&agyPendingSendNow.key===key);sendNow.onclick=()=>sendAntigravityQueueNow(item);row.append(sendNow);add(row,'编辑','edit',item);add(row,'撤回','remove',item);}else if(item.state==='failed'||(item.state==='unknown'&&!dshSessionAccess?.unknown)){add(row,'移除','remove',item);}box.append(row);}
   }
   let antigravityIdleDispatching=false,agyPendingQueueDispatchKey='';
-  async function dispatchAntigravityQueue(previous) {
+  async function dispatchAntigravityQueue(previous,preferredItemId='') {
     if(previous?.antigravityQueueDispatching)return;
     const record=previous?.background;
     if(record){
       if(record.run!==previous||record.run.status==='active')return;
-      return withBackgroundView(record,()=>dispatchAntigravityQueueCurrent(previous,record));
+      return withBackgroundView(record,()=>dispatchAntigravityQueueCurrent(previous,record,preferredItemId));
     }
     if(getConfig().engine==='antigravity'&&!busy&&!agyDetachedRun&&!agyBgActivity&&(!previous||runIsCurrent(previous))){
       if(!previous&&!antigravityCanSend()){agyPendingQueueDispatchKey=antigravityStateKey();return;}
-      return dispatchAntigravityQueueCurrent(previous);
+      return dispatchAntigravityQueueCurrent(previous,null,preferredItemId);
     }
   }
-  async function dispatchAntigravityQueueCurrent(previous,record) {
-    if(busy||(!record&&(agyDetachedRun||agyBgActivity))||previous&&previous.status!=='completed'||!antigravityCanSend())return;
+  async function dispatchAntigravityQueueCurrent(previous,record,preferredItemId='') {
+    const prevAllowed=!previous||previous.status==='completed'||(!!preferredItemId&&['cancelled','incomplete','failed'].includes(previous.status)&&!previous.antigravityUnknown);
+    if(busy||(!record&&(agyDetachedRun||agyBgActivity))||!prevAllowed||!antigravityCanSend())return;
     if(!previous&&antigravityIdleDispatching)return;
     const key=antigravityStateKey(),target=antigravityTarget(),cfg={...getConfig()};
     if(previous)previous.antigravityQueueDispatching=true;
@@ -8978,7 +9025,8 @@ const AiPanel = (() => {
       const start=()=>{
         if(key!==antigravityStateKey()||busy||(!record&&(agyDetachedRun||agyBgActivity))||!antigravityCanSend()||!result?.ok)return;
         const queue=result.queue || {items:result.items || [],paused:result.paused};antigravityQueues.set(key,queue);
-        const item=!queue.paused&&queue.items?.find(entry=>['queued','pending'].includes(entry.state || 'queued'));if(!item){if(!record)renderNativeInputUI();return;}
+        const item=!queue.paused&&((preferredItemId&&queue.items?.find(entry=>entry.id===preferredItemId&&['queued','pending'].includes(entry.state||'queued')))||queue.items?.find(entry=>['queued','pending'].includes(entry.state || 'queued')));if(!item){if(agyPendingSendNow?.key===key)agyPendingSendNow=null;if(!record)renderNativeInputUI();return;}
+        if(agyPendingSendNow?.itemId===item.id)agyPendingSendNow=null;
         dispatched=true;
         const run=beginRun();run.antigravityQueueItemId=item.id;
         busy=true;if(record){record.run=run;run.background=record;}

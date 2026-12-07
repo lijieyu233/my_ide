@@ -884,6 +884,24 @@ async function test(name, fn) { await fn(); passed++; console.log('PASS ' + name
         await fs.rm(cliDataDir, { recursive: true, force: true });
       }
     });
+    await test('changeInput prioritize moves target queued item to front and unpauses queue', async () => {
+      const f = fixture();
+      try {
+        const ctx = f.context();
+        await f.send(ctx);
+        const first = await f.service.changeInput({}, ctx, { kind: 'enqueue', text: 'first queued' });
+        const second = await f.service.changeInput({}, ctx, { kind: 'enqueue', text: 'second queued' });
+        await f.service.changeInput({}, ctx, { kind: 'pause' });
+        const pausedList = await f.service.changeInput({}, ctx, { kind: 'list' });
+        assert.equal(pausedList.queue.paused, true);
+        assert.deepEqual(pausedList.queue.items.map(i => i.id), [first.itemId, second.itemId]);
+
+        await f.service.changeInput({}, ctx, { kind: 'prioritize', itemId: second.itemId });
+        const prioritized = await f.service.changeInput({}, ctx, { kind: 'list' });
+        assert.equal(prioritized.queue.paused, false);
+        assert.deepEqual(prioritized.queue.items.map(i => i.id), [second.itemId, first.itemId]);
+      } finally { await f.service.dispose(); }
+    });
     console.log(`Antigravity session service: ${passed} passed`);
   } finally { await fs.rm(temp, { recursive: true, force: true }); }
 })().catch(cause => { console.error(cause); process.exitCode = 1; });

@@ -40,7 +40,7 @@ function fixture(opts={}){
     antigravitySessions:async()=>({ok:true,items:f.items,projects:[{id:'project-A',title:'A',roots:['C:/fixture/A']}]}),
     antigravityHistory:async(cfg,target)=>{f.history.push({cfg,target});return f.onHistory ? f.onHistory(cfg,target) : (f.historyResult || {ok:true,rootDir:target.rootId,nativeSessionId:target.nativeSessionId,readOnly:false,messages:[{role:'user',content:'原会话问题'},{role:'assistant',content:'原会话正文'}]});},
     antigravityQueue:async()=>({ok:true,queue:{available:true,paused:!!f.paused,items:f.queue.slice()}}),
-    antigravityInput:async(cfg,target,action)=>{f.inputs.push({cfg,target,action});if(f.inputGate)return f.inputGate(cfg,target,action);if(action.kind==='enqueue')f.queue.push({id:'q-'+f.inputs.length,state:'queued',text:action.message._text,message:action.message});if(action.kind==='remove')f.queue=f.queue.filter(item=>item.id!==action.itemId);if(action.kind==='pause')f.paused=true;if(action.kind==='resume')f.paused=false;if(action.kind==='reconcile'){f.unknown=false;f.paused=true;}return {ok:true,accepted:true,queue:{available:true,paused:!!f.paused,items:f.queue.slice()}};},
+    antigravityInput:async(cfg,target,action)=>{f.inputs.push({cfg,target,action});if(f.inputGate)return f.inputGate(cfg,target,action);if(action.kind==='enqueue')f.queue.push({id:'q-'+f.inputs.length,state:'queued',text:action.message._text,message:action.message});if(action.kind==='remove')f.queue=f.queue.filter(item=>item.id!==action.itemId);if(action.kind==='pause')f.paused=true;if(action.kind==='resume')f.paused=false;if(action.kind==='prioritize'){const idx=f.queue.findIndex(item=>item.id===action.itemId&&item.state==='queued');if(idx>=0){const [it]=f.queue.splice(idx,1);const first=f.queue.findIndex(item=>item.state==='queued');if(first<0)f.queue.push(it);else f.queue.splice(first,0,it);}f.paused=false;}if(action.kind==='reconcile'){f.unknown=false;f.paused=true;}return {ok:true,accepted:true,queue:{available:true,paused:!!f.paused,items:f.queue.slice()}};},
     antigravityReview:async(context,id)=>{f.reviews.push({context,id});return {ok:true};},
     antigravityQuestionResult:async(context,id,answers)=>{f.answers.push({context,id,answers});return {ok:true};},
     chat:(cfg,messages,tools,context)=>new Promise(resolve=>{const call={cfg,messages,tools,context,resolve};f.calls.push(call);if(context.antigravityQueueItemId){const item=f.queue.find(item=>item.id===context.antigravityQueueItemId);if(item)item.state='submitting';}}),
@@ -570,6 +570,36 @@ async function test(name,fn){const f=fixture();fixtures.push(f);await fn(f);pass
   await until(()=>f.calls.length===1);
   assert.equal(f.calls[0].context.antigravityQueueItemId,'q-bg-next');
   assert.equal(f.calls[0].messages.length,0);
+ });
+ await test('Antigravity 待发项「立即发送」：运行中自动停止当前轮并派发，空闲/暂停态置顶并直接发送',async f=>{
+  await f.enable();
+  // 1) 运行中点「立即发送」：请求停止当前轮，待停止回执后自动发送该待发项
+  f.type('首轮任务');f.enter();await until(()=>f.calls.length===1);
+  f.type('插队马上发');f.enter();await until(()=>f.inputs.length===1&&f.w.document.querySelector('[data-queue-action="sendNow"]'));
+  const sendNowBtn=f.w.document.querySelector('#ai-input-queue [data-queue-id="q-1"] [data-queue-action="sendNow"]');
+  assert(sendNowBtn&&sendNowBtn.textContent==='立即发送','待发项显示立即发送按钮');
+  sendNowBtn.click();
+  await until(()=>f.aborts.length===1);
+  // 当前轮返回 cancelled 后自动派发 q-1
+  f.finish(0,{ok:false,aborted:true,complete:false,finishReason:'cancelled',status:'cancelled',error:'Antigravity 已停止'});
+  await until(()=>f.calls.length===2);
+  assert.equal(f.calls[1].context.antigravityQueueItemId,'q-1','停止当前轮后立刻派发目标待发项');
+  f.finish(1);
+  await until(()=>!f.w.AiPanel.aiState().busy);
+  f.queue.forEach(i=>{if(i.id==='q-1')i.state='completed';});
+
+  // 2) 空闲且队列暂停时，点第 2 条的「立即发送」→ 触发 prioritize 置顶并解除暂停、立即派发第 2 条
+  f.paused=true;
+  f.queue.push(
+   {id:'q-a',state:'queued',text:'排队第一条',message:{role:'user',content:'排队第一条',_text:'排队第一条'}},
+   {id:'q-b',state:'queued',text:'排队第二条',message:{role:'user',content:'排队第二条',_text:'排队第二条'}},
+  );
+  f.w.document.querySelector('.ai-queue-head .ai-queue-action:last-child')?.click();
+  await until(()=>f.w.document.querySelector('#ai-input-queue [data-queue-id="q-b"] [data-queue-action="sendNow"]'));
+  f.w.document.querySelector('#ai-input-queue [data-queue-id="q-b"] [data-queue-action="sendNow"]').click();
+  await until(()=>f.calls.length===3);
+  assert(f.inputs.some(e=>e.action.kind==='prioritize'&&e.action.itemId==='q-b'),'空闲暂停态点第 2 条先 prioritize 置顶并恢复队列');
+  assert.equal(f.calls[2].context.antigravityQueueItemId,'q-b','立刻派发被选中的第 2 条待发消息');
  });
  console.log('Antigravity renderer: '+passed+' passed');
 })().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>fixtures.forEach(f=>f.close()));

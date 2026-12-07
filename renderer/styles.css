@@ -7742,6 +7742,8 @@ details[open] > .ai-tool-summary > .ai-tool-ic::after { transform: rotate(225deg
 .ai-queue-action { flex: none; padding: 2px 4px; border: 0; border-radius: 4px; background: transparent; color: var(--ai-link-text); cursor: pointer; font: inherit; font-size: 11px; }
 .ai-queue-action:hover:not(:disabled) { background: var(--bg-hover); }
 .ai-queue-action:disabled { opacity: .4; cursor: default; }
+.ai-queue-send-now { color: var(--accent); font-weight: 500; padding: 2px 6px; background: color-mix(in srgb, var(--accent) 11%, transparent); }
+.ai-queue-send-now:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 20%, transparent); }
 .ai-queue-failed { color: var(--ai-warning-text); }
 .ai-queue-editor { box-sizing: border-box; width: 100%; min-width: min(420px, 70vw); min-height: 150px; padding: 8px; color: var(--text); background: var(--bg-input); border: 1px solid var(--border-mid); border-radius: 5px; font: inherit; resize: vertical; }
 .ai-compose-actions { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
