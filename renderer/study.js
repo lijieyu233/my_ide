@@ -49,6 +49,7 @@ const StudyPanel = (() => {
     '#study-assets-pop:not(.hidden)',
     '#study-layout-pop:not(.hidden)',
     '#study-more-pop:not(.hidden)',
+    '#study-note-videos-pop:not(.hidden)',
   ];
 
   const LOCAL_OVERLAY_SELECTORS = [
@@ -163,13 +164,28 @@ const StudyPanel = (() => {
 
   let recentStudies = [];
   let courseAssetFiles = [];
-  let activePopover = ''; // '' | 'recent' | 'assets' | 'layout' | 'more'
+  let activePopover = ''; // '' | 'recent' | 'assets' | 'layout' | 'more' | 'noteVideos'
   let recentSelectedIdx = -1;
+
+  let boundNoteAbsPath = '';
+  let boundNoteVideos = [];
+  let boundNoteActiveId = '';
+  let lastBoundVideos = [];
+  let activeFileLoadSeq = 0;
+  let lastHandledFileKey = '';
+  let lastHandledStudySig = '';
 
   let rootEl = null;
   let videoEl = null;
   let sourceToggleBtn = null;
   let sourceDrawerEl = null;
+  let noteVideosBtn = null;
+  let noteVideosIdEl = null;
+  let noteVideosCntEl = null;
+  let noteVideosPopEl = null;
+  let noteVideosNoteEl = null;
+  let noteVideosListEl = null;
+  let noteBindCurrentBtn = null;
   let localBarEl = null;
   let localNameEl = null;
   let biliUrlBarEl = null;
@@ -250,6 +266,35 @@ const StudyPanel = (() => {
 
   function normPath(p) {
     return String(p || '').replace(/\//g, '\\').toLowerCase();
+  }
+
+  function isAbsPath(p) {
+    return /^(?:[a-zA-Z]:[\\/]|\\\\|\/)/.test(String(p || '').trim());
+  }
+
+  function resolveStudyPath(p) {
+    const raw = String(p || '').trim();
+    if (!raw) return '';
+    if (isAbsPath(raw)) return raw;
+    const root = projectRoot();
+    return root ? joinPath(root, raw) : raw;
+  }
+
+  function dirOfPath(p) {
+    const clean = String(p || '').replace(/[\\/]+$/, '');
+    const idx = Math.max(clean.lastIndexOf('\\'), clean.lastIndexOf('/'));
+    return idx >= 0 ? clean.slice(0, idx) : '';
+  }
+
+  function relativePathBetweenDirs(fromDirAbs, toFileAbs) {
+    const fromParts = String(fromDirAbs || '').replace(/\\/g, '/').replace(/\/+$/, '').split('/').filter(Boolean);
+    const toParts = String(toFileAbs || '').replace(/\\/g, '/').split('/').filter(Boolean);
+    if (!fromParts.length || !toParts.length) return toRelPath(toFileAbs);
+    if (fromParts[0].toLowerCase() !== toParts[0].toLowerCase()) return toRelPath(toFileAbs);
+    let i = 0;
+    while (i < fromParts.length && i < toParts.length && fromParts[i].toLowerCase() === toParts[i].toLowerCase()) i++;
+    const up = new Array(fromParts.length - i).fill('..');
+    return [...up, ...toParts.slice(i)].join('/');
   }
 
   function joinPath(base, rel) {
@@ -352,8 +397,8 @@ const StudyPanel = (() => {
     return base ? `${base}/${folder}` : folder;
   }
 
-  function syncCoursePaths() {
-    const dir = computeCourseDir();
+  function setCourseDirPaths(rawDir) {
+    const dir = normalizeRelDir(rawDir) || (normalizeRelDir(state.studyBaseDir) ? `${normalizeRelDir(state.studyBaseDir)}/default` : 'default');
     state.courseDir = dir;
     state.notesRelPath = `${dir}/notes.md`;
     state.diagramRelPath = `${dir}/diagram.drawio`;
@@ -361,6 +406,71 @@ const StudyPanel = (() => {
     state.outlineRelPath = `${dir}/outline.json`;
     state.framesDirRelPath = `${dir}/frames`;
     state.transcriptRelPath = `${dir}/transcript.json`;
+  }
+
+  function syncCoursePaths() {
+    setCourseDirPaths(computeCourseDir());
+  }
+
+  function videoMatchKey(v) {
+    if (!v) return '';
+    const mode = v.mode === 'bilibili' ? 'bilibili' : 'local';
+    if (mode === 'bilibili') {
+      const raw = String(v.url || v.biliUrl || '').trim();
+      if (!raw) return '';
+      return 'bili:' + (biliVideoKey(raw) || raw).toLowerCase();
+    }
+    const rawPath = String(v.path || v.sourcePath || '').trim();
+    if (!rawPath) return '';
+    return 'local:' + normPath(resolveStudyPath(rawPath));
+  }
+
+  function hasCurrentVideo() {
+    return state.mode === 'bilibili' ? !!String(state.biliUrl || '').trim() : !!String(state.sourcePath || '').trim();
+  }
+
+  function buildCurrentVideoDescriptor() {
+    if (!hasCurrentVideo()) return null;
+    const isBili = state.mode === 'bilibili';
+    const fallbackTitle = isBili
+      ? (biliVideoKey(state.biliUrl) || state.biliUrl)
+      : (state.sourcePath.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, '') || '本地视频');
+    return {
+      title: state.title || fallbackTitle,
+      mode: isBili ? 'bilibili' : 'local',
+      ...(isBili ? { url: normalizeBiliInput(state.biliUrl) } : { path: state.sourcePath }),
+      courseDir: state.courseDir || computeCourseDir(),
+      lastTime: Math.max(0, Math.round(state.currentTime || 0)),
+    };
+  }
+
+  function parseSeekTarget(raw) {
+    if (typeof raw === 'number') {
+      return Number.isFinite(raw) && raw >= 0 ? { videoId: '', seconds: raw } : null;
+    }
+    if (raw && typeof raw === 'object') {
+      const sec = Number(raw.seconds);
+      if (!Number.isFinite(sec) || sec < 0) return null;
+      return { videoId: String(raw.videoId || '').trim().toLowerCase(), seconds: sec };
+    }
+    const str = String(raw || '').trim();
+    if (!str) return null;
+    const m = /^(?:(?:#study-seek=|study:\/\/seek\/))?(?:([a-z0-9_-]+)@)?(\d+(?:\.\d+)?)$/i.exec(str);
+    if (!m) return null;
+    const sec = Number(m[2]);
+    if (!Number.isFinite(sec) || sec < 0) return null;
+    return { videoId: m[1] ? m[1].toLowerCase() : '', seconds: sec };
+  }
+
+  function formatSeekLink(seconds, customTimeText = '', boundInfo = null) {
+    const sec = Math.max(0, Math.floor(Number(seconds) || 0));
+    const timeText = customTimeText || formatTime(sec);
+    const videos = Array.isArray(boundInfo?.videos) ? boundInfo.videos : boundNoteVideos;
+    const activeId = String(boundInfo?.activeId || boundNoteActiveId || '').trim();
+    if (videos.length >= 2 && activeId) {
+      return `[${activeId.toUpperCase()} ${timeText}](#study-seek=${activeId.toLowerCase()}@${sec})`;
+    }
+    return `[${timeText}](#study-seek=${sec})`;
   }
 
   function normalizeLanguages(list) {
@@ -773,9 +883,10 @@ const StudyPanel = (() => {
     return `${cues.length}|${cues[0]?.from ?? ''}:${cues[0]?.text ?? ''}|${cues.at(-1)?.to ?? ''}:${cues.at(-1)?.text ?? ''}`;
   }
 
-  async function readCourseOutlineCandidate(root, seqAtStart = projectLoadSeq) {
+  async function readCourseOutlineCandidate(root, seqAtStart = projectLoadSeq, { courseOnly = false } = {}) {
     if (!root || !window.myIDE?.fs?.readFile) return { sections: [], source: '', found: false };
-    for (const rel of [state.outlineRelPath, '.study/outline.json']) {
+    const candidates = courseOnly ? [state.outlineRelPath] : [state.outlineRelPath, '.study/outline.json'];
+    for (const rel of candidates) {
       try {
         const res = await window.myIDE.fs.readFile(joinPath(root, rel), 'utf8');
         if (seqAtStart !== projectLoadSeq) return { stale: true };
@@ -790,10 +901,10 @@ const StudyPanel = (() => {
     return { sections: [], source: '', found: false };
   }
 
-  async function loadCourseOutline({ seqAtStart = projectLoadSeq } = {}) {
+  async function loadCourseOutline({ seqAtStart = projectLoadSeq, courseOnly = false } = {}) {
     const root = projectRoot();
     if (!root || !window.myIDE?.fs?.readFile) return false;
-    const candidate = await readCourseOutlineCandidate(root, seqAtStart);
+    const candidate = await readCourseOutlineCandidate(root, seqAtStart, { courseOnly });
     if (candidate.stale) return false;
     state.outline = candidate.sections;
     state.outlineSource = candidate.source;
@@ -965,12 +1076,959 @@ const StudyPanel = (() => {
     }
   }
 
+  /* ---------- Markdown YAML Frontmatter 单/多视频无损读写 & 笔记绑定 ---------- */
+  function isMarkdownFilePath(p) {
+    return /\.(md|markdown)$/i.test(String(p || '').trim());
+  }
+
+  function splitMarkdownFrontmatter(rawText) {
+    const src = String(rawText == null ? '' : rawText);
+    const bom = src.startsWith('\uFEFF') ? '\uFEFF' : '';
+    const content = bom ? src.slice(1) : src;
+    const eol = content.includes('\r\n') ? '\r\n' : '\n';
+    const openMatch = /^---[ \t]*(?:\r?\n|$)/.exec(content);
+    if (!openMatch) {
+      return { bom, eol, hasFrontmatter: false, fmLines: [], body: content, fmEndOffset: bom.length, hasCloseNewline: false };
+    }
+    const afterOpen = openMatch[0].length;
+    const lines = content.slice(afterOpen).split(/\r?\n/);
+    let closeLineIdx = -1;
+    let offset = afterOpen;
+    let closeEndOffset = afterOpen;
+    let hasCloseNewline = false;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (/^---[ \t]*$/.test(line)) {
+        closeLineIdx = i;
+        const afterClose = offset + line.length;
+        const nl = /^\r?\n/.exec(content.slice(afterClose));
+        hasCloseNewline = !!nl;
+        closeEndOffset = afterClose + (nl ? nl[0].length : 0);
+        break;
+      }
+      offset += line.length;
+      const nl = /^\r?\n/.exec(content.slice(offset));
+      if (nl) offset += nl[0].length;
+    }
+    if (closeLineIdx < 0) {
+      return { bom, eol, hasFrontmatter: false, fmLines: [], body: content, fmEndOffset: bom.length, hasCloseNewline: false };
+    }
+    return {
+      bom,
+      eol,
+      hasFrontmatter: true,
+      fmLines: lines.slice(0, closeLineIdx),
+      body: content.slice(closeEndOffset),
+      fmEndOffset: bom.length + closeEndOffset,
+      hasCloseNewline,
+    };
+  }
+
+  function stripYamlComment(raw) {
+    const s = String(raw || '');
+    let inSingle = false;
+    let inDouble = false;
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (ch === "'" && !inDouble) {
+        if (inSingle && s[i + 1] === "'") { i++; continue; }
+        inSingle = !inSingle;
+      } else if (ch === '"' && !inSingle) {
+        if (ch === '"' && s[i - 1] !== '\\') inDouble = !inDouble;
+      } else if (ch === '#' && !inSingle && !inDouble) {
+        if (i === 0 || /\s/.test(s[i - 1])) return s.slice(0, i);
+      }
+    }
+    return s;
+  }
+
+  function parseYamlScalar(raw) {
+    const cleaned = stripYamlComment(raw).trim();
+    if (!cleaned) return '';
+    if (cleaned === 'null' || cleaned === '~') return '';
+    if (cleaned.startsWith("'") && cleaned.endsWith("'") && cleaned.length >= 2) {
+      return cleaned.slice(1, -1).replace(/''/g, "'");
+    }
+    if (cleaned.startsWith('"') && cleaned.endsWith('"') && cleaned.length >= 2) {
+      try { return String(JSON.parse(cleaned)); } catch {}
+      return cleaned.slice(1, -1).replace(/\\(["\\])/g, '$1').replace(/\\n/g, '\n').replace(/\\t/g, '\t');
+    }
+    return cleaned;
+  }
+
+  function parseInlineYamlMap(raw) {
+    const inner = String(raw || '').trim().replace(/^\{/, '').replace(/\}$/, '').trim();
+    const out = {};
+    if (!inner) return out;
+    const parts = [];
+    let cur = '';
+    let inSingle = false;
+    let inDouble = false;
+    for (let i = 0; i < inner.length; i++) {
+      const ch = inner[i];
+      if (ch === "'" && !inDouble) {
+        if (inSingle && inner[i + 1] === "'") { cur += "''"; i++; continue; }
+        inSingle = !inSingle;
+      } else if (ch === '"' && !inSingle && inner[i - 1] !== '\\') {
+        inDouble = !inDouble;
+      } else if (ch === ',' && !inSingle && !inDouble) {
+        parts.push(cur);
+        cur = '';
+        continue;
+      }
+      cur += ch;
+    }
+    if (cur.trim()) parts.push(cur);
+    for (const part of parts) {
+      const idx = part.indexOf(':');
+      if (idx > 0) {
+        const k = part.slice(0, idx).trim();
+        const v = parseYamlScalar(part.slice(idx + 1));
+        if (k) out[k] = v;
+      }
+    }
+    return out;
+  }
+
+  function locateStudyYamlBlock(fmLines) {
+    let startIdx = -1;
+    for (let i = 0; i < fmLines.length; i++) {
+      if (/^study\s*:/.test(fmLines[i])) {
+        startIdx = i;
+        break;
+      }
+    }
+    if (startIdx < 0) return { startIdx: -1, endIdx: -1 };
+    let endIdx = fmLines.length;
+    for (let i = startIdx + 1; i < fmLines.length; i++) {
+      const line = fmLines[i];
+      if (/^[^\s#-][^:]*:/.test(line)) {
+        endIdx = i;
+        break;
+      }
+    }
+    // 保留紧邻下一个顶层键之前的空行，避免修改 study 时破坏原有段落间距
+    while (endIdx > startIdx + 1 && !String(fmLines[endIdx - 1]).trim() && endIdx < fmLines.length) {
+      endIdx--;
+    }
+    return { startIdx, endIdx };
+  }
+
+  function nextVideoId(videos) {
+    let maxNum = 0;
+    for (const v of videos) {
+      const m = /^v(\d+)$/i.exec(String(v?.id || '').trim());
+      if (m) maxNum = Math.max(maxNum, Number(m[1]));
+    }
+    return `v${maxNum + 1}`;
+  }
+
+  function normalizeBoundVideos(rawList, rawActive = '') {
+    const normalized = [];
+    const usedIds = new Set();
+    for (const item of Array.isArray(rawList) ? rawList : []) {
+      if (!item || typeof item !== 'object') continue;
+      const rawUrl = String(item.url || item.biliUrl || '').trim();
+      const rawPath = String(item.path || item.sourcePath || '').trim();
+      const mode = item.mode === 'bilibili' || (!item.mode && rawUrl && !rawPath) ? 'bilibili' : 'local';
+      const url = mode === 'bilibili' && rawUrl ? normalizeBiliInput(rawUrl) : '';
+      const path = mode === 'local' ? rawPath : '';
+      if (mode === 'bilibili' && !url) continue;
+      if (mode === 'local' && !path) continue;
+      let id = String(item.id || '').trim().toLowerCase();
+      if (!id || usedIds.has(id)) id = nextVideoId(normalized);
+      usedIds.add(id);
+      const fallbackTitle = mode === 'bilibili'
+        ? (biliVideoKey(url) || url)
+        : (path.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, '') || '本地视频');
+      const entry = {
+        id,
+        title: String(item.title || '').trim() || fallbackTitle,
+        mode,
+        ...(mode === 'bilibili' ? { url } : { path }),
+        courseDir: normalizeRelDir(item.courseDir || ''),
+        lastTime: Math.max(0, Math.round(Number(item.lastTime ?? item.currentTime ?? 0) || 0)),
+      };
+      normalized.push(entry);
+    }
+    const reqActive = String(rawActive || '').trim().toLowerCase();
+    const matched = normalized.find((v) => v.id === reqActive);
+    const active = matched ? matched.id : (normalized[0]?.id || '');
+    return { active, videos: normalized };
+  }
+
+  function parseStudyYaml(rawText) {
+    const split = splitMarkdownFrontmatter(rawText);
+    if (!split.hasFrontmatter) {
+      return { hasStudy: false, active: '', videos: [], studySig: '' };
+    }
+    const { startIdx, endIdx } = locateStudyYamlBlock(split.fmLines);
+    if (startIdx < 0) {
+      return { hasStudy: false, active: '', videos: [], studySig: '' };
+    }
+    const blockLines = split.fmLines.slice(startIdx, endIdx);
+    let active = '';
+    const rawVideos = [];
+    let inVideos = false;
+    let videosKeyIndent = -1;
+    let curItem = null;
+
+    const flushItem = () => {
+      if (curItem && Object.keys(curItem).length) rawVideos.push(curItem);
+      curItem = null;
+    };
+
+    for (let i = 1; i < blockLines.length; i++) {
+      const lineNoComment = stripYamlComment(blockLines[i]);
+      if (!lineNoComment.trim()) continue;
+      const indent = lineNoComment.match(/^\s*/)[0].length;
+      const trimmed = lineNoComment.trim();
+
+      if (inVideos && indent <= videosKeyIndent && !trimmed.startsWith('-')) {
+        flushItem();
+        inVideos = false;
+      }
+
+      if (!inVideos) {
+        const kv = /^([A-Za-z0-9_-]+)\s*:(.*)$/.exec(trimmed);
+        if (!kv) continue;
+        const key = kv[1];
+        const rest = kv[2].trim();
+        if (key === 'active') {
+          active = parseYamlScalar(rest);
+        } else if (key === 'videos') {
+          if (rest === '[]') {
+            inVideos = false;
+          } else {
+            inVideos = true;
+            videosKeyIndent = indent;
+          }
+        }
+        continue;
+      }
+
+      if (/^-(?:\s|$)/.test(trimmed)) {
+        flushItem();
+        const afterDash = trimmed.slice(1).trim();
+        if (afterDash.startsWith('{') && afterDash.endsWith('}')) {
+          curItem = parseInlineYamlMap(afterDash);
+        } else {
+          curItem = {};
+          if (afterDash) {
+            const kv = /^([A-Za-z0-9_-]+)\s*:(.*)$/.exec(afterDash);
+            if (kv) curItem[kv[1]] = parseYamlScalar(kv[2]);
+          }
+        }
+        continue;
+      }
+
+      if (curItem) {
+        const kv = /^([A-Za-z0-9_-]+)\s*:(.*)$/.exec(trimmed);
+        if (kv) curItem[kv[1]] = parseYamlScalar(kv[2]);
+      }
+    }
+    flushItem();
+
+    const norm = normalizeBoundVideos(rawVideos, active);
+    const studySig = norm.videos.length ? JSON.stringify(norm) : '';
+    return {
+      hasStudy: true,
+      active: norm.active,
+      videos: norm.videos,
+      studySig,
+    };
+  }
+
+  function serializeYamlScalar(val) {
+    if (typeof val === 'number') {
+      return String(Number.isFinite(val) ? Math.max(0, Math.round(val)) : 0);
+    }
+    const s = String(val ?? '');
+    if (s === '') return "''";
+    if (/[\r\n\u0000-\u001f]/.test(s)) return JSON.stringify(s);
+    const needsQuote = /^\s|\s$/.test(s)
+      || /:\s|#|\s#|\\|"/.test(s)
+      || /^[-?:,{}\[\]&*#|>'"%@`]/.test(s)
+      || /^(?:true|false|yes|no|on|off|null|~|[+-]?\d+(?:\.\d+)?)$/i.test(s);
+    if (needsQuote) return `'${s.replace(/'/g, "''")}'`;
+    return s;
+  }
+
+  function buildStudyYamlLines(studyData) {
+    const norm = normalizeBoundVideos(studyData?.videos || [], studyData?.active || '');
+    if (!norm.videos.length) return [];
+    const lines = [
+      'study:',
+      `  active: ${serializeYamlScalar(norm.active)}`,
+      '  videos:',
+    ];
+    for (const v of norm.videos) {
+      lines.push(`    - id: ${serializeYamlScalar(v.id)}`);
+      lines.push(`      title: ${serializeYamlScalar(v.title)}`);
+      lines.push(`      mode: ${serializeYamlScalar(v.mode)}`);
+      if (v.mode === 'bilibili') lines.push(`      url: ${serializeYamlScalar(v.url)}`);
+      else lines.push(`      path: ${serializeYamlScalar(v.path)}`);
+      if (v.courseDir) lines.push(`      courseDir: ${serializeYamlScalar(v.courseDir)}`);
+      lines.push(`      lastTime: ${serializeYamlScalar(v.lastTime)}`);
+    }
+    return lines;
+  }
+
+  function updateMarkdownStudyFrontmatter(rawText, studyData) {
+    const src = String(rawText == null ? '' : rawText);
+    const split = splitMarkdownFrontmatter(src);
+    const { bom, eol, hasFrontmatter, fmLines, body, fmEndOffset, hasCloseNewline } = split;
+    const studyLines = buildStudyYamlLines(studyData);
+
+    if (!hasFrontmatter) {
+      if (!studyLines.length) {
+        return { text: src, change: { from: 0, to: 0, insert: '' }, changed: false };
+      }
+      const sepAfter = body && !/^\r?\n/.test(body) ? eol : (body ? '' : eol);
+      const insert = `---${eol}${studyLines.join(eol)}${eol}---${eol}${sepAfter}`;
+      const change = { from: bom.length, to: bom.length, insert };
+      return {
+        text: src.slice(0, change.from) + change.insert + src.slice(change.to),
+        change,
+        changed: true,
+      };
+    }
+
+    const { startIdx, endIdx } = locateStudyYamlBlock(fmLines);
+    let nextFmLines;
+    if (!studyLines.length) {
+      if (startIdx < 0) {
+        return { text: src, change: { from: 0, to: 0, insert: '' }, changed: false };
+      }
+      nextFmLines = [...fmLines.slice(0, startIdx), ...fmLines.slice(endIdx)];
+      while (nextFmLines.length && !String(nextFmLines[nextFmLines.length - 1]).trim()) {
+        nextFmLines.pop();
+      }
+      if (!nextFmLines.some((l) => String(l).trim())) {
+        let removeTo = fmEndOffset;
+        if (src.slice(fmEndOffset).startsWith(eol)) removeTo += eol.length;
+        else if (src.slice(fmEndOffset).startsWith('\n')) removeTo += 1;
+        const change = { from: bom.length, to: removeTo, insert: '' };
+        return {
+          text: src.slice(0, change.from) + src.slice(change.to),
+          change,
+          changed: true,
+        };
+      }
+    } else if (startIdx >= 0) {
+      nextFmLines = [...fmLines.slice(0, startIdx), ...studyLines, ...fmLines.slice(endIdx)];
+    } else {
+      const baseFm = [...fmLines];
+      while (baseFm.length && !String(baseFm[baseFm.length - 1]).trim()) baseFm.pop();
+      nextFmLines = [...baseFm, ...studyLines];
+    }
+
+    if (nextFmLines.join(eol) === fmLines.join(eol)) {
+      return { text: src, change: { from: 0, to: 0, insert: '' }, changed: false };
+    }
+    const closeNl = hasCloseNewline || body ? eol : '';
+    const insert = `---${eol}${nextFmLines.length ? nextFmLines.join(eol) + eol : ''}---${closeNl}`;
+    const change = { from: bom.length, to: fmEndOffset, insert };
+    return {
+      text: src.slice(0, change.from) + change.insert + src.slice(change.to),
+      change,
+      changed: true,
+    };
+  }
+
+  function findOpenViewerTab(absPath) {
+    const key = normPath(absPath);
+    if (!key) return null;
+    if (Array.isArray(window.Viewer?.openTabs)) {
+      const found = window.Viewer.openTabs.find((t) => normPath(t?.path) === key);
+      if (found) return found;
+    }
+    if (normPath(window.Viewer?.activeTab?.path) === key) return window.Viewer.activeTab;
+    return null;
+  }
+
+  function findCmForPath(absPath, openTab = null) {
+    const tab = openTab || findOpenViewerTab(absPath);
+    if (tab && window.Viewer?.editorFor) {
+      const api = window.Viewer.editorFor(tab);
+      if (api?.view) return api;
+    }
+    if (normPath(window.Viewer?.activeTab?.path) === normPath(absPath) && window.Viewer?.cm?.view) {
+      return window.Viewer.cm;
+    }
+    return null;
+  }
+
+  async function readMarkdownTextForNote(absPath) {
+    const openTab = findOpenViewerTab(absPath);
+    const cm = findCmForPath(absPath, openTab);
+    if (cm?.view) return { ok: true, content: cm.view.state.doc.toString(), fromEditor: true };
+    if (openTab?.ta?.isConnected) return { ok: true, content: openTab.ta.value, fromEditor: true };
+    if (openTab && typeof openTab.content === 'string') return { ok: true, content: openTab.content, fromEditor: true };
+    if (!window.myIDE?.fs?.readFile) return { ok: false, content: '' };
+    try {
+      const res = await window.myIDE.fs.readFile(absPath, 'utf8');
+      if (res && typeof res.content === 'string') return { ok: true, content: res.content, fromEditor: false };
+    } catch {}
+    return { ok: false, content: '' };
+  }
+
+  async function applyMarkdownEdit(absPath, { fmChange = null, appendText = '', nextText = '' } = {}) {
+    const openTab = findOpenViewerTab(absPath);
+    const cm = findCmForPath(absPath, openTab);
+    if (cm?.view) {
+      const docLen = cm.view.state.doc.length;
+      const edits = [];
+      if (fmChange && (fmChange.from !== fmChange.to || fmChange.insert)) {
+        if (appendText && fmChange.to === docLen) {
+          edits.push({ from: fmChange.from, to: fmChange.to, insert: fmChange.insert + appendText });
+        } else {
+          edits.push(fmChange);
+          if (appendText) edits.push({ from: docLen, to: docLen, insert: appendText });
+        }
+      } else if (appendText) {
+        edits.push({ from: docLen, to: docLen, insert: appendText });
+      }
+      if (edits.length) cm.view.dispatch({ changes: edits });
+      return true;
+    }
+    if (window.Viewer?.replaceTabContent?.(absPath, nextText, fmChange && !appendText ? { changes: fmChange } : undefined)) {
+      return true;
+    }
+    if (!window.myIDE?.fs?.writeFile) return false;
+    await window.myIDE.fs.writeFile(absPath, nextText, 'utf8');
+    if (openTab && typeof openTab.content === 'string') openTab.content = nextText;
+    return true;
+  }
+
+  async function findCourseSourceJsonForFile(absPath) {
+    const root = projectRoot();
+    if (!absPath || !window.myIDE?.fs?.readFile) return null;
+    const cleanRoot = root ? normPath(root).replace(/\\+$/, '') : '';
+    const studyMetaRoot = root ? normPath(joinPath(root, '.study')).replace(/\\+$/, '') : '';
+    const fileDir = dirOfPath(absPath);
+    if (!fileDir) return null;
+    const candidates = [fileDir];
+    const dirName = fileDir.split(/[\\/]/).pop()?.toLowerCase() || '';
+    if (dirName === 'frames' || dirName === 'assets') {
+      const parent = dirOfPath(fileDir);
+      if (parent) candidates.push(parent);
+    }
+    for (const dir of candidates) {
+      const nDir = normPath(dir).replace(/\\+$/, '');
+      if (cleanRoot && nDir === cleanRoot) continue;
+      if (studyMetaRoot && nDir === studyMetaRoot) continue;
+      try {
+        const res = await window.myIDE.fs.readFile(joinPath(dir, 'source.json'), 'utf8');
+        if (!res || typeof res.content !== 'string') continue;
+        const s = JSON.parse(res.content);
+        const mode = s.mode === 'bilibili' ? 'bilibili' : 'local';
+        const url = mode === 'bilibili' && s.biliUrl ? normalizeBiliInput(s.biliUrl) : '';
+        const path = mode === 'local' ? String(s.sourcePath || '').trim() : '';
+        if ((mode === 'bilibili' && !url) || (mode === 'local' && !path)) continue;
+        const fallbackDir = root ? normalizeRelDir(toRelPath(dir)) : '';
+        const courseDir = normalizeRelDir(s.courseDir || fallbackDir);
+        return {
+          id: 'v1',
+          title: String(s.title || '').trim() || (mode === 'bilibili' ? (biliVideoKey(url) || url) : path.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, '') || '本地视频'),
+          mode,
+          ...(mode === 'bilibili' ? { url } : { path }),
+          courseDir,
+          lastTime: Math.max(0, Math.round(Number(s.currentTime) || 0)),
+        };
+      } catch {}
+    }
+    return null;
+  }
+
+  function applyBoundNoteState(noteAbsPath, videos, activeId) {
+    boundNoteAbsPath = noteAbsPath || '';
+    boundNoteVideos = Array.isArray(videos) ? videos.map((v) => ({ ...v })) : [];
+    boundNoteActiveId = activeId || (boundNoteVideos[0]?.id || '');
+    if (boundNoteVideos.length) {
+      lastBoundVideos = boundNoteVideos.map((v) => ({ ...v }));
+    }
+  }
+
+  function syncActiveBoundVideoProgress(noteAbsPath = boundNoteAbsPath) {
+    if (!noteAbsPath || !boundNoteVideos.length) return;
+    const curDesc = buildCurrentVideoDescriptor();
+    const curKey = videoMatchKey(curDesc);
+    if (!curKey) return;
+    const matched = boundNoteVideos.find((v) => videoMatchKey(v) === curKey);
+    if (matched) {
+      matched.lastTime = Math.max(0, Math.round(state.currentTime || 0));
+      if (state.title) matched.title = state.title;
+      if (state.courseDir) matched.courseDir = state.courseDir;
+      boundNoteActiveId = matched.id;
+    }
+  }
+
+  async function restoreVideoDescriptor(video, { seekTo = undefined, pause = true } = {}) {
+    if (!video) return { ok: false, error: '无效的视频描述' };
+    const revAtStart = ++stateRevision;
+    const seq = ++projectLoadSeq;
+    const root = projectRoot();
+
+    const nextMode = video.mode === 'bilibili' ? 'bilibili' : 'local';
+    if (theaterMode && state.mode !== nextMode) void setTheaterMode(false);
+
+    state.mode = nextMode;
+    state.sourcePath = nextMode === 'local' ? resolveStudyPath(video.path || '') : '';
+    state.biliUrl = nextMode === 'bilibili' ? normalizeBiliInput(video.url || '') : '';
+    state.title = video.title || '';
+    const hasExplicitSeek = seekTo !== undefined && seekTo !== null && Number.isFinite(Number(seekTo));
+    const targetTime = Math.max(0, hasExplicitSeek ? Number(seekTo) : (Number(video.lastTime) || 0));
+    state.currentTime = targetTime;
+    state.duration = 0;
+    state.paused = !!pause;
+    state.cues = [];
+    state.outline = [];
+    state.outlineSource = '';
+    state.subtitleSource = '';
+    state.biliLanguage = '';
+    state.biliLanguages = [];
+    state.lastFrameRelPath = '';
+    state.lastFrameTime = '';
+    state.lastFrameDataUrl = '';
+    state.frameCount = 0;
+    lastSubError = null;
+    autoFollow = true;
+    lastActiveCueIdx = -1;
+    lastActiveOutlineIdx = -1;
+    sourceDrawerMode = 'auto';
+
+    if (video.courseDir) setCourseDirPaths(video.courseDir);
+    else syncCoursePaths();
+
+    if (root && window.myIDE?.fs?.readFile) {
+      try {
+        const srcRes = await window.myIDE.fs.readFile(joinPath(root, `${state.courseDir}/source.json`), 'utf8');
+        if (seq !== projectLoadSeq || revAtStart !== stateRevision) return { ok: false, stale: true };
+        if (srcRes && typeof srcRes.content === 'string') {
+          const s = JSON.parse(srcRes.content);
+          if (!state.title && s.title) state.title = s.title;
+          if (Number.isFinite(s.duration) && s.duration > 0) state.duration = s.duration;
+          if (Number.isFinite(s.speed) && s.speed > 0) state.speed = s.speed;
+          if (s.biliLanguage) state.biliLanguage = s.biliLanguage;
+          if (Array.isArray(s.biliLanguages)) state.biliLanguages = normalizeLanguages(s.biliLanguages);
+          if (s.lastFrameRelPath) state.lastFrameRelPath = s.lastFrameRelPath;
+          if (s.lastFrameTime) state.lastFrameTime = s.lastFrameTime;
+          if (Number.isFinite(s.frameCount)) state.frameCount = s.frameCount;
+          if (!hasExplicitSeek && video.lastTime === undefined && Number.isFinite(s.currentTime)) {
+            state.currentTime = Math.max(0, s.currentTime);
+          }
+        }
+      } catch {}
+
+      try {
+        const trRes = await window.myIDE.fs.readFile(joinPath(root, state.transcriptRelPath), 'utf8');
+        if (seq !== projectLoadSeq || revAtStart !== stateRevision) return { ok: false, stale: true };
+        if (trRes && typeof trRes.content === 'string') {
+          const cues = parseSubtitleText(trRes.content, 'json');
+          if (cues.length) {
+            state.cues = cues;
+            state.subtitleSource = state.transcriptRelPath;
+          }
+        }
+      } catch {}
+
+      await loadCourseOutline({ seqAtStart: seq, courseOnly: true });
+      if (seq !== projectLoadSeq || revAtStart !== stateRevision) return { ok: false, stale: true };
+
+      await refreshFrameStats(root, seq);
+      if (seq !== projectLoadSeq || revAtStart !== stateRevision) return { ok: false, stale: true };
+
+      await refreshCourseAssets(seq);
+      if (seq !== projectLoadSeq || revAtStart !== stateRevision) return { ok: false, stale: true };
+    }
+
+    const recentId = buildRecentId(state.mode, state.sourcePath, state.biliUrl);
+    const cachedRecent = recentStudies.find((r) => r.id === recentId);
+    if (cachedRecent) {
+      if (!state.cues.length && Array.isArray(cachedRecent.cues) && cachedRecent.cues.length) {
+        state.cues = cachedRecent.cues.map((c) => ({ ...c }));
+        state.subtitleSource = cachedRecent.subtitleSource || state.subtitleSource;
+      }
+      if (!state.duration && Number.isFinite(cachedRecent.duration) && cachedRecent.duration > 0) {
+        state.duration = cachedRecent.duration;
+      }
+      if (!state.biliLanguage && cachedRecent.biliLanguage) state.biliLanguage = cachedRecent.biliLanguage;
+      if (!state.biliLanguages.length && Array.isArray(cachedRecent.biliLanguages)) {
+        state.biliLanguages = normalizeLanguages(cachedRecent.biliLanguages);
+      }
+    }
+
+    if (state.mode === 'local' && !state.cues.length && state.sourcePath && window.myIDE?.fs?.readFile) {
+      const stem = state.sourcePath.replace(/\.[^.]+$/, '');
+      for (const ext of ['srt', 'vtt', 'json']) {
+        try {
+          const r = await window.myIDE.fs.readFile(`${stem}.${ext}`, 'utf8');
+          if (seq !== projectLoadSeq || revAtStart !== stateRevision) return { ok: false, stale: true };
+          if (r && typeof r.content === 'string') {
+            const cues = parseSubtitleText(r.content, ext);
+            if (cues.length) {
+              state.cues = cues;
+              state.subtitleSource = `${stem}.${ext}`;
+              break;
+            }
+          }
+        } catch {}
+      }
+    }
+
+    if (!state.duration && state.cues.length && state.cues.at(-1)?.to) {
+      state.duration = state.cues.at(-1).to;
+    }
+
+    if (state.mode === 'local' && videoEl) {
+      if (state.sourcePath) {
+        videoEl.pause?.();
+        videoEl.src = toFileUrl(state.sourcePath);
+        videoEl.classList.add('ready');
+        videoEl.playbackRate = state.speed;
+        applyAudioToVideo();
+        try { videoEl.currentTime = state.currentTime; } catch {}
+        if (pause === false) Promise.resolve(videoEl.play?.()).catch(() => {});
+      }
+    } else if (videoEl) {
+      videoEl.pause?.();
+      videoEl.removeAttribute?.('src');
+      videoEl.classList.remove('ready');
+    }
+
+    if (state.mode === 'bilibili' && state.biliUrl) {
+      const targetKey = biliVideoKey(state.biliUrl);
+      const tabs = Array.isArray(window.BrowserPanel?.tabs) ? window.BrowserPanel.tabs : [];
+      const matchedTab = targetKey
+        ? tabs.find((t) => biliVideoKey(t.url) === targetKey)
+        : tabs.find((t) => t.url === state.biliUrl);
+
+      let live = null;
+      if (window.myIDE?.study?.biliState) {
+        live = await window.myIDE.study.biliState(state.biliUrl).catch(() => null);
+        if (seq !== projectLoadSeq || revAtStart !== stateRevision) return { ok: false, stale: true };
+      }
+
+      const liveKey = live?.ok ? biliVideoKey(live.url) : '';
+      if (live?.ok && (!targetKey || liveKey === targetKey)) {
+        if (matchedTab && matchedTab.id !== window.BrowserPanel?.activeTabId) {
+          window.BrowserPanel?.activateTab?.(matchedTab.id);
+        }
+        biliConnState = live.paused ? 'paused' : 'linked';
+        if (Number.isFinite(live.duration) && live.duration > 0) state.duration = live.duration;
+        if (window.myIDE?.study?.biliSeek && (state.currentTime > 0 || hasExplicitSeek)) {
+          const seekPause = typeof pause === 'boolean' ? pause : undefined;
+          await window.myIDE.study.biliSeek(state.currentTime, seekPause, undefined, state.biliUrl).catch(() => {});
+          if (seq !== projectLoadSeq || revAtStart !== stateRevision) return { ok: false, stale: true };
+        }
+      } else {
+        biliConnState = 'idle';
+        let tabId = matchedTab?.id;
+        if (window.BrowserPanel?.ensureBackgroundTab) {
+          const ensured = window.BrowserPanel.ensureBackgroundTab(state.biliUrl, { activate: true, markMounted: true });
+          if (ensured?.id) tabId = ensured.id;
+        } else if (matchedTab) {
+          window.BrowserPanel?.activateTab?.(matchedTab.id);
+        } else if (window.BrowserPanel?.newTab) {
+          const created = window.BrowserPanel.newTab(state.biliUrl, '', null, null, { focusPage: false });
+          if (created?.id) tabId = created.id;
+        }
+        if (window.myIDE?.study?.biliOpenBackground) {
+          await window.myIDE.study.biliOpenBackground(state.biliUrl, tabId, state.currentTime).catch(() => {});
+          if (seq !== projectLoadSeq || revAtStart !== stateRevision) return { ok: false, stale: true };
+        }
+      }
+    } else {
+      biliConnState = 'idle';
+    }
+
+    recordCurrentStudy({ touchTime: false });
+    syncUi();
+    renderTranscript();
+    highlightActiveCue({ forceScroll: true });
+    renderPopovers();
+    syncBiliPolling({ skipImmediate: true });
+    scheduleDockSync();
+    await persistStudyCache();
+    notify();
+    return { ok: true, ...getState() };
+  }
+
+  async function syncVideoIntoNote(noteAbsPath, { video = buildCurrentVideoDescriptor(), setActive = true, appendText = '', updateProgress = true } = {}) {
+    if (!noteAbsPath) return { ok: false, error: '未指定笔记文件' };
+    const read = await readMarkdownTextForNote(noteAbsPath);
+    if (!read.ok) return { ok: false, error: '无法读取笔记文件' };
+    const parsed = parseStudyYaml(read.content);
+    const videos = parsed.videos.map((v) => ({ ...v }));
+    let active = parsed.active || (videos[0]?.id || '');
+
+    if (video) {
+      const key = videoMatchKey(video);
+      const existing = key ? videos.find((v) => videoMatchKey(v) === key) : null;
+      if (existing) {
+        if (video.title) existing.title = video.title;
+        if (video.courseDir) existing.courseDir = video.courseDir;
+        if (updateProgress && Number.isFinite(video.lastTime)) existing.lastTime = Math.max(0, Math.round(video.lastTime));
+        if (setActive) active = existing.id;
+      } else {
+        const newId = nextVideoId(videos);
+        videos.push({
+          id: newId,
+          title: video.title,
+          mode: video.mode,
+          ...(video.mode === 'bilibili' ? { url: video.url } : { path: video.path }),
+          courseDir: video.courseDir || '',
+          lastTime: Math.max(0, Math.round(Number(video.lastTime) || 0)),
+        });
+        if (setActive || !active) active = newId;
+      }
+    }
+
+    const nextStudy = { active, videos };
+    const fmRes = updateMarkdownStudyFrontmatter(read.content, nextStudy);
+    let nextText = fmRes.text;
+    let suffix = '';
+    if (appendText) {
+      const sep = !nextText || nextText.endsWith('\n\n') ? '' : (nextText.endsWith('\n') ? '\n' : '\n\n');
+      suffix = sep + appendText + '\n';
+      nextText = nextText + suffix;
+    }
+
+    if (fmRes.changed || suffix) {
+      await applyMarkdownEdit(noteAbsPath, {
+        fmChange: fmRes.changed ? fmRes.change : null,
+        appendText: suffix,
+        nextText,
+      });
+    }
+
+    const updated = parseStudyYaml(nextText);
+    if (!boundNoteAbsPath || normPath(boundNoteAbsPath) === normPath(noteAbsPath)) {
+      applyBoundNoteState(noteAbsPath, updated.videos, updated.active);
+      lastHandledFileKey = normPath(noteAbsPath);
+      lastHandledStudySig = updated.studySig;
+    }
+    syncUi();
+    renderPopovers();
+    notify();
+    return { ok: true, activeId: updated.active, videos: updated.videos, notePath: noteAbsPath };
+  }
+
+  async function bindCurrentVideoToNote(noteAbsPathOverride = '') {
+    const desc = buildCurrentVideoDescriptor();
+    if (!desc) {
+      setStatus('请先打开本地视频或同步 B 站视频');
+      return { ok: false, error: '当前没有可关联的视频' };
+    }
+    let targetAbs = String(noteAbsPathOverride || '').trim();
+    if (!targetAbs) {
+      if (boundNoteAbsPath) targetAbs = boundNoteAbsPath;
+      else if (isMarkdownFilePath(window.Viewer?.activeTab?.path)) targetAbs = window.Viewer.activeTab.path;
+      else targetAbs = await ensureNotesFile({ openInEditor: true });
+    }
+    if (!targetAbs) return { ok: false, error: '请先打开一篇 Markdown 笔记' };
+
+    const res = await syncVideoIntoNote(targetAbs, { video: desc, setActive: true, updateProgress: true });
+    if (res.ok) {
+      setStatus(`已关联到本笔记 (${String(res.activeId || 'v1').toUpperCase()})`);
+    }
+    return res;
+  }
+
+  async function unbindVideoFromNote(videoId, noteAbsPathOverride = '') {
+    const targetId = String(videoId || '').trim().toLowerCase();
+    const targetAbs = String(noteAbsPathOverride || boundNoteAbsPath || (isMarkdownFilePath(window.Viewer?.activeTab?.path) ? window.Viewer.activeTab.path : '')).trim();
+    if (!targetId || !targetAbs) return { ok: false, error: '未找到要移除的视频关联' };
+
+    const read = await readMarkdownTextForNote(targetAbs);
+    if (!read.ok) return { ok: false, error: '无法读取笔记文件' };
+    const parsed = parseStudyYaml(read.content);
+    const remaining = parsed.videos.filter((v) => v.id.toLowerCase() !== targetId);
+    if (remaining.length === parsed.videos.length) {
+      return { ok: false, error: `笔记中不存在 ${targetId}` };
+    }
+    const nextActive = parsed.active.toLowerCase() === targetId ? (remaining[0]?.id || '') : parsed.active;
+    const fmRes = updateMarkdownStudyFrontmatter(read.content, remaining.length ? { active: nextActive, videos: remaining } : null);
+    if (fmRes.changed) {
+      await applyMarkdownEdit(targetAbs, { fmChange: fmRes.change, nextText: fmRes.text });
+    }
+    const updated = parseStudyYaml(fmRes.text);
+    if (normPath(boundNoteAbsPath) === normPath(targetAbs) || !boundNoteAbsPath) {
+      applyBoundNoteState(targetAbs, updated.videos, updated.active);
+      lastHandledFileKey = normPath(targetAbs);
+      lastHandledStudySig = updated.studySig;
+    }
+    syncUi();
+    renderPopovers();
+    setStatus(remaining.length ? `已移除 ${targetId.toUpperCase()} 关联` : '已移除本笔记全部视频关联');
+    notify();
+    return { ok: true, activeId: updated.active, videos: updated.videos };
+  }
+
+  async function switchBoundVideo(videoId, { seekTo = undefined, pause = true, skipFrontmatterSave = false } = {}) {
+    const targetId = String(videoId || '').trim().toLowerCase();
+    const pool = boundNoteVideos.length ? boundNoteVideos : lastBoundVideos;
+    const target = pool.find((v) => v.id.toLowerCase() === targetId);
+    if (!target) {
+      setStatus(`未找到视频源 ${targetId.toUpperCase()}`);
+      return { ok: false, error: `未找到视频源 ${targetId}` };
+    }
+
+    syncActiveBoundVideoProgress();
+    boundNoteActiveId = target.id;
+
+    if (!skipFrontmatterSave && boundNoteAbsPath && boundNoteVideos.some((v) => v.id === target.id)) {
+      const read = await readMarkdownTextForNote(boundNoteAbsPath);
+      if (read.ok) {
+        const fmRes = updateMarkdownStudyFrontmatter(read.content, { active: target.id, videos: boundNoteVideos });
+        if (fmRes.changed) {
+          await applyMarkdownEdit(boundNoteAbsPath, { fmChange: fmRes.change, nextText: fmRes.text });
+          lastHandledStudySig = parseStudyYaml(fmRes.text).studySig;
+        }
+      }
+    }
+
+    const res = await restoreVideoDescriptor(target, { seekTo, pause });
+    if (res.ok) {
+      setStatus(`已切换至 ${target.id.toUpperCase()} · ${target.title}`);
+    }
+    return res;
+  }
+
+  async function onActiveFileChange(tab) {
+    if (!tab || !tab.path || /^remote:\/\//i.test(tab.path) || tab.reader || tab.mode === 'error') {
+      return { ok: false, skipped: true };
+    }
+    const isMd = isMarkdownFilePath(tab.path);
+    if (isMd && tab.content === null && tab.mode === null) {
+      return { ok: false, loading: true };
+    }
+
+    const fileSeq = ++activeFileLoadSeq;
+    const fileKey = normPath(tab.path);
+
+    if (isMd) {
+      let mdText = typeof tab.content === 'string' ? tab.content : null;
+      if (mdText === null && window.myIDE?.fs?.readFile) {
+        try {
+          const r = await window.myIDE.fs.readFile(tab.path, 'utf8');
+          if (fileSeq !== activeFileLoadSeq) return { ok: false, stale: true };
+          if (r && typeof r.content === 'string') mdText = r.content;
+        } catch {}
+      }
+      if (mdText === null) mdText = '';
+
+      const parsed = parseStudyYaml(mdText);
+      if (parsed.videos.length) {
+        const samePathAndSig = fileKey === lastHandledFileKey && parsed.studySig === lastHandledStudySig;
+        if (samePathAndSig) return { ok: true, deduped: true };
+
+        const pathChanged = fileKey !== lastHandledFileKey;
+        const prevActiveTarget = boundNoteVideos.find((v) => v.id === boundNoteActiveId) || null;
+        lastHandledFileKey = fileKey;
+        lastHandledStudySig = parsed.studySig;
+        applyBoundNoteState(tab.path, parsed.videos, parsed.active);
+
+        const target = parsed.videos.find((v) => v.id === parsed.active) || parsed.videos[0];
+        const curKey = videoMatchKey(buildCurrentVideoDescriptor());
+        const targetKey = videoMatchKey(target);
+        const targetChanged = pathChanged
+          ? (targetKey !== curKey)
+          : (targetKey !== curKey && targetKey !== videoMatchKey(prevActiveTarget));
+
+        if (targetChanged) {
+          return restoreVideoDescriptor(target, { pause: true });
+        }
+        syncUi();
+        renderPopovers();
+        notify();
+        return { ok: true, bound: true, restored: false };
+      }
+
+      // 若 Markdown 本身无 study: Frontmatter，回溯同目录 source.json（兼容阶段 1 课程笔记）
+      const fromCourse = parsed.hasStudy ? null : await findCourseSourceJsonForFile(tab.path);
+      if (fileSeq !== activeFileLoadSeq) return { ok: false, stale: true };
+      if (fromCourse) {
+        const srcSig = 'source:' + JSON.stringify(fromCourse);
+        if (fileKey === lastHandledFileKey && srcSig === lastHandledStudySig) {
+          return { ok: true, deduped: true };
+        }
+        lastHandledFileKey = fileKey;
+        lastHandledStudySig = srcSig;
+        applyBoundNoteState(tab.path, [fromCourse], fromCourse.id);
+        const curKey = videoMatchKey(buildCurrentVideoDescriptor());
+        if (videoMatchKey(fromCourse) !== curKey) {
+          return restoreVideoDescriptor(fromCourse, { pause: true });
+        }
+        syncUi();
+        renderPopovers();
+        notify();
+        return { ok: true, bound: true, fromSourceJson: true };
+      }
+
+      // 普通无 study: 绑定的 .md 文件：严禁清空或打断当前正在学的视频
+      if (fileKey === lastHandledFileKey && lastHandledStudySig === '') {
+        return { ok: true, deduped: true };
+      }
+      lastHandledFileKey = fileKey;
+      lastHandledStudySig = '';
+      applyBoundNoteState(tab.path, [], '');
+      syncUi();
+      renderPopovers();
+      notify();
+      return { ok: true, unbound: true };
+    }
+
+    // 非 .md 文件（如 .drawio / .html）：若位于课程目录则回溯同目录 source.json
+    const fromCourse = await findCourseSourceJsonForFile(tab.path);
+    if (fileSeq !== activeFileLoadSeq) return { ok: false, stale: true };
+    if (fromCourse) {
+      const srcSig = 'source:' + JSON.stringify(fromCourse);
+      if (fileKey === lastHandledFileKey && srcSig === lastHandledStudySig) {
+        return { ok: true, deduped: true };
+      }
+      lastHandledFileKey = fileKey;
+      lastHandledStudySig = srcSig;
+      applyBoundNoteState('', [fromCourse], fromCourse.id);
+      const curKey = videoMatchKey(buildCurrentVideoDescriptor());
+      if (videoMatchKey(fromCourse) !== curKey) {
+        return restoreVideoDescriptor(fromCourse, { pause: true });
+      }
+      syncUi();
+      renderPopovers();
+      notify();
+      return { ok: true, fromSourceJson: true };
+    }
+
+    if (fileKey === lastHandledFileKey && lastHandledStudySig === '') {
+      return { ok: true, deduped: true };
+    }
+    lastHandledFileKey = fileKey;
+    lastHandledStudySig = '';
+    applyBoundNoteState('', [], '');
+    syncUi();
+    renderPopovers();
+    notify();
+    return { ok: true, unbound: true };
+  }
+  let lastLoadedProjectRoot = '';
+  let lastDockTargetKey = '';
+
   async function loadProjectStudyFiles() {
     clearTimeout(fsChangeTimer);
     fsChangeTimer = null;
     const seq = ++projectLoadSeq;
     const revAtStart = stateRevision;
     const root = projectRoot();
+    if (normPath(root) !== normPath(lastLoadedProjectRoot)) {
+      lastLoadedProjectRoot = root || '';
+      activeFileLoadSeq++;
+      lastHandledFileKey = '';
+      lastHandledStudySig = '';
+      applyBoundNoteState('', [], '');
+      lastBoundVideos = [];
+    }
 
     sourceDrawerMode = 'auto';
 
@@ -1185,6 +2243,7 @@ const StudyPanel = (() => {
 
   async function hideDockNow() {
     lastDockRectKey = '';
+    lastDockTargetKey = '';
     if (!biliDockMounted) return;
     biliDockMounted = false;
     try { await window.myIDE?.study?.biliDockHide?.(); } catch {}
@@ -1213,11 +2272,13 @@ const StudyPanel = (() => {
         return;
       }
       const prefix = theaterMode ? 'theater:' : 'mini:';
-      const rectKey = `${prefix}${Math.round(rect.x)},${Math.round(rect.y)},${Math.round(rect.width)},${Math.round(rect.height)}`;
-      if (!biliDockMounted) {
-        const res = await window.myIDE?.study?.biliDockMount?.(rect);
+      const targetKey = biliVideoKey(state.biliUrl) || state.biliUrl || '';
+      const rectKey = `${prefix}${targetKey}|${Math.round(rect.x)},${Math.round(rect.y)},${Math.round(rect.width)},${Math.round(rect.height)}`;
+      if (!biliDockMounted || targetKey !== lastDockTargetKey) {
+        const res = await window.myIDE?.study?.biliDockMount?.(rect, state.biliUrl || undefined);
         if (res?.ok) {
           biliDockMounted = true;
+          lastDockTargetKey = targetKey;
           lastDockRectKey = rectKey;
           if (biliMiniHintEl) biliMiniHintEl.classList.add('hidden');
         } else if (biliMiniHintEl) {
@@ -1472,10 +2533,99 @@ const StudyPanel = (() => {
     if (assetsPopEl) assetsPopEl.classList.toggle('hidden', activePopover !== 'assets');
     if (layoutPopEl) layoutPopEl.classList.toggle('hidden', activePopover !== 'layout');
     if (morePopEl) morePopEl.classList.toggle('hidden', activePopover !== 'more');
+    if (noteVideosPopEl) noteVideosPopEl.classList.toggle('hidden', activePopover !== 'noteVideos');
     if (recentBtn) recentBtn.setAttribute('aria-expanded', String(activePopover === 'recent'));
     if (assetsBtn) assetsBtn.setAttribute('aria-expanded', String(activePopover === 'assets'));
     if (layoutBtn) layoutBtn.setAttribute('aria-expanded', String(activePopover === 'layout'));
     if (moreBtn) moreBtn.setAttribute('aria-expanded', String(activePopover === 'more'));
+    if (noteVideosBtn) noteVideosBtn.setAttribute('aria-expanded', String(activePopover === 'noteVideos'));
+
+    if (activePopover === 'noteVideos') {
+      if (noteVideosNoteEl) {
+        noteVideosNoteEl.textContent = boundNoteAbsPath ? boundNoteAbsPath.split(/[\\/]/).pop() : '未打开笔记';
+        noteVideosNoteEl.title = boundNoteAbsPath ? toRelPath(boundNoteAbsPath) : '';
+      }
+      if (noteVideosListEl) {
+        noteVideosListEl.replaceChildren();
+        if (!boundNoteVideos.length) {
+          const empty = document.createElement('div');
+          empty.className = 'study-recent-empty';
+          empty.textContent = boundNoteAbsPath
+            ? '当前笔记尚未关联视频，可点击下方按钮关联'
+            : '请先在中间编辑器打开一篇 Markdown 笔记';
+          noteVideosListEl.appendChild(empty);
+        } else {
+          const curKey = videoMatchKey(buildCurrentVideoDescriptor());
+          boundNoteVideos.forEach((v) => {
+            const isAct = v.id === boundNoteActiveId && (!curKey || videoMatchKey(v) === curKey);
+            const row = document.createElement('div');
+            row.className = 'study-note-video-item' + (isAct ? ' active' : '');
+            row.dataset.videoId = v.id;
+            row.setAttribute('role', 'button');
+            row.tabIndex = 0;
+
+            const idBadge = document.createElement('span');
+            idBadge.className = 'study-note-vid-id';
+            idBadge.textContent = v.id.toUpperCase();
+
+            const modeBadge = document.createElement('span');
+            modeBadge.className = 'study-note-vid-mode';
+            modeBadge.dataset.mode = v.mode;
+            modeBadge.textContent = v.mode === 'bilibili' ? 'B站' : '本地';
+
+            const main = document.createElement('div');
+            main.className = 'study-note-vid-main';
+            const title = document.createElement('div');
+            title.className = 'study-note-vid-title';
+            title.textContent = v.title || v.url || v.path || '未命名视频';
+            const meta = document.createElement('div');
+            meta.className = 'study-note-vid-meta';
+            meta.textContent = `${formatTime(v.lastTime || 0)}${v.courseDir ? ` · ${v.courseDir}` : ''}`;
+            main.append(title, meta);
+
+            const del = document.createElement('button');
+            del.type = 'button';
+            del.className = 'study-note-vid-del';
+            del.title = `移除 ${v.id.toUpperCase()} 关联`;
+            del.setAttribute('aria-label', `移除 ${v.id.toUpperCase()} 关联`);
+            del.innerHTML = SVG.clear;
+            del.onclick = (e) => {
+              e.stopPropagation();
+              void unbindVideoFromNote(v.id);
+            };
+
+            row.append(idBadge, modeBadge, main, del);
+            row.onclick = () => {
+              closePopover();
+              void switchBoundVideo(v.id);
+            };
+            row.onkeydown = (e) => {
+              if (e.key === 'Enter' && !e.isComposing) {
+                e.preventDefault();
+                closePopover();
+                void switchBoundVideo(v.id);
+              }
+            };
+            noteVideosListEl.appendChild(row);
+          });
+        }
+      }
+      if (noteBindCurrentBtn) {
+        const curDesc = buildCurrentVideoDescriptor();
+        const curKey = videoMatchKey(curDesc);
+        const already = curKey ? boundNoteVideos.find((v) => videoMatchKey(v) === curKey) : null;
+        noteBindCurrentBtn.disabled = !curDesc;
+        noteBindCurrentBtn.title = !curDesc
+          ? '请先加载本地视频或同步 B 站视频'
+          : (already ? `更新 ${already.id.toUpperCase()} 在本笔记中的进度` : '将当前视频追加关联到本笔记');
+        const lbl = noteBindCurrentBtn.querySelector('span');
+        if (lbl) {
+          lbl.textContent = already
+            ? `同步 ${already.id.toUpperCase()} 当前进度`
+            : '+ 关联当前视频到本笔记';
+        }
+      }
+    }
 
     if (activePopover === 'recent' && recentListEl) {
       recentListEl.replaceChildren();
@@ -1694,16 +2844,16 @@ const StudyPanel = (() => {
       } catch {}
     }
 
-    await loadCourseOutline();
+    await loadCourseOutline({ courseOnly: true });
     await refreshFrameStats(projectRoot(), projectLoadSeq);
     await refreshCourseAssets();
 
     if (state.mode === 'bilibili' && state.biliUrl && window.myIDE?.study?.biliState) {
-      const live = await window.myIDE.study.biliState().catch(() => null);
+      const live = await window.myIDE.study.biliState(state.biliUrl).catch(() => null);
       if (live?.ok && biliVideoKey(live.url) && biliVideoKey(live.url) === biliVideoKey(state.biliUrl)) {
         biliConnState = live.paused ? 'paused' : 'linked';
         if (state.currentTime > 0 && window.myIDE?.study?.biliSeek) {
-          await window.myIDE.study.biliSeek(state.currentTime).catch(() => {});
+          await window.myIDE.study.biliSeek(state.currentTime, undefined, undefined, state.biliUrl).catch(() => {});
         }
       } else {
         biliConnState = 'idle';
@@ -1744,6 +2894,31 @@ const StudyPanel = (() => {
     return state.mode === 'bilibili' && !state.biliUrl;
   }
 
+  function syncNoteVideosUi() {
+    if (!noteVideosBtn) return;
+    const cnt = boundNoteVideos.length;
+    const canShow = cnt > 0 || (!!boundNoteAbsPath && hasCurrentVideo());
+    noteVideosBtn.classList.toggle('hidden', !canShow);
+    noteVideosBtn.classList.toggle('is-multi', cnt >= 2);
+    if (!canShow) return;
+    if (cnt === 0) {
+      if (noteVideosIdEl) noteVideosIdEl.textContent = '+ 关联';
+      if (noteVideosCntEl) noteVideosCntEl.classList.add('hidden');
+      noteVideosBtn.title = `将当前视频关联到本笔记（${toRelPath(boundNoteAbsPath)}）`;
+    } else {
+      const activeId = (boundNoteActiveId || boundNoteVideos[0]?.id || 'v1').toUpperCase();
+      if (noteVideosIdEl) noteVideosIdEl.textContent = activeId;
+      if (noteVideosCntEl) {
+        noteVideosCntEl.textContent = String(cnt);
+        noteVideosCntEl.classList.toggle('hidden', cnt < 2);
+      }
+      const activeItem = boundNoteVideos.find((v) => v.id.toUpperCase() === activeId) || boundNoteVideos[0];
+      noteVideosBtn.title = cnt >= 2
+        ? `本笔记已关联 ${cnt} 个视频（当前 ${activeId} · ${activeItem?.title || ''}，点击切换）`
+        : `本笔记已关联视频：${activeId} · ${activeItem?.title || ''}`;
+    }
+  }
+
   function syncUi() {
     if (!rootEl || typeof document === 'undefined' || !rootEl.isConnected) return;
 
@@ -1752,6 +2927,7 @@ const StudyPanel = (() => {
       b.classList.toggle('active', act);
       b.setAttribute('aria-pressed', String(act));
     });
+    syncNoteVideosUi();
 
     rootEl.querySelectorAll('.study-sub-tab').forEach((b) => {
       const act = b.dataset.subView === state.subView;
@@ -2156,11 +3332,12 @@ const StudyPanel = (() => {
       quoteBtn.textContent = '插笔记';
       quoteBtn.onclick = (e) => {
         e.stopPropagation();
-        const label = formatTime(sec.from);
-        void appendMarkdownSnippet(
-          `### [${label}](#study-seek=${Math.floor(sec.from)}) ${sec.title}\n\n${sec.summary || ''}`.trim(),
+        const secFloor = Math.floor(sec.from);
+        const label = formatTime(secFloor);
+        void writeNoteWithVideoSync(
+          (boundInfo) => `### ${formatSeekLink(secFloor, label, boundInfo)} ${sec.title}\n\n${sec.summary || ''}`.trim(),
           { openInEditor: false }
-        ).then((ok) => { if (ok) setStatus(`已写入章节 ${label}`); });
+        ).then((res) => { if (res?.ok) setStatus(`已写入章节 ${label}`); });
       };
       cardActs.append(jumpSubBtn, quoteBtn);
       foot.append(kwsEl, cardActs);
@@ -2276,17 +3453,20 @@ const StudyPanel = (() => {
       if (state.cues.length) await generateQuickOutline();
       if (!state.outline.length) return { ok: false, error: '当前没有可写入的大纲' };
     }
-    const lines = ['## 课程章节大纲', ''];
-    for (const sec of state.outline) {
-      const fromSec = Math.floor(sec.from);
-      const label = formatTime(fromSec);
-      lines.push(`- [${label}–${formatTime(sec.to)}](#study-seek=${fromSec}) **${sec.title}**${sec.summary ? `：${sec.summary}` : ''}`);
+    const res = await writeNoteWithVideoSync((boundInfo) => {
+      const lines = ['## 课程章节大纲', ''];
+      for (const sec of state.outline) {
+        const fromSec = Math.floor(sec.from);
+        const label = formatTime(fromSec);
+        const link = formatSeekLink(fromSec, `${label}–${formatTime(sec.to)}`, boundInfo);
+        lines.push(`- ${link} **${sec.title}**${sec.summary ? `：${sec.summary}` : ''}`);
+      }
+      return lines.join('\n');
+    }, { openInEditor: false });
+    if (res.ok) {
+      setStatus(`已将章节大纲写入 ${toRelPath(res.notePath) || state.notesRelPath}`);
     }
-    const ok = await appendMarkdownSnippet(lines.join('\n'), { openInEditor: false });
-    if (ok) {
-      setStatus(`已将章节大纲写入 ${state.notesRelPath}`);
-    }
-    return { ok };
+    return { ok: !!res.ok };
   }
 
   function clearSubtitleSearch() {
@@ -2379,7 +3559,7 @@ const StudyPanel = (() => {
       }
     }
 
-    await loadCourseOutline();
+    await loadCourseOutline({ courseOnly: true });
     await refreshFrameStats(projectRoot(), projectLoadSeq);
     await refreshCourseAssets();
     recordCurrentStudy({ touchTime: true });
@@ -2438,7 +3618,7 @@ const StudyPanel = (() => {
       return { ok: false, error: 'B 站同步接口未就绪' };
     }
     const revAtStart = stateRevision;
-    const res = await window.myIDE.study.biliState();
+    const res = await window.myIDE.study.biliState(state.biliUrl || undefined);
     if (silent && (state.mode !== 'bilibili' || stateRevision !== revAtStart)) {
       return { ok: false, stale: true };
     }
@@ -2476,17 +3656,19 @@ const StudyPanel = (() => {
       if (sourceDrawerMode === 'auto') sourceDrawerMode = 'auto';
     }
     if (res.title) state.title = res.title.replace(/_哔哩哔哩_bilibili$/i, '').trim();
-    if (Number.isFinite(res.currentTime)) state.currentTime = res.currentTime;
-    if (Number.isFinite(res.duration) && res.duration > 0) state.duration = res.duration;
-    if (typeof res.paused === 'boolean') state.paused = res.paused;
-    if (Number.isFinite(res.playbackRate) && res.playbackRate > 0) {
-      state.speed = Math.round(res.playbackRate * 100) / 100;
+    if (res.hasVideo !== false) {
+      if (Number.isFinite(res.currentTime)) state.currentTime = res.currentTime;
+      if (Number.isFinite(res.duration) && res.duration > 0) state.duration = res.duration;
+      if (typeof res.paused === 'boolean') state.paused = res.paused;
+      if (Number.isFinite(res.playbackRate) && res.playbackRate > 0) {
+        state.speed = Math.round(res.playbackRate * 100) / 100;
+      }
     }
     biliConnState = res.hasVideo === false ? 'no-video' : (state.paused ? 'paused' : 'linked');
     syncCoursePaths();
 
     if (switchedVideo) {
-      await loadCourseOutline();
+      await loadCourseOutline({ courseOnly: true });
       await refreshFrameStats(projectRoot(), projectLoadSeq);
       await refreshCourseAssets();
     }
@@ -2647,7 +3829,7 @@ const StudyPanel = (() => {
         else if (pause === false) void videoEl.play?.();
       } catch {}
     } else if (state.mode === 'bilibili' && window.myIDE?.study?.biliSeek) {
-      await window.myIDE.study.biliSeek(state.currentTime, typeof pause === 'boolean' ? pause : undefined);
+      await window.myIDE.study.biliSeek(state.currentTime, typeof pause === 'boolean' ? pause : undefined, undefined, state.biliUrl || undefined);
     }
 
     syncUi();
@@ -2670,9 +3852,9 @@ const StudyPanel = (() => {
     } else if (state.mode === 'bilibili') {
       let res = null;
       if (window.myIDE?.study?.biliRate) {
-        res = await window.myIDE.study.biliRate(rate);
+        res = await window.myIDE.study.biliRate(rate, state.biliUrl || undefined);
       } else if (window.myIDE?.study?.biliSeek) {
-        res = await window.myIDE.study.biliSeek(state.currentTime, undefined, rate);
+        res = await window.myIDE.study.biliSeek(state.currentTime, undefined, rate, state.biliUrl || undefined);
       }
       if (res && !res.ok) {
         setStatus(res.error || '同步 B 站倍速失败');
@@ -2749,11 +3931,30 @@ const StudyPanel = (() => {
     }
   }
 
-  function seekFromLink(seconds) {
+  async function seekFromLink(target) {
+    const parsed = parseSeekTarget(target);
+    if (!parsed) return { ok: false, error: '无效的时间戳链接' };
     if (window.App?.showTool && window.App.getTool?.() !== 'study') {
       window.App.showTool('study');
     }
-    return seek(seconds);
+    if (parsed.videoId) {
+      const pool = boundNoteVideos.length ? boundNoteVideos : lastBoundVideos;
+      const targetVideo = pool.find((v) => v.id.toLowerCase() === parsed.videoId);
+      if (!targetVideo) {
+        setStatus(`未找到对应视频源 ${parsed.videoId.toUpperCase()}`);
+        return { ok: false, error: `未找到视频源 ${parsed.videoId}` };
+      }
+      const curKey = videoMatchKey(buildCurrentVideoDescriptor());
+      const targetKey = videoMatchKey(targetVideo);
+      if (boundNoteActiveId.toLowerCase() !== targetVideo.id.toLowerCase() || curKey !== targetKey) {
+        const switched = await switchBoundVideo(targetVideo.id, { seekTo: parsed.seconds, pause: undefined });
+        if (switched?.ok) {
+          setStatus(`已切换至 ${targetVideo.id.toUpperCase()} 并跳播至 ${formatTime(parsed.seconds)}`);
+        }
+        return switched;
+      }
+    }
+    return seek(parsed.seconds);
   }
 
   async function captureFrame({ save = true } = {}) {
@@ -2771,7 +3972,7 @@ const StudyPanel = (() => {
       c.getContext('2d').drawImage(videoEl, 0, 0, w, h);
       dataUrl = c.toDataURL('image/png');
     } else if (state.mode === 'bilibili' && window.myIDE?.study?.biliCapture) {
-      const cap = await window.myIDE.study.biliCapture();
+      const cap = await window.myIDE.study.biliCapture(state.biliUrl || undefined);
       if (cap?.ok && cap.dataUrl) dataUrl = cap.dataUrl;
     }
 
@@ -2805,7 +4006,18 @@ const StudyPanel = (() => {
     return { ok: true, seconds: sec, timeLabel: label, relPath, absPath, dataUrl };
   }
 
-  async function ensureNotesFile({ openInEditor = true } = {}) {
+  function resolveInsertTargetNotePath() {
+    const root = projectRoot();
+    if (!root) return '';
+    const activeTab = window.Viewer?.activeTab;
+    if (activeTab && isMarkdownFilePath(activeTab.path) && !/^remote:\/\//i.test(activeTab.path || '') && !activeTab.reader) {
+      return activeTab.path;
+    }
+    const targetRel = state.notesRelPath || `${state.courseDir}/notes.md`;
+    return joinPath(root, targetRel);
+  }
+
+  async function ensureNotesFile({ openInEditor = true, targetAbsOverride = '', forInsert = false } = {}) {
     const root = projectRoot();
     if (!root) {
       MI.toast('请先打开一个项目目录作为学习工作区', 'err');
@@ -2813,23 +4025,33 @@ const StudyPanel = (() => {
     }
     const activeTab = window.Viewer?.activeTab;
     const targetRel = state.notesRelPath || `${state.courseDir}/notes.md`;
-    let targetAbs = joinPath(root, targetRel);
-    if (activeTab && /\.md$/i.test(activeTab.path || '') && !/^remote:\/\//i.test(activeTab.path || '')) {
+    let targetAbs = targetAbsOverride || (forInsert ? resolveInsertTargetNotePath() : joinPath(root, targetRel));
+    if (!targetAbsOverride && !forInsert && activeTab && isMarkdownFilePath(activeTab.path) && !/^remote:\/\//i.test(activeTab.path || '')) {
       const activeRel = toRelPath(activeTab.path);
-      if (activeRel.toLowerCase().startsWith(state.courseDir.toLowerCase() + '/')) {
+      const curKey = videoMatchKey(buildCurrentVideoDescriptor());
+      if (activeRel.toLowerCase().startsWith(state.courseDir.toLowerCase() + '/')
+        || (boundNoteAbsPath && normPath(boundNoteAbsPath) === normPath(activeTab.path) && boundNoteVideos.some((v) => videoMatchKey(v) === curKey))) {
         targetAbs = activeTab.path;
       }
     }
     if (window.myIDE?.fs?.readFile && window.myIDE?.fs?.writeFile) {
-      let exists = false;
-      try {
-        const r = await window.myIDE.fs.readFile(targetAbs, 'utf8');
-        exists = !!(r && typeof r.content === 'string');
-      } catch {}
+      let exists = !!findOpenViewerTab(targetAbs);
       if (!exists) {
-        await window.myIDE.fs.mkdir?.(joinPath(root, state.courseDir));
+        try {
+          const r = await window.myIDE.fs.readFile(targetAbs, 'utf8');
+          exists = !!(r && typeof r.content === 'string');
+        } catch {}
+      }
+      if (!exists) {
+        const targetDir = dirOfPath(targetAbs) || joinPath(root, state.courseDir);
+        await window.myIDE.fs.mkdir?.(targetDir);
         const title = state.title || '视频学习笔记';
-        const header = `# ${title}\n\n> 来源：${state.biliUrl || state.sourcePath || '学习工作台'}（点击蓝色时间戳可直接跳播视频）\n\n## 核心笔记\n\n`;
+        let header = `# ${title}\n\n> 来源：${state.biliUrl || state.sourcePath || '学习工作台'}（点击蓝色时间戳可直接跳播视频）\n\n## 核心笔记\n\n`;
+        const desc = buildCurrentVideoDescriptor();
+        if (desc) {
+          const fmRes = updateMarkdownStudyFrontmatter(header, { active: 'v1', videos: [{ id: 'v1', ...desc }] });
+          header = fmRes.text;
+        }
         await window.myIDE.fs.writeFile(targetAbs, header, 'utf8');
       }
     }
@@ -2841,27 +4063,86 @@ const StudyPanel = (() => {
     return targetAbs;
   }
 
-  async function appendMarkdownSnippet(snippet, { openInEditor = true } = {}) {
-    const targetAbs = await ensureNotesFile({ openInEditor });
-    if (!targetAbs || !window.myIDE?.fs?.readFile || !window.myIDE?.fs?.writeFile) return false;
-    const cm = window.Viewer?.cm;
-    if (cm?.view && normPath(window.Viewer?.activeTab?.path) === normPath(targetAbs)) {
-      const docLen = cm.view.state.doc.length;
-      const prefix = docLen > 0 && !cm.view.state.sliceDoc(Math.max(0, docLen - 2), docLen).endsWith('\n\n') ? '\n\n' : '';
-      cm.view.dispatch({ changes: { from: docLen, insert: prefix + snippet + '\n' } });
-      return true;
+  async function writeNoteWithVideoSync(buildSnippet, { openInEditor = true, targetAbsOverride = '' } = {}) {
+    const targetAbs = await ensureNotesFile({ openInEditor, targetAbsOverride, forInsert: !targetAbsOverride });
+    if (!targetAbs) return { ok: false };
+    const read = await readMarkdownTextForNote(targetAbs);
+    if (!read.ok) return { ok: false };
+
+    const desc = buildCurrentVideoDescriptor();
+    const parsed = parseStudyYaml(read.content);
+    const videos = parsed.videos.map((v) => ({ ...v }));
+    let active = parsed.active || (videos[0]?.id || '');
+
+    if (desc) {
+      const key = videoMatchKey(desc);
+      const existing = key ? videos.find((v) => videoMatchKey(v) === key) : null;
+      if (existing) {
+        if (desc.title) existing.title = desc.title;
+        if (desc.courseDir) existing.courseDir = desc.courseDir;
+        existing.lastTime = Math.max(0, Math.round(desc.lastTime || 0));
+        active = existing.id;
+      } else {
+        const newId = nextVideoId(videos);
+        videos.push({
+          id: newId,
+          title: desc.title,
+          mode: desc.mode,
+          ...(desc.mode === 'bilibili' ? { url: desc.url } : { path: desc.path }),
+          courseDir: desc.courseDir || '',
+          lastTime: Math.max(0, Math.round(desc.lastTime || 0)),
+        });
+        active = newId;
+      }
     }
-    const cur = await window.myIDE.fs.readFile(targetAbs, 'utf8');
-    const base = typeof cur?.content === 'string' ? cur.content : '';
-    const sep = !base || base.endsWith('\n\n') ? '' : (base.endsWith('\n') ? '\n' : '\n\n');
-    const next = base + sep + snippet + '\n';
-    await window.myIDE.fs.writeFile(targetAbs, next, 'utf8');
-    if (openInEditor && window.Viewer?.openFile) {
+
+    const boundInfo = { activeId: active, videos, notePath: targetAbs };
+    const snippet = typeof buildSnippet === 'function' ? String(buildSnippet(boundInfo) || '') : String(buildSnippet || '');
+    const fmRes = desc
+      ? updateMarkdownStudyFrontmatter(read.content, { active, videos })
+      : { text: read.content, change: { from: 0, to: 0, insert: '' }, changed: false };
+
+    let nextText = fmRes.text;
+    let suffix = '';
+    if (snippet) {
+      const eol = nextText.includes('\r\n') ? '\r\n' : '\n';
+      const normalizedSnippet = eol === '\r\n' ? snippet.replace(/\r?\n/g, '\r\n') : snippet;
+      const sep = !nextText || nextText.endsWith('\n\n') || nextText.endsWith('\r\n\r\n')
+        ? ''
+        : (nextText.endsWith('\n') ? eol : eol + eol);
+      suffix = sep + normalizedSnippet + eol;
+      nextText = nextText + suffix;
+    }
+
+    if (fmRes.changed || suffix) {
+      const written = await applyMarkdownEdit(targetAbs, {
+        fmChange: fmRes.changed ? fmRes.change : null,
+        appendText: suffix,
+        nextText,
+      });
+      if (!written) return { ok: false };
+    }
+
+    const updated = parseStudyYaml(nextText);
+    const activeTabPath = window.Viewer?.activeTab?.path;
+    if (!activeTabPath || normPath(activeTabPath) === normPath(targetAbs) || normPath(boundNoteAbsPath) === normPath(targetAbs)) {
+      applyBoundNoteState(targetAbs, updated.videos, updated.active);
+      lastHandledFileKey = normPath(targetAbs);
+      lastHandledStudySig = updated.studySig;
+    }
+    syncUi();
+    renderPopovers();
+    if (openInEditor && window.Viewer?.openFile && normPath(window.Viewer?.activeTab?.path) !== normPath(targetAbs)) {
       await window.Viewer.openFile(targetAbs);
       syncUi();
       scheduleDockSync();
     }
-    return true;
+    return { ok: true, notePath: targetAbs, activeId: updated.active, videos: updated.videos, boundInfo };
+  }
+
+  async function appendMarkdownSnippet(snippet, { openInEditor = true } = {}) {
+    const res = await writeNoteWithVideoSync(snippet, { openInEditor });
+    return !!res?.ok;
   }
 
   async function addQuickNote(rawText, { inputEl = quickNoteInputEl } = {}) {
@@ -2869,16 +4150,19 @@ const StudyPanel = (() => {
     if (!text) return { ok: false, error: '请输入速记内容' };
     const sec = Math.max(0, Math.floor(state.currentTime || 0));
     const label = formatTime(sec);
-    const line = `- [${label}](#study-seek=${sec}) ${text}`;
-    const ok = await appendMarkdownSnippet(line, { openInEditor: false });
-    if (!ok) return { ok: false, error: '写入笔记失败' };
+    let writtenLine = '';
+    const res = await writeNoteWithVideoSync((boundInfo) => {
+      writtenLine = `- ${formatSeekLink(sec, label, boundInfo)} ${text}`;
+      return writtenLine;
+    }, { openInEditor: false });
+    if (!res.ok) return { ok: false, error: '写入笔记失败' };
     if (inputEl) inputEl.value = '';
     if (quickNoteInputEl && inputEl !== quickNoteInputEl) quickNoteInputEl.value = '';
     if (theaterNoteInputEl && inputEl !== theaterNoteInputEl) theaterNoteInputEl.value = '';
     recordCurrentStudy({ touchTime: true });
-    setStatus(`已速记 ${label} → ${state.notesRelPath}`);
+    setStatus(`已速记 ${label} → ${toRelPath(res.notePath) || state.notesRelPath}`);
     notify();
-    return { ok: true, seconds: sec, timeLabel: label, line };
+    return { ok: true, seconds: sec, timeLabel: label, line: writtenLine, notePath: toRelPath(res.notePath) };
   }
 
   async function insertFrameIntoNotes() {
@@ -2887,34 +4171,36 @@ const StudyPanel = (() => {
       MI.toast(cap.error, 'err');
       return cap;
     }
-    const imgRef = cap.relPath.startsWith(state.courseDir + '/')
-      ? cap.relPath.slice(state.courseDir.length + 1)
-      : cap.relPath;
-    const mdImg = imgRef ? `![关键帧 ${cap.timeLabel}](${imgRef})\n` : '';
     const cue = state.cues[findActiveCueIndex(cap.seconds)];
     const cueLine = cue ? `> ${cue.text}\n` : '';
-    const snippet = `### [${cap.timeLabel}](#study-seek=${cap.seconds}) 关键帧记录\n\n${mdImg}${cueLine}`;
-    const ok = await appendMarkdownSnippet(snippet, { openInEditor: window.App?.getTool?.() !== 'browser' });
-    if (ok) {
+    const res = await writeNoteWithVideoSync((boundInfo) => {
+      const noteDir = dirOfPath(boundInfo.notePath);
+      const imgRef = (noteDir && cap.absPath)
+        ? relativePathBetweenDirs(noteDir, cap.absPath)
+        : (cap.relPath.startsWith(state.courseDir + '/') ? cap.relPath.slice(state.courseDir.length + 1) : cap.relPath);
+      const mdImg = imgRef ? `![关键帧 ${cap.timeLabel}](${imgRef})\n` : '';
+      return `### ${formatSeekLink(cap.seconds, cap.timeLabel, boundInfo)} 关键帧记录\n\n${mdImg}${cueLine}`;
+    }, { openInEditor: window.App?.getTool?.() !== 'browser' });
+    if (res.ok) {
       recordCurrentStudy({ touchTime: true });
       setStatus(`已将 ${cap.timeLabel} 截帧插入笔记`);
     }
-    return { ...cap, inserted: ok };
+    return { ...cap, inserted: !!res.ok };
   }
 
   async function insertQuoteIntoNotes(cue) {
     if (!cue) return false;
     const sec = Math.floor(cue.from);
     const label = formatTime(sec);
-    const ok = await appendMarkdownSnippet(
-      `- [${label}](#study-seek=${sec}) ${cue.text}`,
+    const res = await writeNoteWithVideoSync(
+      (boundInfo) => `- ${formatSeekLink(sec, label, boundInfo)} ${cue.text}`,
       { openInEditor: window.App?.getTool?.() !== 'browser' }
     );
-    if (ok) {
+    if (res.ok) {
       recordCurrentStudy({ touchTime: true });
       setStatus(`已插入 ${label} 字幕摘录`);
     }
-    return ok;
+    return !!res.ok;
   }
 
   async function openOrCreateArtifact(relPathOrKind) {
@@ -3008,20 +4294,27 @@ const StudyPanel = (() => {
     }
 
     const windowText = buildContextWindow(sec, 45);
-    const notesPath = state.notesRelPath;
+    const boundNotePath = boundNoteAbsPath ? toRelPath(boundNoteAbsPath) : '';
+    const notesPath = boundNotePath || state.notesRelPath;
     const drawioPath = state.diagramRelPath;
     const demoPath = state.demoRelPath;
     const outlinePath = state.outlineRelPath;
     const transcriptPath = state.transcriptRelPath;
     const sourceLabel = state.biliUrl || state.sourcePath || '当前视频';
+    const isMultiBound = boundNoteVideos.length >= 2;
+    const activeVidId = (boundNoteActiveId || boundNoteVideos[0]?.id || 'v1').toLowerCase();
+    const seekHint = isMultiBound
+      ? `\`[V1 mm:ss](#study-seek=v1@秒数)\`（请用对应视频编号前缀如 \`v1@\`、\`v2@\` 引用不同视频，当前活动视频请用 \`[${activeVidId.toUpperCase()} mm:ss](#study-seek=${activeVidId}@秒数)\`）`
+      : '`[mm:ss](#study-seek=秒数)`';
+    const curSeekAnchor = formatSeekLink(sec, label);
 
     const prompts = {
-      explain: `请结合我当前学习视频「${state.title || sourceLabel}」在 [${label}](#study-seek=${sec}) 附近的字幕${imageDataUrl ? '与附带的当前画面截图' : ''}，用通俗易懂的方式帮我讲透这一段的核心概念，并在引用视频位置时使用可点击时间戳格式 \`[mm:ss](#study-seek=秒数)\`。`,
-      summary: `请总结当前学习视频「${state.title || sourceLabel}」的完整知识脉络，直接整理写入本课程笔记 \`${notesPath}\`（包含分节要点、关键对比表与可点击时间戳 \`[mm:ss](#study-seek=秒数)\`）；如果字幕较长，可读取 \`${transcriptPath}\` 或调用 \`study_transcript\` 工具分段查看。`,
+      explain: `请结合我当前学习视频「${state.title || sourceLabel}」在 ${curSeekAnchor} 附近的字幕${imageDataUrl ? '与附带的当前画面截图' : ''}，用通俗易懂的方式帮我讲透这一段的核心概念，并在引用视频位置时使用可点击时间戳格式 ${seekHint}。`,
+      summary: `请总结当前学习视频「${state.title || sourceLabel}」的完整知识脉络，直接整理写入本课程笔记 \`${notesPath}\`（包含分节要点、关键对比表与可点击时间戳 ${seekHint}）；如果字幕较长，可读取 \`${transcriptPath}\` 或调用 \`study_transcript\` 工具分段查看。`,
       outline: `请基于当前学习视频「${state.title || sourceLabel}」的完整字幕（可调用 \`study_transcript\` 或读取 \`${transcriptPath}\`），提炼 4–10 个带精确起止秒数的课程章节大纲，按标准 JSON 格式 \`{ "title": "${state.title || ''}", "generatedBy": "ai", "sections": [{ "from": 0, "to": 120, "title": "章节标题", "summary": "一句话要点", "keywords": ["关键词"] }] }\` 写入 \`${outlinePath}\`（写完后学习工作台会自动刷新大纲视图）。`,
       drawio: `请基于当前视频「${state.title || sourceLabel}」的核心原理与步骤，生成一个清晰、可编辑的标准 draw.io XML 图表文件并写入 \`${drawioPath}\`，写完后调用 \`study_open_artifact\`（或在回复中告知路径）以便我直接在画板中查看与二次编辑。`,
       html: `请围绕当前视频「${state.title || sourceLabel}」在 ${label} 讲解的核心原理，生成一个 100% 离线、单文件交互式原理演示页并保存为 \`${demoPath}\`，写完后在编辑器预览打开。`,
-      quiz: `基于当前视频「${state.title || sourceLabel}」在 ${label} 之前已经讲过的内容，出 1 道费曼追问自测题考考我（先只出题不给答案，等我回答后再点评并标注对应时间戳 \`[mm:ss](#study-seek=秒数)\`）。`,
+      quiz: `基于当前视频「${state.title || sourceLabel}」在 ${label} 之前已经讲过的内容，出 1 道费曼追问自测题考考我（先只出题不给答案，等我回答后再点评并标注对应时间戳 ${seekHint}）。`,
       whisper: `请帮我把本地视频 \`${state.sourcePath || sourceLabel}\` 使用本机可用的语音转写工具（如 faster-whisper / whisper）提取带时间戳字幕，并按 \`{ "title": "${state.title || ''}", "cues": [{ "from": 0, "to": 5, "text": "..." }] }\` 格式写入 \`${transcriptPath}\`（以及 \`.study/transcript.json\`），写完后我的学习工作台会自动加载同步字幕流。`,
     };
 
@@ -3035,6 +4328,17 @@ const StudyPanel = (() => {
       currentTimeLabel: label,
       duration: Math.round(state.duration || 0),
       notesPath,
+      boundNotePath,
+      activeVideoId: boundNoteActiveId || '',
+      boundVideos: boundNoteVideos.map((v) => ({
+        id: v.id,
+        title: v.title,
+        mode: v.mode,
+        ...(v.mode === 'bilibili' ? { url: v.url } : { path: v.path }),
+        courseDir: v.courseDir || '',
+        lastTime: Math.round(v.lastTime || 0),
+        active: v.id === boundNoteActiveId,
+      })),
       diagramPath: drawioPath,
       demoPath,
       outlinePath,
@@ -3121,6 +4425,10 @@ const StudyPanel = (() => {
           <button type="button" class="study-seg-btn active" data-study-mode="local" aria-pressed="true">本地</button>
           <button type="button" class="study-seg-btn" data-study-mode="bilibili" aria-pressed="false">B站</button>
         </div>
+        <button type="button" class="study-note-pill hidden" id="study-note-videos-btn" title="本笔记关联视频源" aria-label="本笔记视频源" aria-expanded="false">
+          <span class="study-note-pill-id" id="study-note-videos-id">V1</span>
+          <span class="study-note-pill-cnt hidden" id="study-note-videos-cnt">0</span>
+        </button>
         <div class="study-head-acts">
           <button type="button" class="study-ic-btn" id="study-source-toggle" title="换源 / 链接" aria-label="换源与链接" aria-expanded="false">
             ${SVG.link}
@@ -3135,6 +4443,21 @@ const StudyPanel = (() => {
           <button type="button" class="study-ic-btn" id="study-layout-btn" title="调整三栏布局与视频位置" aria-label="调整布局位置" aria-expanded="false">
             ${SVG.layout}
           </button>
+        </div>
+      </div>
+
+      <div class="study-popover hidden" id="study-note-videos-pop" role="dialog" aria-label="本笔记视频源">
+        <div class="study-pop-head">
+          <span>本笔记视频源</span>
+          <span class="study-pop-note-name" id="study-note-videos-note"></span>
+        </div>
+        <div class="study-pop-body">
+          <div class="study-note-video-list" id="study-note-videos-list"></div>
+          <div class="study-pop-row study-note-video-foot">
+            <button type="button" class="study-mini-btn accent" id="study-note-bind-current">
+              <span>+ 关联当前视频到本笔记</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -3371,6 +4694,13 @@ const StudyPanel = (() => {
     videoEl = rootEl.querySelector('#study-video');
     sourceToggleBtn = rootEl.querySelector('#study-source-toggle');
     sourceDrawerEl = rootEl.querySelector('#study-source-drawer');
+    noteVideosBtn = rootEl.querySelector('#study-note-videos-btn');
+    noteVideosIdEl = rootEl.querySelector('#study-note-videos-id');
+    noteVideosCntEl = rootEl.querySelector('#study-note-videos-cnt');
+    noteVideosPopEl = rootEl.querySelector('#study-note-videos-pop');
+    noteVideosNoteEl = rootEl.querySelector('#study-note-videos-note');
+    noteVideosListEl = rootEl.querySelector('#study-note-videos-list');
+    noteBindCurrentBtn = rootEl.querySelector('#study-note-bind-current');
     localBarEl = rootEl.querySelector('#study-local-bar');
     localNameEl = rootEl.querySelector('#study-local-name');
     biliUrlBarEl = rootEl.querySelector('#study-bili-url-bar');
@@ -3472,6 +4802,8 @@ const StudyPanel = (() => {
     assetsBtn.onclick = (e) => { e.stopPropagation(); openPopover('assets'); };
     layoutBtn.onclick = (e) => { e.stopPropagation(); openPopover('layout'); };
     moreBtn.onclick = (e) => { e.stopPropagation(); openPopover('more'); };
+    noteVideosBtn.onclick = (e) => { e.stopPropagation(); openPopover('noteVideos'); };
+    noteBindCurrentBtn.onclick = () => { void bindCurrentVideoToNote(); };
 
     rootEl.querySelector('#study-assets-reveal').onclick = () => {
       const root = projectRoot();
@@ -3754,11 +5086,11 @@ const StudyPanel = (() => {
     attachDockObservers();
   }
 
-  function syncBiliPolling() {
+  function syncBiliPolling({ skipImmediate = false } = {}) {
     clearInterval(biliPollTimer);
     biliPollTimer = null;
     if (visible && state.mode === 'bilibili') {
-      void syncFromBilibili({ silent: true });
+      if (!skipImmediate) void syncFromBilibili({ silent: true });
       biliPollTimer = setInterval(() => {
         if (visible && state.mode === 'bilibili') void syncFromBilibili({ silent: true });
       }, 1500);
@@ -3820,6 +5152,9 @@ const StudyPanel = (() => {
       transcriptRelPath: state.transcriptRelPath,
       lastFrameRelPath: state.lastFrameRelPath,
       frameCount: state.frameCount,
+      boundNotePath: boundNoteAbsPath ? toRelPath(boundNoteAbsPath) : '',
+      boundActiveVideoId: boundNoteActiveId || '',
+      boundVideos: boundNoteVideos.map((v) => ({ ...v })),
       workbenchLayout: window.App?.getWorkbenchLayout?.() || document.body.dataset.workbenchLayout || 'default',
       projectRoot: projectRoot(),
     };
@@ -3837,18 +5172,19 @@ const StudyPanel = (() => {
 
     document.addEventListener('click', (e) => {
       if (activePopover) {
-        const insidePop = recentPopEl?.contains(e.target) || assetsPopEl?.contains(e.target) || layoutPopEl?.contains(e.target) || morePopEl?.contains(e.target);
-        const insideTrigger = recentBtn?.contains(e.target) || assetsBtn?.contains(e.target) || layoutBtn?.contains(e.target) || moreBtn?.contains(e.target);
+        const insidePop = recentPopEl?.contains(e.target) || assetsPopEl?.contains(e.target) || layoutPopEl?.contains(e.target) || morePopEl?.contains(e.target) || noteVideosPopEl?.contains(e.target);
+        const insideTrigger = recentBtn?.contains(e.target) || assetsBtn?.contains(e.target) || layoutBtn?.contains(e.target) || moreBtn?.contains(e.target) || noteVideosBtn?.contains(e.target);
         if (!insidePop && !insideTrigger) closePopover();
       }
       const a = e.target?.closest?.('a[href]');
       if (!a) return;
       const href = a.getAttribute('href') || '';
-      const m = /^(?:#study-seek=|study:\/\/seek\/)(\d+(?:\.\d+)?)/i.exec(href);
-      if (!m) return;
+      if (!/^(?:#study-seek=|study:\/\/seek\/)/i.test(href.trim())) return;
+      const parsed = parseSeekTarget(href);
+      if (!parsed) return;
       e.preventDefault();
       e.stopPropagation();
-      void seekFromLink(Number(m[1]));
+      void seekFromLink(parsed);
     }, true);
 
     document.addEventListener('keydown', (e) => {
@@ -3913,6 +5249,14 @@ const StudyPanel = (() => {
     setSubView,
     setStudyBaseDir,
     onProjectChange: () => { void loadProjectStudyFiles(); },
+    onActiveFileChange,
+    parseStudyFrontmatter: parseStudyYaml,
+    updateStudyFrontmatter: updateMarkdownStudyFrontmatter,
+    bindCurrentVideoToNote,
+    unbindVideoFromNote,
+    switchBoundVideo,
+    parseSeekTarget,
+    formatSeekLink,
     importLocalVideo,
     importSubtitleFile,
     parseSubtitleText,

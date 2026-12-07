@@ -1046,6 +1046,25 @@ function isBiliVideoWebContents(wc) {
     return /^\/(?:video|bangumi\/play)\//i.test(u.pathname);
   } catch { return false; }
 }
+function biliVideoKeyMain(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || '').trim());
+    const m = /^\/(?:video|bangumi\/play)\/(BV[0-9A-Za-z]{8,14}|ep\d+|ss\d+)(?:\/|$)/i.exec(u.pathname);
+    if (!m) return '';
+    if (/^BV/i.test(m[1])) {
+      const p = Number(u.searchParams.get('p') || 1);
+      return `${m[1].toUpperCase()}?p=${Number.isFinite(p) && p > 0 ? p : 1}`;
+    }
+    return m[1].toLowerCase();
+  } catch { return ''; }
+}
+function isSafeBiliNavUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || '').trim());
+    return (u.protocol === 'https:' || u.protocol === 'http:')
+      && ['www.bilibili.com', 'bilibili.com', 'm.bilibili.com', 'b23.tv'].includes(u.hostname);
+  } catch { return false; }
+}
 function collectBrowserViews() {
   const views = [];
   const push = (view) => {
@@ -1060,14 +1079,23 @@ function collectBrowserViews() {
   }
   return views;
 }
-function findBiliView() {
+function findBiliView(targetUrl = '', { strict = false } = {}) {
   const views = collectBrowserViews();
+  const targetKey = targetUrl ? biliVideoKeyMain(targetUrl) : '';
+  if (targetKey) {
+    const exact = views.find((v) => {
+      const wc = v.webContents;
+      return biliVideoKeyMain(wc.getURL()) === targetKey
+        || biliVideoKeyMain(bwPendingUrls.get(v) || '') === targetKey;
+    });
+    if (exact || strict) return exact || null;
+  }
   return views.find((v) => isBiliVideoWebContents(v.webContents))
     || views.find((v) => isBiliWebContents(v.webContents))
     || null;
 }
-function findBiliWebContents({ allowAnyFallback = false } = {}) {
-  const matched = findBiliView();
+function findBiliWebContents({ allowAnyFallback = false, targetUrl = '', strict = false } = {}) {
+  const matched = findBiliView(targetUrl, { strict });
   if (matched) return matched.webContents;
   if (!allowAnyFallback) return null;
   return collectBrowserViews()[0]?.webContents || null;
@@ -1100,13 +1128,13 @@ function releaseStudyMiniDock({ keepView = null } = {}) {
     }
   }
 }
-ipcMain.handle('study:bili-dock-mount', async (event, rect) => {
+ipcMain.handle('study:bili-dock-mount', async (event, rect, targetUrl) => {
   if (event.sender !== mainWindow?.webContents) return { ok: false, error: '窗口不可用' };
   if (!rect || !Number.isFinite(rect.width) || !Number.isFinite(rect.height) || rect.width < 40 || rect.height < 30) {
     return { ok: false, error: '小窗容器尺寸无效' };
   }
-  const view = findBiliView();
-  if (!view || !isBiliWebContents(view.webContents)) {
+  const view = findBiliView(targetUrl || '', { strict: !!targetUrl });
+  if (!view || (!isBiliWebContents(view.webContents) && !isSafeBiliNavUrl(bwPendingUrls.get(view) || ''))) {
     return { ok: false, errorCode: 'BILI_NOT_OPEN', error: '未找到存活的 B 站视频标签页' };
   }
   if (studyMiniView && studyMiniView !== view) {
@@ -1169,9 +1197,9 @@ ipcMain.handle('study:bili-dock-hide', (event) => {
   releaseStudyMiniDock();
   return { ok: true };
 });
-async function controlBiliPlayer(event, { seconds, pause, rate } = {}) {
+async function controlBiliPlayer(event, { seconds, pause, rate, targetUrl } = {}) {
   if (event.sender !== mainWindow?.webContents) return { ok: false, error: '窗口不可用' };
-  const wc = findBiliWebContents();
+  const wc = findBiliWebContents({ targetUrl: targetUrl || '', strict: !!targetUrl });
   if (!isBiliWebContents(wc)) return { ok: false, errorCode: 'BILI_NOT_OPEN', error: '内置浏览器当前未打开 B 站视频页' };
   const hasSec = seconds !== undefined && seconds !== null && Number.isFinite(Number(seconds));
   const target = hasSec ? Math.max(0, Number(seconds)) : null;
@@ -1199,6 +1227,67 @@ async function controlBiliPlayer(event, { seconds, pause, rate } = {}) {
     return { ok: false, error: '控制 B 站播放器失败：' + (e?.message || e) };
   }
 }
+function scheduleBiliInitialSeek(view, targetUrl, seekSec, revision) {
+  const wc = view?.webContents;
+  if (!wc || wc.isDestroyed()) return;
+  const targetKey = biliVideoKeyMain(targetUrl);
+  const sec = Math.max(0, Number(seekSec) || 0);
+  let tries = 0;
+  const attempt = async () => {
+    if (wc.isDestroyed() || bwNavigationRevision.get(view) !== revision) return;
+    const curUrl = wc.getURL() || bwPendingUrls.get(view) || '';
+    if (targetKey && biliVideoKeyMain(curUrl) && biliVideoKeyMain(curUrl) !== targetKey) return;
+    try {
+      const res = await wc.executeJavaScript(`((s) => {
+        const v = document.querySelector('video');
+        if (!v || v.readyState < 1) return { ready: false };
+        const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : s;
+        v.currentTime = Math.max(0, Math.min(dur, s));
+        v.pause();
+        return { ready: true };
+      })(${JSON.stringify(sec)})`, true);
+      if (res?.ready) return;
+    } catch {}
+    if (++tries < 15) setTimeout(attempt, 400);
+  };
+  wc.once('did-stop-loading', () => { setTimeout(attempt, 250); });
+}
+ipcMain.handle('study:bili-open-background', async (event, url, tabId, seekSec) => {
+  if (event.sender !== mainWindow?.webContents) return { ok: false, error: '窗口不可用' };
+  const targetUrl = String(url || '').trim();
+  if (!isSafeBiliNavUrl(targetUrl)) return { ok: false, error: '不支持的 B 站链接' };
+  const targetKey = biliVideoKeyMain(targetUrl);
+  const existing = findBiliView(targetUrl, { strict: true });
+  if (existing && !existing.webContents?.isDestroyed?.()) {
+    bwView = existing;
+    if (studyMiniView && studyMiniView !== existing) releaseStudyMiniDock();
+    if (Number.isFinite(Number(seekSec)) && Number(seekSec) > 0) {
+      await controlBiliPlayer(event, { seconds: Number(seekSec), pause: true, targetUrl }).catch(() => {});
+    }
+    return { ok: true, reused: true, url: existing.webContents.getURL() || targetUrl };
+  }
+  const view = (typeof tabId === 'string' && /^[\w-]{1,100}$/.test(tabId))
+    ? browserTabViews.activate(tabId)
+    : ensureBwView();
+  if (studyMiniView && studyMiniView !== view) releaseStudyMiniDock();
+  bwView = view;
+  const revision = (bwNavigationRevision.get(view) || 0) + 1;
+  bwNavigationRevision.set(view, revision);
+  bwPendingUrls.set(view, targetUrl);
+  bwFailedUrls.delete(view);
+  if (Number.isFinite(Number(seekSec)) && Number(seekSec) > 0) {
+    scheduleBiliInitialSeek(view, targetUrl, Number(seekSec), revision);
+  }
+  view.webContents.loadURL(targetUrl).catch((e) => {
+    if (bwNavigationRevision.get(view) !== revision || view.webContents.isDestroyed()) return;
+    if (e.code === 'ERR_ABORTED' || e.errno === -3) return;
+    if (bwPendingUrls.get(view) === targetUrl) bwPendingUrls.delete(view);
+    if (targetKey && mainWindow) {
+      mainWindow.webContents.send('browser:state', { tabId, err: String(e.code || e.message || e), failedUrl: targetUrl, loading: false });
+    }
+  });
+  return { ok: true, loading: true, url: targetUrl };
+});
 ipcMain.handle('study:pick-video', async () => {
   const r = await dialog.showOpenDialog(mainWindow, {
     title: '选择学习视频',
@@ -1217,9 +1306,9 @@ ipcMain.handle('study:pick-subtitle', async () => {
   if (r.canceled || !r.filePaths.length) return null;
   return r.filePaths[0];
 });
-ipcMain.handle('study:bili-state', async (event) => {
+ipcMain.handle('study:bili-state', async (event, targetUrl) => {
   if (event.sender !== mainWindow?.webContents) return { ok: false, error: '窗口不可用' };
-  const wc = findBiliWebContents();
+  const wc = findBiliWebContents({ targetUrl: targetUrl || '', strict: !!targetUrl });
   if (!isBiliWebContents(wc)) return { ok: false, errorCode: 'BILI_NOT_OPEN', error: '内置浏览器当前未打开 B 站视频页' };
   try {
     const info = await wc.executeJavaScript(`(() => {
@@ -1237,18 +1326,18 @@ ipcMain.handle('study:bili-state', async (event) => {
     return { ok: false, error: '读取 B 站播放状态失败：' + (e?.message || e) };
   }
 });
-ipcMain.handle('study:bili-seek', (event, seconds, pause, rate) => {
+ipcMain.handle('study:bili-seek', (event, seconds, pause, rate, targetUrl) => {
   const sec = Math.max(0, Number(seconds) || 0);
-  return controlBiliPlayer(event, { seconds: sec, pause, rate });
+  return controlBiliPlayer(event, { seconds: sec, pause, rate, targetUrl });
 });
-ipcMain.handle('study:bili-rate', (event, rate) => {
+ipcMain.handle('study:bili-rate', (event, rate, targetUrl) => {
   const targetRate = Math.max(0.25, Math.min(4, Number(rate) || 1));
-  return controlBiliPlayer(event, { rate: targetRate });
+  return controlBiliPlayer(event, { rate: targetRate, targetUrl });
 });
 ipcMain.handle('study:bili-subtitles', async (event, url, language) => {
   if (event.sender !== mainWindow?.webContents) return { ok: false, error: '窗口不可用' };
   const cleanUrl = typeof url === 'string' ? url.trim() : '';
-  const wc = findBiliWebContents({ allowAnyFallback: !!cleanUrl });
+  const wc = findBiliWebContents({ allowAnyFallback: !!cleanUrl, targetUrl: cleanUrl });
   if (!wc || wc.isDestroyed()) {
     return { ok: false, errorCode: 'BROWSER_NOT_OPEN', error: '请先打开内置浏览器并登录 B 站' };
   }
@@ -1282,9 +1371,9 @@ ipcMain.handle('study:bili-subtitles', async (event, url, language) => {
     return { ok: false, error: e?.message || '提取 B 站字幕失败', errorCode: e?.code };
   }
 });
-ipcMain.handle('study:bili-capture', async (event) => {
+ipcMain.handle('study:bili-capture', async (event, targetUrl) => {
   if (event.sender !== mainWindow?.webContents) return { ok: false, error: '窗口不可用' };
-  const wc = findBiliWebContents();
+  const wc = findBiliWebContents({ targetUrl: targetUrl || '', strict: !!targetUrl });
   if (!isBiliWebContents(wc)) return { ok: false, errorCode: 'BILI_NOT_OPEN', error: '内置浏览器当前未打开 B 站视频页' };
   try {
     const img = await wc.capturePage(undefined, { stayHidden: true, stayAwake: true });

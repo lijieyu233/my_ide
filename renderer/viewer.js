@@ -2487,9 +2487,10 @@ const Viewer = (() => {
 
   // 渲染态链接点击（Ctrl+点击）→ 外链浏览器 / 本地相对路径打开
   function openMdLink(tab, href) {
-    const studyMatch = /^(?:#study-seek=|study:\/\/seek\/)(\d+(?:\.\d+)?)/i.exec(String(href || '').trim());
+    const studyMatch = /^(?:#study-seek=|study:\/\/seek\/)([a-z0-9_-]+@)?(\d+(?:\.\d+)?)/i.exec(String(href || '').trim());
     if (studyMatch) {
-      window.StudyPanel?.seekFromLink?.(Number(studyMatch[1]));
+      const ref = studyMatch[1] ? `${studyMatch[1].slice(0, -1)}@${studyMatch[2]}` : Number(studyMatch[2]);
+      window.StudyPanel?.seekFromLink?.(ref);
       return;
     }
     if (/^(https?:|mailto:)/i.test(href)) {
@@ -3117,8 +3118,48 @@ const Viewer = (() => {
     renderView();
   }
 
+  // 外部工具（如学习工作台 Frontmatter / 笔记速记）在内存视图中无损更新正文，避免写盘冲突
+  function replaceTabContent(filePath, nextContent, { changes = null } = {}) {
+    const key = DocumentPaths.key(filePath);
+    const tab = tabs.find((t) => DocumentPaths.key(t.path) === key);
+    if (!tab || tab.content == null || tab.error || tab.binary || tab.tooLarge || tab.reader || pathBusy(tab.path)) return false;
+    const text = String(nextContent == null ? '' : nextContent);
+    const api = cmApi?.__tab === tab ? cmApi : paneLayout?.groups.find((g) => g.cm?.__tab === tab)?.cm;
+    if (api?.view) {
+      const docLen = api.view.state.doc.length;
+      const specChanges = changes || { from: 0, to: docLen, insert: text };
+      api.view.dispatch({ changes: specChanges });
+      return true;
+    }
+    if (tab.ta?.isConnected) {
+      const start = tab.ta.selectionStart;
+      const end = tab.ta.selectionEnd;
+      tab.ta.value = text;
+      tab.content = text;
+      tab.ta.setSelectionRange(Math.min(start, text.length), Math.min(end, text.length));
+      markEdited(tab);
+      syncPaneDocument(tab);
+      scheduleAutosave();
+      return true;
+    }
+    if (tab.cmState) {
+      const docLen = tab.cmState.doc.length;
+      tab.cmState = tab.cmState.update({
+        changes: changes || { from: 0, to: docLen, insert: text },
+        effects: TextLines.reset(text),
+      }).state;
+    }
+    tab.content = text;
+    markEdited(tab);
+    syncPaneDocument(tab);
+    scheduleAutosave();
+    if (tab === currentTab() && tab.mode === 'preview') renderView();
+    return true;
+  }
+
   return {
     editorFor:tab=>cmApi?.__tab===tab?cmApi:paneLayout?.groups.find(group=>group.cm?.__tab===tab)?.cm,
+    replaceTabContent,
     splitEditor, moveTabToPane, collapsePanes, paneState, restorePanes, focusPaneByIndex, leaveReader, openFile, navigateTo, closeTab, closeAll, activate, addLazyTab, batchTabs, saveTab, saveAllDirty, openFind, recentFiles, revealLine, navigateToHit, captureLocation, restoreLocation, focusTab, focusEditor, reopenClosed, setPinned, closeUnpinned, closeOthers, keepTab, previewEnabled, setPreviewEnabled,
     zoomFont, applyFontSize, syncFontLabel, toggleMdMode, markdownInsertState, insertMarkdown, moveMarkdownLines, refreshSelectionStatus, renamed, withPathChange, withCreatedPathRemoval, withCopyChange, toggleBlame, showEncoding, saveWithEncoding, reopenWithEncoding, showSaveRecovery, saveCopy,
     get cm() { return cmApi; },

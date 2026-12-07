@@ -114,6 +114,65 @@
   flex-shrink: 0;
 }
 
+.study-note-pill {
+  height: 22px;
+  min-width: 0;
+  max-width: 108px;
+  padding: 0 7px;
+  border: 1px solid color-mix(in srgb, var(--text) 12%, transparent);
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.81em;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+  transition: background-color .12s, border-color .12s, color .12s;
+}
+
+.study-note-pill.hidden,
+.study-note-pill-cnt.hidden {
+  display: none;
+}
+
+.study-note-pill:hover,
+.study-note-pill[aria-expanded="true"] {
+  background: var(--bg-hover);
+  color: var(--text-bright);
+  border-color: var(--ui-line);
+}
+
+.study-note-pill.is-multi {
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+
+.study-note-pill-id {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.study-note-pill-cnt {
+  padding: 0 4px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--accent);
+  font-size: 0.9em;
+  font-weight: 600;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
 .study-ic-btn {
   position: relative;
   width: 24px;
@@ -1298,6 +1357,135 @@
   font-size: 0.77em;
   color: var(--text-dim);
   flex-shrink: 0;
+}
+
+.study-pop-note-name {
+  font-family: var(--font-mono);
+  font-weight: 400;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 170px;
+}
+
+.study-note-video-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 210px;
+  overflow-y: auto;
+}
+
+.study-note-video-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background-color .12s;
+}
+
+.study-note-video-item:hover {
+  background: var(--bg-hover);
+}
+
+.study-note-video-item.active {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.study-note-vid-id {
+  font-family: var(--font-mono);
+  font-size: 0.78em;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.study-note-video-item.active .study-note-vid-id {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.study-note-vid-mode {
+  font-size: 0.75em;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+
+.study-note-vid-mode[data-mode="bilibili"] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.study-note-vid-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.study-note-vid-title {
+  font-size: 0.88em;
+  color: var(--text-bright);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.study-note-vid-meta {
+  font-size: 0.79em;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.study-note-vid-del {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  flex-shrink: 0;
+}
+
+.study-note-video-item:hover .study-note-vid-del,
+.study-note-video-item:focus-within .study-note-vid-del {
+  opacity: 1;
+}
+
+.study-note-vid-del:hover {
+  background: color-mix(in srgb, var(--red) 18%, transparent);
+  color: var(--red);
+}
+
+.study-note-video-foot {
+  padding-top: 4px;
+  border-top: 1px solid var(--border-pane);
+}
+
+.study-note-video-foot .study-mini-btn {
+  width: 100%;
+  justify-content: center;
 }
 
 /* ---------- 极简底栏（无常驻重分隔线） ---------- */

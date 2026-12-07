@@ -461,6 +461,40 @@ const BrowserPanel = (() => {
     clearOverlayImage(); overlayHid = false; closeDd(); renderTabs(); renderGroups(); storageStatus(); presentTab();
     syncTabStrip(true);
   }
+  function ensureBackgroundTab(url, { activate = true, markMounted = false } = {}) {
+    if (!tabStore) return null;
+    const normalized = url ? normalizeInput(url) : '';
+    if (!normalized || !BrowserTabs.validURL(normalized)) return null;
+    const biliKey = (raw) => {
+      try {
+        const u = new URL(normalizeInput(raw));
+        const m = /^\/video\/(BV[0-9A-Za-z]{8,14})(?:\/|$)/i.exec(u.pathname);
+        if (!m) return '';
+        const p = Number(u.searchParams.get('p') || 1);
+        return `${m[1].toUpperCase()}?p=${Number.isFinite(p) && p > 0 ? p : 1}`;
+      } catch { return ''; }
+    };
+    const targetKey = biliKey(normalized);
+    const matched = tabStore.state.tabs.find((t) => {
+      if (!t?.url) return false;
+      if (targetKey) return biliKey(t.url) === targetKey;
+      return t.url === normalized;
+    });
+    let tab = matched;
+    if (tab) {
+      if (activate && tabStore.state.active !== tab.id) {
+        tabStore.activate(tab.id);
+        renderTabs(); renderGroups(); storageStatus();
+        if (!visible) B()?.selectTab?.(tab.id);
+      }
+    } else {
+      tab = tabStore.add(normalized, '', !!activate);
+      renderTabs(); renderGroups(); storageStatus();
+      if (activate && !visible) B()?.selectTab?.(tab.id);
+    }
+    if (markMounted && tab) mountedTabs.add(tab.id);
+    return tab ? { id: tab.id, url: tab.url, reused: !!matched } : null;
+  }
   function newTab(url = '', title = '', afterTabId = null, groupId = null, { focusPage = true } = {}) {
     const normalized = url ? normalizeInput(url) : '';
     if (!BrowserTabs.validURL(normalized)) { MI.toast('不支持的网页地址', 'err'); return; }
@@ -2394,7 +2428,7 @@ const BrowserPanel = (() => {
   }
 
   return {
-    aiOperation, newTab, activateTab, closeTabs, reopenTab, saveTabGroup, openTabGroup, switchSidebar, setProject, saveTabs,
+    aiOperation, newTab, activateTab, ensureBackgroundTab, closeTabs, reopenTab, saveTabGroup, openTabGroup, switchSidebar, setProject, saveTabs,
     get tabs(){return tabStore?.state.tabs || [];}, get activeTabId(){return tabStore?.state.active;},
     init, show, hide, toggle, open, go, back, forward, reload, home, onState, syncEditorVisibility, syncOverlay,
     normalizeInput, addHistory, clearHistory, addFav, removeFav, isFav, renderEmpty,

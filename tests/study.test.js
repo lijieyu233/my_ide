@@ -991,6 +991,405 @@ async function runTest(name, fn, options) {
     }
   });
 
+  await runTest('YAML Frontmatter 保留既有字段无损读写、空区块清理与 CodeMirror 视图优先更新', async ({ w, files, normKey }) => {
+    const raw = [
+      '---',
+      'title: "注意力机制: 综合笔记"',
+      '# 用户注释保留',
+      'tags:',
+      '  - transformer',
+      '  - study',
+      'date: 2026-12-07',
+      '---',
+      '',
+      '# 正文标题',
+      '',
+      '这里有原有正文内容，不应被改写。',
+    ].join('\r\n');
+
+    const res1 = w.StudyPanel.updateStudyFrontmatter(raw, {
+      active: 'v1',
+      videos: [
+        {
+          id: 'v1',
+          title: 'Lecture 1: Attention',
+          mode: 'local',
+          path: 'D:\\courses\\lecture1.mp4',
+          courseDir: 'study/lecture1',
+          lastTime: 185,
+        },
+      ],
+    });
+    assert.equal(res1.changed, true);
+    assert.equal(raw.slice(0, res1.change.from) + res1.change.insert + raw.slice(res1.change.to), res1.text, '增量 change 精确等价全文');
+    assert(res1.text.includes('title: "注意力机制: 综合笔记"'), '保留含冒号双引号 title');
+    assert(res1.text.includes('# 用户注释保留'), '保留 YAML 注释');
+    assert(res1.text.includes('tags:\r\n  - transformer\r\n  - study'), '保留多行数组与 CRLF');
+    assert(res1.text.includes('date: 2026-12-07'), '保留 date 字段');
+    assert(res1.text.endsWith('\r\n\r\n# 正文标题\r\n\r\n这里有原有正文内容，不应被改写。'), '正文逐字无损');
+
+    const parsed1 = w.StudyPanel.parseStudyFrontmatter(res1.text);
+    assert.equal(parsed1.hasStudy, true);
+    assert.equal(parsed1.active, 'v1');
+    assert.equal(parsed1.videos.length, 1);
+    assert.equal(parsed1.videos[0].path, 'D:\\courses\\lecture1.mp4', 'Windows 反斜杠路径无损还原');
+    assert.equal(parsed1.videos[0].lastTime, 185);
+
+    // 移除全部视频时只清理 study:，其余 Frontmatter 与正文完整保留
+    const resCleared = w.StudyPanel.updateStudyFrontmatter(res1.text, null);
+    assert.equal(resCleared.text, raw, '移除 study: 后完全还原原始文本');
+
+    // 无 Frontmatter 文件移除后不留空 --- 壳
+    const plain = '# 纯净笔记\n\n正文内容';
+    const plainAdded = w.StudyPanel.updateStudyFrontmatter(plain, {
+      active: 'v1',
+      videos: [{ id: 'v1', title: 'B站课', mode: 'bilibili', url: 'https://www.bilibili.com/video/BV1Test123456', courseDir: 'study/b1', lastTime: 12 }],
+    });
+    assert(plainAdded.text.startsWith('---\nstudy:\n'));
+    const plainRemoved = w.StudyPanel.updateStudyFrontmatter(plainAdded.text, null);
+    assert.equal(plainRemoved.text, plain, '无其它字段时移除全部视频同时清理 Frontmatter 围栏');
+
+    // CodeMirror 编辑器已打开时，优先通过 cm.view.dispatch 无损更新，不直接写盘制造冲突
+    const notePath = 'D:\\study_proj\\notes\\cm-note.md';
+    let cmDoc = '---\ntitle: CM 内存版\ntags: [draft]\n---\n\n# 内存草稿\n';
+    files.set(normKey(notePath), 'DISK_STALE_VERSION');
+    const dispatches = [];
+    w.Viewer.activeTab = { id: 'tab-cm', path: notePath, name: 'cm-note.md', content: cmDoc };
+    w.Viewer.cm = {
+      view: {
+        state: {
+          doc: {
+            get length() { return cmDoc.length; },
+            toString: () => cmDoc,
+          },
+          sliceDoc: (a, b) => cmDoc.slice(a, b),
+        },
+        dispatch({ changes }) {
+          dispatches.push(changes);
+          const list = Array.isArray(changes) ? changes : [changes];
+          for (const ch of [...list].sort((a, b) => b.from - a.from)) {
+            cmDoc = cmDoc.slice(0, ch.from) + ch.insert + cmDoc.slice(ch.to);
+          }
+        },
+      },
+    };
+
+    await w.StudyPanel.importLocalVideo('D:\\courses\\lecture1.mp4');
+    await w.StudyPanel.seek(95);
+    await w.StudyPanel.addQuickNote('优先走 CM 增量更新');
+    assert(dispatches.length > 0, '通过 CM view.dispatch 写入而非直写磁盘');
+    assert.equal(files.get(normKey(notePath)), 'DISK_STALE_VERSION', '不绕过 CM 覆盖磁盘版本');
+    assert(cmDoc.includes('title: CM 内存版') && cmDoc.includes('tags: [draft]'), 'CM 内存原有 Frontmatter 保留');
+    assert(cmDoc.includes('- [01:35](#study-seek=95) 优先走 CM 增量更新'), 'CM 内存正文追加速记');
+  });
+
+  await runTest('单视频自动记忆与同 url/path 去重更新、插入即自动绑定到当前笔记', async ({ w, files, normKey }) => {
+    const notePath = 'D:\\study_proj\\custom-note.md';
+    files.set(normKey(notePath), '---\ntitle: 自定义笔记\n---\n\n## 记录\n');
+    await w.StudyPanel.openOrCreateArtifact('custom-note.md');
+    await w.StudyPanel.onActiveFileChange({ path: notePath, name: 'custom-note.md', content: files.get(normKey(notePath)) });
+
+    await w.StudyPanel.syncFromBilibili();
+    await w.StudyPanel.fetchBilibiliSubtitles();
+    await w.StudyPanel.seek(340);
+    await w.StudyPanel.addQuickNote('第一条速记');
+
+    let text = files.get(normKey(notePath));
+    let fm = w.StudyPanel.parseStudyFrontmatter(text);
+    assert.equal(fm.videos.length, 1);
+    assert.equal(fm.videos[0].id, 'v1');
+    assert.equal(fm.videos[0].lastTime, 340);
+    assert(text.includes('- [05:40](#study-seek=340) 第一条速记'), '单视频保持简洁时间戳 [05:40](#study-seek=340)');
+
+    // 同一 BV 号带不同跟踪参数，插入字幕摘录应去重并更新 lastTime
+    await w.StudyPanel.openBilibiliUrl('https://www.bilibili.com/video/BV1Test123456/?spm_id_from=333.999');
+    await w.StudyPanel.seek(560);
+    await w.StudyPanel.insertQuoteIntoNotes({ from: 558, to: 570, text: 'Softmax 权重对 Value 加权求和。' });
+
+    text = files.get(normKey(notePath));
+    fm = w.StudyPanel.parseStudyFrontmatter(text);
+    assert.equal(fm.videos.length, 1, '同 BV 视频自动去重，不重复生成 v2');
+    assert.equal(fm.videos[0].lastTime, 560, '自动更新最新 lastTime');
+    assert(text.includes('- [09:18](#study-seek=558) Softmax 权重对 Value 加权求和。'));
+  });
+
+  await runTest('打开文件自动恢复视频、同路径去重、异步并发保护、普通笔记不打断及非 md 回溯 source.json', async ({ w, d, files, biliSeeks, biliDockCalls, normKey }) => {
+    const bgOpens = [];
+    w.myIDE.study.biliOpenBackground = async (url, tabId, seekSec) => {
+      bgOpens.push({ url, tabId, seekSec });
+      return { ok: true, loading: true, url };
+    };
+    const prevBiliState = w.myIDE.study.biliState;
+    const liveTabUrl = 'https://www.bilibili.com/video/BV1LiveAlready1';
+    w.BrowserPanel.tabs = [
+      { id: 'tab-bing', url: 'https://www.bing.com' },
+      { id: 'tab-live', url: liveTabUrl },
+    ];
+    w.myIDE.study.biliState = async (targetUrl) => {
+      if (targetUrl && targetUrl.includes('BV1LiveAlready1')) {
+        return { ok: true, url: liveTabUrl, title: '已开 B 站课', currentTime: 20, duration: 600, paused: false, playbackRate: 1, hasVideo: true };
+      }
+      if (targetUrl && targetUrl.includes('BV1NotOpenedYet2')) {
+        return { ok: false, errorCode: 'BILI_NOT_OPEN', error: '未打开' };
+      }
+      return prevBiliState(targetUrl);
+    };
+
+    // 准备两门课程的缓存
+    files.set(normKey('D:\\study_proj\\study\\c1\\transcript.json'), JSON.stringify({ cues: [{ from: 100, to: 300, text: '本地课程一字幕' }] }));
+    files.set(normKey('D:\\study_proj\\study\\c1\\outline.json'), JSON.stringify({ sections: [{ from: 0, to: 300, title: '本地课第一章' }] }));
+    files.set(normKey('D:\\study_proj\\study\\c2\\transcript.json'), JSON.stringify({ cues: [{ from: 210, to: 320, text: 'B站课程二字幕' }] }));
+    files.set(normKey('D:\\study_proj\\study\\c3\\source.json'), JSON.stringify({
+      mode: 'local', sourcePath: 'D:\\courses\\lecture3.mp4', title: '课程三图谱课', currentTime: 77, courseDir: 'study/c3',
+    }));
+    files.set(normKey('D:\\study_proj\\study\\c3\\transcript.json'), JSON.stringify({ cues: [{ from: 70, to: 80, text: '课程三字幕' }] }));
+    files.set(normKey('D:\\study_proj\\study\\c3\\diagram.drawio'), '<mxfile/>');
+
+    const noteLocal = 'D:\\study_proj\\study\\c1\\notes.md';
+    const noteLocalText = w.StudyPanel.updateStudyFrontmatter('# 课程一\n', {
+      active: 'v1',
+      videos: [{ id: 'v1', title: '课程一视频', mode: 'local', path: 'D:\\courses\\lecture1.mp4', courseDir: 'study/c1', lastTime: 105 }],
+    }).text;
+    files.set(normKey(noteLocal), noteLocalText);
+
+    // 1. 切换含 study: 的本地视频笔记：自动恢复并停在 lastTime，不自动出声
+    await w.StudyPanel.onActiveFileChange({ path: noteLocal, name: 'notes.md', content: noteLocalText });
+    let st = w.StudyPanel.getState();
+    assert.equal(st.mode, 'local');
+    assert.equal(st.sourcePath, 'D:\\courses\\lecture1.mp4');
+    assert.equal(st.courseDir, 'study/c1');
+    assert.equal(st.currentTime, 105);
+    assert.equal(st.paused, true, '本地视频载入停在 lastTime 不自动出声');
+    assert.equal(st.totalCues, 1);
+    assert.equal(st.outlineCount, 1);
+
+    // 2. 同路径 + 同 study: 去重（编辑正文不重载视频）
+    await w.StudyPanel.seek(142);
+    await w.StudyPanel.onActiveFileChange({ path: noteLocal, name: 'notes.md', content: noteLocalText + '\n新敲的一行笔记' });
+    assert.equal(w.StudyPanel.getState().currentTime, 142, '同路径正文编辑不重置视频进度');
+
+    // 3. 切到普通无 study: 绑定的 .md 文件：不得清空或打断当前视频
+    const plainPath = 'D:\\study_proj\\README.md';
+    files.set(normKey(plainPath), '# 普通说明文档\n\n没有绑定视频');
+    await w.StudyPanel.onActiveFileChange({ path: plainPath, name: 'README.md', content: '# 普通说明文档\n\n没有绑定视频' });
+    st = w.StudyPanel.getState();
+    assert.equal(st.sourcePath, 'D:\\courses\\lecture1.mp4', '切到普通 md 不清空当前视频');
+    assert.equal(st.currentTime, 142, '切到普通 md 不打断当前进度');
+    assert.equal(st.totalCues, 1, '切到普通 md 不清空当前字幕');
+
+    // 4. 异步并发防覆盖：快速从 noteA 切到 noteB，慢回包不覆盖 noteB
+    const origRead = w.myIDE.fs.readFile;
+    w.myIDE.fs.readFile = async (p, enc) => {
+      if (normKey(p).includes('slow-a.md')) {
+        await tick(45);
+      }
+      return origRead(p, enc);
+    };
+    const slowA = 'D:\\study_proj\\slow-a.md';
+    const fastB = 'D:\\study_proj\\fast-b.md';
+    files.set(normKey(slowA), w.StudyPanel.updateStudyFrontmatter('# A\n', {
+      active: 'v1',
+      videos: [{ id: 'v1', title: '慢加载A', mode: 'local', path: 'D:\\courses\\slow.mp4', courseDir: 'study/slow', lastTime: 10 }],
+    }).text);
+    files.set(normKey(fastB), w.StudyPanel.updateStudyFrontmatter('# B\n', {
+      active: 'v1',
+      videos: [{ id: 'v1', title: '快加载B', mode: 'bilibili', url: liveTabUrl, courseDir: 'study/c2', lastTime: 215 }],
+    }).text);
+
+    w.StudyPanel.syncVisible(true);
+    const pSlow = w.StudyPanel.onActiveFileChange({ path: slowA, name: 'slow-a.md' });
+    const pFast = w.StudyPanel.onActiveFileChange({ path: fastB, name: 'fast-b.md' });
+    await Promise.all([pSlow, pFast]);
+    await tick(20);
+    w.myIDE.fs.readFile = origRead;
+
+    st = w.StudyPanel.getState();
+    assert.equal(st.mode, 'bilibili', '并发切换最终保持在 fast-b');
+    assert.equal(st.boundNotePath, 'fast-b.md');
+    assert.equal(st.title, '快加载B');
+    assert.equal(st.currentTime, 215);
+    assert(biliSeeks.some((s) => s.sec === 215), '已有对应 BV 存活标签直接定位到 lastTime');
+    assert(biliDockCalls.some((c) => c.op === 'mount'), '已有 B 站标签自动接管小窗');
+
+    // 5. 尚未打开的 B 站视频自动后台标签定位到对应 BV 与 lastTime
+    const noteNewBili = 'D:\\study_proj\\new-bili.md';
+    const newBiliContent = w.StudyPanel.updateStudyFrontmatter('# 新 B 站课\n', {
+      active: 'v1',
+      videos: [{ id: 'v1', title: '后台加载课', mode: 'bilibili', url: 'https://www.bilibili.com/video/BV1NotOpenedYet2', courseDir: 'study/c2', lastTime: 88 }],
+    }).text;
+    await w.StudyPanel.onActiveFileChange({ path: noteNewBili, name: 'new-bili.md', content: newBiliContent });
+    assert(bgOpens.some((b) => b.url.includes('BV1NotOpenedYet2') && b.seekSec === 88), '未打开的 B 站视频后台定位到 BV 与 lastTime');
+    assert.notEqual(w.App.tool, 'browser', '后台加载不抢占当前编辑主区');
+
+    // 6. 非 .md 文件（.drawio）自动回溯同目录 source.json
+    await w.StudyPanel.onActiveFileChange({ path: 'D:\\study_proj\\study\\c3\\diagram.drawio', name: 'diagram.drawio' });
+    st = w.StudyPanel.getState();
+    assert.equal(st.mode, 'local');
+    assert.equal(st.sourcePath, 'D:\\courses\\lecture3.mp4');
+    assert.equal(st.currentTime, 77);
+    assert.equal(st.totalCues, 1);
+  });
+
+  await runTest('多视频综合学习：追加 v1/v2/v3、顶部胶囊与弹层切换/移除、≥2视频自动带 vN@ 时间戳', async ({ w, d, files, biliSeeks, normKey }) => {
+    const multiNote = 'D:\\study_proj\\multi-review.md';
+    files.set(normKey(multiNote), '---\ntitle: 多视频对比复习\n---\n\n## 总结\n');
+    w.Viewer.activeTab = { id: 'tab-multi', path: multiNote, name: 'multi-review.md' };
+    await w.StudyPanel.onActiveFileChange({ path: multiNote, name: 'multi-review.md', content: files.get(normKey(multiNote)) });
+
+    // 先导入本地视频作为 v1
+    await w.StudyPanel.importLocalVideo('D:\\courses\\lecture1.mp4');
+    await w.StudyPanel.seek(65);
+    await w.StudyPanel.bindCurrentVideoToNote();
+
+    const pill = d.getElementById('study-note-videos-btn');
+    assert(!pill.classList.contains('hidden'), '单视频关联后显示顶部胶囊');
+    assert(!pill.classList.contains('is-multi'), '单视频时不标记多视频高亮');
+    assert.equal(d.getElementById('study-note-videos-id').textContent, 'V1');
+
+    // 再切到 B 站视频，通过「+ 关联当前视频到本笔记」按钮追加为 v2
+    await w.StudyPanel.syncFromBilibili();
+    await w.StudyPanel.fetchBilibiliSubtitles();
+    await w.StudyPanel.seek(257);
+    pill.click();
+    const bindBtn = d.getElementById('study-note-bind-current');
+    assert(bindBtn.textContent.includes('+ 关联当前视频到本笔记'));
+    bindBtn.click();
+    await tick(15);
+
+    assert(pill.classList.contains('is-multi'), '关联 ≥2 个视频后胶囊高亮');
+    assert.equal(d.getElementById('study-note-videos-id').textContent, 'V2');
+    assert.equal(d.getElementById('study-note-videos-cnt').textContent, '2');
+
+    // 验证弹层列出 V1 和 V2
+    const popItems = [...d.querySelectorAll('#study-note-videos-list .study-note-video-item')];
+    assert.equal(popItems.length, 2, '弹层展示 2 个已关联视频');
+    assert(popItems[1].classList.contains('active'));
+
+    // ≥2 个视频时，插入速记与大纲自动带 vN@ 前缀
+    const qRes = await w.StudyPanel.addQuickNote('B 站实现细节对比');
+    assert.equal(qRes.line, '- [V2 04:17](#study-seek=v2@257) B 站实现细节对比');
+    const contentAfterNote = files.get(normKey(multiNote));
+    assert(contentAfterNote.includes('- [V2 04:17](#study-seek=v2@257) B 站实现细节对比'));
+
+    // 点击弹层中的 V1 秒切回本地视频，再移除 V1 退回单视频简洁格式
+    popItems[0].click();
+    await tick(20);
+    let st = w.StudyPanel.getState();
+    assert.equal(st.mode, 'local');
+    assert.equal(st.boundActiveVideoId, 'v1');
+    assert.equal(st.currentTime, 65);
+
+    // 再切回 V2 并追加第三个视频 V3，然后从弹层删除 V3
+    await w.StudyPanel.importLocalVideo('D:\\courses\\lecture3.mp4');
+    await w.StudyPanel.bindCurrentVideoToNote();
+    assert.equal(w.StudyPanel.getState().boundVideos.length, 3);
+    assert.equal(w.StudyPanel.getState().boundActiveVideoId, 'v3');
+
+    await w.StudyPanel.unbindVideoFromNote('v3');
+    st = w.StudyPanel.getState();
+    assert.equal(st.boundVideos.length, 2);
+    assert.equal(st.boundActiveVideoId, 'v1');
+    assert(biliSeeks.length >= 1);
+  });
+
+  await runTest('跨视频时间戳解析与跳播（#study-seek=v2@257 与 study://seek/v2@257 及向下兼容）', async ({ w, d, files, biliSeeks, normKey }) => {
+    assert.deepEqual({ ...w.StudyPanel.parseSeekTarget('#study-seek=257') }, { videoId: '', seconds: 257 });
+    assert.deepEqual({ ...w.StudyPanel.parseSeekTarget('study://seek/257.5') }, { videoId: '', seconds: 257.5 });
+    assert.deepEqual({ ...w.StudyPanel.parseSeekTarget('#study-seek=v2@257') }, { videoId: 'v2', seconds: 257 });
+    assert.deepEqual({ ...w.StudyPanel.parseSeekTarget('study://seek/V3@42') }, { videoId: 'v3', seconds: 42 });
+
+    const notePath = 'D:\\study_proj\\cross-seek.md';
+    const noteText = w.StudyPanel.updateStudyFrontmatter('# 跨视频笔记\n', {
+      active: 'v1',
+      videos: [
+        { id: 'v1', title: '本地基础篇', mode: 'local', path: 'D:\\courses\\lecture1.mp4', courseDir: 'study/c1', lastTime: 15 },
+        { id: 'v2', title: 'B站进阶篇', mode: 'bilibili', url: 'https://www.bilibili.com/video/BV1Test123456', courseDir: 'study/c2', lastTime: 40 },
+      ],
+    }).text;
+    files.set(normKey(notePath), noteText);
+    files.set(normKey('D:\\study_proj\\study\\c2\\transcript.json'), JSON.stringify({
+      cues: [{ from: 250, to: 265, text: '跨视频跳播到的 B 站字幕句' }],
+    }));
+
+    await w.StudyPanel.onActiveFileChange({ path: notePath, name: 'cross-seek.md', content: noteText });
+    assert.equal(w.StudyPanel.getState().mode, 'local');
+
+    // 点击 #study-seek=v2@257 链接：自动切到 v2（B站）并跳播到 257 秒
+    const a2 = d.createElement('a');
+    a2.href = '#study-seek=v2@257';
+    a2.textContent = 'V2 04:17';
+    d.body.appendChild(a2);
+    a2.click();
+    await tick(25);
+
+    let st = w.StudyPanel.getState();
+    assert.equal(st.mode, 'bilibili', '点击 v2@257 自动切换到 v2 B站模式');
+    assert.equal(st.boundActiveVideoId, 'v2');
+    assert.equal(st.currentTime, 257);
+    assert.equal(biliSeeks.at(-1).sec, 257, '精准触发 biliSeek(257)');
+    assert.equal(st.activeCue?.text, '跨视频跳播到的 B 站字幕句');
+
+    // 再点击 study://seek/v1@185 跳回本地 v1 并到 185 秒
+    const a1 = d.createElement('a');
+    a1.href = 'study://seek/v1@185';
+    a1.textContent = 'V1 03:05';
+    d.body.appendChild(a1);
+    a1.click();
+    await tick(25);
+
+    st = w.StudyPanel.getState();
+    assert.equal(st.mode, 'local', '点击 study://seek/v1@185 自动切回本地 v1');
+    assert.equal(st.boundActiveVideoId, 'v1');
+    assert.equal(st.currentTime, 185);
+  });
+
+  await runTest('多视频 AI 上下文、AiWorkbench 状态与集成契约检查', async ({ w, files, aiCalls, normKey }) => {
+    const notePath = 'D:\\study_proj\\notes\\ai-multi.md';
+    const noteText = w.StudyPanel.updateStudyFrontmatter('# 多视频 AI 总结\n', {
+      active: 'v2',
+      videos: [
+        { id: 'v1', title: '视频一：基础', mode: 'local', path: 'D:\\courses\\lecture1.mp4', courseDir: 'study/v1', lastTime: 120 },
+        { id: 'v2', title: '视频二：进阶', mode: 'bilibili', url: 'https://www.bilibili.com/video/BV1Test123456', courseDir: 'study/v2', lastTime: 257 },
+      ],
+    }).text;
+    files.set(normKey(notePath), noteText);
+    files.set(normKey('D:\\study_proj\\study\\v2\\transcript.json'), JSON.stringify({
+      cues: [{ from: 250, to: 265, text: '多视频 AI 问答字幕' }],
+    }));
+
+    await w.StudyPanel.onActiveFileChange({ path: notePath, name: 'ai-multi.md', content: noteText });
+    await w.StudyPanel.askAi('summary');
+    assert.equal(aiCalls.length, 1);
+    assert(aiCalls[0].prompt.includes('v1@') && aiCalls[0].prompt.includes('#study-seek=v2@'), '多视频 AI 提示词明确指示使用 [V1 mm:ss](#study-seek=v1@秒数) 格式');
+    assert(aiCalls[0].prompt.includes('notes/ai-multi.md'), '总结目标指向当前绑定笔记');
+    const payload = JSON.parse(aiCalls[0].attachment.content);
+    assert.equal(payload.boundNotePath, 'notes/ai-multi.md');
+    assert.equal(payload.activeVideoId, 'v2');
+    assert.equal(payload.boundVideos.length, 2);
+
+    // AiWorkbench study_state 自动带上 boundNotePath 与 boundVideos
+    const wbRes = await w.AiWorkbench.dispatch('operate', {
+      context: { rootId: 'D:\\study_proj' },
+      call: { id: crypto.randomUUID(), name: 'study_state', args: {} },
+    });
+    assert.equal(wbRes.boundNotePath, 'notes/ai-multi.md');
+    assert.equal(wbRes.boundVideos.length, 2);
+
+    // 静态集成契约：app.js / viewer.js / browser.js / main.js / preload.js / study.css
+    const appJs = readRenderer('app.js');
+    const viewerJs = readRenderer('viewer.js');
+    const browserJs = readRenderer('browser.js');
+    const mainJs = readRoot('main.js');
+    const preloadJs = readRoot('preload.js');
+    const cssSrc = readRenderer('study.css');
+    assert(/window\.StudyPanel\?\.onActiveFileChange\?\.\(tab\)/.test(appJs), 'app.js refreshOutline 接入 StudyPanel.onActiveFileChange');
+    assert(/study-seek=\|study:\\\/\\\/seek\\\/\)\(\[a-z0-9_-\]\+@\)\?/.test(viewerJs), 'viewer.js openMdLink 支持跨视频时间戳');
+    assert(/replaceTabContent/.test(viewerJs), 'viewer.js 暴露 replaceTabContent');
+    assert(/ensureBackgroundTab/.test(browserJs), 'browser.js 暴露 ensureBackgroundTab');
+    assert(/study:bili-open-background/.test(mainJs) && /biliOpenBackground:/.test(preloadJs), 'main.js / preload.js 支持 B 站后台标签定位');
+    assert(!/#fff\b|#000\b|#0a0c10\b/i.test(cssSrc), 'study.css 新增样式仍严禁硬编码主题颜色');
+  });
+
   console.log('学习工作台 ' + passed + ' 通过 / 0 失败');
 })().catch((err) => {
   console.error(err);

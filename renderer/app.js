@@ -1498,7 +1498,10 @@ const App = (() => {
   // 项目切换/打开后的 Git 扫描延迟（大项目打开不卡首屏；测试置 0）
   let gitRefreshDelay = 800;
   let gitScanTimer = null;
-  async function refreshOutline(tab) { if (activeTool === 'outline') await Outline.refresh(tab); }
+  async function refreshOutline(tab) {
+    window.StudyPanel?.onActiveFileChange?.(tab);
+    if (activeTool === 'outline') await Outline.refresh(tab);
+  }
 
   const WORKBENCH_LAYOUT_KEY = 'myide-workbench-layout:v1';
   const WORKBENCH_LAYOUTS = ['default', 'ai-center', 'files-left', 'study-right'];
