@@ -21,6 +21,7 @@ function createService({ createView, getWindow }) {
     ensure,
     detachAll,
     owns: view => { for (const v of views.values()) if (v === view) return true; return false; },
+    list: () => [...views.values()],
     get active() { return views.get(activeId) || null; }, get activeId() { return activeId; },
     select(id) { if (this.active && activeId !== id) detach(this.active); activeId = id; return this.active; },
     activate(id) { const next = ensure(id); if (this.active && this.active !== next) detach(this.active); activeId = id; return next; },
