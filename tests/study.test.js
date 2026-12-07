@@ -31,6 +31,8 @@ function createFixture(options = {}) {
   const biliDockCalls = [];
   const browserCalls = [];
   const shellCalls = [];
+  const fsChangedCbs = [];
+  const onBiliDockKeyCbs = [];
   let biliStateCalls = 0;
   let workbenchLayout = 'default';
 
@@ -150,7 +152,7 @@ function createFixture(options = {}) {
         binaryFiles.set(normKey(p), b64);
         return { ok: true };
       },
-      onChanged: () => {},
+      onChanged: (cb) => { if (typeof cb === 'function') fsChangedCbs.push(cb); },
     },
     study: {
       pickVideo: async () => 'D:\\courses\\lecture1.mp4',
@@ -211,10 +213,15 @@ function createFixture(options = {}) {
         biliDockCalls.push({ op: 'bounds', rect });
         return { ok: true };
       },
+      biliDockRefresh: async () => {
+        biliDockCalls.push({ op: 'refresh' });
+        return { ok: true };
+      },
       biliDockHide: async () => {
         biliDockCalls.push({ op: 'hide' });
         return { ok: true };
       },
+      onBiliDockKey: (cb) => { if (typeof cb === 'function') onBiliDockKeyCbs.push(cb); },
     },
     ai: {
       workbenchVerify: async () => ({ ok: true }),
@@ -241,10 +248,16 @@ function createFixture(options = {}) {
   if (miniSlot) {
     miniSlot.getBoundingClientRect = () => ({ left: 46, top: 140, width: 310, height: 174, right: 356, bottom: 314 });
   }
+  const theaterSlot = d.getElementById('study-theater-slot');
+  if (theaterSlot) {
+    theaterSlot.getBoundingClientRect = () => ({ left: 160, top: 80, width: 960, height: 540, right: 1120, bottom: 620 });
+  }
 
   return {
     w, d, files, binaryFiles, openedFiles, toasts, aiCalls, biliSeeks, biliRates,
     biliSubCalls, biliDockCalls, browserCalls, shellCalls, getBiliStateCalls: () => biliStateCalls,
+    triggerFsChanged: (info) => fsChangedCbs.forEach((cb) => cb(info)),
+    triggerBiliDockKey: (key) => onBiliDockKeyCbs.forEach((cb) => cb(key)),
     normKey, close: () => { w.StudyPanel.syncVisible(false); w.close(); },
   };
 }
@@ -339,9 +352,9 @@ async function runTest(name, fn, options) {
     assert(notes.includes('![关键帧 05:40](frames/frame-05-40-'), '同课程 notes.md 插入相对路径 frames/... 保持整夹可迁移');
     assert(notes.includes('[05:40](#study-seek=340)'), 'notes.md 包含可点击时间戳');
 
-    const thumbBtn = d.getElementById('study-bili-thumb');
-    assert(!thumbBtn.classList.contains('hidden'), 'B 站模式截帧后显示缩略图预览');
-    assert.equal(d.getElementById('study-frame-count').textContent, '1 帧');
+    assert.equal(d.getElementById('study-bili-thumb'), null, 'C2 减法移除占高度的最近截帧大卡片');
+    assert(!d.getElementById('study-frame-count').classList.contains('hidden'), '截帧后显示角标计数');
+    assert.equal(d.getElementById('study-frame-count').textContent, '1');
     assert.equal(d.getElementById('study-open-last-frame').disabled, false);
 
     d.getElementById('study-bili-open-browser').click();
@@ -646,11 +659,236 @@ async function runTest(name, fn, options) {
     assert(/ipcMain\.handle\('study:bili-rate'/.test(mainSrc), 'main.js 注册 study:bili-rate');
     assert(/ipcMain\.handle\('study:bili-dock-mount'/.test(mainSrc), 'main.js 注册 study:bili-dock-mount');
     assert(/ipcMain\.handle\('study:bili-dock-bounds'/.test(mainSrc), 'main.js 注册 study:bili-dock-bounds');
+    assert(/ipcMain\.handle\('study:bili-dock-refresh'/.test(mainSrc), 'main.js 注册 study:bili-dock-refresh');
     assert(/ipcMain\.handle\('study:bili-dock-hide'/.test(mainSrc), 'main.js 注册 study:bili-dock-hide');
+    assert(/\.bpx-player-video-wrap/.test(mainSrc) && /\.bpx-player-video-area/.test(mainSrc) && /\.bpx-player-video-perch/.test(mainSrc) && /object-fit:\s*contain/.test(mainSrc), 'STUDY_BILI_MINI_CSS 加固视频容器与 object-fit: contain');
+    assert(/setBackgroundThrottling\(false\)/.test(mainSrc) && /invalidate\(\)/.test(mainSrc) && /dispatchEvent\(new Event\('resize'\)\)/.test(mainSrc), 'main.js 停靠唤醒 --disable-gpu 画面合成');
+    assert(/did-navigate/.test(mainSrc) && /did-navigate-in-page/.test(mainSrc), 'main.js 监听导航变化自动补注小窗 CSS');
     assert(/removeInsertedCSS/.test(mainSrc), 'main.js 支持小窗退出时还原页面 CSS');
-    assert(/biliRate:/.test(preloadSrc) && /biliDockMount:/.test(preloadSrc) && /biliDockHide:/.test(preloadSrc), 'preload.js 暴露 biliRate 与小窗停靠 API');
+    assert(/biliRate:/.test(preloadSrc) && /biliDockMount:/.test(preloadSrc) && /biliDockRefresh:/.test(preloadSrc) && /onBiliDockKey:/.test(preloadSrc) && /biliDockHide:/.test(preloadSrc), 'preload.js 暴露 biliRate 与小窗停靠/刷新/按键 API');
     assert(!/#fff\b|#000\b|#0a0c10\b/i.test(cssSrc), 'study.css 严禁硬编码主题颜色');
     assert(/tabular-nums/.test(cssSrc), 'study.css 数值计时启用 tabular-nums');
+  });
+
+  await runTest('parseOutlineJson 兼容 chapters/items 数组、start_time/end_time 及 mm:ss / hh:mm:ss 格式', async ({ w }) => {
+    const parseOutline = w.StudyPanel.parseOutlineJson;
+    const ch = parseOutline(JSON.stringify({
+      chapters: [
+        { start_time: '05:40', end_time: '09:15', title: '点积打分', description: '计算 Query 与 Key 相似度', tags: ['Attention'] },
+        { start_time: '01:02:05', end_time: '01:05:00', heading: '多头投影' },
+        { start_time: '', title: '无效空时间' },
+      ],
+    }));
+    assert.equal(ch.sections.length, 2);
+    assert.equal(ch.sections[0].from, 340);
+    assert.equal(ch.sections[0].to, 555);
+    assert.equal(ch.sections[0].summary, '计算 Query 与 Key 相似度');
+    assert.deepEqual([...ch.sections[0].keywords], ['Attention']);
+    assert.equal(ch.sections[1].from, 3725);
+    assert.equal(ch.sections[1].to, 3900);
+    assert.equal(ch.sections[1].title, '多头投影');
+
+    const items = parseOutline(JSON.stringify({
+      generatedBy: 'auto',
+      items: [{ startTime: 30, endTime: 95, name: '开篇引入' }],
+    }));
+    assert.equal(items.source, 'auto');
+    assert.equal(items.sections[0].from, 30);
+    assert.equal(items.sections[0].to, 95);
+    assert.equal(items.sections[0].title, '开篇引入');
+  });
+
+  await runTest('fs:changed 仅传 { root } 时防抖刷新当前课程大纲并保留进度/模式/搜索词，切换大纲 Tab 与刷新按钮生效', async ({ w, d, files, triggerFsChanged, normKey }) => {
+    await w.StudyPanel.syncFromBilibili();
+    await w.StudyPanel.fetchBilibiliSubtitles();
+    await w.StudyPanel.seek(340);
+    const searchInput = d.getElementById('study-sub-search');
+    searchInput.value = 'Query';
+    searchInput.dispatchEvent(new w.Event('input', { bubbles: true }));
+    w.StudyPanel.setSubView('outline');
+    assert.equal(w.StudyPanel.getState().outlineCount, 0);
+
+    files.set(normKey('D:\\study_proj\\study\\Transformer-原理精讲-123456\\outline.json'), JSON.stringify({
+      chapters: [
+        { start_time: '00:00', end_time: '03:00', title: 'RNN 瓶颈' },
+        { start_time: '03:00', end_time: '08:00', title: 'Query 与 Key 注意力' },
+      ],
+    }));
+
+    // 非当前工程路径应忽略
+    triggerFsChanged({ root: 'D:\\other_proj' });
+    await tick(420);
+    assert.equal(w.StudyPanel.getState().outlineCount, 0, '非当前工程 fs:changed 不误触发重载');
+
+    // 当前工程仅携带 { root }，快速连发防抖后刷新，且保留当前进度/模式/搜索词
+    triggerFsChanged({ root: 'D:\\study_proj' });
+    triggerFsChanged({ root: 'D:\\study_proj' });
+    await tick(420);
+
+    const st = w.StudyPanel.getState();
+    assert.equal(st.outlineCount, 2, '仅传 { root } 时防抖自动加载当前课程 outline.json');
+    assert.equal(st.mode, 'bilibili', '保留当前模式');
+    assert.equal(st.currentTime, 340, '保留当前播放进度');
+    assert.equal(st.filter, 'Query', '保留当前搜索词');
+    const cards = [...d.querySelectorAll('.study-outline-card')];
+    assert.equal(cards.length, 1, '保留搜索词并高亮匹配的大纲卡片');
+    assert(cards[0].textContent.includes('Query'));
+
+    // 切换大纲 Tab 自动触发刷新 + 刷新大纲图标按钮手动刷新
+    searchInput.value = '';
+    searchInput.dispatchEvent(new w.Event('input', { bubbles: true }));
+    w.StudyPanel.setSubView('cues');
+    files.set(normKey('D:\\study_proj\\study\\Transformer-原理精讲-123456\\outline.json'), JSON.stringify({
+      sections: [
+        { from: 0, to: 180, title: '第一章' },
+        { from: 180, to: 420, title: '第二章' },
+        { from: 420, to: 600, title: '第三章' },
+      ],
+    }));
+    d.querySelector('.study-sub-tab[data-sub-view="outline"]').click();
+    await tick(30);
+    assert.equal(w.StudyPanel.getState().outlineCount, 3, '切到大纲 Tab 自动加载最新 outline.json');
+
+    files.set(normKey('D:\\study_proj\\study\\Transformer-原理精讲-123456\\outline.json'), JSON.stringify({
+      sections: [{ from: 0, to: 600, title: '合并章节' }],
+    }));
+    const refreshBtn = d.getElementById('study-outline-refresh');
+    assert(!refreshBtn.classList.contains('hidden'), '大纲视图下显示刷新大纲图标按钮');
+    refreshBtn.click();
+    await tick(20);
+    assert.equal(w.StudyPanel.getState().outlineCount, 1, '点击刷新大纲按钮立即读取最新 outline.json');
+  });
+
+  await runTest('浮层不重叠不拆小窗（右侧 AI 面板/底栏不黑屏），重叠浮层让位，支持角标刷新画面', async ({ w, d, biliDockCalls }) => {
+    w.StudyPanel.syncVisible(true);
+    await w.StudyPanel.syncFromBilibili();
+    await w.StudyPanel.openBilibiliUrl('https://www.bilibili.com/video/BV1Test123456');
+    await w.StudyPanel.openOrCreateArtifact('notes');
+    await tick(30);
+    assert.equal(w.StudyPanel.getState().biliDockMounted, true);
+
+    // 1. 右侧 AI 面板弹层 & 底部状态栏字体面板与小窗无几何重叠 -> 不应拆装小窗
+    biliDockCalls.length = 0;
+    const permPop = d.createElement('div');
+    permPop.className = 'ai-perm-pop';
+    permPop.getBoundingClientRect = () => ({ left: 900, top: 200, width: 260, height: 200, right: 1160, bottom: 400 });
+    d.getElementById('ai-panel').appendChild(permPop);
+    const sb = d.getElementById('statusbar');
+    sb.classList.add('sb-fonts-open');
+    sb.getBoundingClientRect = () => ({ left: 0, top: 860, width: 1200, height: 24, right: 1200, bottom: 884 });
+
+    await w.StudyPanel.syncDock();
+    assert.equal(biliDockCalls.some((c) => c.op === 'hide'), false, '不重叠浮层不触发 biliDockHide');
+    assert.equal(w.StudyPanel.getState().biliDockMounted, true);
+
+    // 2. 与小窗矩形发生重叠的浮层 -> 隐藏让位，关闭后自动恢复
+    const ctxMenu = d.getElementById('ctx-menu');
+    ctxMenu.classList.remove('hidden');
+    ctxMenu.getBoundingClientRect = () => ({ left: 100, top: 180, width: 180, height: 140, right: 280, bottom: 320 });
+    await w.StudyPanel.syncDock();
+    assert(biliDockCalls.some((c) => c.op === 'hide'), '矩形重叠时隐藏小窗让位');
+    assert.equal(w.StudyPanel.getState().biliDockMounted, false);
+
+    biliDockCalls.length = 0;
+    ctxMenu.classList.add('hidden');
+    await w.StudyPanel.syncDock();
+    assert(biliDockCalls.some((c) => c.op === 'mount'), '重叠浮层关闭后恢复小窗');
+    assert.equal(w.StudyPanel.getState().biliDockMounted, true);
+
+    // 3. 小窗角落刷新画面兜底按钮
+    biliDockCalls.length = 0;
+    d.getElementById('study-bili-refresh-btn').click();
+    await tick(20);
+    assert(biliDockCalls.some((c) => c.op === 'refresh'), '点击刷新画面触发 biliDockRefresh');
+  });
+
+  await runTest('剧场纯播放器放大（B 站复用 studyMiniView setBounds 不重载、本地视频移入大画布、F/Esc/双击进出）', async ({ w, d, files, biliDockCalls, browserCalls, biliSeeks, biliRates, triggerBiliDockKey, normKey }) => {
+    // 1. B 站模式：小窗 -> 剧场放大 -> 顶部控制/速记/截帧 -> Esc 缩回小窗
+    w.StudyPanel.syncVisible(true);
+    await w.StudyPanel.syncFromBilibili();
+    await w.StudyPanel.openBilibiliUrl('https://www.bilibili.com/video/BV1Test123456');
+    await w.StudyPanel.openOrCreateArtifact('notes');
+    await tick(30);
+    assert.equal(w.StudyPanel.getState().biliDockMounted, true);
+
+    biliDockCalls.length = 0;
+    browserCalls.length = 0;
+    d.getElementById('study-bili-theater-btn').click();
+    await tick(20);
+
+    const theater = d.getElementById('study-theater');
+    assert.equal(w.StudyPanel.getState().theaterMode, true, '进入剧场放大模式');
+    assert(!theater.classList.contains('hidden'), '展示应用内剧场放大层');
+    assert.equal(browserCalls.length, 0, '不回跳 B 站原网页');
+    assert.equal(biliDockCalls.some((c) => c.op === 'hide' || c.op === 'mount'), false, '复用同一个存活 studyMiniView，不拆不重载');
+    const theaterBounds = biliDockCalls.find((c) => c.op === 'bounds');
+    assert(theaterBounds && theaterBounds.rect.width === 960 && theaterBounds.rect.height === 540, '直接将 studyMiniView bounds 切换到剧场大画布');
+
+    // 剧场控制条交互：倍速 / ±5s / 速记 / 截帧
+    d.getElementById('study-theater-speed').click();
+    await tick(5);
+    assert.equal(biliRates.at(-1), 1.25);
+    d.getElementById('study-theater-fwd5').click();
+    await tick(5);
+    assert.equal(biliSeeks.at(-1).sec, 345);
+    const theaterNote = d.getElementById('study-theater-note');
+    theaterNote.value = '剧场速记验证';
+    theaterNote.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await tick(20);
+    const notesAfter = files.get(normKey('D:\\study_proj\\study\\Transformer-原理精讲-123456\\notes.md'));
+    assert(notesAfter.includes('剧场速记验证'), '剧场顶部控制条速记直接写入课程笔记');
+
+    // Esc 缩回小窗
+    biliDockCalls.length = 0;
+    d.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await tick(20);
+    assert.equal(w.StudyPanel.getState().theaterMode, false, 'Esc 缩回小窗');
+    assert(theater.classList.contains('hidden'));
+    const miniBounds = biliDockCalls.find((c) => c.op === 'bounds');
+    assert(miniBounds && miniBounds.rect.width === 310 && miniBounds.rect.height === 174, '退出剧场无缝还原到左侧小窗 bounds');
+
+    // B站视图聚焦时主进程转发的 study:bili-dock-key ('escape') 也可退出剧场
+    d.getElementById('study-bili-mini-slot').dispatchEvent(new w.MouseEvent('dblclick', { bubbles: true }));
+    await tick(20);
+    assert.equal(w.StudyPanel.getState().theaterMode, true, '双击 B 站小窗槽位进入剧场放大');
+    w.StudyPanel.syncVisible(true);
+    // 触发主进程转发 escape
+    if (typeof triggerBiliDockKey === 'function') triggerBiliDockKey('escape');
+    await tick(20);
+    assert.equal(w.StudyPanel.getState().theaterMode, false, 'WebContentsView 内按 Esc 也能缩回小窗');
+
+    // 2. 本地视频模式：F 键进入剧场，移动同一个 <video>，双击槽位退出并还原
+    await w.StudyPanel.importLocalVideo('D:\\courses\\lecture1.mp4');
+    const videoEl = d.getElementById('study-video');
+    const panel = d.getElementById('panel-study');
+    panel.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'f', bubbles: true, cancelable: true }));
+    await tick(10);
+    assert.equal(w.StudyPanel.getState().theaterMode, true, '快捷键 F 进入本地视频剧场模式');
+    assert(d.getElementById('study-theater-slot').contains(videoEl), '本地 <video> 移入剧场槽位');
+
+    d.getElementById('study-theater-slot').dispatchEvent(new w.MouseEvent('dblclick', { bubbles: true }));
+    await tick(10);
+    assert.equal(w.StudyPanel.getState().theaterMode, false, '双击视频区退出剧场模式');
+    assert(d.getElementById('study-video-wrap').contains(videoEl), '退出时 <video> 无缝还原回左侧小窗');
+  });
+
+  await runTest('C2 减法重构：有视频源默认收起 URL 输入框，可按需展开换源及更多/同步菜单', async ({ w, d }) => {
+    w.StudyPanel.setMode('bilibili');
+    const drawer = d.getElementById('study-source-drawer');
+    assert(!drawer.classList.contains('hidden'), '尚无 B 站源时展开换源/链接输入框');
+
+    await w.StudyPanel.syncFromBilibili();
+    assert(drawer.classList.contains('hidden'), '同步到视频源后默认收起 URL 输入框');
+
+    d.getElementById('study-source-toggle').click();
+    assert(!drawer.classList.contains('hidden'), '点击顶栏换源/链接图标按需展开');
+    assert(d.getElementById('study-bili-open-browser'), '原网页图标收进换源区');
+
+    d.getElementById('study-more-btn').click();
+    const morePop = d.getElementById('study-more-pop');
+    assert(!morePop.classList.contains('hidden'), '点击播控栏更多按钮展开低频同步/准备动作');
+    assert(morePop.contains(d.getElementById('study-bili-sync')));
+    assert(morePop.contains(d.getElementById('study-bili-fetch-sub')));
   });
 
   await runTest('AiWorkbench study 模块（供 DSH / Codex / 标准助手）5 个工具全链路校验', async ({ w, openedFiles, files, normKey }) => {

@@ -13,7 +13,9 @@ contextBridge.exposeInMainWorld('myIDE', {
     biliCapture: () => ipcRenderer.invoke('study:bili-capture'),
     biliDockMount: (rect) => ipcRenderer.invoke('study:bili-dock-mount', rect),
     biliDockBounds: (rect) => ipcRenderer.invoke('study:bili-dock-bounds', rect),
+    biliDockRefresh: () => ipcRenderer.invoke('study:bili-dock-refresh'),
     biliDockHide: () => ipcRenderer.invoke('study:bili-dock-hide'),
+    onBiliDockKey: (cb) => { const fn = (_e, key) => cb(key); ipcRenderer.on('study:bili-dock-key', fn); return () => ipcRenderer.removeListener('study:bili-dock-key', fn); },
   },
   htmlPreview: {
     open: request => ipcRenderer.invoke('html-preview:open',request),

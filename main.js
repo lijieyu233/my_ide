@@ -645,6 +645,10 @@ function createBwView(tabId) {
     else if (k === 'f11' && !input.control && !input.alt && !input.shift) cmd = 'fullscreen';
     else if (k === 'f10' && !input.control && !input.alt && !input.shift) cmd = 'immersive';
     else if (k === 'escape' && browserFullscreen.active) cmd = 'exit-fullscreen';
+    else if (k === 'escape' && !input.control && !input.alt && !input.meta && !input.shift && view === studyMiniView) {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('study:bili-dock-key', 'escape');
+      return;
+    }
     if (cmd) {
       ev.preventDefault();
       if (mainWindow) mainWindow.webContents.send('browser:cmd', cmd);
@@ -674,9 +678,23 @@ function createBwView(tabId) {
   wc.on('did-navigate', (_e, url) => {
     bwPendingUrls.delete(view);
     bwFailedUrls.delete(view);
+    studyMiniCssKeys.delete(wc);
+    if (view === studyMiniView) {
+      void ensureStudyMiniCss(view).then(() => wakeStudyMiniView(view));
+    }
     push({ navigated: true, url });
   });
-  wc.on('did-navigate-in-page', (_e, url) => push({ navigated: true, inPage: true, url }));
+  wc.on('did-navigate-in-page', (_e, url) => {
+    if (view === studyMiniView) {
+      void ensureStudyMiniCss(view).then(() => wakeStudyMiniView(view));
+    }
+    push({ navigated: true, inPage: true, url });
+  });
+  wc.on('dom-ready', () => {
+    if (view === studyMiniView) {
+      void ensureStudyMiniCss(view).then(() => wakeStudyMiniView(view));
+    }
+  });
   wc.on('page-title-updated', (_e, title) => push({ title }));
   wc.on('page-favicon-updated', (_e, icons) => push({favicon:icons[0] || ''}));
   wc.on('did-start-loading', () => push({ loading: true }));
@@ -937,18 +955,83 @@ ipcMain.handle('fs:pickImage', async () => {
 // ---------- 学习工作台 IPC（本地视频/字幕选择 + B 站内置浏览器联动 + 左上角小窗停靠）----------
 const studyBiliSubtitles = require('./src/main/browser/browser-subtitles').createService();
 let studyMiniView = null;
+let studyMiniDockSeq = 0;
 const studyMiniCssKeys = new WeakMap();
 const STUDY_BILI_MINI_CSS = `
-html, body { overflow: hidden !important; background: #000 !important; }
+html, body {
+  overflow: hidden !important;
+  background: #000 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+}
 #biliMainHeader, .bili-header, .right-container, .bpx-player-sending-area,
 #comment, #commentapp, .video-toolbar-container, .video-info-container,
-.left-container-under-player, .ad-report, .pop-live-small-mode { display: none !important; }
-#bilibili-player, .bpx-player-container, .player-wrap, #playerWrap {
+.left-container-under-player, .ad-report, .pop-live-small-mode,
+.bpx-player-auxiliary-area, .bpx-player-mini-warp, .fixed-sidenav-storage { display: none !important; }
+#bilibili-player, .bpx-player-container, .bpx-player-primary-area, .player-wrap, #playerWrap {
   position: fixed !important; inset: 0 !important;
   width: 100vw !important; height: 100vh !important;
+  min-width: 100vw !important; min-height: 100vh !important;
   max-width: none !important; max-height: none !important;
-  margin: 0 !important; z-index: 2147483640 !important;
+  margin: 0 !important; padding: 0 !important;
+  z-index: 2147483640 !important;
+  background: #000 !important;
+}
+.bpx-player-video-area {
+  position: fixed !important; inset: 0 !important;
+  width: 100vw !important; height: 100vh !important;
+  visibility: visible !important; opacity: 1 !important;
+}
+.bpx-player-video-wrap, .bpx-player-video-perch {
+  position: absolute !important; inset: 0 !important;
+  width: 100% !important; height: 100% !important;
+  max-width: none !important; max-height: none !important;
+  visibility: visible !important; opacity: 1 !important;
+}
+.bpx-player-video-wrap video, .bpx-player-video-area video, .bpx-player-video-perch video,
+#bilibili-player video, .bpx-player-container video, bwp-video {
+  width: 100% !important; height: 100% !important;
+  max-width: none !important; max-height: none !important;
+  object-fit: contain !important;
+  display: block !important;
+  visibility: visible !important; opacity: 1 !important;
 }`;
+async function ensureStudyMiniCss(view, { force = false } = {}) {
+  const wc = view?.webContents;
+  if (!wc || wc.isDestroyed()) return;
+  if (force) {
+    const prevKey = studyMiniCssKeys.get(wc);
+    if (prevKey) {
+      studyMiniCssKeys.delete(wc);
+      await wc.removeInsertedCSS(prevKey).catch(() => {});
+    }
+  }
+  if (!studyMiniCssKeys.has(wc)) {
+    try {
+      const key = await wc.insertCSS(STUDY_BILI_MINI_CSS);
+      if (key) studyMiniCssKeys.set(wc, key);
+    } catch {}
+  }
+}
+function wakeStudyMiniView(view) {
+  const wc = view?.webContents;
+  if (!wc || wc.isDestroyed()) return;
+  try {
+    if (typeof wc.setBackgroundThrottling === 'function') wc.setBackgroundThrottling(false);
+  } catch {}
+  try {
+    if (typeof wc.invalidate === 'function') wc.invalidate();
+  } catch {}
+  try {
+    const p = wc.executeJavaScript(
+      "try{window.dispatchEvent(new Event('resize'));const v=document.querySelector('video');if(v){v.style.transform='translateZ(0)';requestAnimationFrame(()=>{v.style.transform='';});}}catch{}",
+      false
+    );
+    if (p && typeof p.catch === 'function') p.catch(() => {});
+  } catch {}
+}
 function isBiliWebContents(wc) {
   if (!wc || wc.isDestroyed()) return false;
   try {
@@ -999,6 +1082,7 @@ function detachBrowserExceptMiniDock() {
   }
 }
 function releaseStudyMiniDock({ keepView = null } = {}) {
+  studyMiniDockSeq++;
   const target = studyMiniView;
   studyMiniView = null;
   const restoreTarget = keepView || target;
@@ -1028,6 +1112,7 @@ ipcMain.handle('study:bili-dock-mount', async (event, rect) => {
   if (studyMiniView && studyMiniView !== view) {
     releaseStudyMiniDock();
   }
+  const seq = ++studyMiniDockSeq;
   const cv = mainWindow.contentView;
   if (cv && Array.isArray(cv.children)) {
     for (const child of [...cv.children]) {
@@ -1036,6 +1121,9 @@ ipcMain.handle('study:bili-dock-mount', async (event, rect) => {
       }
     }
   }
+  try {
+    if (typeof view.webContents.setBackgroundThrottling === 'function') view.webContents.setBackgroundThrottling(false);
+  } catch {}
   applyBwBounds(view, rect);
   if (cv) {
     const overlays = Array.isArray(cv.children) ? cv.children.filter((c) => c !== view && !browserTabViews.owns(c)) : [];
@@ -1045,13 +1133,12 @@ ipcMain.handle('study:bili-dock-mount', async (event, rect) => {
       try { cv.addChildView(aiApprovalView); } catch {}
     }
   }
-  if (!studyMiniCssKeys.has(view.webContents)) {
-    try {
-      const key = await view.webContents.insertCSS(STUDY_BILI_MINI_CSS);
-      if (key) studyMiniCssKeys.set(view.webContents, key);
-    } catch {}
-  }
   studyMiniView = view;
+  await ensureStudyMiniCss(view);
+  if (seq !== studyMiniDockSeq || studyMiniView !== view || view.webContents.isDestroyed()) {
+    return { ok: false, stale: true };
+  }
+  wakeStudyMiniView(view);
   return { ok: true, url: view.webContents.getURL(), title: view.webContents.getTitle() || '' };
 });
 ipcMain.handle('study:bili-dock-bounds', (event, rect) => {
@@ -1064,6 +1151,17 @@ ipcMain.handle('study:bili-dock-bounds', (event, rect) => {
     return { ok: false, error: '小窗容器尺寸无效' };
   }
   applyBwBounds(studyMiniView, rect);
+  wakeStudyMiniView(studyMiniView);
+  return { ok: true };
+});
+ipcMain.handle('study:bili-dock-refresh', async (event) => {
+  if (event.sender !== mainWindow?.webContents) return { ok: false, error: '窗口不可用' };
+  if (!studyMiniView || studyMiniView.webContents?.isDestroyed?.()) {
+    studyMiniView = null;
+    return { ok: false, error: '小窗尚未挂载' };
+  }
+  await ensureStudyMiniCss(studyMiniView, { force: true });
+  wakeStudyMiniView(studyMiniView);
   return { ok: true };
 });
 ipcMain.handle('study:bili-dock-hide', (event) => {

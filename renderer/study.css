@@ -1,4 +1,4 @@
-/* study.css —— 学习工作台侧栏（C2 极简克制风格：明度分层 + 发丝线 + 内联线性图标） */
+/* study.css —— 学习工作台侧栏与剧场播放（C2 极简克制风格：明度分层 + 发丝线 + em 字号联动 + 内联线性图标） */
 
 #panel-study {
   position: relative;
@@ -13,11 +13,13 @@
   outline: none;
 }
 
-#panel-study.hidden {
+#panel-study.hidden,
+.study-theater.hidden {
   display: none;
 }
 
-#panel-study svg.ic {
+#panel-study svg.ic,
+.study-theater svg.ic {
   width: 14px;
   height: 14px;
   flex-shrink: 0;
@@ -29,7 +31,19 @@
   stroke-linejoin: round;
 }
 
-/* ---------- 顶栏（38px 单行，同源 #panel-project / #panel-browser） ---------- */
+#panel-study :focus-visible,
+.study-theater :focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: -1.5px;
+}
+
+#panel-study input:focus-visible,
+#panel-study select:focus-visible,
+.study-theater input:focus-visible {
+  outline: none;
+}
+
+/* ---------- ① 极简 1 行顶栏（38px，与其余侧栏同源） ---------- */
 .study-head {
   height: var(--head-h, 38px);
   min-height: var(--head-h, 38px);
@@ -59,7 +73,7 @@
   background: transparent;
   color: var(--text-dim);
   font: inherit;
-  font-size: 11.5px;
+  font-size: 0.88em;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -79,11 +93,11 @@
   background: var(--bg);
   color: var(--text-bright);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, .16), inset 0 0 0 1px color-mix(in srgb, var(--text) 8%, transparent);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--bg-title) 45%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--text) 8%, transparent);
 }
 
 .study-sub-tab-cnt {
-  font-size: 10.5px;
+  font-size: 0.88em;
   font-weight: 400;
   color: var(--text-dim);
   font-variant-numeric: tabular-nums;
@@ -143,8 +157,27 @@
   background: var(--accent);
 }
 
-.study-btn-dot.hidden {
+.study-btn-dot.hidden,
+.study-ic-badge.hidden {
   display: none;
+}
+
+.study-ic-badge {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: 99px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 13px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }
 
 /* ---------- 紧凑按钮 ---------- */
@@ -156,7 +189,7 @@
   background: color-mix(in srgb, var(--text) 5%, transparent);
   color: var(--text);
   font: inherit;
-  font-size: 11.5px;
+  font-size: 0.88em;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -212,45 +245,80 @@
   .study-mini-btn.is-loading svg.ic { animation: none; }
 }
 
-/* ---------- 主控制舞台（明度卡片替代多层横线切割） ---------- */
+/* ---------- 主控制舞台（换源抽屉按需折叠 + 明度卡片） ---------- */
 .study-stage {
-  padding: 2px 8px 8px;
+  padding: 2px 8px 6px;
   display: flex;
   flex-direction: column;
   gap: 6px;
   flex-shrink: 0;
 }
 
-.study-media-card {
-  border-radius: 8px;
-  padding: 7px;
-  background: color-mix(in srgb, var(--text) 3%, var(--bg-input));
+.study-source-drawer {
+  border-radius: 7px;
+  padding: 4px 6px;
+  background: color-mix(in srgb, var(--text) 3.5%, var(--bg-input));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 5%, transparent);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
 }
 
-.study-local-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 0 2px;
-}
-
-.study-local-bar.hidden {
+.study-source-drawer.hidden,
+.study-local-bar.hidden,
+.study-bili-url-bar.hidden {
   display: none;
 }
 
+.study-local-bar,
+.study-bili-url-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .study-local-name {
-  font-size: 11.5px;
+  flex: 1;
+  min-width: 0;
+  font-size: 0.88em;
   font-weight: 500;
   color: var(--text-bright);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  padding: 0 2px;
+}
+
+.study-url-input {
+  flex: 1;
   min-width: 0;
+  height: 25px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  color: var(--text-bright);
+  font: inherit;
+  font-size: 0.88em;
+  outline: none;
+  transition: background-color .12s, box-shadow .12s;
+}
+
+.study-url-input:hover {
+  background: color-mix(in srgb, var(--text) 7.5%, transparent);
+}
+
+.study-url-input:focus {
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+/* ---------- ② 纯净视频区 + 细进度条 + 1 行紧凑播控 ---------- */
+.study-media-card {
+  border-radius: 8px;
+  padding: 6px;
+  background: color-mix(in srgb, var(--text) 3%, var(--bg-input));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 5%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
 }
 
 .study-video-wrap {
@@ -281,6 +349,47 @@
   display: block;
 }
 
+.study-video-corner {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  opacity: .72;
+  transition: opacity .14s;
+}
+
+.study-video-wrap:hover .study-video-corner,
+.study-video-corner:focus-within {
+  opacity: 1;
+}
+
+.study-video-corner.hidden {
+  display: none;
+}
+
+.study-corner-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--bg-title) 82%, transparent);
+  color: var(--text-bright);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.study-corner-btn:hover,
+.study-corner-btn.active {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
 .study-video-empty {
   padding: 12px;
   text-align: center;
@@ -289,7 +398,7 @@
   align-items: center;
   gap: 7px;
   color: var(--text-dim);
-  font-size: 11.5px;
+  font-size: 0.88em;
 }
 
 .study-video-empty > svg.ic {
@@ -304,86 +413,32 @@
   display: none;
 }
 
-/* ---------- B 站联动卡片与左上角小窗槽位 ---------- */
+/* ---------- B 站小窗一体化边框（角标控件位于 WebContentsView 上方不遮挡） ---------- */
 .study-bili-card {
   display: flex;
   flex-direction: column;
-  gap: 6px;
 }
 
-.study-bili-mini-slot {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 16 / 9;
+.study-bili-stage {
   border-radius: 6px;
   overflow: hidden;
   background: var(--bg-title);
   display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.study-bili-mini-slot.hidden {
-  display: none;
-}
-
-.study-bili-mini-hint {
-  display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding: 10px;
-  text-align: center;
-  font-size: 11px;
-  color: var(--text-dim);
 }
 
-.study-bili-mini-hint > svg.ic {
-  width: 22px;
-  height: 22px;
-  opacity: .45;
-}
-
-.study-url-row {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.study-url-input {
-  flex: 1;
-  min-width: 0;
-  height: 26px;
-  padding: 0 8px;
-  border-radius: 6px;
-  border: 1px solid transparent;
-  background: color-mix(in srgb, var(--text) 5%, transparent);
-  color: var(--text-bright);
-  font: inherit;
-  font-size: 11.5px;
-  outline: none;
-  transition: background-color .12s, box-shadow .12s;
-}
-
-.study-url-input:hover {
-  background: color-mix(in srgb, var(--text) 7.5%, transparent);
-}
-
-.study-url-input:focus {
-  background: var(--bg);
-  box-shadow: inset 0 0 0 1px var(--accent);
-}
-
-.study-bili-head {
+.study-bili-corner-bar {
+  height: 24px;
+  padding: 0 4px 0 8px;
   display: flex;
   align-items: center;
   gap: 6px;
-  min-width: 0;
+  background: var(--bg-title);
 }
 
 .study-conn-dot {
-  width: 7px;
-  height: 7px;
+  width: 6.5px;
+  height: 6.5px;
   border-radius: 50%;
   flex-shrink: 0;
   background: var(--text-dim);
@@ -405,7 +460,7 @@
 .study-bili-title {
   flex: 1;
   min-width: 0;
-  font-size: 12px;
+  font-size: 0.85em;
   font-weight: 500;
   color: var(--text-bright);
   overflow: hidden;
@@ -413,34 +468,70 @@
   white-space: nowrap;
 }
 
-.study-bili-meta {
-  font-size: 11px;
-  color: var(--text-dim);
-  font-variant-numeric: tabular-nums;
-  line-height: 1.4;
-}
-
-.study-bili-meta.is-error {
-  color: var(--red);
-}
-
-.study-bili-btns {
-  display: flex;
-  flex-wrap: wrap;
+.study-bili-corner-acts {
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.study-bili-corner-acts .study-ic-btn {
+  width: 21px;
+  height: 21px;
+  min-width: 21px;
+}
+
+.study-bili-corner-acts svg.ic {
+  width: 12.5px;
+  height: 12.5px;
+}
+
+.study-bili-mini-slot {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: var(--bg-title);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.study-bili-mini-slot.hidden {
+  display: none;
+}
+
+.study-bili-mini-hint {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 10px;
+  text-align: center;
+  font-size: 0.84em;
+  color: var(--text-dim);
+}
+
+.study-bili-mini-hint.hidden {
+  display: none;
+}
+
+.study-bili-mini-hint > svg.ic {
+  width: 20px;
+  height: 20px;
+  opacity: .42;
 }
 
 .study-select {
+  width: 100%;
   height: 24px;
-  max-width: 112px;
-  padding: 0 5px;
+  padding: 0 6px;
   border-radius: 5px;
   border: 1px solid var(--border-pane);
   background: color-mix(in srgb, var(--text) 5%, transparent);
   color: var(--text);
   font: inherit;
-  font-size: 11px;
+  font-size: 0.85em;
   outline: none;
   cursor: pointer;
 }
@@ -454,73 +545,17 @@
   background: var(--bg);
 }
 
-.study-bili-thumb {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 4px 6px;
-  border: 0;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--text) 4%, transparent);
-  color: var(--text);
-  font: inherit;
-  font-size: 11px;
-  cursor: pointer;
-  text-align: left;
-  transition: background-color .12s;
-}
-
-.study-bili-thumb.hidden {
-  display: none;
-}
-
-.study-bili-thumb:hover {
-  background: var(--bg-hover);
-  color: var(--text-bright);
-}
-
-.study-bili-thumb img {
-  width: 44px;
-  height: 25px;
-  border-radius: 4px;
-  object-fit: cover;
-  background: var(--bg-title);
-  flex-shrink: 0;
-}
-
-.study-bili-thumb-info {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.study-bili-thumb-label {
-  font-size: 11px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-
-.study-bili-thumb-sub {
-  font-size: 10px;
-  color: var(--text-dim);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* ---------- 播放进度与控制条 ---------- */
+/* ---------- 细进度条 + 单行播控 ---------- */
 .study-player-bar {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
 }
 
 .study-timeline {
   width: 100%;
   margin: 0;
-  height: 14px;
+  height: 11px;
   accent-color: var(--accent);
   cursor: pointer;
 }
@@ -543,7 +578,7 @@
 
 .study-time {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 0.81em;
   color: var(--text-dim);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -558,7 +593,7 @@
   background: color-mix(in srgb, var(--text) 6%, transparent);
   color: var(--text);
   font: inherit;
-  font-size: 11px;
+  font-size: 0.84em;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
@@ -579,13 +614,13 @@
 }
 
 .study-vol-slider {
-  width: 40px;
-  height: 12px;
+  width: 38px;
+  height: 11px;
   accent-color: var(--accent);
   cursor: pointer;
 }
 
-/* ---------- 轻速记栏 + AI 与课程产物紧凑行 ---------- */
+/* ---------- ③ 紧凑速记框 + 1 行高频 AI / 笔记 / 图表入口 ---------- */
 .study-quick-note {
   display: flex;
   align-items: center;
@@ -604,7 +639,7 @@
 
 .study-note-ts {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 0.81em;
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   padding: 1px 5px;
@@ -622,7 +657,7 @@
   background: transparent;
   color: var(--text-bright);
   font: inherit;
-  font-size: 11.5px;
+  font-size: 0.88em;
   outline: none;
 }
 
@@ -635,7 +670,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 4px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  min-width: 0;
 }
 
 .study-ai-group,
@@ -643,6 +679,7 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
+  min-width: 0;
 }
 
 .study-ai-opt {
@@ -650,11 +687,12 @@
   align-items: center;
   gap: 3px;
   height: 22px;
-  padding: 0 5px;
+  padding: 0 4px;
   border-radius: 4.5px;
-  font-size: 11px;
+  font-size: 0.82em;
   color: var(--text-dim);
   cursor: pointer;
+  white-space: nowrap;
   user-select: none;
 }
 
@@ -668,26 +706,21 @@
   margin: 0;
 }
 
-.study-frame-count {
-  font-variant-numeric: tabular-nums;
-}
-
-/* ---------- 同步字幕流 & 大纲双视图 ---------- */
+/* ---------- ④ 大视野字幕 / 大纲双视图 ---------- */
 .study-sub-section {
   position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  border-top: 1px solid var(--border-pane);
 }
 
 .study-sub-head {
-  padding: 5px 8px;
+  padding: 4px 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 5px;
   flex-shrink: 0;
   border-bottom: 1px solid transparent;
   transition: border-color .16s ease, box-shadow .16s ease;
@@ -698,13 +731,16 @@
   box-shadow: var(--scroll-shadow);
 }
 
+#study-outline-refresh.hidden {
+  display: none;
+}
+
 .study-sub-search-wrap {
   position: relative;
   display: flex;
   align-items: center;
   flex: 1;
-  min-width: 84px;
-  max-width: 150px;
+  min-width: 72px;
 }
 
 .study-sub-search-wrap > svg.ic {
@@ -725,7 +761,7 @@
   background: color-mix(in srgb, var(--text) 5%, transparent);
   color: var(--text-bright);
   font: inherit;
-  font-size: 11.5px;
+  font-size: 0.88em;
   outline: none;
 }
 
@@ -790,7 +826,7 @@
   gap: 8px;
   padding: 20px 14px;
   color: var(--text-dim);
-  font-size: 11.5px;
+  font-size: 0.88em;
   line-height: 1.5;
 }
 
@@ -801,14 +837,14 @@
 }
 
 .study-sub-empty-title {
-  font-size: 12px;
+  font-size: 0.94em;
   font-weight: 500;
   color: var(--text);
 }
 
 .study-sub-empty-desc {
   max-width: 250px;
-  font-size: 11px;
+  font-size: 0.85em;
   color: var(--text-dim);
 }
 
@@ -844,7 +880,7 @@
 
 .study-cue-ts {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 0.81em;
   color: var(--accent);
   font-variant-numeric: tabular-nums;
   padding-top: 2px;
@@ -854,7 +890,7 @@
 .study-cue-txt {
   flex: 1;
   min-width: 0;
-  font-size: 12px;
+  font-size: 0.92em;
   line-height: 1.45;
   color: var(--text);
   overflow-wrap: anywhere;
@@ -891,7 +927,7 @@
   background: var(--bg-input);
   color: var(--text-bright);
   font: inherit;
-  font-size: 10.5px;
+  font-size: 0.81em;
   cursor: pointer;
 }
 
@@ -910,7 +946,7 @@
 }
 
 .study-outline-badge {
-  font-size: 10.5px;
+  font-size: 0.81em;
   color: var(--text-dim);
   padding: 1px 6px;
   border-radius: 99px;
@@ -953,7 +989,7 @@
 
 .study-outline-range {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 0.81em;
   color: var(--accent);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
@@ -962,7 +998,7 @@
 .study-outline-title {
   flex: 1;
   min-width: 0;
-  font-size: 12px;
+  font-size: 0.92em;
   font-weight: 500;
   color: var(--text-bright);
   overflow: hidden;
@@ -971,7 +1007,7 @@
 }
 
 .study-outline-sum {
-  font-size: 11px;
+  font-size: 0.85em;
   line-height: 1.45;
   color: var(--text-dim);
 }
@@ -991,7 +1027,7 @@
 }
 
 .study-outline-kw {
-  font-size: 10px;
+  font-size: 0.77em;
   padding: 0 5px;
   border-radius: 4px;
   background: color-mix(in srgb, var(--text) 6%, transparent);
@@ -1011,7 +1047,7 @@
   background: var(--bg);
   color: var(--accent);
   font: inherit;
-  font-size: 11px;
+  font-size: 0.85em;
   font-weight: 500;
   display: inline-flex;
   align-items: center;
@@ -1036,17 +1072,17 @@
   height: 12px;
 }
 
-/* ---------- 面板内浮层（最近记录 / 课程产物管理 / 布局位置切换） ---------- */
+/* ---------- 面板内浮层（最近记录 / 课程产物 / 布局切换 / 更多同步） ---------- */
 .study-popover {
   position: absolute;
   top: calc(var(--head-h, 38px) + 2px);
   left: 8px;
   right: 8px;
-  max-height: 320px;
+  max-height: 340px;
   border-radius: 8px;
   border: 1px solid var(--ui-line);
-  background: var(--bg);
-  box-shadow: 0 10px 26px rgba(0, 0, 0, .38);
+  background: var(--bg-panel);
+  box-shadow: 0 10px 26px color-mix(in srgb, var(--bg-title) 44%, transparent);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1059,7 +1095,7 @@
 
 .study-pop-head {
   padding: 6px 10px;
-  font-size: 11px;
+  font-size: 0.85em;
   font-weight: 600;
   color: var(--text-dim);
   border-bottom: 1px solid var(--border-pane);
@@ -1077,6 +1113,22 @@
   gap: 6px;
 }
 
+.study-more-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.study-more-sec.hidden {
+  display: none;
+}
+
+.study-more-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
 .study-recent-list {
   overflow-y: auto;
   padding: 4px;
@@ -1088,7 +1140,7 @@
 .study-recent-empty {
   padding: 16px 10px;
   text-align: center;
-  font-size: 11.5px;
+  font-size: 0.88em;
   color: var(--text-dim);
 }
 
@@ -1111,7 +1163,7 @@
 }
 
 .study-recent-badge {
-  font-size: 10px;
+  font-size: 0.77em;
   padding: 1px 5px;
   border-radius: 4px;
   background: color-mix(in srgb, var(--text) 8%, transparent);
@@ -1133,7 +1185,7 @@
 }
 
 .study-recent-title {
-  font-size: 11.5px;
+  font-size: 0.88em;
   color: var(--text-bright);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1141,7 +1193,7 @@
 }
 
 .study-recent-meta {
-  font-size: 10.5px;
+  font-size: 0.81em;
   color: var(--text-dim);
   font-variant-numeric: tabular-nums;
 }
@@ -1173,7 +1225,7 @@
 
 /* 产物管理 & 布局切换内部样式 */
 .study-pop-section-title {
-  font-size: 10.5px;
+  font-size: 0.81em;
   font-weight: 600;
   color: var(--text-dim);
   padding: 2px 4px;
@@ -1187,7 +1239,7 @@
 
 .study-pop-path {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 0.85em;
   color: var(--text);
   padding: 4px 6px;
   border-radius: 5px;
@@ -1219,7 +1271,7 @@
   background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: 11.5px;
+  font-size: 0.88em;
   text-align: left;
   cursor: pointer;
 }
@@ -1243,16 +1295,15 @@
 }
 
 .study-asset-tag {
-  font-size: 10px;
+  font-size: 0.77em;
   color: var(--text-dim);
   flex-shrink: 0;
 }
 
-/* ---------- 极简底栏 ---------- */
+/* ---------- 极简底栏（无常驻重分隔线） ---------- */
 .study-status-bar {
-  padding: 4px 10px;
-  border-top: 1px solid var(--border-pane);
-  font-size: 11px;
+  padding: 3px 10px 4px;
+  font-size: 0.82em;
   color: var(--text-dim);
   display: flex;
   align-items: center;
@@ -1270,5 +1321,110 @@
 .study-status-meta {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* ---------- 应用内剧场放大播放层（半透明暗幕 + 居中纯播放器大画布 + 顶部控制条） ---------- */
+.study-theater {
+  position: fixed;
+  inset: 0;
+  z-index: 92;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 24px;
+  font-size: var(--tool-font, 13px);
+}
+
+.study-theater-backdrop {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--bg-title) 82%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+.study-theater-shell {
+  position: relative;
+  z-index: 1;
+  width: min(1180px, 100%);
+  height: min(760px, 100%);
+  border-radius: 10px;
+  border: 1px solid var(--ui-line);
+  background: var(--bg-panel);
+  box-shadow: 0 18px 48px color-mix(in srgb, var(--bg-title) 64%, transparent);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.study-theater-bar {
+  height: 40px;
+  min-height: 40px;
+  padding: 0 10px 0 14px;
+  background: var(--bg-title);
+  border-bottom: 1px solid var(--border-pane);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.study-theater-title {
+  flex: 1;
+  min-width: 80px;
+  font-size: 0.94em;
+  font-weight: 600;
+  color: var(--text-bright);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.study-theater-ctrls {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.study-theater-note-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 1 220px;
+  min-width: 110px;
+}
+
+.study-theater-stage {
+  flex: 1;
+  min-height: 0;
+  background: var(--bg-title);
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+}
+
+.study-theater-slot {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-title);
+  overflow: hidden;
+}
+
+#study-theater-slot #study-video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.study-theater-progress {
+  padding: 2px 10px 6px;
+  background: var(--bg-title);
   flex-shrink: 0;
 }
