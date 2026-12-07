@@ -11,6 +11,9 @@ contextBridge.exposeInMainWorld('myIDE', {
     biliRate: (rate) => ipcRenderer.invoke('study:bili-rate', rate),
     biliSubtitles: (url, language) => ipcRenderer.invoke('study:bili-subtitles', url, language),
     biliCapture: () => ipcRenderer.invoke('study:bili-capture'),
+    biliDockMount: (rect) => ipcRenderer.invoke('study:bili-dock-mount', rect),
+    biliDockBounds: (rect) => ipcRenderer.invoke('study:bili-dock-bounds', rect),
+    biliDockHide: () => ipcRenderer.invoke('study:bili-dock-hide'),
   },
   htmlPreview: {
     open: request => ipcRenderer.invoke('html-preview:open',request),

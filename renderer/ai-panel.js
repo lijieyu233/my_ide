@@ -8907,12 +8907,15 @@ const AiPanel = (() => {
   function initResize() {
     const grip = document.getElementById('ai-resize');
     if (!grip || !panel) return;
-    let dragging = false, overlay = null, right = 0;
+    let dragging = false, overlay = null, right = 0, left = 0, onRightEdge = false;
     grip.addEventListener('mousedown', (e) => {
       dragging = true;
       e.preventDefault();
       document.body.classList.add('col-resizing');
-      right = panel.getBoundingClientRect().right;
+      const rect = panel.getBoundingClientRect();
+      right = rect.right;
+      left = rect.left;
+      onRightEdge = ['ai-center', 'study-right'].includes(document.body.dataset.workbenchLayout);
       // iframe 会截走鼠标移动与释放事件，覆盖层保证穿过预览区后仍能拖动和收尾。
       overlay = document.createElement('div');
       overlay.className = 'resize-drag-overlay';
@@ -8927,13 +8930,14 @@ const AiPanel = (() => {
     });
     window.addEventListener('mousemove', (e) => {
       if (!dragging) return;
-      window.App.resizeColumn('ai-panel', right - e.clientX);
+      window.App.resizeColumn('ai-panel', onRightEdge ? (e.clientX - left) : (right - e.clientX));
     });
     window.addEventListener('mouseup', () => {
       if (!dragging) return;
       dragging = false;
       overlay?.remove(); overlay = null;
       window.BrowserPanel?.syncOverlay?.();
+      window.StudyPanel?.syncDockBounds?.();
       document.body.classList.remove('col-resizing');
       window.App.saveColumnWidths();
     });

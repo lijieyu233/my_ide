@@ -6014,6 +6014,27 @@ body.col-resizing { cursor: col-resize; user-select: none; }
 #ai-resize:hover::after, body.col-resizing #ai-resize::after {
   opacity: .9; transform: translate(-50%, -50%) scaleY(1);
 }
+/* ---------- 三栏工作区位置预设（学习左/右 · 文件中/左/右 · AI中/右/左） ---------- */
+body[data-workbench-layout="ai-center"] #tool-strip { order: 0; }
+body[data-workbench-layout="ai-center"] #sidebar { order: 1; }
+body[data-workbench-layout="ai-center"] #sidebar-resizer { order: 2; }
+body[data-workbench-layout="ai-center"] #ai-panel { order: 3; margin-left: 0; margin-right: var(--seam); }
+body[data-workbench-layout="ai-center"] #ai-resize { left: auto; right: calc(-1 * var(--seam) - 2px); }
+body[data-workbench-layout="ai-center"] #content { order: 4; }
+
+body[data-workbench-layout="files-left"] #tool-strip { order: 0; }
+body[data-workbench-layout="files-left"] #content { order: 1; }
+body[data-workbench-layout="files-left"] #ai-panel { order: 2; margin-left: var(--seam); margin-right: 0; }
+body[data-workbench-layout="files-left"] #ai-resize { left: calc(-1 * var(--seam) - 2px); right: auto; }
+body[data-workbench-layout="files-left"] #sidebar-resizer { order: 3; }
+body[data-workbench-layout="files-left"] #sidebar { order: 4; }
+
+body[data-workbench-layout="study-right"] #tool-strip { order: 0; }
+body[data-workbench-layout="study-right"] #ai-panel { order: 1; margin-left: 0; margin-right: var(--seam); }
+body[data-workbench-layout="study-right"] #ai-resize { left: auto; right: calc(-1 * var(--seam) - 2px); }
+body[data-workbench-layout="study-right"] #content { order: 2; }
+body[data-workbench-layout="study-right"] #sidebar-resizer { order: 3; }
+body[data-workbench-layout="study-right"] #sidebar { order: 4; }
 .ai-head {
   flex-shrink: 0; display: flex; align-items: center;
   height: var(--head-h); box-sizing: border-box;

@@ -1500,6 +1500,25 @@ const App = (() => {
   let gitScanTimer = null;
   async function refreshOutline(tab) { if (activeTool === 'outline') await Outline.refresh(tab); }
 
+  const WORKBENCH_LAYOUT_KEY = 'myide-workbench-layout:v1';
+  const WORKBENCH_LAYOUTS = ['default', 'ai-center', 'files-left', 'study-right'];
+  let workbenchLayout = 'default';
+  function getWorkbenchLayout() { return workbenchLayout; }
+  function setWorkbenchLayout(next, { persist = true } = {}) {
+    const target = WORKBENCH_LAYOUTS.includes(next) ? next : 'default';
+    workbenchLayout = target;
+    if (target === 'default') delete document.body.dataset.workbenchLayout;
+    else document.body.dataset.workbenchLayout = target;
+    if (persist) {
+      try { localStorage.setItem(WORKBENCH_LAYOUT_KEY, target); } catch {}
+    }
+    requestAnimationFrame(() => {
+      window.BrowserPanel?.syncOverlay?.();
+      window.StudyPanel?.syncDockBounds?.();
+    });
+    return workbenchLayout;
+  }
+
   // ---------- 布局尺寸的唯一来源 ----------
   // 这里只定义初始/双击恢复宽度；用户拖动不受固定上下限或编辑区保留宽度约束。
   const LAYOUT = {
@@ -1526,7 +1545,9 @@ const App = (() => {
     const mainEl = document.getElementById('main');
     const mainStyle = mainEl ? getComputedStyle(mainEl) : null;
     const mainPad = (parseFloat(mainStyle?.paddingLeft) || 0) + (parseFloat(mainStyle?.paddingRight) || 0);
-    const aiGap = other && other.id === 'ai-panel' && getComputedStyle(other).display !== 'none' ? (parseFloat(getComputedStyle(other).marginLeft) || 0) : 0;
+    const aiEl = document.getElementById('ai-panel');
+    const aiStyle = aiEl && getComputedStyle(aiEl).display !== 'none' ? getComputedStyle(aiEl) : null;
+    const aiGap = aiStyle ? ((parseFloat(aiStyle.marginLeft) || 0) + (parseFloat(aiStyle.marginRight) || 0)) : 0;
     const fixed = ['tool-strip', 'sidebar-resizer'].reduce((sum, key) => sum + (document.getElementById(key)?.getBoundingClientRect().width || 0), 0) + mainPad + aiGap;
     const available = (mainEl?.clientWidth || window.innerWidth) - fixed - (other?.getBoundingClientRect().width || 0);
     target.style.width = Math.max(0, Math.min(requested, available)) + 'px';
@@ -1571,13 +1592,15 @@ const App = (() => {
       overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;cursor:col-resize;';
       document.body.appendChild(overlay);
       window.BrowserPanel?.syncOverlay?.();
-      const left = sidebar.getBoundingClientRect().left || 0;
+      const rect = sidebar.getBoundingClientRect();
+      const sidebarOnRight = ['files-left', 'study-right'].includes(workbenchLayout);
       // 拖动过程只改样式；localStorage 是同步磁盘 IO，放 mousemove 里会掉帧卡顿
-      const apply = (x) => resizeColumn('sidebar', x - left);
+      const apply = (x) => resizeColumn('sidebar', sidebarOnRight ? (rect.right - x) : (x - rect.left));
       const onMove = (ev) => apply(ev.clientX);
       const onUp = () => {
         overlay.remove();
         window.BrowserPanel?.syncOverlay?.();
+        window.StudyPanel?.syncDockBounds?.();
         resizer.classList.remove('dragging');
         document.removeEventListener('mousemove', onMove);
         document.removeEventListener('mouseup', onUp);
@@ -1759,6 +1782,7 @@ const App = (() => {
     document.getElementById('tree-expand').onclick = () => Tree.expandAll();
     initSidebarResizer();
     initIslandScrollHints();
+    try { setWorkbenchLayout(localStorage.getItem(WORKBENCH_LAYOUT_KEY) || 'default', { persist: false }); } catch {}
     // 项目栏滚轮横向滚动：项目过多时末尾按钮被截断，垂直滚轮直接转横向
     //（仅横向溢出且本次无 deltaX 时拦截，不影响触控板原生横滚）
     const pbar = document.getElementById('project-bar');
@@ -1791,7 +1815,7 @@ const App = (() => {
 
   return {
     init, openFolder, createProject, setRoot, openProject, removeProject, refreshAll, refreshGit, refreshOutline,
-    switchTool, showTool, hideSideTool, closeBrowser, getTool, getPageContext, setTool, backToEditor, setEditorCollapsed, setEditorFullscreen, toggleEditorFullscreen, isEditorFullscreen, syncEditorFullscreenButtons, updateStatusbar, getProjects, knownProjects, toggleSidebar, toggleRightSidebar, showAi, toggleAi, setAiOpen, renderToolStrip, showProjMenu, resetCtxMenu, openProject, LAYOUT, resizeColumn, saveColumnWidths,
+    switchTool, showTool, hideSideTool, closeBrowser, getTool, getPageContext, setTool, backToEditor, setEditorCollapsed, setEditorFullscreen, toggleEditorFullscreen, isEditorFullscreen, syncEditorFullscreenButtons, updateStatusbar, getProjects, knownProjects, toggleSidebar, toggleRightSidebar, showAi, toggleAi, setAiOpen, renderToolStrip, showProjMenu, resetCtxMenu, openProject, LAYOUT, WORKBENCH_LAYOUTS, getWorkbenchLayout, setWorkbenchLayout, resizeColumn, saveColumnWidths,
     get root() { return root; },
     fitName, ftIcon, dirIcon,
     get gitRefreshDelay() { return gitRefreshDelay; },

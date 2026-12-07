@@ -1,11 +1,62 @@
-// study.js —— 视频学习工作台（本地视频 + B 站跨标签联动 + 速记 + 同步字幕流 + C2 极简界面）
+// study.js —— 视频学习工作台（B站左上角小窗停靠 + 课程目录产物管理 + 字幕/大纲双视图 + 三栏布局切换）
 const StudyPanel = (() => {
   const LS_KEY = 'myide-study-state:v1';
   const RECENT_LS_KEY = 'myide-study-recent:v1';
   const AUDIO_LS_KEY = 'myide-study-audio:v1';
+  const ROOT_LS_KEY = 'myide-study-root:v1';
+  const DOCK_LS_KEY = 'myide-study-bili-dock:v1';
+  const DEFAULT_STUDY_BASE = 'study';
   const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
   const MAX_RECENT = 10;
+
   const STARTER_DRAWIO = `<mxfile host="MyIDE"><diagram id="study-arch" name="知识结构图"><mxGraphModel dx="1000" dy="620" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169"><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="n1" value="核心主题" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1"><mxGeometry x="280" y="60" width="180" height="50" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>`;
+  const STARTER_DEMO_HTML = `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>课程原理交互演示</title>
+<style>
+  body { margin: 0; padding: 24px; font: 14px/1.6 system-ui, sans-serif; background: #181a1f; color: #e4e7ec; }
+  .card { max-width: 720px; margin: 0 auto; padding: 20px; border-radius: 10px; background: #21242b; border: 1px solid #303540; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h2>课程原理交互演示</h2>
+    <p>可让右侧 AI 基于当前视频字幕与画面补充交互式演示内容。</p>
+  </div>
+</body>
+</html>`;
+
+  const WORKBENCH_LAYOUT_META = [
+    { id: 'default', label: '学习左 · 文件中 · AI 右' },
+    { id: 'ai-center', label: '学习左 · AI 中 · 文件右' },
+    { id: 'files-left', label: '文件左 · AI 中 · 学习右' },
+    { id: 'study-right', label: 'AI 左 · 文件中 · 学习右' },
+  ];
+
+  const BLOCKING_OVERLAY_SELECTORS = [
+    '#modal-mask:not(.hidden)',
+    '#ctx-menu:not(.hidden)',
+    '#ctx-submenu:not(.hidden)',
+    '#bw-dd:not(.hidden)',
+    '#bw-proxy-settings:not([hidden])',
+    '#theme-menu:not([hidden])',
+    '#toolbar-more-pop:not([hidden])',
+    'dialog[open]',
+    '.resize-drag-overlay',
+    '.git-float-menu',
+    '.diagram-context-menu',
+    '.img-lightbox',
+    '.svg-fullscreen',
+    '.md-table-fullscreen',
+    '.ai-reading-pop:not([hidden]):not(.hidden)',
+    '.ai-perm-pop:not([hidden]):not(.hidden)',
+    '#statusbar.sb-fonts-open',
+    '#study-recent-pop:not(.hidden)',
+    '#study-assets-pop:not(.hidden)',
+    '#study-layout-pop:not(.hidden)',
+  ];
 
   const IC = (d) => `<svg class="ic" viewBox="0 0 16 16" aria-hidden="true">${d}</svg>`;
   const SVG = {
@@ -13,7 +64,9 @@ const StudyPanel = (() => {
     subtitle: IC('<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M4.5 9.8h4M10 9.8h1.5M4.5 7.2h2.2M8.2 7.2h3.3"/>'),
     video: IC('<rect x="2" y="3.2" width="12" height="9.6" rx="1.5"/><path d="M6.6 5.9l3.8 2.1-3.8 2.1z"/>'),
     folder: IC('<path d="M2 4.2h4l1.2 1.4h6.8v6.2a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/>'),
+    layout: IC('<rect x="2" y="2.8" width="12" height="10.4" rx="1.3"/><path d="M5.6 3v10M10.4 3v10"/>'),
     browser: IC('<circle cx="8" cy="8" r="5.6"/><path d="M2.6 8h10.8M8 2.4c1.6 1.6 1.6 9.6 0 11.2M8 2.4c-1.6 1.6-1.6 9.6 0 11.2"/>'),
+    pipDock: IC('<rect x="2" y="3" width="12" height="10" rx="1.4"/><rect x="3.5" y="4.5" width="4.8" height="3.4" rx=".6"/>'),
     sync: IC('<path d="M13 8a5 5 0 0 1-8.5 3.5M3 8a5 5 0 0 1 8.5-3.5"/><path d="M11.6 2.6v2.2H9.4M4.4 13.4v-2.2h2.2"/>'),
     back5: IC('<path d="M9.6 4.2 5.6 8l4 3.8"/>'),
     fwd5: IC('<path d="M6.4 4.2 10.4 8l-4 3.8"/>'),
@@ -27,6 +80,7 @@ const StudyPanel = (() => {
     note: IC('<path d="M3.5 2.5h6.6l2.4 2.4v8.6H3.5z"/><path d="M5.5 7.4h5M5.5 10h3.6"/>'),
     diagram: IC('<rect x="2.4" y="2.6" width="4.4" height="3.2" rx=".8"/><rect x="9.2" y="10.2" width="4.4" height="3.2" rx=".8"/><path d="M6.8 4.2h2.2v7.6h.2"/>'),
     frame: IC('<rect x="2.2" y="3" width="11.6" height="10" rx="1.3"/><circle cx="5.6" cy="6.2" r="1"/><path d="M2.6 11.6l3.4-3.2 2.4 2.2 2.1-1.8 3 2.8"/>'),
+    assets: IC('<rect x="2.4" y="2.6" width="11.2" height="10.8" rx="1.4"/><path d="M2.4 6.2h11.2M6.2 9.4h3.6"/>'),
     search: IC('<circle cx="7" cy="7" r="4.3"/><path d="M10.3 10.3l3.3 3.3"/>'),
     clear: IC('<path d="M4.6 4.6l6.8 6.8M11.4 4.6l-6.8 6.8"/>'),
     follow: IC('<path d="M8 3v7.6M4.8 7.6 8 10.8l3.2-3.2M3.6 13.2h8.8"/>'),
@@ -48,9 +102,19 @@ const StudyPanel = (() => {
     subtitleSource: '',
     biliLanguage: '',
     biliLanguages: [], // [{ id, name }]
+    biliDock: 'mini', // 'mini' | 'hidden'
+    subView: 'cues', // 'cues' | 'outline'
+    outline: [], // [{ from, to, title, summary, keywords }]
+    outlineSource: '', // '' | 'auto' | 'ai'
     withFrame: true,
-    notesRelPath: 'notes.md',
-    diagramRelPath: 'study-diagram.drawio',
+    studyBaseDir: DEFAULT_STUDY_BASE,
+    courseDir: 'study/default',
+    notesRelPath: 'study/default/notes.md',
+    diagramRelPath: 'study/default/diagram.drawio',
+    demoRelPath: 'study/default/demo.html',
+    outlineRelPath: 'study/default/outline.json',
+    framesDirRelPath: 'study/default/frames',
+    transcriptRelPath: 'study/default/transcript.json',
     filter: '',
     lastFrameRelPath: '',
     lastFrameTime: '',
@@ -64,18 +128,27 @@ const StudyPanel = (() => {
   let stateRevision = 0;
   let projectLoadSeq = 0;
   let subFetching = false;
-  let lastSubError = null; // { message, errorCode }
+  let lastSubError = null;
   let biliConnState = 'idle'; // 'idle' | 'linked' | 'paused' | 'no-video' | 'error'
+
+  let biliDockMounted = false;
+  let dockSyncRaf = null;
+  let dockSyncInFlight = false;
+  let dockSyncDirty = false;
+  let lastDockRectKey = '';
+  let dockObserversAttached = false;
 
   let autoFollow = true;
   let lastActiveCueIdx = -1;
+  let lastActiveOutlineIdx = -1;
   let lastScrollTop = 0;
   let programmaticScrollUntil = 0;
   let programmaticTargetTop = null;
   let programmaticDir = 0;
 
   let recentStudies = [];
-  let recentMenuOpen = false;
+  let courseAssetFiles = [];
+  let activePopover = ''; // '' | 'recent' | 'assets' | 'layout'
   let recentSelectedIdx = -1;
 
   let rootEl = null;
@@ -92,18 +165,23 @@ const StudyPanel = (() => {
   let pipBtn = null;
   let subSectionEl = null;
   let subListEl = null;
-  let subMetaEl = null;
+  let subCuesCountEl = null;
+  let subOutlineCountEl = null;
   let subSearchEl = null;
   let subClearEl = null;
   let followPillEl = null;
   let statusEl = null;
+  let statusCourseEl = null;
   let urlInputEl = null;
+  let biliMiniSlotEl = null;
+  let biliMiniHintEl = null;
   let biliConnDotEl = null;
   let biliTitleEl = null;
   let biliMetaEl = null;
   let biliSyncBtn = null;
   let biliFetchSubBtn = null;
   let biliOpenBrowserBtn = null;
+  let biliDockToggleBtn = null;
   let biliLangSelectEl = null;
   let biliThumbBtn = null;
   let biliThumbImg = null;
@@ -121,6 +199,13 @@ const StudyPanel = (() => {
   let recentDotEl = null;
   let recentPopEl = null;
   let recentListEl = null;
+  let assetsBtn = null;
+  let assetsPopEl = null;
+  let assetsCourseDirEl = null;
+  let assetsBaseInputEl = null;
+  let assetsListEl = null;
+  let layoutBtn = null;
+  let layoutPopEl = null;
   const listeners = new Set();
 
   function projectRoot() {
@@ -183,13 +268,63 @@ const StudyPanel = (() => {
   function biliVideoKey(rawUrl) {
     try {
       const u = new URL(normalizeBiliInput(rawUrl));
-      const m = /^\/video\/(BV[0-9A-Za-z]{10})(?:\/|$)/i.exec(u.pathname);
+      const m = /^\/video\/(BV[0-9A-Za-z]{8,14})(?:\/|$)/i.exec(u.pathname);
       if (!m) return '';
       const p = Number(u.searchParams.get('p') || 1);
       return `${m[1]}?p=${Number.isFinite(p) && p > 0 ? p : 1}`;
     } catch {
       return '';
     }
+  }
+
+  function normalizeRelDir(rawDir) {
+    const parts = String(rawDir || '')
+      .replace(/\\/g, '/')
+      .split('/')
+      .map((s) => s.trim())
+      .filter((s) => s && s !== '.' && s !== '..');
+    return parts.join('/');
+  }
+
+  function sanitizeCourseSlug(raw) {
+    const cleaned = String(raw || '')
+      .replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ')
+      .replace(/\s+/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^[-.]+|[-.]+$/g, '');
+    return cleaned.slice(0, 36) || 'course';
+  }
+
+  function computeCourseDir() {
+    const base = normalizeRelDir(state.studyBaseDir);
+    let folder = 'default';
+    if (state.mode === 'bilibili' && state.biliUrl) {
+      const key = biliVideoKey(state.biliUrl);
+      const bvMatch = /^(BV[0-9A-Za-z]{8,14})\?p=(\d+)/i.exec(key);
+      const slug = sanitizeCourseSlug(state.title || bvMatch?.[1] || 'bilibili');
+      if (bvMatch) {
+        const tail = bvMatch[1].slice(-6);
+        const pSuffix = Number(bvMatch[2]) > 1 ? `-p${bvMatch[2]}` : '';
+        folder = `${slug}-${tail}${pSuffix}`;
+      } else {
+        folder = slug;
+      }
+    } else if (state.mode === 'local' && state.sourcePath) {
+      const stem = state.sourcePath.split(/[\\/]/).pop().replace(/\.[^.]+$/, '');
+      folder = sanitizeCourseSlug(state.title || stem || 'local');
+    }
+    return base ? `${base}/${folder}` : folder;
+  }
+
+  function syncCoursePaths() {
+    const dir = computeCourseDir();
+    state.courseDir = dir;
+    state.notesRelPath = `${dir}/notes.md`;
+    state.diagramRelPath = `${dir}/diagram.drawio`;
+    state.demoRelPath = `${dir}/demo.html`;
+    state.outlineRelPath = `${dir}/outline.json`;
+    state.framesDirRelPath = `${dir}/frames`;
+    state.transcriptRelPath = `${dir}/transcript.json`;
   }
 
   function normalizeLanguages(list) {
@@ -281,11 +416,88 @@ const StudyPanel = (() => {
     return lineCues;
   }
 
+  function parseOutlineJson(rawText) {
+    const text = String(rawText || '').replace(/^\uFEFF/, '').trim();
+    if (!text) return { sections: [], source: '' };
+    try {
+      const parsed = JSON.parse(text);
+      const list = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed?.sections)
+          ? parsed.sections
+          : Array.isArray(parsed?.outline)
+            ? parsed.outline
+            : [];
+      const sections = list
+        .map((item, i) => {
+          const from = Number(item?.from ?? item?.start ?? 0);
+          const to = Number(item?.to ?? item?.end ?? from);
+          const title = String(item?.title ?? item?.heading ?? '').trim() || `第 ${i + 1} 节`;
+          const summary = String(item?.summary ?? item?.desc ?? '').replace(/\s+/g, ' ').trim();
+          const keywords = Array.isArray(item?.keywords)
+            ? item.keywords.map((k) => String(k || '').trim()).filter(Boolean).slice(0, 5)
+            : [];
+          if (!Number.isFinite(from) || from < 0) return null;
+          return {
+            from: Math.round(from * 100) / 100,
+            to: Math.round(Math.max(from, Number.isFinite(to) ? to : from) * 100) / 100,
+            title,
+            summary,
+            keywords,
+          };
+        })
+        .filter(Boolean)
+        .sort((a, b) => a.from - b.from);
+      const source = parsed?.generatedBy === 'auto' ? 'auto' : (sections.length ? 'ai' : '');
+      return { sections, source };
+    } catch {
+      return { sections: [], source: '' };
+    }
+  }
+
+  function buildQuickOutlineFromCues(cues = state.cues) {
+    if (!Array.isArray(cues) || !cues.length) return [];
+    const total = cues.length;
+    const startSec = cues[0].from;
+    const endSec = Math.max(startSec, cues.at(-1)?.to || cues.at(-1)?.from || startSec);
+    const totalSpan = Math.max(1, endSec - startSec);
+    const targetSections = total <= 4 ? 1 : Math.min(8, Math.max(3, Math.round(total / 12) || Math.round(totalSpan / 180) || 4));
+    const chunkSize = Math.max(1, Math.ceil(total / targetSections));
+    const sections = [];
+    for (let i = 0; i < total; i += chunkSize) {
+      const slice = cues.slice(i, i + chunkSize);
+      if (!slice.length) continue;
+      const from = slice[0].from;
+      const to = Math.max(from, slice.at(-1).to || slice.at(-1).from);
+      const firstText = slice[0].text.replace(/[。！？!?,，；;]+$/, '');
+      const title = firstText.length > 26 ? firstText.slice(0, 26) + '…' : firstText;
+      const summary = slice.slice(0, 3).map((c) => c.text).join(' ').slice(0, 96);
+      sections.push({
+        from,
+        to,
+        title: `${sections.length + 1}. ${title}`,
+        summary,
+        keywords: [],
+      });
+    }
+    return sections;
+  }
+
   function findActiveCueIndex(sec) {
     if (!state.cues.length) return -1;
     let best = 0;
     for (let i = 0; i < state.cues.length; i++) {
       if (state.cues[i].from <= sec + 0.35) best = i;
+      else break;
+    }
+    return best;
+  }
+
+  function findActiveOutlineIndex(sec) {
+    if (!state.outline.length) return -1;
+    let best = 0;
+    for (let i = 0; i < state.outline.length; i++) {
+      if (state.outline[i].from <= sec + 0.5) best = i;
       else break;
     }
     return best;
@@ -305,10 +517,15 @@ const StudyPanel = (() => {
   function loadAudioPrefs() {
     try {
       const raw = localStorage.getItem(AUDIO_LS_KEY);
-      if (!raw) return;
-      const saved = JSON.parse(raw);
-      if (Number.isFinite(saved.volume)) state.volume = Math.max(0, Math.min(1, Number(saved.volume)));
-      if (typeof saved.muted === 'boolean') state.muted = saved.muted;
+      if (raw) {
+        const saved = JSON.parse(raw);
+        if (Number.isFinite(saved.volume)) state.volume = Math.max(0, Math.min(1, Number(saved.volume)));
+        if (typeof saved.muted === 'boolean') state.muted = saved.muted;
+      }
+    } catch {}
+    try {
+      const dock = localStorage.getItem(DOCK_LS_KEY);
+      if (dock === 'mini' || dock === 'hidden') state.biliDock = dock;
     } catch {}
   }
 
@@ -343,8 +560,12 @@ const StudyPanel = (() => {
         subtitleSource: state.subtitleSource,
         biliLanguage: state.biliLanguage,
         biliLanguages: state.biliLanguages,
+        studyBaseDir: state.studyBaseDir,
+        courseDir: state.courseDir,
         notesRelPath: state.notesRelPath,
         diagramRelPath: state.diagramRelPath,
+        demoRelPath: state.demoRelPath,
+        outlineRelPath: state.outlineRelPath,
         withFrame: state.withFrame,
         lastFrameRelPath: state.lastFrameRelPath,
         lastFrameTime: state.lastFrameTime,
@@ -372,8 +593,7 @@ const StudyPanel = (() => {
       localStorage.setItem(key, serialized(recentStudies));
     } catch {
       try {
-        // 本地存储配额受限时剥离大段字幕正文字段，正文仍可从 .study/recent.json 恢复
-        const compact = recentStudies.map((it) => ({ ...it, cues: it.cues?.slice(0, 0) || [] }));
+        const compact = recentStudies.map((it) => ({ ...it, cues: [] }));
         localStorage.setItem(key, serialized(compact));
       } catch {}
     }
@@ -415,11 +635,11 @@ const StudyPanel = (() => {
       cues: state.cues.length ? state.cues.map((c) => ({ ...c })) : (existing?.cues || []),
       biliLanguage: state.biliLanguage || existing?.biliLanguage || '',
       biliLanguages: state.biliLanguages.length ? state.biliLanguages.map((l) => ({ ...l })) : (existing?.biliLanguages || []),
+      courseDir: state.courseDir || existing?.courseDir || '',
       updatedAt: touchTime || !existing?.updatedAt ? new Date().toISOString() : existing.updatedAt,
     };
     if (idx >= 0) recentStudies[idx] = entry;
     else recentStudies.unshift(entry);
-    // 严格按真实 updatedAt 降序：仅显式切换/导入/笔记才刷新时间戳，轮询更新不导致列表跳动
     recentStudies = sortRecentDesc(recentStudies).slice(0, MAX_RECENT);
     saveRecentLocal();
     if (touchTime) void persistRecentFile();
@@ -430,59 +650,126 @@ const StudyPanel = (() => {
     saveLocalMeta();
     const root = projectRoot();
     if (!root || !window.myIDE?.fs?.writeFile) return;
+    const metaJson = JSON.stringify({
+      mode: state.mode,
+      sourcePath: state.sourcePath,
+      biliUrl: state.biliUrl,
+      title: state.title,
+      currentTime: Math.round(state.currentTime),
+      duration: Math.round(state.duration),
+      speed: state.speed,
+      biliLanguage: state.biliLanguage,
+      biliLanguages: state.biliLanguages,
+      studyBaseDir: state.studyBaseDir,
+      courseDir: state.courseDir,
+      notesRelPath: state.notesRelPath,
+      diagramRelPath: state.diagramRelPath,
+      demoRelPath: state.demoRelPath,
+      outlineRelPath: state.outlineRelPath,
+      lastFrameRelPath: state.lastFrameRelPath,
+      lastFrameTime: state.lastFrameTime,
+      frameCount: state.frameCount,
+      updatedAt: new Date().toISOString(),
+    }, null, 2);
+
     try {
       const studyDir = joinPath(root, '.study');
       await window.myIDE.fs.mkdir?.(studyDir);
-      await window.myIDE.fs.writeFile(
-        joinPath(studyDir, 'source.json'),
-        JSON.stringify({
-          mode: state.mode,
-          sourcePath: state.sourcePath,
-          biliUrl: state.biliUrl,
-          title: state.title,
-          currentTime: Math.round(state.currentTime),
-          duration: Math.round(state.duration),
-          speed: state.speed,
-          biliLanguage: state.biliLanguage,
-          biliLanguages: state.biliLanguages,
-          notesRelPath: state.notesRelPath,
-          diagramRelPath: state.diagramRelPath,
-          lastFrameRelPath: state.lastFrameRelPath,
-          lastFrameTime: state.lastFrameTime,
-          frameCount: state.frameCount,
-          updatedAt: new Date().toISOString(),
-        }, null, 2),
-        'utf8'
-      );
+      await window.myIDE.fs.writeFile(joinPath(studyDir, 'source.json'), metaJson, 'utf8');
+
+      const courseAbsDir = joinPath(root, state.courseDir);
+      await window.myIDE.fs.mkdir?.(courseAbsDir);
+      await window.myIDE.fs.writeFile(joinPath(courseAbsDir, 'source.json'), metaJson, 'utf8');
+
       if (state.cues.length) {
-        await window.myIDE.fs.writeFile(
-          joinPath(studyDir, 'transcript.json'),
-          JSON.stringify({
-            title: state.title,
-            source: state.subtitleSource || state.biliUrl || state.sourcePath,
-            cues: state.cues,
-          }, null, 2),
-          'utf8'
-        );
+        const transcriptJson = JSON.stringify({
+          title: state.title,
+          source: state.subtitleSource || state.biliUrl || state.sourcePath,
+          cues: state.cues,
+        }, null, 2);
+        await window.myIDE.fs.writeFile(joinPath(studyDir, 'transcript.json'), transcriptJson, 'utf8');
+        await window.myIDE.fs.writeFile(joinPath(root, state.transcriptRelPath), transcriptJson, 'utf8');
       }
       await persistRecentFile();
     } catch {}
   }
 
+  async function persistOutlineFile(sections = state.outline, source = state.outlineSource) {
+    const root = projectRoot();
+    if (!root || !window.myIDE?.fs?.writeFile || !sections.length) return;
+    try {
+      await window.myIDE.fs.mkdir?.(joinPath(root, state.courseDir));
+      const payload = JSON.stringify({
+        title: state.title,
+        generatedBy: source || 'auto',
+        updatedAt: new Date().toISOString(),
+        sections,
+      }, null, 2);
+      await window.myIDE.fs.writeFile(joinPath(root, state.outlineRelPath), payload, 'utf8');
+    } catch {}
+  }
+
+  async function loadCourseOutline({ seqAtStart = projectLoadSeq } = {}) {
+    const root = projectRoot();
+    if (!root || !window.myIDE?.fs?.readFile) return;
+    for (const rel of [state.outlineRelPath, '.study/outline.json']) {
+      try {
+        const res = await window.myIDE.fs.readFile(joinPath(root, rel), 'utf8');
+        if (seqAtStart !== projectLoadSeq) return;
+        if (res && typeof res.content === 'string') {
+          const parsed = parseOutlineJson(res.content);
+          if (parsed.sections.length) {
+            state.outline = parsed.sections;
+            state.outlineSource = parsed.source;
+            return;
+          }
+        }
+      } catch {}
+    }
+    state.outline = [];
+    state.outlineSource = '';
+  }
+
+  async function refreshCourseAssets(seqAtStart = projectLoadSeq) {
+    const root = projectRoot();
+    if (!root || !window.myIDE?.fs?.readDir) {
+      courseAssetFiles = [];
+      return;
+    }
+    try {
+      const items = await window.myIDE.fs.readDir(joinPath(root, state.courseDir));
+      if (seqAtStart !== projectLoadSeq) return;
+      if (Array.isArray(items)) {
+        courseAssetFiles = items
+          .filter((it) => it && it.type === 'file' && /\.(md|drawio|html|htm|json|srt|vtt)$/i.test(it.name || ''))
+          .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+      } else {
+        courseAssetFiles = [];
+      }
+    } catch {
+      courseAssetFiles = [];
+    }
+  }
+
   async function refreshFrameStats(root, seqAtStart) {
     if (!root || !window.myIDE?.fs?.readDir) return;
-    try {
-      const items = await window.myIDE.fs.readDir(joinPath(root, '.study/frames'));
-      if (seqAtStart !== projectLoadSeq) return;
-      if (!Array.isArray(items)) return;
-      const imgs = items
-        .filter((it) => it && it.type === 'file' && /\.(png|jpg|jpeg|webp)$/i.test(it.name || ''))
-        .sort((a, b) => (Number(b.mtime || 0) - Number(a.mtime || 0)) || String(b.name).localeCompare(String(a.name)));
-      state.frameCount = imgs.length;
-      if (imgs.length && !state.lastFrameRelPath) {
-        state.lastFrameRelPath = `.study/frames/${imgs[0].name}`;
-      }
-    } catch {}
+    for (const dirRel of [state.framesDirRelPath, '.study/frames']) {
+      try {
+        const items = await window.myIDE.fs.readDir(joinPath(root, dirRel));
+        if (seqAtStart !== projectLoadSeq) return;
+        if (!Array.isArray(items) || !items.length) continue;
+        const imgs = items
+          .filter((it) => it && it.type === 'file' && /\.(png|jpg|jpeg|webp)$/i.test(it.name || ''))
+          .sort((a, b) => (Number(b.mtime || 0) - Number(a.mtime || 0)) || String(b.name).localeCompare(String(a.name)));
+        if (imgs.length) {
+          state.frameCount = imgs.length;
+          if (!state.lastFrameRelPath) {
+            state.lastFrameRelPath = `${dirRel}/${imgs[0].name}`;
+          }
+          return;
+        }
+      } catch {}
+    }
   }
 
   async function loadProjectStudyFiles() {
@@ -491,6 +778,8 @@ const StudyPanel = (() => {
     const root = projectRoot();
 
     state.cues = [];
+    state.outline = [];
+    state.outlineSource = '';
     state.subtitleSource = '';
     state.biliLanguage = '';
     state.biliLanguages = [];
@@ -499,12 +788,20 @@ const StudyPanel = (() => {
     state.lastFrameDataUrl = '';
     state.frameCount = 0;
     state.filter = '';
+    state.studyBaseDir = DEFAULT_STUDY_BASE;
     lastSubError = null;
     biliConnState = 'idle';
     autoFollow = true;
     lastActiveCueIdx = -1;
-    recentMenuOpen = false;
+    lastActiveOutlineIdx = -1;
+    activePopover = '';
     recentStudies = [];
+    courseAssetFiles = [];
+
+    try {
+      const savedBase = localStorage.getItem(ROOT_LS_KEY + ':' + (root || 'global'));
+      if (savedBase !== null) state.studyBaseDir = normalizeRelDir(savedBase) || (savedBase === '' ? '' : DEFAULT_STUDY_BASE);
+    } catch {}
 
     try {
       const raw = localStorage.getItem(LS_KEY + ':' + (root || 'global'));
@@ -517,11 +814,10 @@ const StudyPanel = (() => {
         state.currentTime = Number(saved.currentTime) || 0;
         state.duration = Number(saved.duration) || 0;
         if (Number.isFinite(saved.speed) && saved.speed > 0) state.speed = saved.speed;
+        if (typeof saved.studyBaseDir === 'string') state.studyBaseDir = normalizeRelDir(saved.studyBaseDir);
         if (saved.subtitleSource) state.subtitleSource = saved.subtitleSource;
         if (saved.biliLanguage) state.biliLanguage = saved.biliLanguage;
         if (Array.isArray(saved.biliLanguages)) state.biliLanguages = normalizeLanguages(saved.biliLanguages);
-        if (saved.notesRelPath) state.notesRelPath = saved.notesRelPath;
-        if (saved.diagramRelPath) state.diagramRelPath = saved.diagramRelPath;
         if (typeof saved.withFrame === 'boolean') state.withFrame = saved.withFrame;
         if (saved.lastFrameRelPath) state.lastFrameRelPath = saved.lastFrameRelPath;
         if (saved.lastFrameTime) state.lastFrameTime = saved.lastFrameTime;
@@ -537,6 +833,8 @@ const StudyPanel = (() => {
       }
     } catch {}
 
+    syncCoursePaths();
+
     if (root && window.myIDE?.fs?.readFile) {
       try {
         const srcRes = await window.myIDE.fs.readFile(joinPath(root, '.study/source.json'), 'utf8');
@@ -550,25 +848,30 @@ const StudyPanel = (() => {
           if (Number.isFinite(s.currentTime)) state.currentTime = s.currentTime;
           if (Number.isFinite(s.duration)) state.duration = s.duration;
           if (Number.isFinite(s.speed) && s.speed > 0) state.speed = s.speed;
+          if (typeof s.studyBaseDir === 'string') state.studyBaseDir = normalizeRelDir(s.studyBaseDir);
           if (s.biliLanguage) state.biliLanguage = s.biliLanguage;
           if (Array.isArray(s.biliLanguages)) state.biliLanguages = normalizeLanguages(s.biliLanguages);
           if (s.lastFrameRelPath) state.lastFrameRelPath = s.lastFrameRelPath;
           if (s.lastFrameTime) state.lastFrameTime = s.lastFrameTime;
           if (Number.isFinite(s.frameCount)) state.frameCount = Math.max(state.frameCount, s.frameCount);
+          syncCoursePaths();
         }
       } catch {}
 
-      try {
-        const trRes = await window.myIDE.fs.readFile(joinPath(root, '.study/transcript.json'), 'utf8');
-        if (seq !== projectLoadSeq || revAtStart !== stateRevision) return;
-        if (trRes && typeof trRes.content === 'string') {
-          const cues = parseSubtitleText(trRes.content, 'json');
-          if (cues.length) {
-            state.cues = cues;
-            state.subtitleSource = '.study/transcript.json';
+      for (const trRel of [state.transcriptRelPath, '.study/transcript.json']) {
+        try {
+          const trRes = await window.myIDE.fs.readFile(joinPath(root, trRel), 'utf8');
+          if (seq !== projectLoadSeq || revAtStart !== stateRevision) return;
+          if (trRes && typeof trRes.content === 'string') {
+            const cues = parseSubtitleText(trRes.content, 'json');
+            if (cues.length) {
+              state.cues = cues;
+              state.subtitleSource = trRel;
+              break;
+            }
           }
-        }
-      } catch {}
+        } catch {}
+      }
 
       try {
         const recRes = await window.myIDE.fs.readFile(joinPath(root, '.study/recent.json'), 'utf8');
@@ -582,7 +885,13 @@ const StudyPanel = (() => {
         }
       } catch {}
 
+      await loadCourseOutline({ seqAtStart: seq });
+      if (seq !== projectLoadSeq || revAtStart !== stateRevision) return;
+
       await refreshFrameStats(root, seq);
+      if (seq !== projectLoadSeq || revAtStart !== stateRevision) return;
+
+      await refreshCourseAssets(seq);
       if (seq !== projectLoadSeq || revAtStart !== stateRevision) return;
     }
 
@@ -604,12 +913,138 @@ const StudyPanel = (() => {
     renderTranscript();
     highlightActiveCue({ forceScroll: true });
     syncBiliPolling();
+    scheduleDockSync();
     notify();
   }
 
+  /* ---------- 左上角 B 站小窗停靠（Mini-Dock） ---------- */
+  function isBrowserMainActive() {
+    return window.App?.getTool?.() === 'browser';
+  }
+
+  function hasBlockingOverlay() {
+    if (typeof document === 'undefined') return true;
+    if (document.body.classList.contains('col-resizing') || document.body.classList.contains('sidebar-collapsed')) {
+      return true;
+    }
+    if (activePopover) return true;
+    return BLOCKING_OVERLAY_SELECTORS.some((sel) => {
+      try { return !!document.querySelector(sel); } catch { return false; }
+    });
+  }
+
+  function shouldMountMiniDock() {
+    if (!visible || state.mode !== 'bilibili' || state.biliDock !== 'mini') return false;
+    if (isBrowserMainActive() || hasBlockingOverlay()) return false;
+    if (!rootEl || !rootEl.isConnected || !biliMiniSlotEl || biliMiniSlotEl.classList.contains('hidden')) return false;
+    return !!(state.biliUrl || biliConnState === 'linked' || biliConnState === 'paused' || biliConnState === 'no-video');
+  }
+
+  async function hideDockNow() {
+    lastDockRectKey = '';
+    if (!biliDockMounted) return;
+    biliDockMounted = false;
+    try { await window.myIDE?.study?.biliDockHide?.(); } catch {}
+  }
+
+  async function syncDockNow() {
+    if (dockSyncInFlight) {
+      dockSyncDirty = true;
+      return;
+    }
+    dockSyncInFlight = true;
+    try {
+      if (biliMiniSlotEl) {
+        const showSlot = visible && state.mode === 'bilibili' && state.biliDock === 'mini' && !isBrowserMainActive();
+        biliMiniSlotEl.classList.toggle('hidden', !showSlot);
+      }
+      if (!shouldMountMiniDock()) {
+        await hideDockNow();
+        return;
+      }
+      const r = biliMiniSlotEl.getBoundingClientRect();
+      const rect = { x: r.left, y: r.top, width: r.width, height: r.height };
+      if (!Number.isFinite(rect.width) || !Number.isFinite(rect.height) || rect.width < 40 || rect.height < 30) {
+        await hideDockNow();
+        return;
+      }
+      const rectKey = `${Math.round(rect.x)},${Math.round(rect.y)},${Math.round(rect.width)},${Math.round(rect.height)}`;
+      if (!biliDockMounted) {
+        const res = await window.myIDE?.study?.biliDockMount?.(rect);
+        if (res?.ok) {
+          biliDockMounted = true;
+          lastDockRectKey = rectKey;
+          if (biliMiniHintEl) biliMiniHintEl.classList.add('hidden');
+        } else if (biliMiniHintEl) {
+          biliMiniHintEl.classList.remove('hidden');
+        }
+      } else if (rectKey !== lastDockRectKey) {
+        lastDockRectKey = rectKey;
+        const res = await window.myIDE?.study?.biliDockBounds?.(rect);
+        if (res && !res.ok) biliDockMounted = false;
+      }
+    } finally {
+      dockSyncInFlight = false;
+      if (dockSyncDirty) {
+        dockSyncDirty = false;
+        scheduleDockSync();
+      }
+    }
+  }
+
+  function scheduleDockSync() {
+    if (dockSyncRaf) cancelAnimationFrame(dockSyncRaf);
+    dockSyncRaf = requestAnimationFrame(() => {
+      dockSyncRaf = null;
+      void syncDockNow();
+    });
+  }
+
+  function syncDockBounds() {
+    if (!biliDockMounted && !shouldMountMiniDock()) return;
+    scheduleDockSync();
+  }
+
+  function setBiliDock(mode) {
+    const next = mode === 'hidden' ? 'hidden' : 'mini';
+    state.biliDock = next;
+    try { localStorage.setItem(DOCK_LS_KEY, next); } catch {}
+    syncUi();
+    renderPopovers();
+    scheduleDockSync();
+    notify();
+    return { ok: true, biliDock: state.biliDock };
+  }
+
+  function attachDockObservers() {
+    if (dockObserversAttached || typeof document === 'undefined') return;
+    dockObserversAttached = true;
+    if (typeof ResizeObserver === 'function' && biliMiniSlotEl) {
+      const ro = new ResizeObserver(() => syncDockBounds());
+      ro.observe(biliMiniSlotEl);
+      if (rootEl) ro.observe(rootEl);
+    }
+    if (typeof MutationObserver === 'function') {
+      const mo = new MutationObserver(() => {
+        if (visible && state.mode === 'bilibili') scheduleDockSync();
+      });
+      mo.observe(document.body, { attributes: true, attributeFilter: ['class', 'data-workbench-layout'] });
+      for (const id of ['modal-mask', 'ctx-menu', 'ctx-submenu', 'toolbar-more-pop', 'theme-menu', 'statusbar']) {
+        const el = document.getElementById(id);
+        if (el) mo.observe(el, { attributes: true, attributeFilter: ['class', 'hidden', 'open'] });
+      }
+    }
+    window.addEventListener('resize', () => syncDockBounds());
+    window.myIDE?.win?.onZoom?.(() => {
+      setTimeout(syncDockBounds, 30);
+      setTimeout(syncDockBounds, 180);
+    });
+  }
+
+  /* ---------- 字幕 / 大纲滚动跟随 ---------- */
   function syncFollowPill() {
     if (!followPillEl) return;
-    const show = !autoFollow && state.cues.length > 0 && !String(state.filter || '').trim();
+    const show = state.subView === 'cues' && !autoFollow && state.cues.length > 0 && !String(state.filter || '').trim();
     followPillEl.classList.toggle('hidden', !show);
   }
 
@@ -653,7 +1088,24 @@ const StudyPanel = (() => {
   }
 
   function highlightActiveCue({ forceScroll = false } = {}) {
-    if (!subListEl || !state.cues.length) {
+    if (!subListEl) return;
+    if (state.subView === 'outline') {
+      const activeOutIdx = findActiveOutlineIndex(state.currentTime);
+      let activeCard = null;
+      subListEl.querySelectorAll('.study-outline-card').forEach((el) => {
+        const isAct = Number(el.dataset.idx) === activeOutIdx;
+        el.classList.toggle('active', isAct);
+        if (isAct) activeCard = el;
+      });
+      if ((activeOutIdx !== lastActiveOutlineIdx || forceScroll) && activeCard) {
+        scrollToActiveCue(activeCard, { smooth: true });
+      }
+      lastActiveOutlineIdx = activeOutIdx;
+      syncFollowPill();
+      return;
+    }
+
+    if (!state.cues.length) {
       lastActiveCueIdx = -1;
       syncFollowPill();
       return;
@@ -673,6 +1125,25 @@ const StudyPanel = (() => {
     syncFollowPill();
   }
 
+  /* ---------- 浮层（最近记录 / 课程产物管理 / 布局预设） ---------- */
+  function openPopover(kind) {
+    activePopover = activePopover === kind ? '' : kind;
+    if (activePopover === 'recent') {
+      recentSelectedIdx = recentStudies.length ? 0 : -1;
+    } else if (activePopover === 'assets') {
+      void refreshCourseAssets().then(() => { if (activePopover === 'assets') renderPopovers(); });
+    }
+    renderPopovers();
+    scheduleDockSync();
+  }
+
+  function closePopover() {
+    if (!activePopover) return;
+    activePopover = '';
+    renderPopovers();
+    scheduleDockSync();
+  }
+
   function syncRecentBadge() {
     if (recentDotEl) recentDotEl.classList.toggle('hidden', recentStudies.length === 0);
     if (recentBtn) {
@@ -682,70 +1153,137 @@ const StudyPanel = (() => {
     }
   }
 
-  function renderRecentPopover() {
-    if (!recentPopEl || !recentListEl) return;
-    recentPopEl.classList.toggle('hidden', !recentMenuOpen);
-    if (recentBtn) recentBtn.setAttribute('aria-expanded', String(recentMenuOpen));
-    if (!recentMenuOpen) return;
+  function renderPopovers() {
+    if (recentPopEl) recentPopEl.classList.toggle('hidden', activePopover !== 'recent');
+    if (assetsPopEl) assetsPopEl.classList.toggle('hidden', activePopover !== 'assets');
+    if (layoutPopEl) layoutPopEl.classList.toggle('hidden', activePopover !== 'layout');
+    if (recentBtn) recentBtn.setAttribute('aria-expanded', String(activePopover === 'recent'));
+    if (assetsBtn) assetsBtn.setAttribute('aria-expanded', String(activePopover === 'assets'));
+    if (layoutBtn) layoutBtn.setAttribute('aria-expanded', String(activePopover === 'layout'));
 
-    recentListEl.replaceChildren();
-    if (!recentStudies.length) {
-      const empty = document.createElement('div');
-      empty.className = 'study-recent-empty';
-      empty.textContent = '暂无最近学习记录';
-      recentListEl.appendChild(empty);
-      return;
+    if (activePopover === 'recent' && recentListEl) {
+      recentListEl.replaceChildren();
+      if (!recentStudies.length) {
+        const empty = document.createElement('div');
+        empty.className = 'study-recent-empty';
+        empty.textContent = '暂无最近学习记录';
+        recentListEl.appendChild(empty);
+      } else {
+        const currentId = buildRecentId(state.mode, state.sourcePath, state.biliUrl);
+        recentStudies.forEach((item, idx) => {
+          const row = document.createElement('div');
+          row.className = 'study-recent-item'
+            + (item.id === currentId ? ' current' : '')
+            + (idx === recentSelectedIdx ? ' selected' : '');
+          row.setAttribute('role', 'option');
+          row.setAttribute('aria-selected', String(item.id === currentId));
+          row.dataset.recentId = item.id;
+
+          const badge = document.createElement('span');
+          badge.className = 'study-recent-badge';
+          badge.dataset.mode = item.mode;
+          badge.textContent = item.mode === 'bilibili' ? 'B站' : '本地';
+
+          const main = document.createElement('div');
+          main.className = 'study-recent-main';
+          const title = document.createElement('div');
+          title.className = 'study-recent-title';
+          title.textContent = item.title || item.biliUrl || item.sourcePath || '未命名视频';
+
+          const meta = document.createElement('div');
+          meta.className = 'study-recent-meta';
+          const cueCnt = Array.isArray(item.cues) ? item.cues.length : 0;
+          const durText = item.duration > 0 ? ` / ${formatTime(item.duration)}` : '';
+          meta.textContent = `${formatTime(item.currentTime || 0)}${durText} · ${cueCnt ? `${cueCnt} 段字幕` : '无字幕'}`;
+          main.append(title, meta);
+
+          const del = document.createElement('button');
+          del.type = 'button';
+          del.className = 'study-recent-del';
+          del.title = '移除记录';
+          del.setAttribute('aria-label', '移除记录');
+          del.innerHTML = SVG.clear;
+          del.onclick = (e) => {
+            e.stopPropagation();
+            removeRecentStudy(item.id);
+          };
+
+          row.append(badge, main, del);
+          row.onclick = () => { void restoreRecentStudy(item.id); };
+          recentListEl.appendChild(row);
+        });
+      }
     }
 
-    const currentId = buildRecentId(state.mode, state.sourcePath, state.biliUrl);
-    recentStudies.forEach((item, idx) => {
-      const row = document.createElement('div');
-      row.className = 'study-recent-item'
-        + (item.id === currentId ? ' current' : '')
-        + (idx === recentSelectedIdx ? ' selected' : '');
-      row.setAttribute('role', 'option');
-      row.setAttribute('aria-selected', String(item.id === currentId));
-      row.dataset.recentId = item.id;
+    if (activePopover === 'assets') {
+      if (assetsCourseDirEl) assetsCourseDirEl.textContent = state.courseDir;
+      if (assetsBaseInputEl && document.activeElement !== assetsBaseInputEl) {
+        assetsBaseInputEl.value = state.studyBaseDir;
+      }
+      if (assetsListEl) {
+        assetsListEl.replaceChildren();
+        const existingNames = new Set(courseAssetFiles.map((f) => String(f.name || '').toLowerCase()));
+        const presets = [
+          { name: 'notes.md', rel: state.notesRelPath, kind: 'notes', label: '课程笔记' },
+          { name: 'diagram.drawio', rel: state.diagramRelPath, kind: 'drawio', label: '知识图谱' },
+          { name: 'demo.html', rel: state.demoRelPath, kind: 'demo', label: '交互演示' },
+          { name: 'outline.json', rel: state.outlineRelPath, kind: state.outlineRelPath, label: '章节大纲' },
+        ];
+        const shownNames = new Set();
+        for (const p of presets) {
+          shownNames.add(p.name.toLowerCase());
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'study-asset-item';
+          const nm = document.createElement('span');
+          nm.className = 'study-asset-name';
+          nm.textContent = `${p.label} (${p.name})`;
+          const tag = document.createElement('span');
+          tag.className = 'study-asset-tag';
+          tag.textContent = existingNames.has(p.name.toLowerCase()) ? '已生成' : '新建';
+          btn.append(nm, tag);
+          btn.onclick = () => {
+            closePopover();
+            void openOrCreateArtifact(p.kind);
+          };
+          assetsListEl.appendChild(btn);
+        }
+        for (const f of courseAssetFiles) {
+          if (shownNames.has(String(f.name || '').toLowerCase())) continue;
+          if (/^(source|transcript)\.json$/i.test(f.name || '')) continue;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'study-asset-item';
+          const nm = document.createElement('span');
+          nm.className = 'study-asset-name';
+          nm.textContent = f.name;
+          const tag = document.createElement('span');
+          tag.className = 'study-asset-tag';
+          tag.textContent = '打开';
+          btn.append(nm, tag);
+          btn.onclick = () => {
+            closePopover();
+            void openOrCreateArtifact(`${state.courseDir}/${f.name}`);
+          };
+          assetsListEl.appendChild(btn);
+        }
+      }
+    }
 
-      const badge = document.createElement('span');
-      badge.className = 'study-recent-badge';
-      badge.dataset.mode = item.mode;
-      badge.textContent = item.mode === 'bilibili' ? 'B站' : '本地';
-
-      const main = document.createElement('div');
-      main.className = 'study-recent-main';
-      const title = document.createElement('div');
-      title.className = 'study-recent-title';
-      title.textContent = item.title || item.biliUrl || item.sourcePath || '未命名视频';
-
-      const meta = document.createElement('div');
-      meta.className = 'study-recent-meta';
-      const cueCnt = Array.isArray(item.cues) ? item.cues.length : 0;
-      const durText = item.duration > 0 ? ` / ${formatTime(item.duration)}` : '';
-      meta.textContent = `${formatTime(item.currentTime || 0)}${durText} · ${cueCnt ? `${cueCnt} 段字幕` : '无字幕'}`;
-      main.append(title, meta);
-
-      const del = document.createElement('button');
-      del.type = 'button';
-      del.className = 'study-recent-del';
-      del.title = '移除记录';
-      del.setAttribute('aria-label', '移除记录');
-      del.innerHTML = SVG.clear;
-      del.onclick = (e) => {
-        e.stopPropagation();
-        removeRecentStudy(item.id);
-      };
-
-      row.append(badge, main, del);
-      row.onclick = () => { void restoreRecentStudy(item.id); };
-      recentListEl.appendChild(row);
-    });
-  }
-
-  function toggleRecentPopover(forceState) {
-    recentMenuOpen = typeof forceState === 'boolean' ? forceState : !recentMenuOpen;
-    recentSelectedIdx = recentMenuOpen && recentStudies.length ? 0 : -1;
-    renderRecentPopover();
+    if (activePopover === 'layout' && layoutPopEl) {
+      const curLayout = window.App?.getWorkbenchLayout?.() || document.body.dataset.workbenchLayout || 'default';
+      layoutPopEl.querySelectorAll('[data-layout-id]').forEach((btn) => {
+        const act = btn.dataset.layoutId === curLayout;
+        btn.classList.toggle('active', act);
+        btn.setAttribute('aria-pressed', String(act));
+      });
+      const curVideoPos = isBrowserMainActive() ? 'main' : state.biliDock;
+      layoutPopEl.querySelectorAll('[data-video-pos]').forEach((btn) => {
+        const act = btn.dataset.videoPos === curVideoPos;
+        btn.classList.toggle('active', act);
+        btn.setAttribute('aria-pressed', String(act));
+      });
+    }
   }
 
   function removeRecentStudy(id) {
@@ -754,7 +1292,7 @@ const StudyPanel = (() => {
     void persistRecentFile();
     syncRecentBadge();
     if (recentSelectedIdx >= recentStudies.length) recentSelectedIdx = recentStudies.length - 1;
-    renderRecentPopover();
+    renderPopovers();
   }
 
   async function restoreRecentStudy(idOrIndex) {
@@ -777,10 +1315,18 @@ const StudyPanel = (() => {
     state.biliLanguage = entry.biliLanguage || '';
     state.biliLanguages = Array.isArray(entry.biliLanguages) ? normalizeLanguages(entry.biliLanguages) : [];
     state.paused = true;
+    state.outline = [];
+    state.outlineSource = '';
+    state.lastFrameRelPath = '';
+    state.lastFrameTime = '';
+    state.lastFrameDataUrl = '';
+    state.frameCount = 0;
     lastSubError = null;
     autoFollow = true;
     lastActiveCueIdx = -1;
-    recentMenuOpen = false;
+    lastActiveOutlineIdx = -1;
+    activePopover = '';
+    syncCoursePaths();
 
     if (videoEl) {
       if (state.mode === 'local' && state.sourcePath) {
@@ -797,7 +1343,6 @@ const StudyPanel = (() => {
       }
     }
 
-    // 若本地记录未缓存字幕文本但记录了外部字幕文件，尝试自动读回
     if (!state.cues.length && state.subtitleSource && window.myIDE?.fs?.readFile) {
       try {
         const res = await window.myIDE.fs.readFile(state.subtitleSource, 'utf8');
@@ -808,6 +1353,10 @@ const StudyPanel = (() => {
         }
       } catch {}
     }
+
+    await loadCourseOutline();
+    await refreshFrameStats(projectRoot(), projectLoadSeq);
+    await refreshCourseAssets();
 
     if (state.mode === 'bilibili' && state.biliUrl && window.myIDE?.study?.biliState) {
       const live = await window.myIDE.study.biliState().catch(() => null);
@@ -821,15 +1370,32 @@ const StudyPanel = (() => {
       }
     }
 
-    renderRecentPopover();
+    renderPopovers();
     syncUi();
     renderTranscript();
     highlightActiveCue({ forceScroll: true });
     await persistStudyCache();
     syncBiliPolling();
+    scheduleDockSync();
     setStatus(`已恢复：${state.title || '学习记录'}`);
     notify();
     return { ok: true, ...getState() };
+  }
+
+  function setStudyBaseDir(nextDir) {
+    const cleaned = normalizeRelDir(nextDir);
+    state.studyBaseDir = cleaned;
+    try {
+      localStorage.setItem(ROOT_LS_KEY + ':' + (projectRoot() || 'global'), cleaned);
+    } catch {}
+    syncCoursePaths();
+    saveLocalMeta();
+    void persistStudyCache();
+    void loadCourseOutline().then(() => { syncUi(); renderTranscript(); });
+    void refreshCourseAssets().then(() => renderPopovers());
+    setStatus(`课程目录已更新：${state.courseDir}`);
+    notify();
+    return { ok: true, studyBaseDir: state.studyBaseDir, courseDir: state.courseDir };
   }
 
   function syncUi() {
@@ -841,6 +1407,14 @@ const StudyPanel = (() => {
       b.setAttribute('aria-pressed', String(act));
     });
 
+    rootEl.querySelectorAll('.study-sub-tab').forEach((b) => {
+      const act = b.dataset.subView === state.subView;
+      b.classList.toggle('active', act);
+      b.setAttribute('aria-pressed', String(act));
+    });
+    if (subCuesCountEl) subCuesCountEl.textContent = String(state.cues.length || 0);
+    if (subOutlineCountEl) subOutlineCountEl.textContent = String(state.outline.length || 0);
+
     if (localBarEl) localBarEl.classList.toggle('hidden', state.mode !== 'local' || !state.sourcePath);
     if (localNameEl) {
       localNameEl.textContent = state.title || state.sourcePath.split(/[\\/]/).pop() || '未加载视频';
@@ -850,6 +1424,15 @@ const StudyPanel = (() => {
     if (biliCardEl) biliCardEl.classList.toggle('hidden', state.mode !== 'bilibili');
     if (emptyVideoEl) emptyVideoEl.classList.toggle('hidden', !!state.sourcePath);
     if (localCtrlsEl) localCtrlsEl.classList.toggle('hidden', state.mode !== 'local');
+
+    const browserActive = isBrowserMainActive();
+    if (biliMiniSlotEl) {
+      const showSlot = state.mode === 'bilibili' && state.biliDock === 'mini' && !browserActive;
+      biliMiniSlotEl.classList.toggle('hidden', !showSlot);
+    }
+    if (biliMiniHintEl) {
+      biliMiniHintEl.classList.toggle('hidden', biliDockMounted);
+    }
 
     if (urlInputEl && document.activeElement !== urlInputEl) {
       urlInputEl.value = state.biliUrl || '';
@@ -884,8 +1467,21 @@ const StudyPanel = (() => {
     if (biliOpenBrowserBtn) {
       const needLogin = lastSubError?.errorCode === 'SUBTITLE_LOGIN_REQUIRED' || lastSubError?.errorCode === 'BROWSER_NOT_OPEN';
       const lbl = biliOpenBrowserBtn.querySelector('.study-btn-lbl');
-      if (lbl) lbl.textContent = needLogin ? '登录 B 站' : '内置浏览器';
+      if (lbl) {
+        lbl.textContent = needLogin ? '登录 B 站' : (browserActive ? '缩回左上角' : '主区大窗');
+      }
+      biliOpenBrowserBtn.title = browserActive
+        ? '让出中间主区给生成的文件，视频回到左上角小窗播放'
+        : '在中间主区大窗打开内置浏览器';
       biliOpenBrowserBtn.classList.toggle('accent', !!needLogin);
+    }
+
+    if (biliDockToggleBtn) {
+      const miniOn = state.biliDock === 'mini';
+      biliDockToggleBtn.classList.toggle('active', miniOn && !browserActive);
+      const lbl = biliDockToggleBtn.querySelector('.study-btn-lbl');
+      if (lbl) lbl.textContent = miniOn ? '收起画面' : '小窗播放';
+      biliDockToggleBtn.title = miniOn ? '收起左上角视频小窗（仅保留进度与字幕）' : '在左上角小窗播放 B 站视频';
     }
 
     if (biliLangSelectEl) {
@@ -953,7 +1549,14 @@ const StudyPanel = (() => {
         : '尚无截帧记录';
     }
     if (subClearEl) subClearEl.classList.toggle('hidden', !String(state.filter || '').length);
-    if (subSearchEl && document.activeElement !== subSearchEl) subSearchEl.value = state.filter || '';
+    if (subSearchEl && document.activeElement !== subSearchEl) {
+      subSearchEl.value = state.filter || '';
+      subSearchEl.placeholder = state.subView === 'outline' ? '搜索大纲…' : '搜索字幕…';
+    }
+    if (statusCourseEl) {
+      statusCourseEl.textContent = state.courseDir;
+      statusCourseEl.title = `当前课程目录：${state.courseDir}`;
+    }
 
     syncRecentBadge();
     highlightActiveCue();
@@ -1003,6 +1606,45 @@ const StudyPanel = (() => {
     desc.className = 'study-sub-empty-desc';
     const acts = document.createElement('div');
     acts.className = 'study-sub-empty-acts';
+
+    if (state.subView === 'outline') {
+      if (state.outline.length > 0 && kw) {
+        title.textContent = '未搜索到匹配的章节大纲';
+        desc.textContent = `关键词「${kw}」暂无匹配章节`;
+        const clearBtn = document.createElement('button');
+        clearBtn.type = 'button';
+        clearBtn.className = 'study-mini-btn';
+        clearBtn.textContent = '清空搜索';
+        clearBtn.onclick = () => clearSubtitleSearch();
+        acts.appendChild(clearBtn);
+      } else if (state.cues.length > 0) {
+        title.textContent = '尚未生成课程章节大纲';
+        desc.textContent = `可一键交给 AI 提炼完整章节大纲并存入 ${state.outlineRelPath}`;
+        const aiOutBtn = document.createElement('button');
+        aiOutBtn.type = 'button';
+        aiOutBtn.className = 'study-mini-btn accent';
+        aiOutBtn.textContent = 'AI 总结章节大纲';
+        aiOutBtn.onclick = () => { void askAi('outline'); };
+
+        const quickBtn = document.createElement('button');
+        quickBtn.type = 'button';
+        quickBtn.className = 'study-mini-btn';
+        quickBtn.textContent = '快速时间分段';
+        quickBtn.onclick = () => { void generateQuickOutline(); };
+        acts.append(aiOutBtn, quickBtn);
+      } else {
+        title.textContent = '暂无字幕可供总结';
+        desc.textContent = '请先获取或导入字幕，再生成章节大纲';
+        const backBtn = document.createElement('button');
+        backBtn.type = 'button';
+        backBtn.className = 'study-mini-btn';
+        backBtn.textContent = '去获取字幕';
+        backBtn.onclick = () => setSubView('cues');
+        acts.appendChild(backBtn);
+      }
+      empty.append(title, desc, acts);
+      return empty;
+    }
 
     if (state.cues.length > 0 && kw) {
       title.textContent = '未搜索到匹配的字幕片段';
@@ -1055,11 +1697,131 @@ const StudyPanel = (() => {
     return empty;
   }
 
+  function renderOutlineList(rawFilter, kw) {
+    if (!state.outline.length) {
+      subListEl.appendChild(renderSubtitleEmptyState(rawFilter));
+      return;
+    }
+
+    const bar = document.createElement('div');
+    bar.className = 'study-outline-bar';
+    const badge = document.createElement('span');
+    badge.className = 'study-outline-badge';
+    badge.textContent = state.outlineSource === 'ai' ? 'AI 章节大纲' : '自动时间分段';
+
+    const acts = document.createElement('div');
+    acts.className = 'study-outline-acts';
+    const regenBtn = document.createElement('button');
+    regenBtn.type = 'button';
+    regenBtn.className = 'study-mini-btn';
+    regenBtn.textContent = 'AI 提炼';
+    regenBtn.title = '让 AI 总结生成精细章节大纲';
+    regenBtn.onclick = () => { void askAi('outline'); };
+
+    const toNoteBtn = document.createElement('button');
+    toNoteBtn.type = 'button';
+    toNoteBtn.className = 'study-mini-btn';
+    toNoteBtn.textContent = '写入笔记';
+    toNoteBtn.title = `将大纲写入 ${state.notesRelPath}`;
+    toNoteBtn.onclick = () => { void insertOutlineIntoNotes(); };
+
+    acts.append(regenBtn, toNoteBtn);
+    bar.append(badge, acts);
+    subListEl.appendChild(bar);
+
+    const activeIdx = findActiveOutlineIndex(state.currentTime);
+    let shown = 0;
+    for (let i = 0; i < state.outline.length; i++) {
+      const sec = state.outline[i];
+      const hay = `${sec.title} ${sec.summary} ${(sec.keywords || []).join(' ')}`.toLowerCase();
+      if (kw && !hay.includes(kw)) continue;
+      shown++;
+
+      const card = document.createElement('div');
+      card.className = 'study-outline-card' + (i === activeIdx ? ' active' : '');
+      card.dataset.idx = String(i);
+      card.dataset.from = String(sec.from);
+
+      const head = document.createElement('div');
+      head.className = 'study-outline-card-head';
+      const range = document.createElement('span');
+      range.className = 'study-outline-range';
+      range.textContent = `${formatTime(sec.from)}–${formatTime(sec.to)}`;
+      const titleEl = document.createElement('span');
+      titleEl.className = 'study-outline-title';
+      appendHighlightedText(titleEl, sec.title, rawFilter);
+      head.append(range, titleEl);
+
+      card.appendChild(head);
+      if (sec.summary) {
+        const sumEl = document.createElement('div');
+        sumEl.className = 'study-outline-sum';
+        appendHighlightedText(sumEl, sec.summary, rawFilter);
+        card.appendChild(sumEl);
+      }
+
+      const foot = document.createElement('div');
+      foot.className = 'study-outline-foot';
+      const kwsEl = document.createElement('div');
+      kwsEl.className = 'study-outline-kws';
+      for (const k of (sec.keywords || []).slice(0, 4)) {
+        const chip = document.createElement('span');
+        chip.className = 'study-outline-kw';
+        chip.textContent = k;
+        kwsEl.appendChild(chip);
+      }
+
+      const cardActs = document.createElement('span');
+      cardActs.className = 'study-cue-acts';
+      cardActs.style.opacity = '1';
+      const jumpSubBtn = document.createElement('button');
+      jumpSubBtn.type = 'button';
+      jumpSubBtn.className = 'study-cue-act';
+      jumpSubBtn.textContent = '看字幕';
+      jumpSubBtn.onclick = (e) => {
+        e.stopPropagation();
+        setSubView('cues');
+        void seek(sec.from);
+      };
+      const quoteBtn = document.createElement('button');
+      quoteBtn.type = 'button';
+      quoteBtn.className = 'study-cue-act';
+      quoteBtn.textContent = '插笔记';
+      quoteBtn.onclick = (e) => {
+        e.stopPropagation();
+        const label = formatTime(sec.from);
+        void appendMarkdownSnippet(
+          `### [${label}](#study-seek=${Math.floor(sec.from)}) ${sec.title}\n\n${sec.summary || ''}`.trim(),
+          { openInEditor: false }
+        ).then((ok) => { if (ok) setStatus(`已写入章节 ${label}`); });
+      };
+      cardActs.append(jumpSubBtn, quoteBtn);
+      foot.append(kwsEl, cardActs);
+      card.appendChild(foot);
+
+      card.onclick = () => {
+        void seek(sec.from);
+      };
+      subListEl.appendChild(card);
+    }
+
+    if (!shown) {
+      subListEl.replaceChildren(renderSubtitleEmptyState(rawFilter));
+    }
+  }
+
   function renderTranscript() {
     if (!subListEl || typeof document === 'undefined' || !subListEl.isConnected) return;
     subListEl.replaceChildren();
     const rawFilter = String(state.filter || '').trim();
     const kw = rawFilter.toLowerCase();
+
+    if (state.subView === 'outline') {
+      renderOutlineList(rawFilter, kw);
+      syncFollowPill();
+      return;
+    }
+
     const activeIdx = findActiveCueIndex(state.currentTime);
     let shown = 0;
 
@@ -1112,13 +1874,49 @@ const StudyPanel = (() => {
     if (!shown) {
       subListEl.appendChild(renderSubtitleEmptyState(rawFilter));
     }
-
-    if (subMetaEl) {
-      if (!state.cues.length) subMetaEl.textContent = '暂无字幕';
-      else if (rawFilter) subMetaEl.textContent = `匹配 ${shown}/${state.cues.length} 段`;
-      else subMetaEl.textContent = `${state.cues.length} 段`;
-    }
     syncFollowPill();
+  }
+
+  function setSubView(nextView) {
+    state.subView = nextView === 'outline' ? 'outline' : 'cues';
+    syncUi();
+    renderTranscript();
+    highlightActiveCue({ forceScroll: true });
+    notify();
+    return { ok: true, subView: state.subView };
+  }
+
+  async function generateQuickOutline() {
+    if (!state.cues.length) return { ok: false, error: '当前尚无字幕' };
+    const sections = buildQuickOutlineFromCues(state.cues);
+    state.outline = sections;
+    state.outlineSource = 'auto';
+    state.subView = 'outline';
+    await persistOutlineFile(sections, 'auto');
+    syncUi();
+    renderTranscript();
+    highlightActiveCue({ forceScroll: true });
+    setStatus(`已按字幕生成 ${sections.length} 个章节分段`);
+    notify();
+    return { ok: true, count: sections.length, sections };
+  }
+
+  async function insertOutlineIntoNotes() {
+    if (!state.outline.length) {
+      if (state.cues.length) await generateQuickOutline();
+      if (!state.outline.length) return { ok: false, error: '当前没有可写入的大纲' };
+    }
+    const lines = ['## 课程章节大纲', ''];
+    for (const sec of state.outline) {
+      const fromSec = Math.floor(sec.from);
+      const label = formatTime(fromSec);
+      lines.push(`- [${label}–${formatTime(sec.to)}](#study-seek=${fromSec}) **${sec.title}**${sec.summary ? `：${sec.summary}` : ''}`);
+    }
+    const ok = await appendMarkdownSnippet(lines.join('\n'), { openInEditor: false });
+    if (ok) {
+      setStatus(`已将章节大纲写入 ${state.notesRelPath}`);
+    }
+    return { ok };
   }
 
   function clearSubtitleSearch() {
@@ -1142,11 +1940,13 @@ const StudyPanel = (() => {
       }
       state.mode = normalized;
       lastSubError = null;
+      syncCoursePaths();
     }
     syncUi();
     renderTranscript();
     saveLocalMeta();
     syncBiliPolling();
+    scheduleDockSync();
     notify();
     return { ok: true, mode: state.mode };
   }
@@ -1169,10 +1969,18 @@ const StudyPanel = (() => {
     state.duration = 0;
     state.paused = true;
     state.cues = [];
+    state.outline = [];
+    state.outlineSource = '';
     state.subtitleSource = '';
+    state.lastFrameRelPath = '';
+    state.lastFrameTime = '';
+    state.lastFrameDataUrl = '';
+    state.frameCount = 0;
     lastSubError = null;
     autoFollow = true;
     lastActiveCueIdx = -1;
+    lastActiveOutlineIdx = -1;
+    syncCoursePaths();
 
     if (videoEl) {
       videoEl.src = toFileUrl(target);
@@ -1198,14 +2006,18 @@ const StudyPanel = (() => {
       }
     }
 
+    await loadCourseOutline();
+    await refreshFrameStats(projectRoot(), projectLoadSeq);
+    await refreshCourseAssets();
     recordCurrentStudy({ touchTime: true });
     syncUi();
     renderTranscript();
     syncBiliPolling();
+    scheduleDockSync();
     await persistStudyCache();
     setStatus(`已载入本地视频：${state.title}`);
     notify();
-    return { ok: true, sourcePath: state.sourcePath, title: state.title, cues: state.cues.length };
+    return { ok: true, sourcePath: state.sourcePath, title: state.title, cues: state.cues.length, courseDir: state.courseDir };
   }
 
   async function importSubtitleFile(filePath) {
@@ -1261,6 +2073,7 @@ const StudyPanel = (() => {
       biliConnState = res?.errorCode === 'BILI_NOT_OPEN' ? 'no-video' : 'error';
       if (!silent) setStatus(res?.error || '未检测到打开的 B 站视频页');
       syncUi();
+      scheduleDockSync();
       return res || { ok: false, error: '未检测到 B 站视频' };
     }
 
@@ -1270,11 +2083,18 @@ const StudyPanel = (() => {
     if (switchedVideo) {
       recordCurrentStudy({ touchTime: false });
       state.cues = [];
+      state.outline = [];
+      state.outlineSource = '';
       state.subtitleSource = '';
       state.biliLanguage = '';
       state.biliLanguages = [];
+      state.lastFrameRelPath = '';
+      state.lastFrameTime = '';
+      state.lastFrameDataUrl = '';
+      state.frameCount = 0;
       lastSubError = null;
       lastActiveCueIdx = -1;
+      lastActiveOutlineIdx = -1;
     }
 
     state.mode = 'bilibili';
@@ -1287,11 +2107,19 @@ const StudyPanel = (() => {
       state.speed = Math.round(res.playbackRate * 100) / 100;
     }
     biliConnState = res.hasVideo === false ? 'no-video' : (state.paused ? 'paused' : 'linked');
+    syncCoursePaths();
+
+    if (switchedVideo) {
+      await loadCourseOutline();
+      await refreshFrameStats(projectRoot(), projectLoadSeq);
+      await refreshCourseAssets();
+    }
 
     recordCurrentStudy({ touchTime: !silent || switchedVideo });
     if (switchedVideo) renderTranscript();
     syncUi();
     saveLocalMeta();
+    scheduleDockSync();
     if (!silent) setStatus(`已同步 B 站：${formatTime(state.currentTime)}`);
     notify();
     return { ok: true, ...getState() };
@@ -1348,12 +2176,15 @@ const StudyPanel = (() => {
       lastSubError = null;
       autoFollow = true;
       lastActiveCueIdx = -1;
+      syncCoursePaths();
 
+      await loadCourseOutline();
       recordCurrentStudy({ touchTime: true });
       renderTranscript();
       highlightActiveCue({ forceScroll: true });
       await persistStudyCache();
       syncBiliPolling();
+      scheduleDockSync();
       setStatus(`已提取 B 站字幕（${cues.length} 段）`);
       notify();
       return { ok: true, count: cues.length, language: state.biliLanguage, languages: state.biliLanguages, video: res.video };
@@ -1370,11 +2201,13 @@ const StudyPanel = (() => {
     state.mode = 'bilibili';
     if (explicit || !state.biliUrl) state.biliUrl = fullUrl;
     lastSubError = null;
-    syncUi();
+    syncCoursePaths();
+    void hideDockNow();
     saveLocalMeta();
     if (window.App?.showTool) {
       window.App.showTool('browser', { preserveSidebar: true });
     }
+    syncUi();
     const targetKey = biliVideoKey(fullUrl);
     if (window.BrowserPanel?.tabs && Array.isArray(window.BrowserPanel.tabs)) {
       const tabs = window.BrowserPanel.tabs;
@@ -1397,8 +2230,22 @@ const StudyPanel = (() => {
       window.BrowserPanel.openUrl(fullUrl);
     }
     syncBiliPolling();
-    setStatus('已在内置浏览器打开，加载视频后自动联动同步');
+    setStatus('已在内置浏览器主区打开');
     return { ok: true, url: fullUrl };
+  }
+
+  function dockBackToCorner() {
+    state.biliDock = 'mini';
+    try { localStorage.setItem(DOCK_LS_KEY, 'mini'); } catch {}
+    if (isBrowserMainActive()) {
+      if (window.App?.backToEditor) window.App.backToEditor();
+      else window.App?.showTool?.('study');
+    }
+    syncUi();
+    scheduleDockSync();
+    setStatus('B 站视频已停靠至左上角小窗');
+    notify();
+    return { ok: true };
   }
 
   async function openBilibiliUrl(rawUrl) {
@@ -1406,6 +2253,7 @@ const StudyPanel = (() => {
     if (!u) return { ok: false, error: '请输入 B 站视频地址' };
     const fullUrl = normalizeBiliInput(u);
     state.biliUrl = fullUrl;
+    syncCoursePaths();
     recordCurrentStudy({ touchTime: true });
     return openBuiltinBrowser(fullUrl);
   }
@@ -1559,10 +2407,10 @@ const StudyPanel = (() => {
     const root = projectRoot();
     if (save && root && window.myIDE?.fs?.writeBinary) {
       try {
-        const framesDir = joinPath(root, '.study/frames');
+        const framesDir = joinPath(root, state.framesDirRelPath);
         await window.myIDE.fs.mkdir?.(framesDir);
         const fileName = `frame-${safeLabel}-${Date.now().toString(36).slice(-4)}.png`;
-        relPath = `.study/frames/${fileName}`;
+        relPath = `${state.framesDirRelPath}/${fileName}`;
         absPath = joinPath(root, relPath);
         const b64 = dataUrl.replace(/^data:image\/\w+;base64,/, '');
         await window.myIDE.fs.writeBinary(absPath, b64);
@@ -1587,11 +2435,14 @@ const StudyPanel = (() => {
       return '';
     }
     const activeTab = window.Viewer?.activeTab;
+    const targetRel = state.notesRelPath || `${state.courseDir}/notes.md`;
+    let targetAbs = joinPath(root, targetRel);
     if (activeTab && /\.md$/i.test(activeTab.path || '') && !/^remote:\/\//i.test(activeTab.path || '')) {
-      state.notesRelPath = toRelPath(activeTab.path);
-      return activeTab.path;
+      const activeRel = toRelPath(activeTab.path);
+      if (activeRel.toLowerCase().startsWith(state.courseDir.toLowerCase() + '/')) {
+        targetAbs = activeTab.path;
+      }
     }
-    const targetAbs = joinPath(root, state.notesRelPath || 'notes.md');
     if (window.myIDE?.fs?.readFile && window.myIDE?.fs?.writeFile) {
       let exists = false;
       try {
@@ -1599,12 +2450,17 @@ const StudyPanel = (() => {
         exists = !!(r && typeof r.content === 'string');
       } catch {}
       if (!exists) {
+        await window.myIDE.fs.mkdir?.(joinPath(root, state.courseDir));
         const title = state.title || '视频学习笔记';
         const header = `# ${title}\n\n> 来源：${state.biliUrl || state.sourcePath || '学习工作台'}（点击蓝色时间戳可直接跳播视频）\n\n## 核心笔记\n\n`;
         await window.myIDE.fs.writeFile(targetAbs, header, 'utf8');
       }
     }
-    if (openInEditor && window.Viewer?.openFile) await window.Viewer.openFile(targetAbs);
+    if (openInEditor && window.Viewer?.openFile) {
+      await window.Viewer.openFile(targetAbs);
+      syncUi();
+      scheduleDockSync();
+    }
     return targetAbs;
   }
 
@@ -1623,7 +2479,11 @@ const StudyPanel = (() => {
     const sep = !base || base.endsWith('\n\n') ? '' : (base.endsWith('\n') ? '\n' : '\n\n');
     const next = base + sep + snippet + '\n';
     await window.myIDE.fs.writeFile(targetAbs, next, 'utf8');
-    if (openInEditor && window.Viewer?.openFile) await window.Viewer.openFile(targetAbs);
+    if (openInEditor && window.Viewer?.openFile) {
+      await window.Viewer.openFile(targetAbs);
+      syncUi();
+      scheduleDockSync();
+    }
     return true;
   }
 
@@ -1637,7 +2497,7 @@ const StudyPanel = (() => {
     if (!ok) return { ok: false, error: '写入笔记失败' };
     if (quickNoteInputEl) quickNoteInputEl.value = '';
     recordCurrentStudy({ touchTime: true });
-    setStatus(`已速记 ${label} → ${state.notesRelPath || 'notes.md'}`);
+    setStatus(`已速记 ${label} → ${state.notesRelPath}`);
     notify();
     return { ok: true, seconds: sec, timeLabel: label, line };
   }
@@ -1648,7 +2508,10 @@ const StudyPanel = (() => {
       MI.toast(cap.error, 'err');
       return cap;
     }
-    const mdImg = cap.relPath ? `![关键帧 ${cap.timeLabel}](${cap.relPath})\n` : '';
+    const imgRef = cap.relPath.startsWith(state.courseDir + '/')
+      ? cap.relPath.slice(state.courseDir.length + 1)
+      : cap.relPath;
+    const mdImg = imgRef ? `![关键帧 ${cap.timeLabel}](${imgRef})\n` : '';
     const cue = state.cues[findActiveCueIndex(cap.seconds)];
     const cueLine = cue ? `> ${cue.text}\n` : '';
     const snippet = `### [${cap.timeLabel}](#study-seek=${cap.seconds}) 关键帧记录\n\n${mdImg}${cueLine}`;
@@ -1686,24 +2549,35 @@ const StudyPanel = (() => {
       return { ok: !!abs, path: toRelPath(abs) };
     }
     const rel = relPathOrKind === 'drawio'
-      ? (state.diagramRelPath || 'study-diagram.drawio')
-      : String(relPathOrKind || '').replace(/\\/g, '/').replace(/^\/+/, '');
+      ? state.diagramRelPath
+      : relPathOrKind === 'demo'
+        ? state.demoRelPath
+        : String(relPathOrKind || '').replace(/\\/g, '/').replace(/^\/+/, '');
     if (!rel || rel.includes('..')) {
       return { ok: false, error: '路径必须位于当前项目目录内' };
     }
     const abs = joinPath(root, rel);
-    if (/\.drawio$/i.test(rel) && window.myIDE?.fs?.readFile && window.myIDE?.fs?.writeFile) {
+    const dirRel = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+    if (dirRel && window.myIDE?.fs?.mkdir) {
+      await window.myIDE.fs.mkdir(joinPath(root, dirRel));
+    }
+    if (/\.(drawio|html|htm)$/i.test(rel) && window.myIDE?.fs?.readFile && window.myIDE?.fs?.writeFile) {
       let exists = false;
       try {
         const r = await window.myIDE.fs.readFile(abs, 'utf8');
         exists = !!(r && typeof r.content === 'string');
       } catch {}
       if (!exists) {
-        await window.myIDE.fs.writeFile(abs, STARTER_DRAWIO, 'utf8');
+        const tpl = /\.drawio$/i.test(rel) ? STARTER_DRAWIO : STARTER_DEMO_HTML;
+        await window.myIDE.fs.writeFile(abs, tpl, 'utf8');
       }
     }
     if (window.Viewer?.openFile) {
       await window.Viewer.openFile(abs);
+      syncUi();
+      if (state.mode === 'bilibili' && state.biliDock === 'mini') {
+        scheduleDockSync();
+      }
       return { ok: true, path: rel, absPath: abs };
     }
     return { ok: false, error: '编辑器视图不可用' };
@@ -1749,23 +2623,27 @@ const StudyPanel = (() => {
     const sec = Math.floor(cue ? cue.from : (state.currentTime || 0));
     const label = formatTime(sec);
     let imageDataUrl = '';
-    if (state.withFrame && kind !== 'whisper') {
+    if (state.withFrame && kind !== 'whisper' && kind !== 'outline') {
       const cap = await captureFrame({ save: false });
       if (cap?.ok && cap.dataUrl) imageDataUrl = cap.dataUrl;
     }
 
     const windowText = buildContextWindow(sec, 45);
-    const notesPath = state.notesRelPath || 'notes.md';
-    const drawioPath = state.diagramRelPath || 'study-diagram.drawio';
+    const notesPath = state.notesRelPath;
+    const drawioPath = state.diagramRelPath;
+    const demoPath = state.demoRelPath;
+    const outlinePath = state.outlineRelPath;
+    const transcriptPath = state.transcriptRelPath;
     const sourceLabel = state.biliUrl || state.sourcePath || '当前视频';
 
     const prompts = {
       explain: `请结合我当前学习视频「${state.title || sourceLabel}」在 [${label}](#study-seek=${sec}) 附近的字幕${imageDataUrl ? '与附带的当前画面截图' : ''}，用通俗易懂的方式帮我讲透这一段的核心概念，并在引用视频位置时使用可点击时间戳格式 \`[mm:ss](#study-seek=秒数)\`。`,
-      summary: `请总结当前学习视频「${state.title || sourceLabel}」的完整知识脉络，直接整理写入项目中的 \`${notesPath}\`（包含分节要点、关键对比表与可点击时间戳 \`[mm:ss](#study-seek=秒数)\`）；如果字幕较长，可读取 \`.study/transcript.json\` 或调用 \`study_transcript\` 工具分段查看。`,
+      summary: `请总结当前学习视频「${state.title || sourceLabel}」的完整知识脉络，直接整理写入本课程笔记 \`${notesPath}\`（包含分节要点、关键对比表与可点击时间戳 \`[mm:ss](#study-seek=秒数)\`）；如果字幕较长，可读取 \`${transcriptPath}\` 或调用 \`study_transcript\` 工具分段查看。`,
+      outline: `请基于当前学习视频「${state.title || sourceLabel}」的完整字幕（可调用 \`study_transcript\` 或读取 \`${transcriptPath}\`），提炼 4–10 个带精确起止秒数的课程章节大纲，按标准 JSON 格式 \`{ "title": "${state.title || ''}", "generatedBy": "ai", "sections": [{ "from": 0, "to": 120, "title": "章节标题", "summary": "一句话要点", "keywords": ["关键词"] }] }\` 写入 \`${outlinePath}\`（写完后学习工作台会自动刷新大纲视图）。`,
       drawio: `请基于当前视频「${state.title || sourceLabel}」的核心原理与步骤，生成一个清晰、可编辑的标准 draw.io XML 图表文件并写入 \`${drawioPath}\`，写完后调用 \`study_open_artifact\`（或在回复中告知路径）以便我直接在画板中查看与二次编辑。`,
-      html: `请围绕当前视频「${state.title || sourceLabel}」在 ${label} 讲解的核心原理，生成一个 100% 离线、单文件交互式原理演示页并保存为 \`study-demo.html\`，写完后在编辑器预览打开。`,
+      html: `请围绕当前视频「${state.title || sourceLabel}」在 ${label} 讲解的核心原理，生成一个 100% 离线、单文件交互式原理演示页并保存为 \`${demoPath}\`，写完后在编辑器预览打开。`,
       quiz: `基于当前视频「${state.title || sourceLabel}」在 ${label} 之前已经讲过的内容，出 1 道费曼追问自测题考考我（先只出题不给答案，等我回答后再点评并标注对应时间戳 \`[mm:ss](#study-seek=秒数)\`）。`,
-      whisper: `请帮我把本地视频 \`${state.sourcePath || sourceLabel}\` 使用本机可用的语音转写工具（如 faster-whisper / whisper）提取带时间戳字幕，并按 \`{ "title": "${state.title || ''}", "cues": [{ "from": 0, "to": 5, "text": "..." }] }\` 格式写入项目的 \`.study/transcript.json\`，写完后我的学习工作台会自动加载同步字幕流。`,
+      whisper: `请帮我把本地视频 \`${state.sourcePath || sourceLabel}\` 使用本机可用的语音转写工具（如 faster-whisper / whisper）提取带时间戳字幕，并按 \`{ "title": "${state.title || ''}", "cues": [{ "from": 0, "to": 5, "text": "..." }] }\` 格式写入 \`${transcriptPath}\`（以及 \`.study/transcript.json\`），写完后我的学习工作台会自动加载同步字幕流。`,
     };
 
     const prompt = customPrompt || prompts[kind] || prompts.explain;
@@ -1773,12 +2651,15 @@ const StudyPanel = (() => {
       studyMode: state.mode,
       title: state.title,
       source: sourceLabel,
+      courseDir: state.courseDir,
       currentTime: sec,
       currentTimeLabel: label,
       duration: Math.round(state.duration || 0),
       notesPath,
       diagramPath: drawioPath,
-      transcriptCachePath: '.study/transcript.json',
+      demoPath,
+      outlinePath,
+      transcriptCachePath: transcriptPath,
       totalCues: state.cues.length,
       nearbyTranscript: windowText || '（当前尚无字幕，可引导提取 B 站字幕或读取本地字幕文件）',
     };
@@ -1805,9 +2686,10 @@ const StudyPanel = (() => {
     }
     menu.setAttribute('role', 'menu');
     const items = [
-      { label: '一键总结写入 notes.md', act: () => askAi('summary') },
-      { label: '生成可编辑 .drawio 架构图', act: () => askAi('drawio') },
-      { label: '生成交互式 .html 原理演示', act: () => askAi('html') },
+      { label: '总结章节大纲到 outline.json', act: () => askAi('outline') },
+      { label: `一键总结写入 ${state.notesRelPath}`, act: () => askAi('summary') },
+      { label: `生成可编辑 ${state.diagramRelPath}`, act: () => askAi('drawio') },
+      { label: `生成交互演示 ${state.demoRelPath}`, act: () => askAi('html') },
       { label: '出 1 道费曼自测题考考我', act: () => askAi('quiz') },
       { sep: true },
       { label: '让 AI 调本地 Whisper 转写字幕', act: () => askAi('whisper') },
@@ -1865,6 +2747,12 @@ const StudyPanel = (() => {
             ${SVG.history}
             <span class="study-btn-dot hidden" id="study-recent-dot"></span>
           </button>
+          <button type="button" class="study-ic-btn" id="study-assets-btn" title="课程目录与产物管理" aria-label="课程产物管理" aria-expanded="false">
+            ${SVG.assets}
+          </button>
+          <button type="button" class="study-ic-btn" id="study-layout-btn" title="调整三栏布局与视频位置" aria-label="调整布局位置" aria-expanded="false">
+            ${SVG.layout}
+          </button>
           <button type="button" class="study-ic-btn" id="study-btn-sub" title="导入字幕 (.srt / .vtt / JSON)" aria-label="导入字幕">
             ${SVG.subtitle}
           </button>
@@ -1874,12 +2762,49 @@ const StudyPanel = (() => {
         </div>
       </div>
 
-      <div class="study-recent-pop hidden" id="study-recent-pop" role="listbox" aria-label="最近学习记录">
-        <div class="study-recent-head">
+      <div class="study-popover hidden" id="study-recent-pop" role="listbox" aria-label="最近学习记录">
+        <div class="study-pop-head">
           <span>最近学习记录</span>
           <span>↑↓ 选择 · Enter 恢复 · Esc 关闭</span>
         </div>
         <div class="study-recent-list" id="study-recent-list"></div>
+      </div>
+
+      <div class="study-popover hidden" id="study-assets-pop" role="dialog" aria-label="课程产物与目录管理">
+        <div class="study-pop-head">
+          <span>课程目录与产物</span>
+          <button type="button" class="study-mini-btn" id="study-assets-reveal" title="在系统文件夹中打开课程目录">文件夹</button>
+        </div>
+        <div class="study-pop-body">
+          <div class="study-pop-row">
+            <span class="study-pop-path" id="study-assets-dir"></span>
+          </div>
+          <div class="study-pop-row">
+            <input type="text" class="study-url-input" id="study-base-dir-input" spellcheck="false" autocomplete="off" placeholder="自定义学习根目录（默认 study）" aria-label="学习根目录">
+            <button type="button" class="study-mini-btn" id="study-base-dir-apply">应用</button>
+          </div>
+          <div class="study-pop-section-title">本课文件（点击在中间主区打开）</div>
+          <div class="study-asset-list" id="study-assets-list"></div>
+        </div>
+      </div>
+
+      <div class="study-popover hidden" id="study-layout-pop" role="dialog" aria-label="三栏布局与视频位置">
+        <div class="study-pop-head">
+          <span>布局与视频位置</span>
+          <span>Esc 关闭</span>
+        </div>
+        <div class="study-pop-body">
+          <div class="study-pop-section-title">三栏位置（调整左 / 中 / 右）</div>
+          <div class="study-layout-grid">
+            ${WORKBENCH_LAYOUT_META.map((item) => `<button type="button" class="study-layout-opt" data-layout-id="${item.id}" aria-pressed="false"><span>${item.label}</span></button>`).join('')}
+          </div>
+          <div class="study-pop-section-title">B 站视频位置</div>
+          <div class="study-layout-grid">
+            <button type="button" class="study-layout-opt" data-video-pos="mini" aria-pressed="false"><span>左上角小窗（腾出主区给文件）</span></button>
+            <button type="button" class="study-layout-opt" data-video-pos="main" aria-pressed="false"><span>中间主区大窗（完整浏览器页）</span></button>
+            <button type="button" class="study-layout-opt" data-video-pos="hidden" aria-pressed="false"><span>隐藏画面（仅保留进度与字幕）</span></button>
+          </div>
+        </div>
       </div>
 
       <div class="study-stage">
@@ -1902,6 +2827,12 @@ const StudyPanel = (() => {
               <input type="text" class="study-url-input" id="study-url-input" spellcheck="false" autocomplete="off" placeholder="粘贴 B 站 BV 号或链接，回车打开…">
               <button type="button" class="study-mini-btn" id="study-url-go" title="在内置浏览器打开 (Enter)">打开</button>
             </div>
+            <div class="study-bili-mini-slot hidden" id="study-bili-mini-slot">
+              <div class="study-bili-mini-hint" id="study-bili-mini-hint">
+                ${SVG.pipDock}
+                <span>B 站视频可停靠在此小窗，中间主区留给笔记与图表</span>
+              </div>
+            </div>
             <div class="study-bili-head">
               <span class="study-conn-dot" id="study-bili-dot" data-state="idle" aria-hidden="true"></span>
               <span class="study-bili-title" id="study-bili-title">尚未同步 B 站视频</span>
@@ -1910,7 +2841,8 @@ const StudyPanel = (() => {
             <div class="study-bili-btns">
               <button type="button" class="study-mini-btn" id="study-bili-sync" title="从内置浏览器同步播放进度">${SVG.sync}<span>同步当前页</span></button>
               <button type="button" class="study-mini-btn accent" id="study-bili-fetch-sub" title="提取当前视频 CC / AI 字幕">${SVG.subtitle}<span class="study-btn-lbl">提取字幕</span></button>
-              <button type="button" class="study-mini-btn" id="study-bili-open-browser" title="打开内置浏览器观看或登录 B 站">${SVG.browser}<span class="study-btn-lbl">内置浏览器</span></button>
+              <button type="button" class="study-mini-btn" id="study-bili-open-browser" title="在中间主区大窗打开内置浏览器">${SVG.browser}<span class="study-btn-lbl">主区大窗</span></button>
+              <button type="button" class="study-mini-btn" id="study-bili-dock-toggle" title="切换左上角视频小窗显示">${SVG.pipDock}<span class="study-btn-lbl">收起画面</span></button>
               <select class="study-select hidden" id="study-bili-lang" aria-label="切换字幕语言" title="切换 B 站字幕语言"></select>
             </div>
             <button type="button" class="study-bili-thumb hidden" id="study-bili-thumb" title="点击在编辑区查看最近截帧">
@@ -1938,7 +2870,7 @@ const StudyPanel = (() => {
                   <input type="range" class="study-vol-slider" id="study-volume" min="0" max="1" step="0.05" value="1" aria-label="音量" title="调节本地视频音量">
                   <button type="button" class="study-ic-btn" id="study-pip" title="画中画 (P)" aria-label="画中画">${SVG.pip}</button>
                 </span>
-                <button type="button" class="study-mini-btn" id="study-snap" title="截取当前画面并插入笔记">${SVG.camera}<span>截帧</span></button>
+                <button type="button" class="study-mini-btn" id="study-snap" title="截取当前画面并插入课程笔记">${SVG.camera}<span>截帧</span></button>
               </div>
             </div>
           </div>
@@ -1946,22 +2878,22 @@ const StudyPanel = (() => {
 
         <div class="study-quick-note">
           <span class="study-note-ts" id="study-note-ts" title="当前时间戳">00:00</span>
-          <input type="text" class="study-quick-input" id="study-quick-note" spellcheck="false" autocomplete="off" placeholder="记录此刻想法，Enter 写入 notes.md…" aria-label="时间戳速记">
+          <input type="text" class="study-quick-input" id="study-quick-note" spellcheck="false" autocomplete="off" placeholder="记录此刻想法，Enter 写入当前课程笔记…" aria-label="时间戳速记">
           <button type="button" class="study-ic-btn" id="study-quick-submit" title="写入速记 (Enter)" aria-label="写入速记">${SVG.enter}</button>
         </div>
 
         <div class="study-action-strip">
           <div class="study-ai-group">
             <button type="button" class="study-mini-btn accent" id="study-ask-seg" title="携带当前前后 45s 字幕与画面发给右侧 AI">${SVG.spark}<span>问这一段</span></button>
-            <button type="button" class="study-mini-btn" id="study-ai-more" title="总结 / 生成 .drawio / 交互演示 / 费曼出题 / Whisper 转写">AI 产出 ▾</button>
+            <button type="button" class="study-mini-btn" id="study-ai-more" title="章节大纲 / 总结 / .drawio / 交互演示 / 费曼出题 / Whisper">AI 产出 ▾</button>
             <label class="study-ai-opt" title="提问时自动截取当前视频帧发给 AI">
               <input type="checkbox" id="study-with-frame" checked>
               附画面
             </label>
           </div>
           <div class="study-assets-group">
-            <button type="button" class="study-mini-btn" id="study-open-notes" title="打开或新建 notes.md">${SVG.note}<span>笔记</span></button>
-            <button type="button" class="study-mini-btn" id="study-open-drawio" title="打开或新建 .drawio 图表">${SVG.diagram}<span>图表</span></button>
+            <button type="button" class="study-mini-btn" id="study-open-notes" title="在中间主区打开或新建课程笔记">${SVG.note}<span>笔记</span></button>
+            <button type="button" class="study-mini-btn" id="study-open-drawio" title="在中间主区打开或新建图表">${SVG.diagram}<span>图表</span></button>
             <button type="button" class="study-mini-btn" id="study-open-last-frame" title="打开最近截帧" disabled>${SVG.frame}<span class="study-frame-count" id="study-frame-count">0 帧</span></button>
           </div>
         </div>
@@ -1969,10 +2901,13 @@ const StudyPanel = (() => {
 
       <div class="study-sub-section" id="study-sub-section">
         <div class="study-sub-head">
-          <span class="study-sub-meta" id="study-sub-meta">暂无字幕</span>
+          <div class="study-seg" role="tablist" aria-label="字幕与章节大纲">
+            <button type="button" class="study-sub-tab active" data-sub-view="cues" role="tab" aria-pressed="true">字幕 <span class="study-sub-tab-cnt" id="study-sub-cues-count">0</span></button>
+            <button type="button" class="study-sub-tab" data-sub-view="outline" role="tab" aria-pressed="false">大纲 <span class="study-sub-tab-cnt" id="study-sub-outline-count">0</span></button>
+          </div>
           <span class="study-sub-search-wrap">
             ${SVG.search}
-            <input type="text" class="study-sub-search" id="study-sub-search" placeholder="搜索字幕…" aria-label="搜索字幕" spellcheck="false" autocomplete="off">
+            <input type="text" class="study-sub-search" id="study-sub-search" placeholder="搜索字幕…" aria-label="搜索字幕或大纲" spellcheck="false" autocomplete="off">
             <button type="button" class="study-sub-clear hidden" id="study-sub-clear" title="清空搜索 (Esc)" aria-label="清空搜索">${SVG.clear}</button>
           </span>
         </div>
@@ -1984,6 +2919,7 @@ const StudyPanel = (() => {
 
       <div class="study-status-bar">
         <span id="study-status">就绪</span>
+        <span class="study-status-meta" id="study-status-course"></span>
       </div>
     `;
 
@@ -2000,18 +2936,23 @@ const StudyPanel = (() => {
     pipBtn = rootEl.querySelector('#study-pip');
     subSectionEl = rootEl.querySelector('#study-sub-section');
     subListEl = rootEl.querySelector('#study-sub-list');
-    subMetaEl = rootEl.querySelector('#study-sub-meta');
+    subCuesCountEl = rootEl.querySelector('#study-sub-cues-count');
+    subOutlineCountEl = rootEl.querySelector('#study-sub-outline-count');
     subSearchEl = rootEl.querySelector('#study-sub-search');
     subClearEl = rootEl.querySelector('#study-sub-clear');
     followPillEl = rootEl.querySelector('#study-follow-back');
     statusEl = rootEl.querySelector('#study-status');
+    statusCourseEl = rootEl.querySelector('#study-status-course');
     urlInputEl = rootEl.querySelector('#study-url-input');
+    biliMiniSlotEl = rootEl.querySelector('#study-bili-mini-slot');
+    biliMiniHintEl = rootEl.querySelector('#study-bili-mini-hint');
     biliConnDotEl = rootEl.querySelector('#study-bili-dot');
     biliTitleEl = rootEl.querySelector('#study-bili-title');
     biliMetaEl = rootEl.querySelector('#study-bili-meta');
     biliSyncBtn = rootEl.querySelector('#study-bili-sync');
     biliFetchSubBtn = rootEl.querySelector('#study-bili-fetch-sub');
     biliOpenBrowserBtn = rootEl.querySelector('#study-bili-open-browser');
+    biliDockToggleBtn = rootEl.querySelector('#study-bili-dock-toggle');
     biliLangSelectEl = rootEl.querySelector('#study-bili-lang');
     biliThumbBtn = rootEl.querySelector('#study-bili-thumb');
     biliThumbImg = rootEl.querySelector('#study-bili-thumb-img');
@@ -2029,11 +2970,19 @@ const StudyPanel = (() => {
     recentDotEl = rootEl.querySelector('#study-recent-dot');
     recentPopEl = rootEl.querySelector('#study-recent-pop');
     recentListEl = rootEl.querySelector('#study-recent-list');
+    assetsBtn = rootEl.querySelector('#study-assets-btn');
+    assetsPopEl = rootEl.querySelector('#study-assets-pop');
+    assetsCourseDirEl = rootEl.querySelector('#study-assets-dir');
+    assetsBaseInputEl = rootEl.querySelector('#study-base-dir-input');
+    assetsListEl = rootEl.querySelector('#study-assets-list');
+    layoutBtn = rootEl.querySelector('#study-layout-btn');
+    layoutPopEl = rootEl.querySelector('#study-layout-pop');
 
     rootEl.querySelectorAll('.study-seg-btn').forEach((btn) => {
-      btn.onclick = () => {
-        setMode(btn.dataset.studyMode);
-      };
+      btn.onclick = () => setMode(btn.dataset.studyMode);
+    });
+    rootEl.querySelectorAll('.study-sub-tab').forEach((btn) => {
+      btn.onclick = () => setSubView(btn.dataset.subView);
     });
 
     rootEl.querySelector('#study-btn-import').onclick = () => { void importLocalVideo(); };
@@ -2049,13 +2998,52 @@ const StudyPanel = (() => {
       if (state.lastFrameRelPath) void openOrCreateArtifact(state.lastFrameRelPath);
     };
 
-    recentBtn.onclick = (e) => {
-      e.stopPropagation();
-      toggleRecentPopover();
+    recentBtn.onclick = (e) => { e.stopPropagation(); openPopover('recent'); };
+    assetsBtn.onclick = (e) => { e.stopPropagation(); openPopover('assets'); };
+    layoutBtn.onclick = (e) => { e.stopPropagation(); openPopover('layout'); };
+
+    rootEl.querySelector('#study-assets-reveal').onclick = () => {
+      const root = projectRoot();
+      if (root) window.myIDE?.shell?.showInFolder?.(joinPath(root, state.courseDir));
     };
+    const applyBaseDir = () => setStudyBaseDir(assetsBaseInputEl?.value ?? DEFAULT_STUDY_BASE);
+    rootEl.querySelector('#study-base-dir-apply').onclick = applyBaseDir;
+    assetsBaseInputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        applyBaseDir();
+      }
+    });
+
+    layoutPopEl.querySelectorAll('[data-layout-id]').forEach((btn) => {
+      btn.onclick = () => {
+        window.App?.setWorkbenchLayout?.(btn.dataset.layoutId);
+        renderPopovers();
+        scheduleDockSync();
+      };
+    });
+    layoutPopEl.querySelectorAll('[data-video-pos]').forEach((btn) => {
+      btn.onclick = () => {
+        const pos = btn.dataset.videoPos;
+        closePopover();
+        if (pos === 'main') {
+          openBuiltinBrowser();
+        } else {
+          if (isBrowserMainActive()) window.App?.backToEditor?.();
+          setBiliDock(pos);
+        }
+      };
+    });
+
     biliSyncBtn.onclick = () => { void syncFromBilibili(); };
     biliFetchSubBtn.onclick = () => { void fetchBilibiliSubtitles(); };
-    biliOpenBrowserBtn.onclick = () => { openBuiltinBrowser(); };
+    biliOpenBrowserBtn.onclick = () => {
+      if (isBrowserMainActive()) dockBackToCorner();
+      else openBuiltinBrowser();
+    };
+    biliDockToggleBtn.onclick = () => {
+      setBiliDock(state.biliDock === 'mini' ? 'hidden' : 'mini');
+    };
     biliLangSelectEl.onchange = () => {
       const lang = biliLangSelectEl.value;
       if (lang) void fetchBilibiliSubtitles(state.biliUrl, lang);
@@ -2090,9 +3078,7 @@ const StudyPanel = (() => {
       void setPlaybackRate(SPEEDS[idx]);
     };
     muteBtn.onclick = () => { toggleMute(); };
-    volumeSliderEl.addEventListener('input', () => {
-      setVolume(volumeSliderEl.value);
-    });
+    volumeSliderEl.addEventListener('input', () => setVolume(volumeSliderEl.value));
     pipBtn.onclick = () => { void togglePip(); };
 
     timelineEl.addEventListener('input', () => {
@@ -2123,14 +3109,13 @@ const StudyPanel = (() => {
     subClearEl.onclick = () => { clearSubtitleSearch(); };
     followPillEl.onclick = () => { resumeAutoFollow(); };
 
-    // 监测用户主动上滚/拖拽查看历史字幕，自动暂停强制滚底并浮现「回到当前句」
     const clearProgrammatic = () => {
       programmaticScrollUntil = 0;
       programmaticTargetTop = null;
     };
     subListEl.addEventListener('wheel', (e) => {
       clearProgrammatic();
-      if (e.deltaY < 0 && state.cues.length && autoFollow) pauseAutoFollow();
+      if (state.subView === 'cues' && e.deltaY < 0 && state.cues.length && autoFollow) pauseAutoFollow();
     }, { passive: true });
     subListEl.addEventListener('touchstart', clearProgrammatic, { passive: true });
     subListEl.addEventListener('pointerdown', clearProgrammatic, { passive: true });
@@ -2139,7 +3124,7 @@ const StudyPanel = (() => {
       const prevTop = lastScrollTop;
       lastScrollTop = curTop;
       if (subSectionEl) subSectionEl.classList.toggle('is-scrolled', curTop > 4);
-      if (!state.cues.length) return;
+      if (state.subView !== 'cues' || !state.cues.length) return;
       if (Date.now() <= programmaticScrollUntil && programmaticTargetTop !== null) {
         const movingToward = programmaticDir >= 0
           ? curTop >= prevTop - 1 && curTop <= programmaticTargetTop + 2
@@ -2157,31 +3142,32 @@ const StudyPanel = (() => {
       }
     }, { passive: true });
 
-    // 面板内键盘操控（不劫持文本输入框按键）
     rootEl.addEventListener('keydown', (e) => {
       if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (recentMenuOpen) {
+      if (activePopover) {
         if (e.key === 'Escape') {
           e.preventDefault();
-          toggleRecentPopover(false);
+          closePopover();
           return;
         }
-        if (e.key === 'ArrowDown' && recentStudies.length) {
-          e.preventDefault();
-          recentSelectedIdx = (recentSelectedIdx + 1) % recentStudies.length;
-          renderRecentPopover();
-          return;
-        }
-        if (e.key === 'ArrowUp' && recentStudies.length) {
-          e.preventDefault();
-          recentSelectedIdx = (recentSelectedIdx - 1 + recentStudies.length) % recentStudies.length;
-          renderRecentPopover();
-          return;
-        }
-        if (e.key === 'Enter' && recentSelectedIdx >= 0 && recentStudies[recentSelectedIdx]) {
-          e.preventDefault();
-          void restoreRecentStudy(recentStudies[recentSelectedIdx].id);
-          return;
+        if (activePopover === 'recent' && recentStudies.length) {
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            recentSelectedIdx = (recentSelectedIdx + 1) % recentStudies.length;
+            renderPopovers();
+            return;
+          }
+          if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            recentSelectedIdx = (recentSelectedIdx - 1 + recentStudies.length) % recentStudies.length;
+            renderPopovers();
+            return;
+          }
+          if (e.key === 'Enter' && recentSelectedIdx >= 0 && recentStudies[recentSelectedIdx]) {
+            e.preventDefault();
+            void restoreRecentStudy(recentStudies[recentSelectedIdx].id);
+            return;
+          }
         }
       }
       if (isTextEditingTarget(e.target)) return;
@@ -2239,6 +3225,8 @@ const StudyPanel = (() => {
       if (/\.(srt|vtt|json|txt)$/i.test(abs)) void importSubtitleFile(abs);
       else void importLocalVideo(abs);
     });
+
+    attachDockObservers();
   }
 
   function syncBiliPolling() {
@@ -2254,7 +3242,13 @@ const StudyPanel = (() => {
 
   function syncVisible(isVisible) {
     visible = !!isVisible;
-    if (!visible && recentMenuOpen) toggleRecentPopover(false);
+    if (!visible) {
+      if (activePopover) closePopover();
+      void hideDockNow();
+    } else {
+      syncUi();
+      scheduleDockSync();
+    }
     syncBiliPolling();
   }
 
@@ -2278,15 +3272,27 @@ const StudyPanel = (() => {
       subtitleSource: state.subtitleSource,
       biliLanguage: state.biliLanguage,
       biliLanguages: state.biliLanguages,
+      biliDock: state.biliDock,
+      biliDockMounted,
+      subView: state.subView,
+      outlineCount: state.outline.length,
+      outlineSource: state.outlineSource,
       autoFollow,
       biliPolling: !!biliPollTimer,
       filter: state.filter,
       activeCue: activeCue ? { from: activeCue.from, to: activeCue.to, time: formatTime(activeCue.from), text: activeCue.text } : null,
+      studyBaseDir: state.studyBaseDir,
+      courseDir: state.courseDir,
       notesRelPath: state.notesRelPath,
       diagramRelPath: state.diagramRelPath,
+      demoRelPath: state.demoRelPath,
+      outlineRelPath: state.outlineRelPath,
+      framesDirRelPath: state.framesDirRelPath,
       transcriptCachePath: '.study/transcript.json',
+      transcriptRelPath: state.transcriptRelPath,
       lastFrameRelPath: state.lastFrameRelPath,
       frameCount: state.frameCount,
+      workbenchLayout: window.App?.getWorkbenchLayout?.() || document.body.dataset.workbenchLayout || 'default',
       projectRoot: projectRoot(),
     };
   }
@@ -2296,13 +3302,16 @@ const StudyPanel = (() => {
     initialized = true;
     loadAudioPrefs();
     renderPanelDom();
+    syncCoursePaths();
     syncUi();
     renderTranscript();
     void loadProjectStudyFiles();
 
     document.addEventListener('click', (e) => {
-      if (recentMenuOpen && recentPopEl && !recentPopEl.contains(e.target) && !recentBtn?.contains(e.target)) {
-        toggleRecentPopover(false);
+      if (activePopover) {
+        const insidePop = recentPopEl?.contains(e.target) || assetsPopEl?.contains(e.target) || layoutPopEl?.contains(e.target);
+        const insideTrigger = recentBtn?.contains(e.target) || assetsBtn?.contains(e.target) || layoutBtn?.contains(e.target);
+        if (!insidePop && !insideTrigger) closePopover();
       }
       const a = e.target?.closest?.('a[href]');
       if (!a) return;
@@ -2317,8 +3326,10 @@ const StudyPanel = (() => {
     try {
       window.myIDE?.fs?.onChanged?.((info) => {
         const p = String(info?.path || info?.filename || '').replace(/\\/g, '/');
-        if (/\.study\/transcript\.json$/i.test(p)) {
+        if (/(?:\.study|study\/[^/]+)\/transcript\.json$/i.test(p)) {
           void loadProjectStudyFiles();
+        } else if (/outline\.json$/i.test(p)) {
+          void loadCourseOutline().then(() => { syncUi(); renderTranscript(); notify(); });
         }
       });
     } catch {}
@@ -2327,15 +3338,25 @@ const StudyPanel = (() => {
   return {
     init,
     syncVisible,
+    syncDock: syncDockNow,
+    syncDockBounds,
     setMode,
+    setBiliDock,
+    setSubView,
+    setStudyBaseDir,
     onProjectChange: () => { void loadProjectStudyFiles(); },
     importLocalVideo,
     importSubtitleFile,
     parseSubtitleText,
+    parseOutlineJson,
+    buildQuickOutlineFromCues,
+    generateQuickOutline,
+    insertOutlineIntoNotes,
     syncFromBilibili,
     fetchBilibiliSubtitles,
     openBilibiliUrl,
     openBuiltinBrowser,
+    dockBackToCorner,
     seek,
     seekRelative,
     seekFromLink,
