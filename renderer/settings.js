@@ -437,15 +437,22 @@ const Settings = (() => {
                   <div class="pet-states-grid" id="set-pet-states-grid"></div>
                 </div>
                 <div class="pet-set-rows">
-                  <div class="pet-set-row">
+                  <div class="pet-set-row pet-set-row-size">
                     <div class="set-item-copy">
                       <div class="set-toggle-title">尺寸</div>
-                      <div class="set-toggle-note">支持小（48px）、中（60px）、大（76px）三档切换。</div>
+                      <div class="set-toggle-note">支持 36–160px 自由缩放，也可右键玩宠或按住 Ctrl + 滚轮实时调节。</div>
                     </div>
-                    <div class="set-seg" id="set-pet-size" role="radiogroup" aria-label="玩宠尺寸">
-                      <button type="button" class="set-seg-opt" data-size="48"><span>小</span></button>
-                      <button type="button" class="set-seg-opt" data-size="60"><span>中</span></button>
-                      <button type="button" class="set-seg-opt" data-size="76"><span>大</span></button>
+                    <div class="pet-size-controls">
+                      <div class="set-seg" id="set-pet-size" role="radiogroup" aria-label="玩宠尺寸预设">
+                        <button type="button" class="set-seg-opt" data-size="48"><span>小</span></button>
+                        <button type="button" class="set-seg-opt" data-size="60"><span>中</span></button>
+                        <button type="button" class="set-seg-opt" data-size="76"><span>大</span></button>
+                        <button type="button" class="set-seg-opt" data-size="108"><span>超大</span></button>
+                      </div>
+                      <div class="pet-range-wrap">
+                        <input type="range" id="set-pet-size-range" min="36" max="160" step="2" value="60" aria-label="桌面玩宠尺寸滑块">
+                        <span class="pet-range-val" id="set-pet-size-val">60px</span>
+                      </div>
                     </div>
                   </div>
                   <div class="pet-set-row">
@@ -637,6 +644,8 @@ const Settings = (() => {
     const moodTag = document.getElementById('set-pet-mood-tag');
     const summaryMeta = document.getElementById('set-pet-fold-meta');
     const sizeGroup = document.getElementById('set-pet-size');
+    const sizeRange = document.getElementById('set-pet-size-range');
+    const sizeVal = document.getElementById('set-pet-size-val');
     const motionGroup = document.getElementById('set-pet-motion');
     const opRange = document.getElementById('set-pet-opacity');
     const opVal = document.getElementById('set-pet-opacity-val');
@@ -657,7 +666,7 @@ const Settings = (() => {
     const clearBtn = document.getElementById('pet-clear-custom');
     const resetPosBtn = document.getElementById('pet-reset-pos');
 
-    const sizeNames = { 48: '小 48px', 60: '中 60px', 76: '大 76px' };
+    const sizeNames = { 48: '小 48px', 60: '中 60px', 76: '大 76px', 108: '超大 108px' };
     const motionNames = { off: '关闭动画', event: '仅响应事件', breathe: '常驻轻呼吸' };
     const moodLabels = { idle: '待机', happy: '开心', think: '思考', approval: '待审批', error: '报错', sleep: '打盹' };
 
@@ -862,6 +871,8 @@ const Settings = (() => {
         b.classList.toggle('active', sel);
         b.setAttribute('aria-checked', String(sel));
       });
+      if (sizeRange) sizeRange.value = String(st.size);
+      if (sizeVal) sizeVal.textContent = st.size + 'px';
       motionGroup?.querySelectorAll('.set-seg-opt').forEach((b) => {
         const sel = b.dataset.motion === st.motion;
         b.classList.toggle('active', sel);
@@ -895,6 +906,13 @@ const Settings = (() => {
     sizeGroup?.querySelectorAll('.set-seg-opt').forEach((b) => {
       b.onclick = () => Pet.updateSettings?.({ size: Number(b.dataset.size) });
     });
+    if (sizeRange) {
+      sizeRange.addEventListener('input', () => {
+        const v = parseInt(sizeRange.value, 10) || 60;
+        if (sizeVal) sizeVal.textContent = v + 'px';
+        Pet.updateSettings?.({ size: v });
+      });
+    }
     motionGroup?.querySelectorAll('.set-seg-opt').forEach((b) => {
       b.onclick = () => Pet.updateSettings?.({ motion: b.dataset.motion });
     });

@@ -221,8 +221,23 @@ const Pet = (() => {
   // ---------- 4. 状态与持久化 ----------
   const DEFAULT_SLEEP_MS = 180000;
   let sleepDelayMs = DEFAULT_SLEEP_MS;
-  const VALID_SIZES = [48, 60, 76];
+  const SIZE_MIN = 36;
+  const SIZE_MAX = 160;
+  const SIZE_DEFAULT = 60;
+  const SIZE_STEP = 8;
+  const SIZE_PRESETS = [
+    { size: 48, label: '小' },
+    { size: 60, label: '中' },
+    { size: 76, label: '大' },
+    { size: 108, label: '超大' },
+  ];
   const VALID_MOTIONS = ['off', 'event', 'breathe'];
+
+  function clampSize(val) {
+    const n = Math.round(Number(val));
+    if (!Number.isFinite(n)) return SIZE_DEFAULT;
+    return Math.min(SIZE_MAX, Math.max(SIZE_MIN, n));
+  }
 
   function sanitizePackStates(raw) {
     const out = {};
@@ -282,8 +297,8 @@ const Pet = (() => {
     if (rawRole === 'custom' && hasCustom) role = 'custom';
     else if (ROLES.some((r) => r.key === rawRole)) role = rawRole;
 
-    const sizeNum = parseInt(lsGet(LS.size, '60'), 10);
-    const size = VALID_SIZES.includes(sizeNum) ? sizeNum : 60;
+    const rawSize = lsGet(LS.size, '');
+    const size = rawSize !== '' ? clampSize(rawSize) : SIZE_DEFAULT;
 
     const opNum = parseInt(lsGet(LS.opacity, '100'), 10);
     const opacity = Number.isFinite(opNum) ? Math.min(100, Math.max(40, opNum)) : 100;
@@ -319,6 +334,8 @@ const Pet = (() => {
   let visualEl = null;
   let badgeEl = null;
   let pomoPill = null;
+  let sizePill = null;
+  let sizePillTimer = null;
   let bubbleEl = null;
 
   let hooked = false;
@@ -586,14 +603,21 @@ const Pet = (() => {
         petEl.setAttribute('role', 'button');
         petEl.setAttribute('tabindex', '0');
         petEl.setAttribute('aria-label', '桌面玩宠');
-        petEl.title = '点击互动 · 连点 3 次摸头 · 拖拽挪位 · 右键菜单';
-        petEl.innerHTML = '<div id="pet-body"><div id="pet-visual"></div><div id="pet-badge"></div></div><div id="pet-pomo-pill">25:00</div>';
+        petEl.title = '点击互动 · 连点 3 次摸头 · 拖拽挪位 · Ctrl+滚轮缩放 · 右键菜单';
+        petEl.innerHTML = '<div id="pet-body"><div id="pet-visual"></div><div id="pet-badge"></div></div><div id="pet-pomo-pill">25:00</div><div id="pet-size-pill" aria-hidden="true"></div>';
         document.body.appendChild(petEl);
       }
       bodyEl = petEl.querySelector('#pet-body');
       visualEl = petEl.querySelector('#pet-visual');
       badgeEl = petEl.querySelector('#pet-badge');
       pomoPill = petEl.querySelector('#pet-pomo-pill');
+      sizePill = petEl.querySelector('#pet-size-pill');
+      if (!sizePill && petEl) {
+        sizePill = document.createElement('div');
+        sizePill.id = 'pet-size-pill';
+        sizePill.setAttribute('aria-hidden', 'true');
+        petEl.appendChild(sizePill);
+      }
       bindPetEvents();
     }
 
@@ -716,6 +740,7 @@ const Pet = (() => {
     petEl.style.bottom = 'auto';
     petEl.style.width = state.size + 'px';
     petEl.style.height = state.size + 'px';
+    petEl.style.setProperty('--pet-size', state.size + 'px');
     petEl.style.opacity = String(state.opacity / 100);
 
     petEl.classList.toggle('peek-left', state.peek === 'left');
@@ -1041,6 +1066,104 @@ const Pet = (() => {
     }
 
     addSep();
+
+    // 快捷尺寸调节条（实时缩放，不关闭菜单）
+    const sizeBox = document.createElement('div');
+    sizeBox.className = 'pet-ctx-size-box';
+    sizeBox.setAttribute('role', 'group');
+    sizeBox.setAttribute('aria-label', '桌面玩宠尺寸');
+    sizeBox.addEventListener('click', (ev) => ev.stopPropagation());
+    sizeBox.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+
+    const sizeHead = document.createElement('div');
+    sizeHead.className = 'pet-ctx-size-head';
+    const sizeLabel = document.createElement('span');
+    sizeLabel.className = 'pet-ctx-size-label';
+    sizeLabel.textContent = '大小';
+    const stepper = document.createElement('div');
+    stepper.className = 'pet-ctx-size-stepper';
+
+    const decBtn = document.createElement('button');
+    decBtn.type = 'button';
+    decBtn.className = 'pet-ctx-size-btn';
+    decBtn.dataset.petSizeStep = String(-SIZE_STEP);
+    decBtn.setAttribute('aria-label', '缩小桌面玩宠');
+    decBtn.title = '缩小';
+    decBtn.textContent = '−';
+
+    const sizeReadout = document.createElement('span');
+    sizeReadout.className = 'pet-ctx-size-val';
+
+    const incBtn = document.createElement('button');
+    incBtn.type = 'button';
+    incBtn.className = 'pet-ctx-size-btn';
+    incBtn.dataset.petSizeStep = String(SIZE_STEP);
+    incBtn.setAttribute('aria-label', '放大桌面玩宠');
+    incBtn.title = '放大';
+    incBtn.textContent = '+';
+
+    stepper.append(decBtn, sizeReadout, incBtn);
+    sizeHead.append(sizeLabel, stepper);
+
+    const sizeRange = document.createElement('input');
+    sizeRange.type = 'range';
+    sizeRange.className = 'pet-ctx-size-range';
+    sizeRange.min = String(SIZE_MIN);
+    sizeRange.max = String(SIZE_MAX);
+    sizeRange.step = '2';
+    sizeRange.setAttribute('aria-label', '拖动调整桌面玩宠大小');
+
+    const presetRow = document.createElement('div');
+    presetRow.className = 'pet-ctx-size-presets';
+    const presetBtns = SIZE_PRESETS.map((p) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'pet-ctx-size-chip';
+      b.dataset.petSizePreset = String(p.size);
+      b.textContent = p.label;
+      b.title = `${p.label}（${p.size}px）`;
+      b.onclick = (ev) => {
+        ev.stopPropagation();
+        setSize(p.size);
+        syncCtxSize();
+      };
+      presetRow.appendChild(b);
+      return b;
+    });
+
+    const syncCtxSize = () => {
+      sizeReadout.textContent = `${state.size}px`;
+      sizeRange.value = String(state.size);
+      decBtn.disabled = state.size <= SIZE_MIN;
+      incBtn.disabled = state.size >= SIZE_MAX;
+      for (const b of presetBtns) {
+        const active = Number(b.dataset.petSizePreset) === state.size;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-pressed', String(active));
+      }
+    };
+
+    decBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      adjustSize(-SIZE_STEP);
+      syncCtxSize();
+    };
+    incBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      adjustSize(SIZE_STEP);
+      syncCtxSize();
+    };
+    sizeRange.addEventListener('input', (ev) => {
+      ev.stopPropagation();
+      setSize(Number(sizeRange.value));
+      syncCtxSize();
+    });
+
+    syncCtxSize();
+    sizeBox.append(sizeHead, sizeRange, presetRow);
+    menu.appendChild(sizeBox);
+
+    addSep();
     addItem('🎨 自配多状态角色包…', {
       onClick: () => openPackEditor(),
     });
@@ -1111,8 +1234,25 @@ const Pet = (() => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         handleTap();
+      } else if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        adjustSize(SIZE_STEP, { showHud: true });
+      } else if (e.key === '-' || e.key === '_') {
+        e.preventDefault();
+        adjustSize(-SIZE_STEP, { showHud: true });
+      } else if (e.key === '0') {
+        e.preventDefault();
+        resetSize({ showHud: true });
       }
     });
+
+    petEl.addEventListener('wheel', (e) => {
+      if (!e.ctrlKey && !e.altKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const delta = (e.deltaY || 0) < 0 ? SIZE_STEP : -SIZE_STEP;
+      adjustSize(delta, { showHud: true });
+    }, { passive: false });
 
     petEl.addEventListener('contextmenu', (e) => {
       e.preventDefault();
@@ -1330,11 +1470,57 @@ const Pet = (() => {
     return state.peek;
   }
 
+  function flashSizePill(sz) {
+    if (!sizePill) return;
+    sizePill.textContent = `${sz}px`;
+    sizePill.classList.add('show');
+    clearTimeout(sizePillTimer);
+    sizePillTimer = setTimeout(() => {
+      sizePill?.classList.remove('show');
+    }, 950);
+  }
+
+  function applySizeChange(nextSize) {
+    const clamped = clampSize(nextSize);
+    const oldSize = state.size;
+    state.size = clamped;
+    lsSet(LS.size, clamped);
+    if (state.manualPos && clamped !== oldSize) {
+      const vw = window.innerWidth || 1024;
+      const diff = clamped - oldSize;
+      if (state.peek === 'left') {
+        state.manualPos = clampPos(0, state.manualPos.y - diff / 2, 'left');
+      } else if (state.peek === 'right') {
+        state.manualPos = clampPos(vw - clamped, state.manualPos.y - diff / 2, 'right');
+      } else {
+        state.manualPos = clampPos(state.manualPos.x - diff / 2, state.manualPos.y - diff);
+      }
+      savePos();
+    }
+    return clamped;
+  }
+
+  function setSize(nextSize, { showHud = false } = {}) {
+    if (state.enabled) ensure();
+    const clamped = applySizeChange(nextSize);
+    applyPosition();
+    if (showHud) flashSizePill(clamped);
+    notifyStateListeners();
+    return clamped;
+  }
+
+  function adjustSize(delta, opts = {}) {
+    const step = Number.isFinite(Number(delta)) ? Number(delta) : 0;
+    return setSize(state.size + step, opts);
+  }
+
+  function resetSize(opts = {}) {
+    return setSize(SIZE_DEFAULT, opts);
+  }
+
   function updateSettings(patch = {}) {
     if (patch.size != null) {
-      const n = parseInt(patch.size, 10);
-      state.size = VALID_SIZES.includes(n) ? n : 60;
-      lsSet(LS.size, state.size);
+      applySizeChange(patch.size);
     }
     if (patch.opacity != null) {
       const op = Math.min(100, Math.max(40, Math.round(Number(patch.opacity) || 100)));
@@ -1676,6 +1862,11 @@ const Pet = (() => {
     PETS: ROLES,
     SLOT_DEFS,
     PREVIEW_MOODS,
+    SIZE_MIN,
+    SIZE_MAX,
+    SIZE_DEFAULT,
+    SIZE_STEP,
+    SIZE_PRESETS,
     matchSlotFromName,
     resolveVisualForMood,
     removeWhiteBackground,
@@ -1687,6 +1878,9 @@ const Pet = (() => {
     setPetOn,
     toggleOn,
     isOn,
+    setSize,
+    adjustSize,
+    resetSize,
     resetPosition,
     togglePeek,
     syncLayout: applyPosition,

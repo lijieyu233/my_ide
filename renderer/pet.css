@@ -333,6 +333,32 @@ body.editor-fullscreen #pet-bubble {
   display: block;
 }
 
+/* ---------- 缩放实时像素提示胶囊 ---------- */
+#pet-size-pill {
+  position: absolute;
+  left: 50%;
+  top: -22px;
+  transform: translateX(-50%) translateY(3px);
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--bg-panel);
+  border: 1px solid var(--menu-border, var(--border-mid));
+  color: var(--text-bright);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .15s ease, transform .15s ease;
+}
+
+#pet-size-pill.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
 /* ---------- 玩宠专属轻气泡（独立于 #toast-wrap） ---------- */
 #pet-bubble {
   position: fixed;
@@ -412,6 +438,108 @@ body.theme-light-family #pet-bubble {
   opacity: 0.85;
 }
 
+/* ---------- 右键菜单内嵌尺寸调节区 ---------- */
+#ctx-menu.pet-ctx-menu .pet-ctx-size-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 10px 7px;
+  user-select: none;
+}
+
+#ctx-menu.pet-ctx-menu .pet-ctx-size-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+#ctx-menu.pet-ctx-menu .pet-ctx-size-label {
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+#ctx-menu.pet-ctx-menu .pet-ctx-size-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+#ctx-menu.pet-ctx-menu .pet-ctx-size-btn {
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid var(--ui-line, var(--border-mid));
+  background: var(--bg-input);
+  color: var(--text-bright);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background .12s, border-color .12s;
+}
+
+#ctx-menu.pet-ctx-menu .pet-ctx-size-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--accent);
+}
+
+#ctx-menu.pet-ctx-menu .pet-ctx-size-btn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+#ctx-menu.pet-ctx-menu .pet-ctx-size-val {
+  min-width: 38px;
+  text-align: center;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-bright);
+  font-variant-numeric: tabular-nums;
+}
+
+#ctx-menu.pet-ctx-menu .pet-ctx-size-range {
+  width: 100%;
+  margin: 0;
+  height: 14px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+#ctx-menu.pet-ctx-menu .pet-ctx-size-presets {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+
+#ctx-menu.pet-ctx-menu .pet-ctx-size-chip {
+  padding: 2px 4px;
+  border-radius: 4px;
+  border: 1px solid var(--ui-line, var(--border-mid));
+  background: var(--bg-input);
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background .12s, border-color .12s, color .12s;
+}
+
+#ctx-menu.pet-ctx-menu .pet-ctx-size-chip:hover {
+  background: var(--bg-hover);
+  color: var(--text-bright);
+}
+
+#ctx-menu.pet-ctx-menu .pet-ctx-size-chip.active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg-input));
+  color: var(--text-bright);
+  font-weight: 500;
+}
+
 /* ---------- 设置 → 外观：桌面玩宠折叠配置卡 ---------- */
 .pet-gallery {
   display: grid;
@@ -489,6 +617,18 @@ body.theme-light-family #pet-bubble {
 
 .pet-set-row:last-child {
   border-bottom: 0;
+}
+
+.pet-set-row-size {
+  align-items: flex-start;
+}
+
+.pet-size-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 7px;
+  flex-shrink: 0;
 }
 
 .pet-range-wrap {

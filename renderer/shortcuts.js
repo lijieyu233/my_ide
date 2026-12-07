@@ -497,6 +497,12 @@ Shortcuts.register('pet-next-role', { desc: '桌面玩宠：切换形象', keys:
   isEnabled: () => !!window.Pet || '桌面玩宠未加载', run: () => window.Pet.nextRole() });
 Shortcuts.register('pet-reset-pos', { desc: '桌面玩宠：重置默认位置', keys: [], palette: true, category: '工作台', aliases: ['pet reset', '复位玩宠', '重置位置'],
   isEnabled: () => !!window.Pet || '桌面玩宠未加载', run: () => window.Pet.resetPosition() });
+Shortcuts.register('pet-size-up', { desc: '桌面玩宠：放大尺寸', keys: [], palette: true, category: '工作台', aliases: ['pet larger', 'pet zoom in', '放大玩宠', '调大宠物'],
+  isEnabled: () => !!window.Pet || '桌面玩宠未加载', run: () => window.Pet.adjustSize(window.Pet.SIZE_STEP || 8, { showHud: true }) });
+Shortcuts.register('pet-size-down', { desc: '桌面玩宠：缩小尺寸', keys: [], palette: true, category: '工作台', aliases: ['pet smaller', 'pet zoom out', '缩小玩宠', '调小宠物'],
+  isEnabled: () => !!window.Pet || '桌面玩宠未加载', run: () => window.Pet.adjustSize(-(window.Pet.SIZE_STEP || 8), { showHud: true }) });
+Shortcuts.register('pet-size-reset', { desc: '桌面玩宠：恢复默认尺寸 (60px)', keys: [], palette: true, category: '工作台', aliases: ['pet reset size', '重置玩宠大小', '恢复默认大小'],
+  isEnabled: () => !!window.Pet || '桌面玩宠未加载', run: () => window.Pet.resetSize({ showHud: true }) });
 Shortcuts.register('pet-pomodoro', { desc: '桌面玩宠：开启 / 停止番茄钟 (25 分钟)', keys: [], palette: true, category: '工作台', aliases: ['pomodoro', '番茄钟', '专注计时'],
   isEnabled: () => !!window.Pet || '桌面玩宠未加载', run: () => window.Pet.togglePomodoro() });
 Shortcuts.register('pet-peek', { desc: '桌面玩宠：贴边隐藏 / 探出', keys: [], palette: true, category: '工作台', aliases: ['pet peek', '贴边躲起来'],

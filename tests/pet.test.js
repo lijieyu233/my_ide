@@ -560,7 +560,7 @@ async function test(name, fn, saved = {}, opts = {}) {
 
   await test('命令面板 Shortcuts 动作集成', async ({ w, q }) => {
     const cmds = w.Shortcuts.commands(w.Shortcuts.context());
-    for (const id of ['pet-toggle', 'pet-next-role', 'pet-reset-pos', 'pet-pomodoro', 'pet-peek', 'pet-settings']) {
+    for (const id of ['pet-toggle', 'pet-next-role', 'pet-reset-pos', 'pet-size-up', 'pet-size-down', 'pet-size-reset', 'pet-pomodoro', 'pet-peek', 'pet-settings']) {
       assert(cmds.some((c) => c.id === id && c.enabled), '命令面板包含可用命令 ' + id);
     }
 
@@ -569,6 +569,14 @@ async function test(name, fn, saved = {}, opts = {}) {
     assert.equal(w.Pet.getState().role, 'cat');
     await w.Shortcuts.execute('pet-next-role');
     assert.equal(w.Pet.getState().role, 'abigail');
+
+    await w.Shortcuts.execute('pet-size-up');
+    assert.equal(w.Pet.getState().size, 68, '命令面板放大步进 +8px');
+    await w.Shortcuts.execute('pet-size-down');
+    assert.equal(w.Pet.getState().size, 60, '命令面板缩小步进 -8px');
+    await w.Shortcuts.execute('pet-size-up');
+    await w.Shortcuts.execute('pet-size-reset');
+    assert.equal(w.Pet.getState().size, 60, '命令面板恢复默认 60px');
 
     await w.Shortcuts.execute('pet-pomodoro');
     assert.equal(w.Pet.getPomodoroState().active, true);
@@ -582,6 +590,97 @@ async function test(name, fn, saved = {}, opts = {}) {
 
     await w.Shortcuts.execute('pet-settings');
     assert(q('#set-box') && q('#set-pet-fold')?.open, '命令打开外观设置并展开玩宠折叠卡');
+    q('#set-x').click();
+  });
+
+  await test('桌面玩宠尺寸自由调节（连续范围、右键菜单实时缩放、Ctrl+滚轮与设置双向同步）', async ({ w, d, q }) => {
+    const pet = q('#pet');
+
+    // 1. 任意连续尺寸 + 边界钳制 + localStorage 持久化
+    w.Pet.setSize(112);
+    assert.equal(w.Pet.getState().size, 112);
+    assert.equal(pet.style.width, '112px');
+    assert.equal(pet.style.height, '112px');
+    assert.equal(w.localStorage.getItem('myide-pet-size'), '112');
+
+    w.Pet.setSize(12);
+    assert.equal(w.Pet.getState().size, 36, '低于下限自动钳制到 36px');
+    w.Pet.setSize(280);
+    assert.equal(w.Pet.getState().size, 160, '高于上限自动钳制到 160px');
+    w.Pet.resetSize();
+    assert.equal(w.Pet.getState().size, 60);
+
+    // 2. 靠边手动定位时放大自动向内钳制不越界
+    pet.dispatchEvent(new w.MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 900, clientY: 650 }));
+    d.dispatchEvent(new w.MouseEvent('pointermove', { bubbles: true, clientX: 1180, clientY: 730 }));
+    d.dispatchEvent(new w.MouseEvent('pointerup', { bubbles: true, clientX: 1180, clientY: 730 }));
+    w.Pet.setSize(140);
+    assert(parseInt(pet.style.left, 10) <= w.innerWidth - 140, '放大后左坐标不越出右边界');
+    assert(parseInt(pet.style.top, 10) <= w.innerHeight - 140 - 28, '放大后顶坐标不越出底栏');
+    w.Pet.resetPosition();
+    w.Pet.resetSize();
+
+    // 3. 右键菜单内嵌尺寸条：步进、预设、滑块均实时生效且不关闭菜单
+    pet.dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 600, clientY: 600 }));
+    await tick();
+    const menu = q('#ctx-menu');
+    assert(!menu.classList.contains('hidden'));
+    const incBtn = q('#ctx-menu .pet-ctx-size-btn[data-pet-size-step="8"]');
+    const decBtn = q('#ctx-menu .pet-ctx-size-btn[data-pet-size-step="-8"]');
+    const ctxVal = q('#ctx-menu .pet-ctx-size-val');
+    const ctxRange = q('#ctx-menu .pet-ctx-size-range');
+    const xlChip = q('#ctx-menu .pet-ctx-size-chip[data-pet-size-preset="108"]');
+    assert(incBtn && decBtn && ctxVal && ctxRange && xlChip, '右键菜单包含完整尺寸控件');
+
+    incBtn.click();
+    assert(!menu.classList.contains('hidden'), '点击放大不关闭右键菜单');
+    assert.equal(w.Pet.getState().size, 68);
+    assert.equal(ctxVal.textContent, '68px');
+
+    decBtn.click();
+    assert.equal(w.Pet.getState().size, 60);
+
+    xlChip.click();
+    assert.equal(w.Pet.getState().size, 108);
+    assert.equal(pet.style.width, '108px');
+    assert(xlChip.classList.contains('active'));
+
+    ctxRange.value = '92';
+    ctxRange.dispatchEvent(new w.Event('input', { bubbles: true }));
+    assert.equal(w.Pet.getState().size, 92);
+    assert.equal(ctxVal.textContent, '92px');
+    d.body.click();
+    assert(menu.classList.contains('hidden'));
+
+    // 4. Ctrl+滚轮缩放与普通滚轮不误触
+    pet.dispatchEvent(new w.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -100, ctrlKey: false }));
+    assert.equal(w.Pet.getState().size, 92, '未按 Ctrl/Alt 时普通滚轮不改变尺寸');
+    pet.dispatchEvent(new w.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -100, ctrlKey: true }));
+    assert.equal(w.Pet.getState().size, 100, 'Ctrl+向上滚轮放大 +8px');
+    assert(q('#pet-size-pill').classList.contains('show') && q('#pet-size-pill').textContent === '100px', '显示实时像素提示胶囊');
+    pet.dispatchEvent(new w.WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 100, altKey: true }));
+    assert.equal(w.Pet.getState().size, 92, 'Alt+向下滚轮缩小 -8px');
+
+    // 5. 键盘快捷键与设置页滑块双向同步
+    pet.dispatchEvent(new w.KeyboardEvent('keydown', { bubbles: true, key: '+' }));
+    assert.equal(w.Pet.getState().size, 100);
+    pet.dispatchEvent(new w.KeyboardEvent('keydown', { bubbles: true, key: '0' }));
+    assert.equal(w.Pet.getState().size, 60);
+
+    w.Settings.open('font');
+    await tick();
+    const setRange = q('#set-pet-size-range');
+    const setVal = q('#set-pet-size-val');
+    assert(setRange && setVal, '设置页包含连续尺寸滑块与像素读数');
+    setRange.value = '124';
+    setRange.dispatchEvent(new w.Event('input', { bubbles: true }));
+    assert.equal(w.Pet.getState().size, 124);
+    assert.equal(pet.style.width, '124px');
+    assert.equal(setVal.textContent, '124px');
+    q('#set-pet-size [data-size="108"]').click();
+    assert.equal(w.Pet.getState().size, 108);
+    assert.equal(setRange.value, '108');
+    assert.equal(setVal.textContent, '108px');
     q('#set-x').click();
   });
 
