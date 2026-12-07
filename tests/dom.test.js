@@ -9378,6 +9378,75 @@ assert_(panel, 'CM6 搜索面板出现');
     }
   });
 
+  await okAsync('AI 对话：Mermaid 图表自动渲染（显式/省略语言标签）、源码切换、全屏查看与错误优雅回退', async () => {
+    const prevMermaid = g(dom, 'window.mermaid');
+    try {
+      g(dom, `window.mermaid = {
+        initialize() {},
+        render: async (id, src) => {
+          if (/SYNTAX_BOOM/.test(src)) throw new Error('syntax error');
+          return { svg: '<svg viewBox="0 0 180 80"><rect width="180" height="80"/><text>' + id + '</text></svg>' };
+        },
+      }; MI.MermaidLayout.clearCache(); true`);
+      click($(dom, '#ai-new'));
+      await tick(); await tick();
+      await g(dom, 'AiPanel.setConfig({ baseUrl: "http://x/v1", model: "m" })');
+
+      aiScript = [{
+        ok: true,
+        text:
+          '这里有两张图和一段代码：\n\n' +
+          '```mermaid\nflowchart LR\n  A["视频"] --> B["笔记"]\n```\n\n' +
+          '```\nsequenceDiagram\n  User->>AI: 追问\n```\n\n' +
+          '```js\nconsole.log("keep code");\n```\n\n' +
+          '```mermaid\nflowchart TD\n  SYNTAX_BOOM\n```',
+      }];
+      const inp = $(dom, '#ai-input');
+      inp.value = '画个流程图';
+      click($(dom, '#ai-send'));
+      for (let i = 0; i < 20 && $allIn($(dom, '#ai-msgs'), '.ai-mermaid-box > svg').length < 2; i++) await new Promise((r) => setTimeout(r, 15));
+
+      const msgBoxes = $allIn($(dom, '#ai-msgs'), '.ai-mermaid-box');
+      assert_(msgBoxes.length === 2, 'AI 回复中显式 ```mermaid 与无标签 sequenceDiagram 均渲染为图表, got ' + msgBoxes.length);
+      assert_($allIn($(dom, '#ai-msgs'), '.ai-mermaid-box > svg').length === 2, '两张图 SVG 均已挂载, got ' + $allIn($(dom, '#ai-msgs'), '.ai-mermaid-box > svg').length);
+
+      // 语法错误块回退为原始代码块并附带轻量错误提示
+      assert_($(dom, '#ai-msgs .ai-mermaid-err')?.textContent.includes('syntax error'), '坏 Mermaid 优雅回退代码块并展示错误提示');
+      const codeTexts = $allIn($(dom, '#ai-msgs'), 'pre code').map((el) => el.textContent);
+      assert_(codeTexts.some((t) => t.includes('keep code')), '普通 JS 代码块不被误判');
+      assert_(codeTexts.some((t) => t.includes('SYNTAX_BOOM')), '失败的 Mermaid 保留源码供复制');
+
+      // 点击「源码」切回代码块 → 再点「查看图表」恢复 SVG
+      const firstBox = msgBoxes[0];
+      const srcBtn = firstBox.querySelector('.mmd-src-btn');
+      assert_(srcBtn, 'AI Mermaid 图附带「源码」切换按钮');
+      click(srcBtn);
+      await tick();
+      assert_(!firstBox.isConnected, '点击源码后图表卡片切换为源码代码块');
+      const backBtn = $(dom, '#ai-msgs .ai-mmd-back');
+      assert_(backBtn, '源码态包含「查看图表」返回按钮');
+      click(backBtn);
+      await tick();
+      assert_($allIn($(dom, '#ai-msgs'), '.ai-mermaid-box > svg').length === 2, '点击查看图表恢复 SVG 视图');
+
+      // 点击全屏按钮打开灯箱 → Escape 关闭
+      click($allIn($(dom, '#ai-msgs'), '.ai-mermaid-box .mmd-fs-btn')[0]);
+      await tick();
+      assert_($(dom, '.svg-fullscreen'), 'AI 图表支持全屏查看');
+      dom.window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await tick();
+      assert_(!$(dom, '.svg-fullscreen'), 'Esc 关闭全屏');
+    } finally {
+      aiScript = [];
+      if ($(dom, '.svg-fullscreen')) {
+        dom.window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await tick();
+      }
+      dom.window.mermaid = prevMermaid;
+      await g(dom, 'MI.MermaidLayout?.clearCache?.(); AiPanel.setConfig({ baseUrl: "", model: "" }); true');
+    }
+  });
+
   await okAsync('项目栏：溢出淡出提示（滚到最右自动取消）+ 结构', async () => {
     const bar = $(dom, '#project-bar');
     assert_(bar, '项目栏存在');

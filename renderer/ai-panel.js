@@ -241,7 +241,10 @@ const AiPanel = (() => {
         const text = run.stream.text;
         if(nativeEngine(run.engine)){
           sealDshSegment(run);addMsg('assistant','已停止生成');run.stream.timeline.push({kind:'text',text:'已停止生成'});
-        }else run.stream.element.querySelector('.ai-md').innerHTML = renderMd(text) + '<p class="ai-err">已停止生成</p>';
+        }else{
+          run.stream.element.querySelector('.ai-md').innerHTML = renderMd(text) + '<p class="ai-err">已停止生成</p>';
+          decorateCodeBlocks(run.stream.element);
+        }
         if (run.identity.rootId === sessionRoot() && (text||run.stream.timeline?.length)) msgs.push({ role: 'assistant', content: text,
           ...(nativeEngine(run.engine)?{_dshTimeline:run.stream.timeline}: {}) });
       }
@@ -3724,8 +3727,127 @@ const AiPanel = (() => {
     return row;
   }
 
-  // ---------- 代码块：逐块复制 / 插入编辑器 ----------
-  // 以前回复里的代码只能整个复制到剪贴板，再自己去编辑器粘贴定位。
+  // ---------- 代码块：逐块复制 / 插入编辑器 + Mermaid 图表自动渲染 ----------
+  // 以前回复里的代码只能整个复制到剪贴板，再自己去编辑器粘贴定位；
+  // Mermaid 围栏（含显式 ```mermaid 及省略语言标签但首行为标准 Mermaid 指令的块）自动渲染为可缩放/切换排列/切回源码的交互图。
+  const AI_MERMAID_HEAD_RE = /^(?:---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$))?(?:(?:%%\{[\s\S]*?\}%%|%%[^\n]*)\s*)*(?:(?:flowchart|graph)\s+(?:TB|TD|BT|RL|LR)\b|(?:sequenceDiagram|classDiagram(?:-v2)?|stateDiagram(?:-v2)?|erDiagram|gantt|pie(?:\s+showData|\s+title\b)?|journey|gitGraph|mindmap|timeline|quadrantChart|requirementDiagram|C4Context|C4Container|C4Component|C4Dynamic|C4Deployment|sankey-beta|xychart-beta|block-beta|packet-beta|kanban|architecture-beta)\b)/;
+
+  function detectAiMermaidCode(pre) {
+    const codeEl = pre && pre.querySelector('code');
+    if (!codeEl) return null;
+    const classes = [...codeEl.classList];
+    const hasLangClass = classes.some((c) => /^(?:language|lang)-/i.test(c));
+    const isExplicit = classes.some((c) => /^(?:language|lang)-mermaid$/i.test(c));
+    const raw = (codeEl.textContent || '').trim();
+    if (!raw) return null;
+    if (isExplicit) return raw;
+    if (!hasLangClass && AI_MERMAID_HEAD_RE.test(raw)) return raw;
+    return null;
+  }
+
+  let aiMermaidThemeLight = null;
+  let aiMermaidThemeObserver = null;
+  function ensureAiMermaidThemeSync() {
+    if (aiMermaidThemeObserver || typeof MutationObserver === 'undefined' || !document.body) return;
+    aiMermaidThemeLight = !!(window.Theme && Theme.isLight ? Theme.isLight() : document.body.classList.contains('theme-light-family'));
+    aiMermaidThemeObserver = new MutationObserver(() => {
+      const nextLight = !!(window.Theme && Theme.isLight ? Theme.isLight() : document.body.classList.contains('theme-light-family'));
+      if (nextLight === aiMermaidThemeLight) return;
+      aiMermaidThemeLight = nextLight;
+      if (window.MI?.MermaidLayout?.clearCache) MI.MermaidLayout.clearCache();
+      msgsEl?.querySelectorAll('.ai-mermaid-box').forEach((box) => {
+        if (typeof box.__aiMmdRepaint === 'function') box.__aiMmdRepaint();
+      });
+    });
+    aiMermaidThemeObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  }
+
+  function mountAiMermaid(pre, code, bar) {
+    if (!window.MI?.MermaidLayout?.render || (!window.mermaid && !window.VendorLoader)) return;
+    ensureAiMermaidThemeSync();
+    const div = document.createElement('div');
+    div.className = 'mermaid-box ai-mermaid-box is-loading';
+    div.dataset.mermaidSource = code;
+    div.innerHTML = '<div class="ai-mermaid-loading">正在渲染图表…</div>';
+    pre.replaceWith(div);
+
+    // 切回源码态时允许一键返回图表视图
+    let backBtn = bar.querySelector('.ai-mmd-back');
+    if (!backBtn) {
+      backBtn = document.createElement('button');
+      backBtn.type = 'button';
+      backBtn.className = 'ai-code-act ai-mmd-back';
+      backBtn.textContent = '查看图表';
+      backBtn.title = '切换回 Mermaid 渲染视图';
+      backBtn.onclick = (e) => {
+        e.stopPropagation();
+        pre.replaceWith(div);
+        if (!div.querySelector('svg')) paint();
+      };
+      bar.insertBefore(backBtn, bar.firstChild);
+    }
+
+    let renderSeq = 0;
+    const mountSvg = (modeId, svgHtml) => {
+      div.classList.remove('is-loading');
+      div.innerHTML = svgHtml;
+      const svgNode = [...div.children].find((n) => n.tagName && n.tagName.toLowerCase() === 'svg') || div.querySelector('svg');
+      if (window.MI && typeof MI.attachMermaidFullscreen === 'function' && svgNode) {
+        MI.attachMermaidFullscreen(div, svgNode, {
+          code,
+          mode: modeId,
+          onRenderMode: (nextMode) => paint(nextMode),
+          onApplySvg: (nextMode, nextSvgHtml) => mountSvg(nextMode, nextSvgHtml),
+          onEditSource: () => {
+            if (div.isConnected) div.replaceWith(pre);
+          },
+        });
+        const srcBtn = div.querySelector('.mmd-src-btn');
+        if (srcBtn) {
+          srcBtn.title = '查看 Mermaid 源码';
+          srcBtn.setAttribute('aria-label', '查看 Mermaid 源码');
+        }
+      }
+    };
+
+    const paint = async (targetMode) => {
+      const seq = ++renderSeq;
+      const modeId = targetMode ? MI.MermaidLayout.setMode(code, targetMode) : MI.MermaidLayout.getMode(code);
+      const cached = !targetMode && MI.MermaidLayout.getCached ? MI.MermaidLayout.getCached(code, modeId) : null;
+      if (cached) {
+        mountSvg(modeId, cached);
+        return;
+      }
+      const wasAtBottom = msgsEl ? (msgsEl.scrollHeight - msgsEl.scrollTop - msgsEl.clientHeight < 48) : false;
+      try {
+        const svg = await MI.MermaidLayout.render(code, modeId);
+        if (seq !== renderSeq || !div.isConnected) return;
+        mountSvg(modeId, svg);
+        if (wasAtBottom && msgsEl && msgsEl.contains(div)) scrollBottom();
+      } catch (e) {
+        if (seq !== renderSeq) return;
+        if (targetMode) {
+          MI.toast?.('切换排列失败: ' + String((e && e.message) || e), 'err');
+          return;
+        }
+        // 渲染失败或测试环境未挂载 mermaid：恢复原始代码块（保留复制/插入能力）
+        backBtn.remove();
+        if (div.isConnected) {
+          div.replaceWith(pre);
+          const msg = String((e && e.message) || e || '');
+          if (window.mermaid && msg && !/未加载/.test(msg)) {
+            const errNote = document.createElement('div');
+            errNote.className = 'ai-mermaid-err';
+            errNote.textContent = 'Mermaid 渲染失败：' + msg;
+            pre.insertAdjacentElement('afterend', errNote);
+          }
+        }
+      }
+    };
+    div.__aiMmdRepaint = () => { if (div.isConnected) paint(); };
+    paint();
+  }
+
   function decorateCodeBlocks(root) {
     if (!root || !root.querySelectorAll) return;
     root.querySelectorAll('pre').forEach((pre) => {
@@ -3748,6 +3870,8 @@ const AiPanel = (() => {
       });
       mk('插入到编辑器', '插入到当前编辑器的光标处（有选区则替换选区）', () => insertIntoEditor(txtOf()));
       pre.appendChild(bar);
+      const mmdCode = detectAiMermaidCode(pre);
+      if (mmdCode) mountAiMermaid(pre, mmdCode, bar);
     });
   }
 
