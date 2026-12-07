@@ -1935,6 +1935,8 @@ const Viewer = (() => {
         });
         split.appendChild(wrap);
         split.appendChild(divider);
+        const previewWrap = document.createElement('div');
+        previewWrap.className = 'md-split-preview-wrap';
         previewPane = document.createElement('div');
         previewPane.className = 'md-split-preview';
         // 用户滚预览 → 暂停「编辑→预览」跟随，防抖恢复
@@ -1943,9 +1945,16 @@ const Viewer = (() => {
           clearTimeout(previewScrollTimer);
           previewScrollTimer = setTimeout(() => { previewScrolling = false; }, 800);
         });
-        split.appendChild(previewPane);
+        previewWrap.appendChild(previewPane);
+        split.appendChild(previewWrap);
         viewer.appendChild(split);
         refreshPreview();
+        const navCtrl = mountMdHeadingNav(previewWrap, tab, { scroller: previewPane, getContent: () => ta.value });
+        if (navCtrl) {
+          let splitNavTimer = null;
+          ta.addEventListener('input', () => { clearTimeout(splitNavTimer); splitNavTimer = setTimeout(() => navCtrl.sync(), 220); });
+          split.previewDispose = () => { clearTimeout(splitNavTimer); navCtrl.dispose(); };
+        }
       } else {
         viewer.appendChild(wrap);
       }
@@ -1966,6 +1975,7 @@ const Viewer = (() => {
         if (tab.scrollTop) scroller.scrollTop = tab.scrollTop;
         scroller.addEventListener('scroll', () => { tab.scrollTop = scroller.scrollTop; }, { passive: true });
       } catch {}
+      if (isMarkdown) mountMdHeadingNav(viewer, tab, { scroller, getContent: () => tab.content || '' });
     }
     else {
       // 插件返回字符串（如美化 JSON）→ 源码编辑
@@ -1976,6 +1986,295 @@ const Viewer = (() => {
   }
 
   function fmtSize(n) { return !Number.isFinite(n)||n<0?'大小未知':n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1024).toFixed(1) + ' KB'; }
+
+  // ---------- Markdown 左侧悬浮标题跳转轨（与 AI 面板 #ai-message-nav 同源交互） ----------
+  // 极简竖向刻度线浮在阅读区左侧留白内：悬停展开标题气泡、点击平滑跳转、滚动自动同步当前章节。
+  function parseMdHeadings(content) {
+    if (window.Outline?.parse) return Outline.parse(content);
+    const out = [], lines = String(content || '').split('\n');
+    let inFence = false;
+    const re = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (/^\s*(```|~~~)/.test(line)) { inFence = !inFence; continue; }
+      if (inFence) continue;
+      const m = re.exec(line);
+      if (m) out.push({ level: m[1].length, text: m[2].trim(), line: i + 1 });
+    }
+    return out;
+  }
+
+  function mountMdHeadingNav(host, tab, { scroller, cm, getContent } = {}) {
+    if (!host || !scroller) return null;
+    const nav = document.createElement('nav');
+    nav.className = 'md-heading-nav';
+    nav.setAttribute('aria-label', '标题跳转');
+    nav.hidden = true;
+    const preview = document.createElement('div');
+    preview.className = 'md-heading-preview';
+    preview.setAttribute('aria-hidden', 'true');
+    preview.hidden = true;
+    const lvEl = document.createElement('span');
+    lvEl.className = 'md-hp-lv';
+    const txEl = document.createElement('span');
+    txEl.className = 'md-hp-tx';
+    preview.append(lvEl, txEl);
+
+    const raf = window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : (fn => setTimeout(fn, 0));
+    const caf = window.cancelAnimationFrame ? window.cancelAnimationFrame.bind(window) : clearTimeout;
+    const motionAllowed = () => !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const atBottom = () => scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 8;
+
+    let headings = [], buttons = [], activeIdx = -1, selectedIdx = -1, selectedTop = 0;
+    let frame = null, scrollFrame = null, jumping = false, disposed = false;
+
+    function cancelScroll() {
+      if (scrollFrame == null) return;
+      caf(scrollFrame);
+      scrollFrame = null;
+      selectedIdx = -1;
+    }
+
+    function showPreview(button) {
+      const idx = Number(button.dataset.index);
+      const h = headings[idx];
+      if (!h) return;
+      lvEl.textContent = 'H' + h.level;
+      const raw = String(h.text || '').trim().replace(/\s+/g, ' ');
+      const excerpt = Array.from(raw.slice(0, 200)).slice(0, 96).join('');
+      txEl.textContent = excerpt + (excerpt.length < raw.length ? '…' : '');
+      preview.hidden = false;
+      const tick = button.getBoundingClientRect();
+      const hostRect = host.getBoundingClientRect();
+      const offset = tick.top + (tick.height - preview.offsetHeight) / 2 - hostRect.top;
+      preview.style.top = Math.max(6, Math.min(offset, host.clientHeight - preview.offsetHeight - 6)) + 'px';
+    }
+
+    function setActive(idx) {
+      if (idx === activeIdx) return;
+      if (activeIdx >= 0 && buttons[activeIdx]) {
+        buttons[activeIdx].removeAttribute('aria-current');
+        buttons[activeIdx].tabIndex = -1;
+      }
+      activeIdx = idx;
+      const btn = buttons[idx];
+      if (!btn) return;
+      btn.setAttribute('aria-current', 'true');
+      btn.tabIndex = 0;
+      if (btn.offsetTop < nav.scrollTop) nav.scrollTop = btn.offsetTop;
+      else if (btn.offsetTop + btn.offsetHeight > nav.scrollTop + nav.clientHeight) {
+        nav.scrollTop = btn.offsetTop + btn.offsetHeight - nav.clientHeight;
+      }
+    }
+
+    function findActiveIndex() {
+      if (!headings.length) return -1;
+      if (selectedIdx >= 0 && selectedIdx < headings.length) return selectedIdx;
+      if (atBottom() && scroller.scrollTop > 0) return headings.length - 1;
+      if (cm?.view?.dom?.isConnected) {
+        try {
+          const block = cm.view.lineBlockAtHeight(scroller.scrollTop + 28);
+          const topLine = cm.view.state.doc.lineAt(block.from).number;
+          let lo = 0, hi = headings.length - 1;
+          while (lo < hi) {
+            const mid = Math.ceil((lo + hi) / 2);
+            if (headings[mid].line <= topLine) lo = mid;
+            else hi = mid - 1;
+          }
+          return lo;
+        } catch {}
+      }
+      const md = scroller.matches('.md-view') ? scroller : scroller.querySelector('.md-view');
+      const domHeadings = md ? [...md.querySelectorAll('h1,h2,h3,h4,h5,h6')] : [];
+      if (domHeadings.length) {
+        const sTop = scroller.getBoundingClientRect().top + 28;
+        let lo = 0, hi = Math.min(headings.length, domHeadings.length) - 1;
+        while (lo < hi) {
+          const mid = Math.ceil((lo + hi) / 2);
+          if (domHeadings[mid].getBoundingClientRect().top <= sTop) lo = mid;
+          else hi = mid - 1;
+        }
+        return lo;
+      }
+      return 0;
+    }
+
+    function refreshActive() {
+      frame = null;
+      if (disposed || !headings.length) return;
+      setActive(findActiveIndex());
+    }
+
+    function scheduleActive() {
+      if (disposed || frame != null) return;
+      frame = raf(refreshActive);
+    }
+
+    function pulseHeading(el) {
+      if (!el) return;
+      if (motionAllowed() && el.animate) {
+        el.animate([
+          { outline: '2px solid var(--accent)', outlineOffset: '3px' },
+          { outline: '2px solid transparent', outlineOffset: '3px' },
+        ], { duration: 550, easing: 'ease-out' });
+      } else {
+        el.style.outline = '2px solid var(--accent)';
+        setTimeout(() => { el.style.outline = ''; }, 900);
+      }
+    }
+
+    function smoothScrollTo(top, done) {
+      const from = scroller.scrollTop;
+      if (!motionAllowed() || Math.abs(from - top) <= 1) {
+        scroller.scrollTop = top;
+        done?.();
+        scheduleActive();
+        return;
+      }
+      const start = performance.now();
+      const move = now => {
+        if (disposed) { scrollFrame = null; return; }
+        const progress = Math.min(1, (now - start) / 240);
+        scroller.scrollTop = from + (top - from) * (1 - (1 - progress) ** 3);
+        if (progress < 1) scrollFrame = raf(move);
+        else {
+          scrollFrame = null;
+          done?.();
+          scheduleActive();
+        }
+      };
+      scrollFrame = raf(move);
+    }
+
+    async function jump(idx) {
+      const h = headings[idx];
+      if (!h) return;
+      preview.hidden = true;
+      cancelScroll();
+      selectedIdx = idx;
+      setActive(idx);
+      if (cm?.view?.dom?.isConnected) {
+        const doc = cm.view.state.doc;
+        const lineNo = Math.max(1, Math.min(h.line, doc.lines));
+        const from = doc.line(lineNo).from;
+        jumping = true;
+        try {
+          if (tab === currentTab() && cmApi === cm) {
+            await navigateTo({ documentId: tab.id, path: tab.path, revision: tab.editRevision, line: lineNo, headingIndex: idx });
+          } else {
+            cm.view.dispatch({
+              selection: { anchor: from },
+              effects: CM6.View.EditorView.scrollIntoView(from, { y: 'start', yMargin: 16 }),
+            });
+            cm.focus?.();
+          }
+        } finally {
+          jumping = false;
+        }
+        if (disposed) return;
+        selectedTop = scroller.scrollTop;
+        setActive(idx);
+        window.Outline?.followCursor?.(lineNo);
+        return;
+      }
+      const md = scroller.matches('.md-view') ? scroller : scroller.querySelector('.md-view');
+      const target = md?.querySelectorAll('h1,h2,h3,h4,h5,h6')[idx];
+      if (!target) return;
+      const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      selectedTop = Math.max(0, Math.min(scroller.scrollTop + target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 16, maxTop));
+      smoothScrollTo(selectedTop, () => pulseHeading(target));
+    }
+
+    function sync() {
+      if (disposed) return;
+      const next = parseMdHeadings(getContent ? getContent() : (tab.content || ''));
+      const same = next.length === headings.length && next.every((h, i) => h.level === headings[i].level && h.text === headings[i].text && h.line === headings[i].line);
+      if (same) { scheduleActive(); return; }
+      headings = next;
+      nav.replaceChildren();
+      buttons = [];
+      activeIdx = -1;
+      selectedIdx = -1;
+      preview.hidden = true;
+      if (!headings.length) { nav.hidden = true; return; }
+      const minLv = Math.min(...headings.map(h => h.level));
+      const frag = document.createDocumentFragment();
+      headings.forEach((h, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.dataset.index = String(idx);
+        btn.dataset.level = String(h.level);
+        btn.dataset.depth = String(Math.min(3, Math.max(0, h.level - minLv)));
+        btn.setAttribute('aria-label', 'H' + h.level + ' ' + h.text);
+        btn.tabIndex = idx === 0 ? 0 : -1;
+        buttons.push(btn);
+        frag.append(btn);
+      });
+      nav.append(frag);
+      nav.hidden = false;
+      scheduleActive();
+    }
+
+    nav.addEventListener('pointerover', event => {
+      const btn = event.target.closest('button');
+      if (btn) showPreview(btn);
+    });
+    nav.addEventListener('pointerleave', () => { preview.hidden = true; });
+    nav.addEventListener('focusin', event => {
+      if (event.target.matches('button')) showPreview(event.target);
+    });
+    nav.addEventListener('focusout', () => { preview.hidden = true; });
+    nav.addEventListener('scroll', () => { preview.hidden = true; }, { passive: true });
+    nav.addEventListener('click', event => {
+      const btn = event.target.closest('button');
+      if (btn) jump(Number(btn.dataset.index));
+    });
+    nav.addEventListener('keydown', event => {
+      if (event.key === 'Escape') { preview.hidden = true; return; }
+      const btn = event.target.closest('button');
+      if (!btn) return;
+      const idx = Number(btn.dataset.index);
+      const target = { ArrowUp: idx - 1, ArrowDown: idx + 1, Home: 0, End: headings.length - 1 }[event.key];
+      if (target === undefined) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const next = buttons[Math.max(0, Math.min(headings.length - 1, target))];
+      if (!next) return;
+      next.focus({ preventScroll: true });
+      if (next.offsetTop < nav.scrollTop || next.offsetTop + next.offsetHeight > nav.scrollTop + nav.clientHeight) {
+        nav.scrollTop = next.offsetTop - nav.clientHeight / 2;
+        raf(() => { if (!disposed && document.activeElement === next) showPreview(next); });
+      }
+    });
+
+    const onScroll = () => {
+      if (!jumping && scrollFrame == null && selectedIdx >= 0 && Math.abs(selectedTop - scroller.scrollTop) > 4) {
+        selectedIdx = -1;
+      }
+      scheduleActive();
+    };
+    const onCancel = () => { cancelScroll(); };
+    const onKeyCancel = event => {
+      if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) cancelScroll();
+    };
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    scroller.addEventListener('wheel', onCancel, { passive: true });
+    scroller.addEventListener('pointerdown', onCancel);
+    scroller.addEventListener('keydown', onKeyCancel);
+
+    nav.previewDispose = () => {
+      disposed = true;
+      cancelScroll();
+      if (frame != null) { caf(frame); frame = null; }
+      scroller.removeEventListener('scroll', onScroll);
+      scroller.removeEventListener('wheel', onCancel);
+      scroller.removeEventListener('pointerdown', onCancel);
+      scroller.removeEventListener('keydown', onKeyCancel);
+    };
+    host.append(nav, preview);
+    sync();
+    return { sync, dispose: nav.previewDispose };
+  }
 
   // ---------- Markdown 编辑（CodeMirror 6） ----------
   // live：Obsidian 式 Live Preview（光标行源码 / 其余行渲染）
@@ -2047,6 +2346,7 @@ const Viewer = (() => {
       return result.ref;
     };
 
+    let mdHeadingNav = null;
     cmApi = MdEditor.create({
       parent: wrap,
       canEdit: editorScope(tab,wrap),
@@ -2059,7 +2359,10 @@ const Viewer = (() => {
         markEdited(tab,changes?(position,assoc)=>changes.mapPos(position,assoc):null);syncPaneDocument(tab,changes);
         scheduleAutosave();
         clearTimeout(cmOutlineTimer);
-        cmOutlineTimer = setTimeout(() => { if (currentTab()===tab&&window.App) App.refreshOutline(tab); }, 300);
+        cmOutlineTimer = setTimeout(() => {
+          if (currentTab()===tab&&window.App) App.refreshOutline(tab);
+          mdHeadingNav?.sync();
+        }, 300);
       },
       // 大纲跟随光标：编辑器滚到哪一节，大纲就把那一行点亮（Outline 内部做二分 + 快路径）
       onCursor: (_line, _col, _head, state) => { if(currentTab()===tab){refreshSelectionStatus(state);window.Outline?.followCursor?.(_line);} },
@@ -2073,6 +2376,7 @@ const Viewer = (() => {
       const sd = cmApi.view.scrollDOM;
       sd.addEventListener('scroll', () => { tab.scrollTop = sd.scrollTop; }, { passive: true });
       if (tab.scrollTop) sd.scrollTop = tab.scrollTop;
+      mdHeadingNav = mountMdHeadingNav(viewer, tab, { scroller: sd, cm: cmApi, getContent: () => tab.content || '' });
     } catch {}
     scheduleEditorFocus(cmApi,tab);
   }

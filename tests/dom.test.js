@@ -5297,6 +5297,55 @@ assert_(panel, 'CM6 搜索面板出现');
     assert_($(dom, '.editor-cm-wrap .cm-editor'), '源码模式有 CM 编辑器');
   });
 
+  await okAsync('Markdown 左侧悬浮标题跳转轨：层级刻度、悬停预览、点击跳转与多模式支持', async () => {
+    FAKE_FS[P + '/nav-toc.md'] = {
+      type: 'file',
+      content: '# 主标题\n\n导言\n\n```md\n# 代码块里的假标题\n```\n\n## 第二节 流程图\n\n正文内容\n\n### 2.1 子小节\n\n尾部正文\n',
+    };
+    await g(dom, 'Viewer.openFile("' + P + '/nav-toc.md")');
+    await tick(); await tick();
+    // 1) live 模式：应渲染 3 个真实标题刻度（跳过代码块内 #）
+    const nav = $(dom, '#viewer .md-heading-nav');
+    const preview = $(dom, '#viewer .md-heading-preview');
+    assert_(nav && !nav.hidden, 'live 模式显示左侧标题跳转轨');
+    const ticks = $allIn(nav, 'button');
+    assert_(ticks.length === 3, '跳过代码块内假标题，应为 3 个刻度，实际: ' + ticks.length);
+    assert_(ticks[0].dataset.depth === '0' && ticks[1].dataset.depth === '1' && ticks[2].dataset.depth === '2', '刻度深度随 H1/H2/H3 递增');
+    // 悬停/聚焦显示标题气泡
+    ticks[1].dispatchEvent(new dom.window.Event('focusin', { bubbles: true }));
+    await tick();
+    assert_(!preview.hidden && preview.textContent.includes('H2') && preview.textContent.includes('第二节 流程图'), '悬停/聚焦展示标题层级与文本气泡: ' + preview.textContent);
+    ticks[1].dispatchEvent(new dom.window.Event('focusout', { bubbles: true }));
+    assert_(preview.hidden, '移出后隐藏气泡');
+    // 点击跳转到第 3 个标题行（CM6 光标落到对应行）
+    click(ticks[2]);
+    await tick(); await tick();
+    const curLine = g(dom, 'Viewer.cm.view.state.doc.lineAt(Viewer.cm.view.state.selection.main.head).number');
+    assert_(curLine === 13, '点击第 3 个刻度应跳转到第 13 行，实际: ' + curLine);
+    assert_(ticks[2].getAttribute('aria-current') === 'true', '点击后当前刻度置为 aria-current');
+    // 2) preview 模式：同样渲染左侧标题跳转轨并支持点击切换激活态
+    click($allIn($(dom, '#tab-actions'), 'button').find((b) => b.textContent.trim() === '预览'));
+    await tick(); await tick();
+    const prevNav = $(dom, '#viewer .md-heading-nav');
+    const prevTicks = $allIn(prevNav, 'button');
+    assert_(prevNav && !prevNav.hidden && prevTicks.length === 3, '预览模式显示 3 个标题刻度');
+    click(prevTicks[1]);
+    await tick();
+    assert_(prevTicks[1].getAttribute('aria-current') === 'true', '预览模式点击后激活对应刻度');
+    // 3) split 源码对照模式：挂载在右侧预览区包裹容器内
+    click($allIn($(dom, '#tab-actions'), 'button').find((b) => b.textContent.trim() === '源码对照'));
+    await tick(); await tick();
+    assert_($allIn($(dom, '.md-split-preview-wrap .md-heading-nav'), 'button').length === 3, '源码对照模式右侧预览区显示 3 个刻度');
+    // 4) 无标题 Markdown 隐藏跳转轨，非 Markdown 不挂载
+    FAKE_FS[P + '/no-heading.md'] = { type: 'file', content: '纯正文，没有标题\n' };
+    await g(dom, 'Viewer.openFile("' + P + '/no-heading.md")');
+    await tick(); await tick();
+    assert_($(dom, '#viewer .md-heading-nav')?.hidden === true, '无标题 Markdown 隐藏跳转轨');
+    await g(dom, 'Viewer.openFile("' + P + '/src/app.js")');
+    await tick(); await tick();
+    assert_(!$(dom, '#viewer .md-heading-nav'), '非 Markdown 文件不挂载标题跳转轨');
+  });
+
   await okAsync('Bug2：Markdown 链接跳转（外链/相对路径/锚点）', async () => {
     calls.openExternal = [];
     await g(dom, 'Viewer.openFile("' + P + '/link.md")');

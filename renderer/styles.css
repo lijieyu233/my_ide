@@ -981,8 +981,55 @@ body.theme-light-family .tab.active {
   background: var(--border-mid); z-index: 2;
 }
 .md-split-divider:hover, .md-split-divider.dragging { background: var(--accent); }
-.md-split .md-split-preview { flex: 1; min-width: 0; overflow: auto; background: var(--bg); }
-.md-split .md-split-preview .md-view { max-width: none; padding: 16px 20px; --md-table-bleed: 0px !important; }
+.md-split .md-split-preview-wrap { flex: 1; min-width: 0; position: relative; display: flex; flex-direction: column; overflow: hidden; }
+.md-split .md-split-preview { flex: 1; min-width: 0; min-height: 0; overflow: auto; background: var(--bg); }
+.md-split .md-split-preview .md-view { max-width: none; padding: 16px 20px 16px 32px; --md-table-bleed: 0px !important; }
+
+/* Markdown 左侧悬浮标题跳转轨（与 AI 面板 #ai-message-nav 同源极简刻度 + 气泡预览） */
+.md-heading-nav {
+  position: absolute; z-index: 4; inset: 14px auto 14px 4px;
+  display: flex; flex-direction: column; justify-content: safe center; width: 22px;
+  overflow: auto; overscroll-behavior: contain; scrollbar-width: none;
+}
+.md-heading-nav::-webkit-scrollbar { display: none; }
+.md-heading-nav > button {
+  flex: 0 0 11px; display: flex; align-items: center; padding: 0 0 0 4px;
+  border: 0; background: transparent; color: var(--text-dim); cursor: pointer;
+}
+.md-heading-nav > button::before {
+  content: ''; width: 7px; height: 1.5px; border-radius: 1px; background: currentColor; opacity: .42;
+  transition: width .16s ease-out, opacity .16s ease-out, background-color .16s ease-out;
+}
+.md-heading-nav > button[data-depth="0"]::before { width: 10px; opacity: .56; }
+.md-heading-nav > button[data-depth="1"]::before { width: 7px; opacity: .44; }
+.md-heading-nav > button[data-depth="2"]::before { width: 5px; opacity: .35; }
+.md-heading-nav > button[data-depth="3"]::before { width: 4px; opacity: .28; }
+.md-heading-nav > button:is(:hover, :focus-visible) + button::before,
+.md-heading-nav > button:has(+ button:is(:hover, :focus-visible))::before { width: 11px; opacity: .75; }
+.md-heading-nav > button:is(:hover, :focus-visible, [aria-current]) { color: var(--text-bright); }
+.md-heading-nav > button:is(:hover, :focus-visible, [aria-current])::before { width: 16px; opacity: 1; }
+.md-heading-nav > button[aria-current]::before { background: var(--text-bright); }
+.md-heading-nav > button:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; border-radius: 2px; }
+.md-heading-preview {
+  position: absolute; z-index: 5; left: 30px; max-width: min(300px, calc(100% - 48px));
+  display: flex; align-items: baseline; gap: 6px;
+  padding: 7px 10px; border: 1px solid var(--border-mid); border-radius: 8px;
+  background: var(--bg-panel); color: var(--text-bright); box-shadow: 0 4px 16px #0004;
+  font-size: 12px; line-height: 1.45;
+  overflow-wrap: anywhere; pointer-events: none;
+  animation: ai-message-preview-in .16s ease-out;
+  transition: top .14s ease-out;
+}
+.md-heading-preview .md-hp-lv {
+  flex: none; font-size: 10px; font-weight: 600; letter-spacing: .02em;
+  color: var(--accent); opacity: .9; font-family: var(--font-mono);
+}
+.md-heading-preview .md-hp-tx { min-width: 0; }
+:is(.md-heading-nav, .md-heading-preview)[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .md-heading-preview { animation: none; transition: none; }
+  .md-heading-nav > button::before { transition: none; }
+}
 
 /* ---------- Markdown 实时预览（Obsidian 式块编辑器） ---------- */
 /* CM6 以 .cm-content 边框盒和行内边距定位选区，横向留白放在滚动区。 */
