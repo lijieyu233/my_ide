@@ -4,6 +4,7 @@
 
 ## 本轮升级记录（2026-12-08：二次元/动漫方向可发现性）
 
+- [x] 将 GitHub 仓库重命名为 `lijieyu233/kirakira`（`https://github.com/lijieyu233/kirakira`），并同步更新文档站主页 `https://lijieyu233.github.io/kirakira/`、仓库引用与 `origin` 远端地址。
 - [x] 更新 GitHub About：`✨ KiraKira (MyIDE) — 二次元友好 × AI 驱动的本地全能工作台 | 桌面宠物陪伴 · B站小窗学习/字幕大纲 · CBZ漫画/EPUB轻小说书架 · Markdown/Draw.io/代码/Git/SSH/DB | Anime-friendly AI local workspace for Windows`。
 - [x] 精确更新 20 个 GitHub Topics：`anime`, `acg`, `otaku`, `desktop-pet`, `bilibili`, `manga-reader`, `comic-reader`, `cbz-reader`, `kirakira`, `ai-agent`, `ai-assistant`, `ai-workbench`, `markdown-editor`, `code-editor`, `electron`, `windows`, `desktop-app`, `epub-reader`, `git-client`, `local-first`（全部对应已落地能力，不使用未实现功能或隐藏关键词）。
 - [x] 升级 [README](../README.md)：顶部增加星芒 K 徽标（`build/icon.png`）、**✨ KiraKira（闪闪发光的工作台 / MyIDE）** 标题与 Shields.io 徽章，新增独立的「二次元 & 沉浸陪伴体验」板块（桌面宠物陪伴、自定义壁纸与 22 套主题外观、B 站小窗学习/剧场放大/字幕大纲/多视频笔记绑定、CBZ 漫画与 EPUB/TXT 轻小说书架），并更新多引擎 AI 协作（OpenAI 兼容 / Antigravity / Codex / DSH）、Draw.io/Mermaid 与开发工具能力说明。
@@ -27,9 +28,9 @@
 
 ## 当前 GitHub 配置（2026-12-08 更新）
 
-- 默认分支：`dev`；`main` 保留在 `fa044b96029c943299ef5e125dd987a158bd5ea2`，未强推或合并历史分叉。
+- 仓库：`lijieyu233/kirakira`（原 `lijieyu233/my_ide`）；默认分支：`dev`；`main` 保留在 `fa044b96029c943299ef5e125dd987a158bd5ea2`，未强推或合并历史分叉。
 - About：`✨ KiraKira (MyIDE) — 二次元友好 × AI 驱动的本地全能工作台 | 桌面宠物陪伴 · B站小窗学习/字幕大纲 · CBZ漫画/EPUB轻小说书架 · Markdown/Draw.io/代码/Git/SSH/DB | Anime-friendly AI local workspace for Windows`
-- 主页：[公开文档站](https://lijieyu233.github.io/my_ide/)
+- 主页：[公开文档站](https://lijieyu233.github.io/kirakira/)
 - Topics（20 个）：`anime`、`acg`、`otaku`、`desktop-pet`、`bilibili`、`manga-reader`、`comic-reader`、`cbz-reader`、`kirakira`、`ai-agent`、`ai-assistant`、`ai-workbench`、`markdown-editor`、`code-editor`、`electron`、`windows`、`desktop-app`、`epub-reader`、`git-client`、`local-first`
 
 ### 历史 GitHub 配置基线（2026-10-22）
@@ -45,9 +46,9 @@
 
 文档站直接读取同一份 Markdown，只发布明确白名单的用户指南；历史开发资料链接到源码，避免公开另一套重复和过期文本。
 
-已启用 GitHub 私密漏洞报告，问题和贡献模板不要求上传秘密。文档站部署记录：[GitHub Actions](https://github.com/lijieyu233/my_ide/actions/workflows/docs.yml)。本轮产物验证与局限见[预发布记录](release-preview.md)。
+已启用 GitHub 私密漏洞报告，问题和贡献模板不要求上传秘密。文档站部署记录：[GitHub Actions](https://github.com/lijieyu233/kirakira/actions/workflows/docs.yml)。本轮产物验证与局限见[预发布记录](release-preview.md)。
 
-公开附件 MyIDE-0.8.5-preview.1-win-x64.zip 为 187737493 字节；GitHub 返回的 SHA256 与本地 527c4fd24fce2225b065d18ebc46e012e851b68d83ee76bc5a137b30c2d360a9 一致。SHA256SUMS.txt 同样完成远端大小与摘要核对。[实际 Release](https://github.com/lijieyu233/my_ide/releases/tag/v0.8.5-preview.1)已公开且标记 prerelease，未标记 Latest。稳定版仍以修复已知失败并验收为前提。
+公开附件 MyIDE-0.8.5-preview.1-win-x64.zip 为 187737493 字节；GitHub 返回的 SHA256 与本地 527c4fd24fce2225b065d18ebc46e012e851b68d83ee76bc5a137b30c2d360a9 一致。SHA256SUMS.txt 同样完成远端大小与摘要核对。[实际 Release](https://github.com/lijieyu233/kirakira/releases/tag/v0.8.5-preview.1)已公开且标记 prerelease，未标记 Latest。稳定版仍以修复已知失败并验收为前提。
 
 ## 先前验证记录（2026-10-21）
 
@@ -68,7 +69,7 @@ About 描述真实用途。Topics 使用实际能力，涵盖二次元/陪伴/�
 
 ~~~text
 user:lijieyu233 anime OR desktop-pet in:name,description,topics
-repo:lijieyu233/my_ide "KiraKira" in:readme
+repo:lijieyu233/kirakira "KiraKira" in:readme
 topic:desktop-pet user:lijieyu233
 topic:markdown-editor user:lijieyu233
 ~~~

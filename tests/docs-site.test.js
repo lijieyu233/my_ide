@@ -21,7 +21,7 @@ for (const source of sourceFiles) {
 }
 pass('用户文档、许可与发布入口的本地链接均存在（'+sourceLinks+'）');
 assert.equal(linkFor('docs/features.md','ai-guide.md#setup'),'ai-guide.html#setup');
-assert.equal(linkFor('README.md','docs/开发文档-171-AI操作接口模块清单.md'),'https://github.com/lijieyu233/my_ide/blob/dev/docs/'+encodeURIComponent('开发文档-171-AI操作接口模块清单.md'));
+assert.equal(linkFor('README.md','docs/开发文档-171-AI操作接口模块清单.md'),'https://github.com/lijieyu233/kirakira/blob/dev/docs/'+encodeURIComponent('开发文档-171-AI操作接口模块清单.md'));
 assert.equal(linkFor('README.md','https://example.org/file.md'),'https://example.org/file.md');
 pass('站内相对链接、中文源码链接与外部地址区分正确');
 const titles = new Set(), descriptions = new Set();

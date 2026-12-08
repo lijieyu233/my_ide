@@ -4,15 +4,15 @@
   <p><strong>二次元友好 × AI 驱动的本地全能工作台 · Anime-Friendly, AI-Powered Local Workspace for Windows</strong></p>
   <p>把桌面宠物陪伴、自定义壁纸、B 站小窗学习、CBZ 漫画 / EPUB 轻小说书架，与 AI 助手、Markdown / Draw.io、代码、Git、SSH/SFTP 及数据库放进同一个本地工作现场。</p>
   <p class="brand-badges">
-    <a href="https://github.com/lijieyu233/my_ide/releases"><img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D6?style=flat-square&logo=windows" alt="Windows x64" /></a>
-    <a href="https://github.com/lijieyu233/my_ide"><img src="https://img.shields.io/badge/Electron-33-47848F?style=flat-square&logo=electron" alt="Electron 33" /></a>
-    <a href="https://github.com/lijieyu233/my_ide/blob/dev/LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License" /></a>
-    <a href="https://github.com/lijieyu233/my_ide/stargazers"><img src="https://img.shields.io/github/stars/lijieyu233/my_ide?style=flat-square&color=f59e0b" alt="GitHub Stars" /></a>
-    <a href="https://github.com/lijieyu233/my_ide/releases"><img src="https://img.shields.io/github/v/release/lijieyu233/my_ide?include_prereleases&style=flat-square&color=e11d48" alt="GitHub Release" /></a>
+    <a href="https://github.com/lijieyu233/kirakira/releases"><img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D6?style=flat-square&logo=windows" alt="Windows x64" /></a>
+    <a href="https://github.com/lijieyu233/kirakira"><img src="https://img.shields.io/badge/Electron-33-47848F?style=flat-square&logo=electron" alt="Electron 33" /></a>
+    <a href="https://github.com/lijieyu233/kirakira/blob/dev/LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License" /></a>
+    <a href="https://github.com/lijieyu233/kirakira/stargazers"><img src="https://img.shields.io/github/stars/lijieyu233/kirakira?style=flat-square&color=f59e0b" alt="GitHub Stars" /></a>
+    <a href="https://github.com/lijieyu233/kirakira/releases"><img src="https://img.shields.io/github/v/release/lijieyu233/kirakira?include_prereleases&style=flat-square&color=e11d48" alt="GitHub Release" /></a>
   </p>
 </div>
 
-[下载与启动](docs/getting-started.md) · [典型工作流](docs/workflows.md) · [完整能力](docs/features.md) · [AI 使用指南](docs/ai-guide.md) · [文档导航](docs/README.md) · [在线文档站](https://lijieyu233.github.io/my_ide/)
+[下载与启动](docs/getting-started.md) · [典型工作流](docs/workflows.md) · [完整能力](docs/features.md) · [AI 使用指南](docs/ai-guide.md) · [文档导航](docs/README.md) · [在线文档站](https://lijieyu233.github.io/kirakira/)
 
 ![KiraKira (MyIDE) 项目工作台：项目目录、文档编辑、AI 助手与右下角奶油星喵桌面宠物](docs/images/workspace.png)
 
@@ -86,15 +86,15 @@
 
 ### 方式一：下载 Windows x64 便携版（推荐）
 
-- 前往 [GitHub Releases](https://github.com/lijieyu233/my_ide/releases) 下载 [MyIDE-0.8.5-preview.1-win-x64.zip](https://github.com/lijieyu233/my_ide/releases/download/v0.8.5-preview.1/MyIDE-0.8.5-preview.1-win-x64.zip)，完整解压后运行目录中的 `MyIDE.exe`（无需安装 Node.js；预发布版验收与已知问题见 [预发布验收记录](docs/release-preview.md)）。
+- 前往 [GitHub Releases](https://github.com/lijieyu233/kirakira/releases) 下载 [MyIDE-0.8.5-preview.1-win-x64.zip](https://github.com/lijieyu233/kirakira/releases/download/v0.8.5-preview.1/MyIDE-0.8.5-preview.1-win-x64.zip)，完整解压后运行目录中的 `MyIDE.exe`（无需安装 Node.js；预发布版验收与已知问题见 [预发布验收记录](docs/release-preview.md)）。
 
 ### 方式二：从源码运行
 
 需要 Windows、Git 和 Node.js 24：
 
 ~~~powershell
-git clone --branch dev https://github.com/lijieyu233/my_ide.git
-cd my_ide
+git clone --branch dev https://github.com/lijieyu233/kirakira.git
+cd kirakira
 npm ci
 npm start
 ~~~
@@ -110,6 +110,6 @@ KiraKira（MyIDE）基于 **Electron**、JavaScript 与 **CodeMirror 6** 构建�
 
 ## 🤝 参与项目
 
-[用户文档](docs/README.md) · [在线文档站](https://lijieyu233.github.io/my_ide/) · [反馈问题](https://github.com/lijieyu233/my_ide/issues) · [架构与扩展](docs/architecture.md)
+[用户文档](docs/README.md) · [在线文档站](https://lijieyu233.github.io/kirakira/) · [反馈问题](https://github.com/lijieyu233/kirakira/issues) · [架构与扩展](docs/architecture.md)
 
 项目代码采用 [MIT License](LICENSE)。第三方依赖及随包资源遵循各自许可证。

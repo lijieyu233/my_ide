@@ -188,9 +188,9 @@
   "author": "My IDE",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/lijieyu233/my_ide.git"
+    "url": "git+https://github.com/lijieyu233/kirakira.git"
   },
-  "homepage": "https://lijieyu233.github.io/my_ide/",
+  "homepage": "https://lijieyu233.github.io/kirakira/",
   "keywords": [
     "kirakira",
     "anime",

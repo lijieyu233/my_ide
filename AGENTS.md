@@ -6,7 +6,7 @@
 
 改完必须 `git commit` **并且** `git push`，**不推 = 没做完**。别攒着等下次。
 
-- 分支 `dev`，远端 `origin` = https://github.com/lijieyu233/my_ide.git，upstream 已设好，直接 `git push` 即可。
+- 分支 `dev`，远端 `origin` = https://github.com/lijieyu233/kirakira.git，upstream 已设好，直接 `git push` 即可。
 - commit message 沿用现有历史风格：`type(scope): 中文描述`。
   - type：`feat` / `fix` / `style` / `refactor` / `perf` / `test` / `chore` / `docs`
   - scope：模块名，如 `browser` / `launch` / `git` / `db` / `ai` / `tasks` / `md` / `files` / `reader` / `remote` / `sidebar` / `ui`

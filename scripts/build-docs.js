@@ -3,8 +3,8 @@ const fs = require('fs');
 const path = require('path');
 const { Marked } = require('marked');
 const root = path.resolve(__dirname, '..');
-const base = 'https://lijieyu233.github.io/my_ide/';
-const repo = 'https://github.com/lijieyu233/my_ide';
+const base = 'https://lijieyu233.github.io/kirakira/';
+const repo = 'https://github.com/lijieyu233/kirakira';
 const pages = [
   ['README.md', 'index.html', '✨ KiraKira（MyIDE）— 二次元友好 × AI 驱动的本地全能工作台', 'KiraKira (MyIDE) 是面向 Windows 的二次元友好 AI 本地全能工作台：桌面宠物陪伴、B站小窗学习与字幕大纲、CBZ 漫画与 EPUB/TXT 轻小说书架、Markdown/Draw.io、代码、Git、SSH/SFTP 与数据库。', 'zh-CN'],
   ['docs/README.md', 'docs.html', 'MyIDE 用户文档', '按工作流和模块查阅 MyIDE 用户指南、AI 配置与开发资料。'],

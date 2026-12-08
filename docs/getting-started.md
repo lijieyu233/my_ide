@@ -4,7 +4,7 @@ Choose a Windows portable preview or run from source. Local editing does not req
 
 ## 下载 Windows 便携版
 
-打开 [GitHub Releases](https://github.com/lijieyu233/my_ide/releases)，选择明确标为 Windows x64 的 MyIDE ZIP 附件。预发布版用于测试，先阅读已知问题和验收记录；不要把 Source code ZIP 当成应用。
+打开 [GitHub Releases](https://github.com/lijieyu233/kirakira/releases)，选择明确标为 Windows x64 的 MyIDE ZIP 附件。预发布版用于测试，先阅读已知问题和验收记录；不要把 Source code ZIP 当成应用。
 
 便携版无需安装 Node.js 或 npm。下载后完整解压到普通可写目录，运行其中的 MyIDE.exe；保留同目录资源，勿直接在压缩包中双击；未签名的应用可能显示系统发布者提示，应核对发布来源和 SHA256，而不是关闭系统安全功能。项目依赖的 Git、语言运行时和远程服务仍需自行准备。
 
@@ -15,8 +15,8 @@ Choose a Windows portable preview or run from source. Local editing does not req
 准备 Git、Node.js 24 与 npm：
 
 ~~~powershell
-git clone --branch dev https://github.com/lijieyu233/my_ide.git
-cd my_ide
+git clone --branch dev https://github.com/lijieyu233/kirakira.git
+cd kirakira
 npm ci
 npm start
 ~~~
@@ -45,7 +45,7 @@ npm start
 
 ## 安装包与构建
 
-已发布安装包查看 [GitHub Releases](https://github.com/lijieyu233/my_ide/releases)。以 Release 页的实际附件和预发布标记为准，本机 dist/ 路径不是公开下载地址。
+已发布安装包查看 [GitHub Releases](https://github.com/lijieyu233/kirakira/releases)。以 Release 页的实际附件和预发布标记为准，本机 dist/ 路径不是公开下载地址。
 
 ~~~powershell
 npm run build
@@ -78,6 +78,6 @@ npm start
 
 **如何报告问题？ / How do I report a problem?**
 
-到 [Issues](https://github.com/lijieyu233/my_ide/issues) 提供系统、版本/提交号、最小复现、预期与实际结果及脱敏日志。开发版可能与历史截图不同。
+到 [Issues](https://github.com/lijieyu233/kirakira/issues) 提供系统、版本/提交号、最小复现、预期与实际结果及脱敏日志。开发版可能与历史截图不同。
 
 [文档导航](README.md)

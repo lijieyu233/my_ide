@@ -4,7 +4,7 @@
 
 ## 下载与使用
 
-[预发布版本及附件](https://github.com/lijieyu233/my_ide/releases/tag/v0.8.5-preview.1)。下载 MyIDE-0.8.5-preview.1-win-x64.zip，完整解压，再运行目录中的 MyIDE.exe。不要单独移动 EXE 或在压缩包内运行。无需安装 Node.js；Git 与项目运行时按需安装。
+[预发布版本及附件](https://github.com/lijieyu233/kirakira/releases/tag/v0.8.5-preview.1)。下载 MyIDE-0.8.5-preview.1-win-x64.zip，完整解压，再运行目录中的 MyIDE.exe。不要单独移动 EXE 或在压缩包内运行。无需安装 Node.js；Git 与项目运行时按需安装。
 
 附件为本轮构建后的真实应用，未上传启动验收失败的单文件 NSIS 便携 EXE。ZIP 为 187737493 字节，附 SHA256SUMS.txt。
 
