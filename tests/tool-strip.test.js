@@ -244,25 +244,31 @@ async function test(name,fn){const f=fixture();try{await fn(f);passed++;console.
     assert(again.d.body.classList.contains('chrome-autohide-top')&&again.d.body.classList.contains('chrome-autohide-left'),'重载后保留双边自动收起状态');
   }finally{again.close();}
 
-  // 悬停顶缘热区 → 滑出顶部栏；弹层打开时离开不误收
+  // 悬停顶缘热区 → 滑出顶部栏；鼠标停在上面不误收，弹层打开时移出保活
   q('#chrome-hot-top').dispatchEvent(new w.MouseEvent('mouseenter',{bubbles:false}));
   assert(d.body.classList.contains('chrome-peek-top'),'悬停顶缘呼出顶部栏');
+  await new Promise(r=>setTimeout(r,240));
+  assert(d.body.classList.contains('chrome-peek-top'),'鼠标悬停在顶缘呼出后不提前收起');
   const morePop=q('#toolbar-more-pop');
   morePop.hidden=false;
-  q('#chrome-hot-top').dispatchEvent(new w.MouseEvent('mouseleave',{bubbles:false}));
-  await new Promise(r=>setTimeout(r,310));
+  d.dispatchEvent(new w.MouseEvent('mousemove',{bubbles:true,clientX:200,clientY:120}));
+  await new Promise(r=>setTimeout(r,240));
   assert(d.body.classList.contains('chrome-peek-top'),'顶部菜单打开时保活不误收');
   morePop.hidden=true;
-  q('#toolbar').dispatchEvent(new w.MouseEvent('mouseleave',{bubbles:false}));
-  await new Promise(r=>setTimeout(r,310));
-  assert(!d.body.classList.contains('chrome-peek-top'),'离开顶部栏后自动收起');
+  // 连续在外部移动鼠标不续命，180ms 稳定收起
+  d.dispatchEvent(new w.MouseEvent('mousemove',{bubbles:true,clientX:200,clientY:120}));
+  await new Promise(r=>setTimeout(r,90));
+  d.dispatchEvent(new w.MouseEvent('mousemove',{bubbles:true,clientX:220,clientY:140}));
+  await new Promise(r=>setTimeout(r,140));
+  assert(!d.body.classList.contains('chrome-peek-top'),'离开顶部栏后恒定 180ms 收起，不被持续移动续命');
 
-  // 悬停左缘热区 → 滑出左侧工具条，移开自动收起
+  // 悬停左缘热区 → 滑出左侧工具条，点击按钮后移开不被按钮焦点卡死
   q('#chrome-hot-left').dispatchEvent(new w.MouseEvent('mouseenter',{bubbles:false}));
   assert(d.body.classList.contains('chrome-peek-left'),'悬停左缘呼出左侧工具条');
-  q('#tool-strip').dispatchEvent(new w.MouseEvent('mouseleave',{bubbles:false}));
-  await new Promise(r=>setTimeout(r,310));
-  assert(!d.body.classList.contains('chrome-peek-left'),'离开左侧工具条后自动收起');
+  q('#tool-project').focus();
+  d.dispatchEvent(new w.MouseEvent('mousemove',{bubbles:true,clientX:160,clientY:120}));
+  await new Promise(r=>setTimeout(r,230));
+  assert(!d.body.classList.contains('chrome-peek-left'),'普通点击聚焦按钮不卡死左侧工具条，移出后按时收起');
 
   // 顶栏空白处右键菜单可一键全部固定
   q('#toolbar').dispatchEvent(new w.MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:200,clientY:16}));

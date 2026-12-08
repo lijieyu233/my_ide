@@ -335,8 +335,10 @@ window.ToolStrip = (() => {
   // ---------- 顶部栏（#toolbar）+ 左侧工具条（#tool-strip）边缘悬停自动收起 ----------
   const AUTO_TOP_KEY = 'myide-chrome-autohide-top';
   const AUTO_LEFT_KEY = 'myide-chrome-autohide-left';
+  const HIDE_DELAY = 180;
   let autoTop = false, autoLeft = false;
-  let topTimer = null, leftTimer = null, autoHideBound = false;
+  let topTimer = null, leftTimer = null, autoHideBound = false, lastInputWasKey = false;
+  const lastPtr = { x: -1, y: -1, inside: false };
 
   function readAutoHide() {
     try { autoTop = localStorage.getItem(AUTO_TOP_KEY) === '1'; } catch { autoTop = false; }
@@ -363,10 +365,30 @@ window.ToolStrip = (() => {
     }
     window.BrowserPanel?.syncOverlay?.();
   }
+  function hasKeyboardFocus(container) {
+    const ae = document.activeElement;
+    if (!container || !ae || ae === document.body || !container.contains(ae)) return false;
+    if (ae.matches && ae.matches('input, textarea, select, [contenteditable]')) return true;
+    return lastInputWasKey;
+  }
+  function topKeepY() {
+    const tb = document.getElementById('toolbar');
+    const b = (tb && tb.getBoundingClientRect().bottom) || 36;
+    return Math.max(36, b) + 10;
+  }
+  function leftKeepX() {
+    const r = (strip && strip.getBoundingClientRect().right) || 38;
+    return Math.max(38, r) + 12;
+  }
+  function isPtrInTop() {
+    return lastPtr.inside && lastPtr.y >= 0 && lastPtr.y <= topKeepY();
+  }
+  function isPtrInLeft() {
+    return lastPtr.inside && lastPtr.x >= 0 && lastPtr.x <= leftKeepX();
+  }
   function isTopLocked() {
     const tb = document.getElementById('toolbar');
-    const ae = document.activeElement;
-    if (tb && ae && ae !== document.body && tb.contains(ae)) return true;
+    if (hasKeyboardFocus(tb)) return true;
     const more = document.getElementById('toolbar-more-pop');
     if (more && !more.hidden) return true;
     const themeMenu = document.getElementById('theme-menu');
@@ -378,44 +400,52 @@ window.ToolStrip = (() => {
   }
   function isLeftLocked() {
     if (dragging) return true;
-    const ae = document.activeElement;
-    if (strip && ae && ae !== document.body && strip.contains(ae)) return true;
+    if (hasKeyboardFocus(strip)) return true;
     const ctx = document.getElementById('ctx-menu');
     if (ctx && !ctx.classList.contains('hidden') && ctx.dataset.toolOwner) return true;
     return false;
   }
-  function setPeekTop(open) {
-    clearTimeout(topTimer);
+  function showPeekTop() {
+    if (topTimer) { clearTimeout(topTimer); topTimer = null; }
     if (!autoTop) { document.body.classList.remove('chrome-peek-top'); return; }
-    if (open) {
+    if (!document.body.classList.contains('chrome-peek-top')) {
       document.body.classList.add('chrome-peek-top');
       window.BrowserPanel?.syncOverlay?.();
-    } else {
-      topTimer = setTimeout(() => {
-        if (isTopLocked()) return;
-        document.body.classList.remove('chrome-peek-top');
-        window.BrowserPanel?.syncOverlay?.();
-      }, 260);
     }
   }
-  function setPeekLeft(open) {
-    clearTimeout(leftTimer);
+  // 不重复重置已在倒计时的隐藏定时器，保证移出后严格在 HIDE_DELAY(180ms) 内稳定收起
+  function scheduleHideTop() {
+    if (!autoTop || !document.body.classList.contains('chrome-peek-top')) return;
+    if (topTimer) return;
+    topTimer = setTimeout(() => {
+      topTimer = null;
+      if (isTopLocked() || isPtrInTop()) return;
+      document.body.classList.remove('chrome-peek-top');
+      window.BrowserPanel?.syncOverlay?.();
+    }, HIDE_DELAY);
+  }
+  function showPeekLeft() {
+    if (leftTimer) { clearTimeout(leftTimer); leftTimer = null; }
     if (!autoLeft) { document.body.classList.remove('chrome-peek-left'); return; }
-    if (open) {
+    if (!document.body.classList.contains('chrome-peek-left')) {
       document.body.classList.add('chrome-peek-left');
       window.BrowserPanel?.syncOverlay?.();
-    } else {
-      leftTimer = setTimeout(() => {
-        if (isLeftLocked()) return;
-        document.body.classList.remove('chrome-peek-left');
-        window.BrowserPanel?.syncOverlay?.();
-      }, 260);
     }
+  }
+  function scheduleHideLeft() {
+    if (!autoLeft || !document.body.classList.contains('chrome-peek-left')) return;
+    if (leftTimer) return;
+    leftTimer = setTimeout(() => {
+      leftTimer = null;
+      if (isLeftLocked() || isPtrInLeft()) return;
+      document.body.classList.remove('chrome-peek-left');
+      window.BrowserPanel?.syncOverlay?.();
+    }, HIDE_DELAY);
   }
   function setTopAutoHide(next) {
     autoTop = !!next;
     try { localStorage.setItem(AUTO_TOP_KEY, autoTop ? '1' : '0'); } catch {}
-    clearTimeout(topTimer);
+    if (topTimer) { clearTimeout(topTimer); topTimer = null; }
     document.body.classList.remove('chrome-peek-top');
     const topBtn = document.getElementById('btn-toolbar-autohide');
     if (autoTop && topBtn && document.activeElement === topBtn) topBtn.blur();
@@ -424,7 +454,7 @@ window.ToolStrip = (() => {
   function setLeftAutoHide(next) {
     autoLeft = !!next;
     try { localStorage.setItem(AUTO_LEFT_KEY, autoLeft ? '1' : '0'); } catch {}
-    clearTimeout(leftTimer);
+    if (leftTimer) { clearTimeout(leftTimer); leftTimer = null; }
     document.body.classList.remove('chrome-peek-left');
     const leftBtn = document.getElementById('btn-strip-autohide');
     if (autoLeft && leftBtn && document.activeElement === leftBtn) leftBtn.blur();
@@ -480,15 +510,55 @@ window.ToolStrip = (() => {
     const leftBtn = document.getElementById('btn-strip-autohide');
     if (topBtn) topBtn.addEventListener('click', (ev) => { ev.stopPropagation(); setTopAutoHide(!autoTop); });
     if (leftBtn) leftBtn.addEventListener('click', (ev) => { ev.stopPropagation(); setLeftAutoHide(!autoLeft); });
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Tab' || ev.key === 'F6' || ev.key.startsWith('Arrow')) lastInputWasKey = true;
+    }, { capture: true, passive: true });
+    document.addEventListener('mousedown', () => { lastInputWasKey = false; }, { capture: true, passive: true });
+    document.addEventListener('pointerdown', () => { lastInputWasKey = false; }, { capture: true, passive: true });
+    // 用统一鼠标坐标状态机替代 hotspot.mouseleave：
+    // 1) 工具条滑出盖住热区时不会误触发热区 mouseleave 导致“鼠标还在上面就收起”；
+    // 2) 移出工具条后只启动一次 180ms 倒计时，持续移动鼠标不再反复续命，收起时长恒定；
+    // 3) 过滤 Electron drag 区域引发的假 mouseleave（坐标仍在顶栏内部时不收）。
+    document.addEventListener('mousemove', (ev) => {
+      const x = ev.clientX, y = ev.clientY;
+      lastPtr.x = x; lastPtr.y = y; lastPtr.inside = true;
+      if (!autoTop && !autoLeft) return;
+      if (autoTop && !document.body.classList.contains('browser-fullscreen') && !document.body.classList.contains('editor-fullscreen')) {
+        if (y <= 8) showPeekTop();
+        else if (document.body.classList.contains('chrome-peek-top')) {
+          if (y <= topKeepY()) showPeekTop();
+          else scheduleHideTop();
+        }
+      }
+      if (autoLeft && !document.body.classList.contains('browser-fullscreen') && !document.body.classList.contains('editor-fullscreen')) {
+        const mainEl = document.getElementById('main');
+        const mainTop = mainEl ? mainEl.getBoundingClientRect().top : 0;
+        if (x <= 8 && y >= mainTop - 2) showPeekLeft();
+        else if (document.body.classList.contains('chrome-peek-left')) {
+          if (x <= leftKeepX()) showPeekLeft();
+          else scheduleHideLeft();
+        }
+      }
+    }, { passive: true });
+    document.documentElement.addEventListener('mouseleave', () => {
+      lastPtr.inside = false;
+      if (autoTop) scheduleHideTop();
+      if (autoLeft) scheduleHideLeft();
+    });
     if (hotTop) {
-      hotTop.addEventListener('mouseenter', () => setPeekTop(true));
-      hotTop.addEventListener('mouseleave', () => setPeekTop(false));
+      hotTop.addEventListener('mouseenter', () => showPeekTop());
     }
     if (tb) {
-      tb.addEventListener('mouseenter', () => { if (autoTop) setPeekTop(true); });
-      tb.addEventListener('mouseleave', () => { if (autoTop) setPeekTop(false); });
-      tb.addEventListener('focusin', () => { if (autoTop) setPeekTop(true); });
-      tb.addEventListener('focusout', () => { if (autoTop) setPeekTop(false); });
+      tb.addEventListener('mouseenter', () => { if (autoTop) showPeekTop(); });
+      tb.addEventListener('mouseleave', (ev) => {
+        if (!autoTop) return;
+        const rect = tb.getBoundingClientRect();
+        const insideDragZone = rect.height > 0 && ev.clientY > 1 && ev.clientY < rect.bottom - 2 && ev.clientX > 1 && ev.clientX < window.innerWidth - 2;
+        if (insideDragZone) return;
+        scheduleHideTop();
+      });
+      tb.addEventListener('focusin', () => { if (autoTop && hasKeyboardFocus(tb)) showPeekTop(); });
+      tb.addEventListener('focusout', () => { if (autoTop) scheduleHideTop(); });
       tb.addEventListener('contextmenu', (ev) => {
         if (ev.target.closest('button, input, a, #tool-strip-right, #project-bar')) return;
         ev.preventDefault(); ev.stopPropagation();
@@ -496,14 +566,13 @@ window.ToolStrip = (() => {
       });
     }
     if (hotLeft) {
-      hotLeft.addEventListener('mouseenter', () => setPeekLeft(true));
-      hotLeft.addEventListener('mouseleave', () => setPeekLeft(false));
+      hotLeft.addEventListener('mouseenter', () => showPeekLeft());
     }
     if (strip) {
-      strip.addEventListener('mouseenter', () => { if (autoLeft) setPeekLeft(true); });
-      strip.addEventListener('mouseleave', () => { if (autoLeft) setPeekLeft(false); });
-      strip.addEventListener('focusin', () => { if (autoLeft) setPeekLeft(true); });
-      strip.addEventListener('focusout', () => { if (autoLeft) setPeekLeft(false); });
+      strip.addEventListener('mouseenter', () => { if (autoLeft) showPeekLeft(); });
+      strip.addEventListener('mouseleave', () => { if (autoLeft) scheduleHideLeft(); });
+      strip.addEventListener('focusin', () => { if (autoLeft && hasKeyboardFocus(strip)) showPeekLeft(); });
+      strip.addEventListener('focusout', () => { if (autoLeft) scheduleHideLeft(); });
     }
   }
   const autoHide = {

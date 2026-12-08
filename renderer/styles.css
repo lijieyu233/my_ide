@@ -352,12 +352,15 @@ svg.ic .fill { fill: currentColor; stroke: none; }
 
 body.chrome-autohide-top:not(.browser-fullscreen):not(.editor-fullscreen) #chrome-hot-top { display: block; }
 body.chrome-autohide-left:not(.browser-fullscreen):not(.editor-fullscreen) #chrome-hot-left { display: block; }
+body.chrome-peek-top #chrome-hot-top,
+body.chrome-peek-left #chrome-hot-left { pointer-events: none; }
 
 body.chrome-autohide-top #main { padding-top: var(--seam, 6px); }
 body.chrome-autohide-left #main { padding-left: var(--seam, 6px); }
 
 body.chrome-autohide-top #toolbar {
   position: fixed; top: 0; left: 0; right: 0; z-index: 95;
+  -webkit-app-region: no-drag;
   background: color-mix(in srgb, var(--bg-panel) 92%, transparent);
   backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--border-pane);
@@ -365,6 +368,7 @@ body.chrome-autohide-top #toolbar {
   transform: translateY(-106%); opacity: 0; pointer-events: none;
   transition: transform .18s cubic-bezier(.22, 1, .36, 1), opacity .16s ease;
 }
+body.chrome-autohide-top #toolbar > .spacer { -webkit-app-region: drag; }
 body.chrome-autohide-top.chrome-peek-top #toolbar {
   transform: translateY(0); opacity: 1; pointer-events: auto;
 }
