@@ -224,5 +224,52 @@ async function test(name,fn){const f=fixture();try{await fn(f);passed++;console.
   const padB=(stripRule.match(/padding-bottom:\s*(\d+)px/)||['',0])[1];
   assert(Number(padB)<=16,'右侧工具条不该用大 padding-bottom 掩盖遮挡（玩宠已让开），当前 '+padB+'px');
  });
+ await test('顶部栏与左侧工具条支持边缘悬停自动收起、弹窗保活与持久化',async f=>{
+  const {w,d,q}=f;
+  const topBtn=q('#btn-toolbar-autohide'), leftBtn=q('#btn-strip-autohide');
+  assert(topBtn&&leftBtn,'顶部与左侧图钉开关存在');
+  assert(!d.body.classList.contains('chrome-autohide-top')&&!d.body.classList.contains('chrome-autohide-left'),'默认不开启自动收起');
+
+  // 点击顶部与左侧图钉 → 开启自动收起并持久化
+  topBtn.click();
+  leftBtn.click();
+  assert(d.body.classList.contains('chrome-autohide-top')&&topBtn.getAttribute('aria-pressed')==='true','开启顶部栏自动收起');
+  assert(d.body.classList.contains('chrome-autohide-left')&&leftBtn.getAttribute('aria-pressed')==='true','开启左侧工具条自动收起');
+  assert.equal(w.localStorage.getItem('myide-chrome-autohide-top'),'1');
+  assert.equal(w.localStorage.getItem('myide-chrome-autohide-left'),'1');
+
+  // 重载恢复自动收起状态
+  const again=fixture({'myide-chrome-autohide-top':'1','myide-chrome-autohide-left':'1'});
+  try{
+    assert(again.d.body.classList.contains('chrome-autohide-top')&&again.d.body.classList.contains('chrome-autohide-left'),'重载后保留双边自动收起状态');
+  }finally{again.close();}
+
+  // 悬停顶缘热区 → 滑出顶部栏；弹层打开时离开不误收
+  q('#chrome-hot-top').dispatchEvent(new w.MouseEvent('mouseenter',{bubbles:false}));
+  assert(d.body.classList.contains('chrome-peek-top'),'悬停顶缘呼出顶部栏');
+  const morePop=q('#toolbar-more-pop');
+  morePop.hidden=false;
+  q('#chrome-hot-top').dispatchEvent(new w.MouseEvent('mouseleave',{bubbles:false}));
+  await new Promise(r=>setTimeout(r,310));
+  assert(d.body.classList.contains('chrome-peek-top'),'顶部菜单打开时保活不误收');
+  morePop.hidden=true;
+  q('#toolbar').dispatchEvent(new w.MouseEvent('mouseleave',{bubbles:false}));
+  await new Promise(r=>setTimeout(r,310));
+  assert(!d.body.classList.contains('chrome-peek-top'),'离开顶部栏后自动收起');
+
+  // 悬停左缘热区 → 滑出左侧工具条，移开自动收起
+  q('#chrome-hot-left').dispatchEvent(new w.MouseEvent('mouseenter',{bubbles:false}));
+  assert(d.body.classList.contains('chrome-peek-left'),'悬停左缘呼出左侧工具条');
+  q('#tool-strip').dispatchEvent(new w.MouseEvent('mouseleave',{bubbles:false}));
+  await new Promise(r=>setTimeout(r,310));
+  assert(!d.body.classList.contains('chrome-peek-left'),'离开左侧工具条后自动收起');
+
+  // 顶栏空白处右键菜单可一键全部固定
+  q('#toolbar').dispatchEvent(new w.MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:200,clientY:16}));
+  const fixAll=[...q('#ctx-menu').querySelectorAll('.ctx-item')].find(b=>b.textContent.includes('固定顶部与左侧'));
+  assert(fixAll,'顶栏右键菜单提供一键固定顶部与左侧');
+  fixAll.click();
+  assert(!d.body.classList.contains('chrome-autohide-top')&&!d.body.classList.contains('chrome-autohide-left'),'一键恢复固定状态');
+ });
  console.log('功能栏排序与快捷键 '+passed+' 通过 / 0 失败');
 })().catch(error=>{console.error(error);process.exitCode=1;});

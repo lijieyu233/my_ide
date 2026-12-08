@@ -49,7 +49,9 @@ window.ToolStrip = (() => {
   }
   function apply(ids) {
     const focused=document.activeElement;
+    const pin=document.getElementById('btn-strip-autohide');
     for(const id of ids)strip.append(nodes.get(id));
+    if(pin&&pin.parentElement===strip)strip.append(pin);
     if(strip.contains(focused))focused.focus({preventScroll:true});
   }
   function clearDrag() {
@@ -182,6 +184,14 @@ window.ToolStrip = (() => {
       const hint=document.createElement('div');hint.className='tool-menu-heading';hint.textContent='右键任意工具图标可隐藏它';
       menu.append(hint);
     }
+    const sep=document.createElement('div');sep.className='ctx-sep';menu.append(sep);
+    const leftToggle=document.createElement('button');leftToggle.className='ctx-item';leftToggle.type='button';leftToggle.setAttribute('role','menuitem');
+    leftToggle.textContent=autoHide.get().left?'📌 固定左侧工具条':'↔ 自动收起左侧工具条';
+    leftToggle.onclick=event=>{event.stopPropagation();close();autoHide.toggleLeft();};
+    const topToggle=document.createElement('button');topToggle.className='ctx-item';topToggle.type='button';topToggle.setAttribute('role','menuitem');
+    topToggle.textContent=autoHide.get().top?'📌 固定顶部栏':'↕ 自动收起顶部栏';
+    topToggle.onclick=event=>{event.stopPropagation();close();autoHide.toggleTop();};
+    menu.append(leftToggle,topToggle);items.push(leftToggle,topToggle);
     menu.style.left=Math.max(8,Math.min(x,innerWidth-menu.offsetWidth-8))+'px';
     menu.style.top=Math.max(8,Math.min(y,innerHeight-menu.offsetHeight-8))+'px';
     items[0]?.focus({preventScroll:true});
@@ -322,10 +332,194 @@ window.ToolStrip = (() => {
     });
   }
 
+  // ---------- 顶部栏（#toolbar）+ 左侧工具条（#tool-strip）边缘悬停自动收起 ----------
+  const AUTO_TOP_KEY = 'myide-chrome-autohide-top';
+  const AUTO_LEFT_KEY = 'myide-chrome-autohide-left';
+  let autoTop = false, autoLeft = false;
+  let topTimer = null, leftTimer = null, autoHideBound = false;
+
+  function readAutoHide() {
+    try { autoTop = localStorage.getItem(AUTO_TOP_KEY) === '1'; } catch { autoTop = false; }
+    try { autoLeft = localStorage.getItem(AUTO_LEFT_KEY) === '1'; } catch { autoLeft = false; }
+  }
+  function syncAutoHideUI() {
+    document.body.classList.toggle('chrome-autohide-top', autoTop);
+    document.body.classList.toggle('chrome-autohide-left', autoLeft);
+    if (!autoTop) document.body.classList.remove('chrome-peek-top');
+    if (!autoLeft) document.body.classList.remove('chrome-peek-left');
+    const topBtn = document.getElementById('btn-toolbar-autohide');
+    if (topBtn) {
+      topBtn.classList.toggle('active', autoTop);
+      topBtn.setAttribute('aria-pressed', String(autoTop));
+      topBtn.title = autoTop ? '已开启自动收起顶部栏（点击固定）' : '自动收起顶部栏（悬停顶缘呼出）';
+      topBtn.setAttribute('aria-label', autoTop ? '固定顶部栏' : '自动收起顶部栏');
+    }
+    const leftBtn = document.getElementById('btn-strip-autohide');
+    if (leftBtn) {
+      leftBtn.classList.toggle('active', autoLeft);
+      leftBtn.setAttribute('aria-pressed', String(autoLeft));
+      leftBtn.title = autoLeft ? '已开启自动收起左侧工具条（点击固定）' : '自动收起左侧工具条（悬停左缘呼出）';
+      leftBtn.setAttribute('aria-label', autoLeft ? '固定左侧工具条' : '自动收起左侧工具条');
+    }
+    window.BrowserPanel?.syncOverlay?.();
+  }
+  function isTopLocked() {
+    const tb = document.getElementById('toolbar');
+    const ae = document.activeElement;
+    if (tb && ae && ae !== document.body && tb.contains(ae)) return true;
+    const more = document.getElementById('toolbar-more-pop');
+    if (more && !more.hidden) return true;
+    const themeMenu = document.getElementById('theme-menu');
+    if (themeMenu && !themeMenu.hidden && !themeMenu.classList.contains('hidden')) return true;
+    const ctx = document.getElementById('ctx-menu');
+    if (ctx && !ctx.classList.contains('hidden')) return true;
+    if (document.querySelector('.proj-all-menu:not(.hidden):not([hidden]), .proj-menu:not(.hidden):not([hidden])')) return true;
+    return false;
+  }
+  function isLeftLocked() {
+    if (dragging) return true;
+    const ae = document.activeElement;
+    if (strip && ae && ae !== document.body && strip.contains(ae)) return true;
+    const ctx = document.getElementById('ctx-menu');
+    if (ctx && !ctx.classList.contains('hidden') && ctx.dataset.toolOwner) return true;
+    return false;
+  }
+  function setPeekTop(open) {
+    clearTimeout(topTimer);
+    if (!autoTop) { document.body.classList.remove('chrome-peek-top'); return; }
+    if (open) {
+      document.body.classList.add('chrome-peek-top');
+      window.BrowserPanel?.syncOverlay?.();
+    } else {
+      topTimer = setTimeout(() => {
+        if (isTopLocked()) return;
+        document.body.classList.remove('chrome-peek-top');
+        window.BrowserPanel?.syncOverlay?.();
+      }, 260);
+    }
+  }
+  function setPeekLeft(open) {
+    clearTimeout(leftTimer);
+    if (!autoLeft) { document.body.classList.remove('chrome-peek-left'); return; }
+    if (open) {
+      document.body.classList.add('chrome-peek-left');
+      window.BrowserPanel?.syncOverlay?.();
+    } else {
+      leftTimer = setTimeout(() => {
+        if (isLeftLocked()) return;
+        document.body.classList.remove('chrome-peek-left');
+        window.BrowserPanel?.syncOverlay?.();
+      }, 260);
+    }
+  }
+  function setTopAutoHide(next) {
+    autoTop = !!next;
+    try { localStorage.setItem(AUTO_TOP_KEY, autoTop ? '1' : '0'); } catch {}
+    clearTimeout(topTimer);
+    document.body.classList.remove('chrome-peek-top');
+    const topBtn = document.getElementById('btn-toolbar-autohide');
+    if (autoTop && topBtn && document.activeElement === topBtn) topBtn.blur();
+    syncAutoHideUI();
+  }
+  function setLeftAutoHide(next) {
+    autoLeft = !!next;
+    try { localStorage.setItem(AUTO_LEFT_KEY, autoLeft ? '1' : '0'); } catch {}
+    clearTimeout(leftTimer);
+    document.body.classList.remove('chrome-peek-left');
+    const leftBtn = document.getElementById('btn-strip-autohide');
+    if (autoLeft && leftBtn && document.activeElement === leftBtn) leftBtn.blur();
+    syncAutoHideUI();
+  }
+  function toolbarContextMenu(x, y) {
+    closeMenu();
+    const menu = document.getElementById('ctx-menu');
+    if (!menu) return;
+    const events = new AbortController();
+    const close = () => { events.abort(); menu.classList.add('hidden'); menu.classList.remove('tool-strip-menu'); delete menu.dataset.toolOwner; };
+    closeMenu = close;
+    menu.className = 'tool-strip-menu';
+    menu.replaceChildren();
+    menu.dataset.toolOwner = 'toolbar';
+    menu.setAttribute('role', 'menu');
+    const heading = document.createElement('div');
+    heading.className = 'tool-menu-heading';
+    heading.textContent = '边框自动收起';
+    menu.append(heading);
+    const addItem = (text, fn) => {
+      const b = document.createElement('button');
+      b.className = 'ctx-item'; b.type = 'button'; b.setAttribute('role', 'menuitem');
+      b.textContent = text;
+      b.onclick = (ev) => { ev.stopPropagation(); close(); fn(); };
+      menu.append(b);
+      return b;
+    };
+    const first = addItem(autoTop ? '📌 固定顶部栏' : '↕ 自动收起顶部栏', () => setTopAutoHide(!autoTop));
+    addItem(autoLeft ? '📌 固定左侧工具条' : '↔ 自动收起左侧工具条', () => setLeftAutoHide(!autoLeft));
+    const bothOn = autoTop && autoLeft;
+    addItem(bothOn ? '📌 固定顶部与左侧' : '✨ 同时自动收起顶部与左侧', () => {
+      const target = !bothOn;
+      setTopAutoHide(target);
+      setLeftAutoHide(target);
+    });
+    menu.style.left = Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8)) + 'px';
+    menu.style.top = Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8)) + 'px';
+    first.focus({ preventScroll: true });
+    document.addEventListener('pointerdown', (ev) => { if (!menu.contains(ev.target)) close(); }, { capture: true, signal: events.signal });
+    document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopImmediatePropagation(); close(); } }, { capture: true, signal: events.signal });
+    window.addEventListener('blur', () => close(), { signal: events.signal });
+  }
+  function initAutoHide() {
+    readAutoHide();
+    syncAutoHideUI();
+    if (autoHideBound) return;
+    autoHideBound = true;
+    const tb = document.getElementById('toolbar');
+    const hotTop = document.getElementById('chrome-hot-top');
+    const hotLeft = document.getElementById('chrome-hot-left');
+    const topBtn = document.getElementById('btn-toolbar-autohide');
+    const leftBtn = document.getElementById('btn-strip-autohide');
+    if (topBtn) topBtn.addEventListener('click', (ev) => { ev.stopPropagation(); setTopAutoHide(!autoTop); });
+    if (leftBtn) leftBtn.addEventListener('click', (ev) => { ev.stopPropagation(); setLeftAutoHide(!autoLeft); });
+    if (hotTop) {
+      hotTop.addEventListener('mouseenter', () => setPeekTop(true));
+      hotTop.addEventListener('mouseleave', () => setPeekTop(false));
+    }
+    if (tb) {
+      tb.addEventListener('mouseenter', () => { if (autoTop) setPeekTop(true); });
+      tb.addEventListener('mouseleave', () => { if (autoTop) setPeekTop(false); });
+      tb.addEventListener('focusin', () => { if (autoTop) setPeekTop(true); });
+      tb.addEventListener('focusout', () => { if (autoTop) setPeekTop(false); });
+      tb.addEventListener('contextmenu', (ev) => {
+        if (ev.target.closest('button, input, a, #tool-strip-right, #project-bar')) return;
+        ev.preventDefault(); ev.stopPropagation();
+        toolbarContextMenu(ev.clientX, ev.clientY);
+      });
+    }
+    if (hotLeft) {
+      hotLeft.addEventListener('mouseenter', () => setPeekLeft(true));
+      hotLeft.addEventListener('mouseleave', () => setPeekLeft(false));
+    }
+    if (strip) {
+      strip.addEventListener('mouseenter', () => { if (autoLeft) setPeekLeft(true); });
+      strip.addEventListener('mouseleave', () => { if (autoLeft) setPeekLeft(false); });
+      strip.addEventListener('focusin', () => { if (autoLeft) setPeekLeft(true); });
+      strip.addEventListener('focusout', () => { if (autoLeft) setPeekLeft(false); });
+    }
+  }
+  const autoHide = {
+    get: () => ({ top: autoTop, left: autoLeft }),
+    setTop: setTopAutoHide,
+    setLeft: setLeftAutoHide,
+    toggleTop: () => setTopAutoHide(!autoTop),
+    toggleLeft: () => setLeftAutoHide(!autoLeft),
+    toggleBoth: () => { const target = !(autoTop && autoLeft); setTopAutoHide(target); setLeftAutoHide(target); },
+  };
+
   function init() {
     if(strip)return;strip=document.getElementById('tool-strip');if(!strip)return;
-    nodes=new Map([...strip.children].filter(node=>node.id!=='tool-sidebar').map(node=>[node.classList.contains('tool-strip-gap')?gapId:node.id,node]));defaults=[...nodes.keys()];
+    nodes=new Map([...strip.children].filter(node=>node.id!=='tool-sidebar'&&node.id!=='btn-strip-autohide').map(node=>[node.classList.contains('tool-strip-gap')?gapId:node.id,node]));defaults=[...nodes.keys()];
     let saved;try{saved=JSON.parse(localStorage.getItem(key)||'null');}catch{}apply(normalize(saved));
+    initAutoHide();
     // 隐藏项必须在拖拽/右键绑定之前应用：后面 syncRestoreButton 会往 strip 里
     // prepend 兜底按钮，而 nodes 只收 strip 的原始子节点，顺序不能错。
     readHidden();applyHidden();
@@ -345,7 +539,7 @@ window.ToolStrip = (() => {
     const collapse=document.getElementById('tool-sidebar');collapse.addEventListener('contextmenu',event=>{event.preventDefault();event.stopPropagation();menu(collapse,'sidebar',event.clientX,event.clientY);});
     // 空白处（工具条本体、间隔条）右键：恢复被隐藏的图标。
     strip.addEventListener('contextmenu',event=>{
-      if(event.target.closest('.tool-btn'))return; // 图标自己有菜单，别抢
+      if(event.target.closest('.tool-btn, .tool-pin-btn'))return; // 图标自己有菜单或独立按钮，别抢
       event.preventDefault();event.stopPropagation();emptyMenu(event.clientX,event.clientY);
     });
     strip.addEventListener('click',event=>{if(Date.now()<suppressed){event.preventDefault();event.stopImmediatePropagation();}},{capture:true});
@@ -447,5 +641,5 @@ window.ToolStrip = (() => {
     document.addEventListener('pointerdown',onDown,true);
     document.addEventListener('keydown',onKey,true);
   }
-  return {init,showAll,hide:hideTool,show:showTool_,hiddenTools:()=>[...hidden],syncPanelTitles};
+  return {init,showAll,hide:hideTool,show:showTool_,hiddenTools:()=>[...hidden],syncPanelTitles,autoHide};
 })();

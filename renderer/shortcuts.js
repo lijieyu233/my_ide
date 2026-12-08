@@ -308,6 +308,9 @@ function copyActivePath() {
 
 Shortcuts.register('toggle-sidebar', { desc: '收起 / 展开侧栏', keys: ['ctrl+`'], panelToggle: true, run: () => App.toggleSidebar() });
 Shortcuts.register('toggle-sidebar-right', { desc: '收起 / 展开右侧栏（AI 面板所在右栏）', keys: ['alt+`'], panelToggle: true, run: () => App.toggleRightSidebar() });
+Shortcuts.register('chrome-autohide-top', { desc: '自动收起 / 固定顶部栏', run: () => window.ToolStrip?.autoHide?.toggleTop?.() });
+Shortcuts.register('chrome-autohide-left', { desc: '自动收起 / 固定左侧工具条', run: () => window.ToolStrip?.autoHide?.toggleLeft?.() });
+Shortcuts.register('chrome-autohide-both', { desc: '自动收起 / 固定顶部与左侧边框', run: () => window.ToolStrip?.autoHide?.toggleBoth?.() });
 Shortcuts.register('open-folder', { desc: '打开项目', keys: ['ctrl+o'], run: () => App.openFolder() });
 Shortcuts.register('new-project', { desc: '新建项目', run: () => App.createProject() });
 Shortcuts.register('quick-open', { desc: '快速打开文件', keys: ['ctrl+p', 'ctrl+shift+n'], run: () => QuickOpen.open() });
@@ -458,6 +461,9 @@ const paletteActions = {
   help: { category: '工作台', aliases: ['help', '帮助'] },
   'toggle-sidebar': { category: '工作台', aliases: ['sidebar', '侧栏'] },
   'toggle-sidebar-right': { category: '工作台', aliases: ['right sidebar'] },
+  'chrome-autohide-top': { category: '工作台', aliases: ['toolbar', 'titlebar', '顶部', '自动收起'] },
+  'chrome-autohide-left': { category: '工作台', aliases: ['toolstrip', '左侧', '工具条', '自动收起'] },
+  'chrome-autohide-both': { category: '工作台', aliases: ['autohide', 'immersive', '边框', '自动收起'] },
   'tool-project': { category: '工作台', aliases: ['project', '文件树'], requiresProject: true },
   'tool-outline': { category: '工作台', aliases: ['outline', '标题'], requiresDocument: true, requiresText: true },
   'tool-browser': { category: '工作台', aliases: ['browser', '浏览器'] },

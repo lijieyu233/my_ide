@@ -21,6 +21,7 @@
 <link rel="stylesheet" href="pet.css">
 </head>
 <body>
+<div id="chrome-hot-top" class="chrome-hotspot" aria-hidden="true"></div>
 <header id="toolbar">
   <button id="btn-open" class="tb-btn tb-ic" title="打开项目 (Ctrl+O)" aria-label="打开项目"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 12.5V4h4l1.2 1.6H13V8M2 12.5l2.3-5h10l-2.1 5z"/></svg></button>
   <span class="tb-sep" aria-hidden="true"></span>
@@ -43,6 +44,7 @@
     <button id="tool-ai" class="tool-btn" title="AI 助手 (Alt+1 / Ctrl+8)" aria-label="AI 助手" aria-expanded="false"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.4 1.8l1.1 2.9 2.9 1.1-2.9 1.1-1.1 2.9-1.1-2.9L2.4 5.8l2.9-1.1z"/><path d="M11.9 9l.65 1.75L14.3 11.4l-1.75.65L11.9 13.8l-.65-1.75L9.5 11.4l1.75-.65z"/></svg></button>
   </div>
   <button id="btn-settings" class="tb-btn tb-ic" title="设置 (Ctrl+Alt+S)" aria-label="设置"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.6 4.9h10.8M2.6 11.1h10.8"/><circle cx="6.3" cy="4.9" r="1.7"/><circle cx="9.9" cy="11.1" r="1.7"/></svg></button>
+  <button id="btn-toolbar-autohide" type="button" class="tb-btn tb-ic chrome-pin-btn" title="自动收起顶部栏（悬停顶缘呼出）" aria-label="自动收起顶部栏" aria-pressed="false"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 2.5h5l-.8 4.2 2.3 2v1.3H4V8.7l2.3-2zM8 10v4"/></svg></button>
   <div class="toolbar-more-wrap">
     <button id="btn-toolbar-more" type="button" class="tb-btn tb-ic" title="更多操作" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false" aria-controls="toolbar-more-pop"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle class="fill" cx="3.5" cy="8" r="1.1"/><circle class="fill" cx="8" cy="8" r="1.1"/><circle class="fill" cx="12.5" cy="8" r="1.1"/></svg></button>
     <div id="toolbar-more-pop" role="menu" aria-label="更多操作" hidden>
@@ -58,6 +60,7 @@
   </span>
 </header>
 <div id="main">
+  <div id="chrome-hot-left" class="chrome-hotspot" aria-hidden="true"></div>
   <div id="tool-strip" title="工具窗口">
     <button id="tool-sidebar" class="tool-btn" title="收起 / 展开侧栏 (Ctrl+`)"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5L5.5 8l4.5 4.5"/></svg></button>
     <button id="tool-project" class="tool-btn active" title="项目文件 (Ctrl+1)"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.4" y="2.4" width="7.8" height="9.8" rx="1.2"/><path d="M5.4 13.4h7.2a1 1 0 0 0 1-1V4.6"/></svg></button>
@@ -79,6 +82,7 @@
          （用户：「这个按钮移动到左侧栏下面 且不和左侧栏上面的冲突了」） -->
     <span class="tool-strip-gap" aria-hidden="true"></span>
     <button id="tool-log" class="tool-btn" title="Git 日志 (Alt+9 / Ctrl+5)"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.6"/><path d="M8 1.6v3.8M8 10.6v3.8"/></svg></button>
+    <button id="btn-strip-autohide" type="button" class="tool-pin-btn chrome-pin-btn" title="自动收起左侧工具条（悬停左缘呼出）" aria-label="自动收起左侧工具条" aria-pressed="false"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 2.5h5l-.8 4.2 2.3 2v1.3H4V8.7l2.3-2zM8 10v4"/></svg></button>
   </div>
   <aside id="sidebar">
     <section id="panel-sessions" class="hidden" aria-label="会话导航"></section>

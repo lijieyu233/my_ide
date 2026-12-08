@@ -318,12 +318,90 @@ svg.ic .fill { fill: currentColor; stroke: none; }
    ⚠ 缝放在 #main 自己身上（它是 flex:1），不要加到 #toolbar / #statusbar 的 height 上 ——
    固定高度 + border-box 会把按钮压扁。 */
 #main {
+  position: relative;
   display: flex; flex: 1; min-height: 0;
   background: var(--bg-title);
   border-top: 0;
   border-bottom: 0;
   padding: 2px var(--seam) 4px 0;
 }
+
+/* 顶部栏 + 左侧工具条自动收起（边缘悬停浮出，零推挤抖动） */
+.chrome-hotspot { display: none; }
+#chrome-hot-top {
+  position: fixed; top: 0; left: 0; right: 0; height: 8px; z-index: 90;
+  -webkit-app-region: no-drag;
+}
+#chrome-hot-top::after {
+  content: ''; position: absolute; top: 2px; left: 50%; transform: translateX(-50%);
+  width: 56px; height: 3px; border-radius: 99px;
+  background: color-mix(in srgb, var(--text-dim) 34%, transparent);
+  transition: width .15s ease, background-color .15s ease;
+}
+#chrome-hot-top:hover::after { width: 88px; background: var(--accent); }
+#chrome-hot-left {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 9px; z-index: 65;
+}
+#chrome-hot-left::after {
+  content: ''; position: absolute; left: 2px; top: 50%; transform: translateY(-50%);
+  width: 3px; height: 48px; border-radius: 99px;
+  background: color-mix(in srgb, var(--text-dim) 34%, transparent);
+  transition: width .15s ease, height .15s ease, background-color .15s ease;
+}
+#chrome-hot-left:hover::after { width: 4px; height: 64px; background: var(--accent); }
+
+body.chrome-autohide-top:not(.browser-fullscreen):not(.editor-fullscreen) #chrome-hot-top { display: block; }
+body.chrome-autohide-left:not(.browser-fullscreen):not(.editor-fullscreen) #chrome-hot-left { display: block; }
+
+body.chrome-autohide-top #main { padding-top: var(--seam, 6px); }
+body.chrome-autohide-left #main { padding-left: var(--seam, 6px); }
+
+body.chrome-autohide-top #toolbar {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 95;
+  background: color-mix(in srgb, var(--bg-panel) 92%, transparent);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--border-pane);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, .34);
+  transform: translateY(-106%); opacity: 0; pointer-events: none;
+  transition: transform .18s cubic-bezier(.22, 1, .36, 1), opacity .16s ease;
+}
+body.chrome-autohide-top.chrome-peek-top #toolbar {
+  transform: translateY(0); opacity: 1; pointer-events: auto;
+}
+body.chrome-autohide-left #tool-strip {
+  position: absolute; left: 0; top: 4px; bottom: 6px; width: 38px; z-index: 75;
+  padding: 4px 2px 6px;
+  border-radius: 0 10px 10px 0;
+  background: color-mix(in srgb, var(--bg-panel) 92%, transparent);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--border-pane); border-left: 0;
+  box-shadow: 8px 0 28px rgba(0, 0, 0, .34);
+  transform: translateX(-106%); opacity: 0; pointer-events: none;
+  transition: transform .18s cubic-bezier(.22, 1, .36, 1), opacity .16s ease;
+}
+body.chrome-autohide-left.chrome-peek-left #tool-strip {
+  transform: translateX(0); opacity: 1; pointer-events: auto;
+}
+body.theme-light-family.chrome-autohide-top #toolbar,
+body.theme-light-family.chrome-autohide-left #tool-strip {
+  background: color-mix(in srgb, var(--bg-panel) 95%, transparent);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, .14);
+}
+body.motion-off.chrome-autohide-top #toolbar,
+body.motion-off.chrome-autohide-left #tool-strip { transition: none; }
+
+/* 顶部/左侧图钉开关 */
+.tool-pin-btn {
+  flex-shrink: 0; height: 30px; margin: 2px 4px 0; border: 0; border-radius: 6px;
+  background: transparent; color: var(--text-dim); cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  transition: background-color .12s, color .12s;
+}
+.tool-pin-btn svg.ic { width: 14px; height: 14px; opacity: .55; transition: transform .15s, opacity .12s; }
+.tool-pin-btn:hover { background: var(--bg-hover); color: var(--text-bright); }
+.tool-pin-btn:hover svg.ic { opacity: 1; }
+.chrome-pin-btn.active { color: var(--accent) !important; background: var(--ui-focus); }
+.chrome-pin-btn.active svg.ic { opacity: 1; transform: rotate(45deg); }
 
 /* 工具窗口条（左侧竖排按钮） */
 #tool-strip {
