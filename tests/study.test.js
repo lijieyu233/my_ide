@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const { JSDOM } = require('jsdom');
 const { createProjectMcp, projectTreeToolName } = require('../src/main/antigravity/antigravity-project-mcp');
 const { createService: createTabViewService } = require('../src/main/browser/browser-tab-views');
+const { createService: createPopoutService } = require('../src/main/study/study-popout');
 
 const readRenderer = (file) => fs.readFileSync(path.join(__dirname, '../renderer', file), 'utf8');
 const readRoot = (file) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
@@ -37,6 +38,9 @@ function createFixture(options = {}) {
   const fsChangedCbs = [];
   const studyFsChangedCbs = [];
   const onBiliDockKeyCbs = [];
+  const popoutCalls = [];
+  const onPopoutStateCbs = [];
+  const onPopoutClosedCbs = [];
   let biliStateCalls = 0;
   let workbenchLayout = 'default';
 
@@ -237,6 +241,31 @@ function createFixture(options = {}) {
         return { ok: true };
       },
       onBiliDockKey: (cb) => { if (typeof cb === 'function') onBiliDockKeyCbs.push(cb); },
+      popoutOpen: async (payload) => {
+        popoutCalls.push({ op: 'open', payload });
+        if (options.popoutOpenOverride) return options.popoutOpenOverride(payload);
+        return { ok: true, open: true, mode: payload?.mode || 'local', pinned: payload?.pinned ?? true };
+      },
+      popoutClose: async (opts) => {
+        popoutCalls.push({ op: 'close', opts });
+        return { ok: true };
+      },
+      popoutPin: async (pinned) => {
+        popoutCalls.push({ op: 'pin', pinned });
+        return { ok: true, pinned: !!pinned };
+      },
+      popoutSync: async (payload) => {
+        popoutCalls.push({ op: 'sync', payload });
+        return { ok: true };
+      },
+      onPopoutState: (cb) => {
+        if (typeof cb === 'function') onPopoutStateCbs.push(cb);
+        return () => {};
+      },
+      onPopoutClosed: (cb) => {
+        if (typeof cb === 'function') onPopoutClosedCbs.push(cb);
+        return () => {};
+      },
       watchRoot: async (dir) => {
         watchRootCalls.push(dir);
         return { ok: true, watching: dir };
@@ -278,18 +307,39 @@ function createFixture(options = {}) {
   if (miniSlot) {
     miniSlot.getBoundingClientRect = () => ({ left: 46, top: 140, width: 310, height: 174, right: 356, bottom: 314 });
   }
-  const theaterSlot = d.getElementById('study-theater-slot');
-  if (theaterSlot) {
-    theaterSlot.getBoundingClientRect = () => ({ left: 160, top: 80, width: 960, height: 540, right: 1120, bottom: 620 });
+  const contentEl = d.getElementById('content');
+  if (contentEl) {
+    contentEl.getBoundingClientRect = () => ({ left: 340, top: 38, width: 960, height: 800, right: 1300, bottom: 838 });
+  }
+  const centerStage = d.getElementById('study-center-stage');
+  const getCenterStageHeight = () => {
+    if (!centerStage) return 336;
+    const h = Number.parseFloat(centerStage.style.height);
+    return Number.isFinite(h) && h > 0 ? h : 336;
+  };
+  if (centerStage) {
+    centerStage.getBoundingClientRect = () => {
+      const h = getCenterStageHeight();
+      return { left: 340, top: 38, width: 960, height: h, right: 1300, bottom: 38 + h };
+    };
+  }
+  const centerSlot = d.getElementById('study-center-slot');
+  if (centerSlot) {
+    centerSlot.getBoundingClientRect = () => {
+      const slotH = Math.max(0, getCenterStageHeight() - 28);
+      return { left: 340, top: 66, width: 960, height: slotH, right: 1300, bottom: 66 + slotH };
+    };
   }
 
   return {
     w, d, files, binaryFiles, openedFiles, toasts, aiCalls, biliSeeks, biliRates,
-    biliSubCalls, biliDockCalls, browserCalls, shellCalls, openProjectCalls, openFolderCalls, watchRootCalls,
+    biliSubCalls, biliDockCalls, popoutCalls, browserCalls, shellCalls, openProjectCalls, openFolderCalls, watchRootCalls,
     getBiliStateCalls: () => biliStateCalls,
     triggerFsChanged: (info) => fsChangedCbs.forEach((cb) => cb(info)),
     triggerStudyFsChanged: (info) => studyFsChangedCbs.forEach((cb) => cb(info)),
     triggerBiliDockKey: (key) => onBiliDockKeyCbs.forEach((cb) => cb(key)),
+    triggerPopoutState: (st) => onPopoutStateCbs.forEach((cb) => cb(st)),
+    triggerPopoutClosed: (info) => onPopoutClosedCbs.forEach((cb) => cb(info)),
     normKey, close: () => { w.StudyPanel.syncVisible(false); w.close(); },
   };
 }
@@ -696,18 +746,30 @@ async function runTest(name, fn, options) {
     const mainSrc = readRoot('main.js');
     const preloadSrc = readRoot('preload.js');
     const cssSrc = readRenderer('study.css');
+    const studyJsSrc = readRenderer('study.js');
+    const popoutCssSrc = readRenderer('study-popout.css');
+    const popoutMainSrc = readRoot('src/main/study/study-popout.js');
     assert(/function findBiliWebContents\(/.test(mainSrc), 'main.js 存在 findBiliWebContents()');
     assert(/ipcMain\.handle\('study:bili-rate'/.test(mainSrc), 'main.js 注册 study:bili-rate');
     assert(/ipcMain\.handle\('study:bili-dock-mount'/.test(mainSrc), 'main.js 注册 study:bili-dock-mount');
     assert(/ipcMain\.handle\('study:bili-dock-bounds'/.test(mainSrc), 'main.js 注册 study:bili-dock-bounds');
     assert(/ipcMain\.handle\('study:bili-dock-refresh'/.test(mainSrc), 'main.js 注册 study:bili-dock-refresh');
     assert(/ipcMain\.handle\('study:bili-dock-hide'/.test(mainSrc), 'main.js 注册 study:bili-dock-hide');
+    assert(/ipcMain\.handle\('study:popout-open'/.test(mainSrc), 'main.js 注册 study:popout-open');
+    assert(/ipcMain\.handle\('study:popout-close'/.test(mainSrc), 'main.js 注册 study:popout-close');
+    assert(/ipcMain\.handle\('study:popout-pin'/.test(mainSrc), 'main.js 注册 study:popout-pin');
+    assert(/ipcMain\.handle\('study:popout-sync'/.test(mainSrc), 'main.js 注册 study:popout-sync');
+    assert(/study:popout-state/.test(popoutMainSrc) && /study:popout-closed/.test(popoutMainSrc), 'study-popout.js 推送 study:popout-state 与 study:popout-closed');
     assert(/\.bpx-player-video-wrap/.test(mainSrc) && /\.bpx-player-video-area/.test(mainSrc) && /\.bpx-player-video-perch/.test(mainSrc) && /object-fit:\s*contain/.test(mainSrc), 'STUDY_BILI_MINI_CSS 加固视频容器与 object-fit: contain');
     assert(/setBackgroundThrottling\(false\)/.test(mainSrc) && /invalidate\(\)/.test(mainSrc) && /dispatchEvent\(new Event\('resize'\)\)/.test(mainSrc), 'main.js 停靠唤醒 --disable-gpu 画面合成');
     assert(/did-navigate/.test(mainSrc) && /did-navigate-in-page/.test(mainSrc), 'main.js 监听导航变化自动补注小窗 CSS');
     assert(/removeInsertedCSS/.test(mainSrc), 'main.js 支持小窗退出时还原页面 CSS');
     assert(/biliRate:/.test(preloadSrc) && /biliDockMount:/.test(preloadSrc) && /biliDockRefresh:/.test(preloadSrc) && /onBiliDockKey:/.test(preloadSrc) && /biliDockHide:/.test(preloadSrc), 'preload.js 暴露 biliRate 与小窗停靠/刷新/按键 API');
+    assert(/popoutOpen:/.test(preloadSrc) && /popoutClose:/.test(preloadSrc) && /popoutPin:/.test(preloadSrc) && /popoutSync:/.test(preloadSrc) && /onPopoutState:/.test(preloadSrc) && /onPopoutClosed:/.test(preloadSrc), 'preload.js 暴露独立窗口 popout IPC API');
+    assert(!/\.study-theater\b|\.study-theater-backdrop\b|\.study-theater-shell\b|backdrop-filter\s*:\s*blur/i.test(cssSrc), 'study.css 彻底移除 .study-theater 全屏模态暗幕与 backdrop-filter: blur');
+    assert(!/study-theater|backdrop-filter/i.test(studyJsSrc), 'study.js 彻底移除 .study-theater 全屏模态剧场逻辑');
     assert(!/#fff\b|#000\b|#0a0c10\b/i.test(cssSrc), 'study.css 严禁硬编码主题颜色');
+    assert(!/#fff\b|#000\b|#0a0c10\b/i.test(popoutCssSrc), 'study-popout.css 严禁硬编码主题颜色');
     assert(/tabular-nums/.test(cssSrc), 'study.css 数值计时启用 tabular-nums');
   });
 
@@ -843,8 +905,21 @@ async function runTest(name, fn, options) {
     assert(biliDockCalls.some((c) => c.op === 'refresh'), '点击刷新画面触发 biliDockRefresh');
   });
 
-  await runTest('剧场纯播放器放大（B 站复用 studyMiniView setBounds 不重载、本地视频移入大画布、F/Esc/双击进出）', async ({ w, d, files, biliDockCalls, browserCalls, biliSeeks, biliRates, triggerBiliDockKey, normKey }) => {
-    // 1. B 站模式：小窗 -> 剧场放大 -> 顶部控制/速记/截帧 -> Esc 缩回小窗
+  await runTest('移除全屏剧场暗幕，中栏大播放器分屏（非模态、可拖高度记忆、缩回不断播、Esc 仅焦点在视频区生效）', async ({ w, d, biliDockCalls, browserCalls, triggerBiliDockKey }) => {
+    assert.equal(d.getElementById('study-theater'), null, 'DOM 中不再存在 #study-theater 全屏模态弹窗');
+    assert.equal(d.querySelector('.study-theater-backdrop'), null, '不存在剧场暗幕遮罩');
+
+    const contentEl = d.getElementById('content');
+    const centerStage = d.getElementById('study-center-stage');
+    const centerResizer = d.getElementById('study-center-resizer');
+    const tabbar = d.getElementById('tabbar');
+    assert(centerStage && centerResizer, '渲染中栏分屏槽与可拖拽分隔条');
+    assert.equal(centerStage.parentElement, contentEl, '#study-center-stage 位于 #content 内部');
+    assert.equal(centerResizer.parentElement, contentEl, '#study-center-resizer 位于 #content 内部');
+    assert(centerStage.compareDocumentPosition(tabbar) & w.Node.DOCUMENT_POSITION_FOLLOWING, '#study-center-stage 位于 #tabbar 上方');
+    assert(centerResizer.compareDocumentPosition(tabbar) & w.Node.DOCUMENT_POSITION_FOLLOWING, '#study-center-resizer 位于 #tabbar 上方');
+
+    // 1. B 站模式：校验清晰小窗入口 -> 中栏分屏放大（复用 studyMiniView 不重载）-> 拖拽高度记忆 -> Esc 焦点判断
     w.StudyPanel.syncVisible(true);
     await w.StudyPanel.syncFromBilibili();
     await w.StudyPanel.openBilibiliUrl('https://www.bilibili.com/video/BV1Test123456');
@@ -852,65 +927,302 @@ async function runTest(name, fn, options) {
     await tick(30);
     assert.equal(w.StudyPanel.getState().biliDockMounted, true);
 
+    assert.equal(d.getElementById('study-bili-center-btn')?.getAttribute('aria-label'), '中栏分屏放大');
+    assert.equal(d.getElementById('study-bili-popout-btn')?.getAttribute('aria-label'), '独立置顶窗口');
+    assert.equal(d.getElementById('study-bili-refresh-btn')?.getAttribute('aria-label'), '刷新画面');
+    assert.equal(d.getElementById('study-bili-dock-toggle')?.getAttribute('aria-label'), '收起画面');
+
     biliDockCalls.length = 0;
     browserCalls.length = 0;
-    d.getElementById('study-bili-theater-btn').click();
+    d.getElementById('study-bili-center-btn').click();
     await tick(20);
 
-    const theater = d.getElementById('study-theater');
-    assert.equal(w.StudyPanel.getState().theaterMode, true, '进入剧场放大模式');
-    assert(!theater.classList.contains('hidden'), '展示应用内剧场放大层');
+    assert.equal(w.StudyPanel.getState().centerStageMode, true, '进入中栏大播放器分屏模式');
+    assert(!centerStage.classList.contains('hidden'), '展开中栏分屏区域');
+    assert(!centerResizer.classList.contains('hidden'), '显示底部拖拽分隔条');
+    assert.equal(centerStage.querySelectorAll('input[type="range"]').length, 0, '中栏分屏绝不重复绘制底部进度条');
+    assert(d.getElementById('study-center-popout-btn') && d.getElementById('study-center-exit-btn'), '顶部控制条保留独立窗口与缩回小窗图标');
     assert.equal(browserCalls.length, 0, '不回跳 B 站原网页');
     assert.equal(biliDockCalls.some((c) => c.op === 'hide' || c.op === 'mount'), false, '复用同一个存活 studyMiniView，不拆不重载');
-    const theaterBounds = biliDockCalls.find((c) => c.op === 'bounds');
-    assert(theaterBounds && theaterBounds.rect.width === 960 && theaterBounds.rect.height === 540, '直接将 studyMiniView bounds 切换到剧场大画布');
+    const centerBounds = biliDockCalls.find((c) => c.op === 'bounds');
+    assert(centerBounds && centerBounds.rect.width === 960 && centerBounds.rect.height === 308, '将 studyMiniView bounds 实时对齐到中栏分屏槽');
 
-    // 剧场控制条交互：倍速 / ±5s / 速记 / 截帧
-    d.getElementById('study-theater-speed').click();
-    await tick(5);
-    assert.equal(biliRates.at(-1), 1.25);
-    d.getElementById('study-theater-fwd5').click();
-    await tick(5);
-    assert.equal(biliSeeks.at(-1).sec, 345);
-    const theaterNote = d.getElementById('study-theater-note');
-    theaterNote.value = '剧场速记验证';
-    theaterNote.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-    await tick(20);
-    const notesAfter = files.get(normKey('D:\\study_proj\\study\\Transformer-原理精讲-123456\\notes.md'));
-    assert(notesAfter.includes('剧场速记验证'), '剧场顶部控制条速记直接写入课程笔记');
-
-    // Esc 缩回小窗
+    // 拖拽分隔条调高并写入 localStorage（带 min/max clamp）
     biliDockCalls.length = 0;
-    d.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    await tick(20);
-    assert.equal(w.StudyPanel.getState().theaterMode, false, 'Esc 缩回小窗');
-    assert(theater.classList.contains('hidden'));
-    const miniBounds = biliDockCalls.find((c) => c.op === 'bounds');
-    assert(miniBounds && miniBounds.rect.width === 310 && miniBounds.rect.height === 174, '退出剧场无缝还原到左侧小窗 bounds');
+    centerResizer.dispatchEvent(new w.MouseEvent('mousedown', { button: 0, clientY: 374, bubbles: true }));
+    d.dispatchEvent(new w.MouseEvent('mousemove', { clientY: 498, bubbles: true }));
+    assert.equal(centerStage.style.height, '460px', '拖拽实时更新中栏播放器高度');
+    await tick(25);
+    assert(biliDockCalls.some((c) => c.op === 'bounds'), '拖拽过程实时更新 B 站 bounds');
 
-    // B站视图聚焦时主进程转发的 study:bili-dock-key ('escape') 也可退出剧场
+    // 超限拖拽限制到 max (75% * 800 = 600px) 与 min (180px)
+    d.dispatchEvent(new w.MouseEvent('mousemove', { clientY: 90, bubbles: true }));
+    assert.equal(centerStage.style.height, '180px', '限制最小高度 180px');
+    d.dispatchEvent(new w.MouseEvent('mousemove', { clientY: 900, bubbles: true }));
+    assert.equal(centerStage.style.height, '600px', '限制最大高度 75% (600px) 保障下方编辑器可用');
+    d.dispatchEvent(new w.MouseEvent('mousemove', { clientY: 438, bubbles: true }));
+    d.dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true }));
+    assert.equal(w.localStorage.getItem('myide-study-center-height:v1'), '400', '高度记忆到 localStorage');
+
+    // 焦点在编辑器时不阻塞交互，按 Esc 也不应退出中栏分屏
+    const viewerEl = d.getElementById('viewer');
+    const editorInput = d.createElement('textarea');
+    viewerEl.appendChild(editorInput);
+    editorInput.focus();
+    editorInput.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await tick(20);
+    assert.equal(w.StudyPanel.getState().centerStageMode, true, '焦点在编辑器时按 Esc 不意外退出中栏分屏');
+
+    // 焦点回到视频区时按 Esc 缩回左侧小窗
+    biliDockCalls.length = 0;
+    centerStage.focus();
+    centerStage.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await tick(20);
+    assert.equal(w.StudyPanel.getState().centerStageMode, false, '焦点在视频区按 Esc 缩回小窗');
+    assert(centerStage.classList.contains('hidden'));
+    const miniBounds = biliDockCalls.find((c) => c.op === 'bounds');
+    assert(miniBounds && miniBounds.rect.width === 310 && miniBounds.rect.height === 174, '缩回后无缝还原到左侧小窗 bounds');
+
+    // 双击小窗槽位再次进入中栏分屏（自动恢复记忆的 400px），WebContentsView escape 也可缩回
     d.getElementById('study-bili-mini-slot').dispatchEvent(new w.MouseEvent('dblclick', { bubbles: true }));
     await tick(20);
-    assert.equal(w.StudyPanel.getState().theaterMode, true, '双击 B 站小窗槽位进入剧场放大');
-    w.StudyPanel.syncVisible(true);
-    // 触发主进程转发 escape
-    if (typeof triggerBiliDockKey === 'function') triggerBiliDockKey('escape');
+    assert.equal(w.StudyPanel.getState().centerStageMode, true, '双击 B 站小窗进入中栏分屏');
+    assert.equal(centerStage.style.height, '400px', '再次展开自动恢复记忆高度');
+    triggerBiliDockKey('escape');
     await tick(20);
-    assert.equal(w.StudyPanel.getState().theaterMode, false, 'WebContentsView 内按 Esc 也能缩回小窗');
+    assert.equal(w.StudyPanel.getState().centerStageMode, false, 'WebContentsView 内按 Esc 也可缩回小窗');
 
-    // 2. 本地视频模式：F 键进入剧场，移动同一个 <video>，双击槽位退出并还原
+    // 2. 本地视频模式：检查小窗 3 图标（无刷新）、F 进入中栏分屏移入同一个 <video> 不断播、折叠与缩回
     await w.StudyPanel.importLocalVideo('D:\\courses\\lecture1.mp4');
+    assert.equal(d.getElementById('study-local-center-btn')?.getAttribute('aria-label'), '中栏分屏放大');
+    assert.equal(d.getElementById('study-local-popout-btn')?.getAttribute('aria-label'), '独立置顶窗口');
+    assert.equal(d.getElementById('study-local-dock-toggle')?.getAttribute('aria-label'), '收起画面');
+    assert.equal(d.querySelectorAll('#study-video-corner button').length, 3, '本地视频小窗角落严格 3 按钮（不含刷新画面）');
+
     const videoEl = d.getElementById('study-video');
+    await w.StudyPanel.togglePlayPause();
+    assert.equal(videoEl.paused, false);
+
     const panel = d.getElementById('panel-study');
     panel.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'f', bubbles: true, cancelable: true }));
     await tick(10);
-    assert.equal(w.StudyPanel.getState().theaterMode, true, '快捷键 F 进入本地视频剧场模式');
-    assert(d.getElementById('study-theater-slot').contains(videoEl), '本地 <video> 移入剧场槽位');
+    assert.equal(w.StudyPanel.getState().centerStageMode, true, '快捷键 F 进入本地视频中栏分屏');
+    assert(d.getElementById('study-center-slot').contains(videoEl), '同一个 <video> 节点移入中栏分屏槽');
+    assert.equal(videoEl.controls, true, '中栏放大态启用本地 <video controls>');
+    assert.equal(videoEl.paused, false, '移入中栏保持不断播');
 
-    d.getElementById('study-theater-slot').dispatchEvent(new w.MouseEvent('dblclick', { bubbles: true }));
+    d.getElementById('study-center-slot').dispatchEvent(new w.MouseEvent('dblclick', { bubbles: true }));
     await tick(10);
-    assert.equal(w.StudyPanel.getState().theaterMode, false, '双击视频区退出剧场模式');
+    assert.equal(w.StudyPanel.getState().centerStageMode, false, '双击视频槽退出中栏分屏');
     assert(d.getElementById('study-video-wrap').contains(videoEl), '退出时 <video> 无缝还原回左侧小窗');
+    assert.equal(videoEl.controls, false, '回小窗关闭原生 controls 保持紧凑');
+    assert.equal(videoEl.paused, false, '缩回小窗保持不断播');
+
+    // 本地视频支持收起画面且不断播音频
+    d.getElementById('study-local-dock-toggle').click();
+    assert.equal(w.StudyPanel.getState().localCollapsed, true);
+    assert(d.getElementById('study-video-wrap').classList.contains('is-compact'));
+    assert.equal(videoEl.paused, false, '收起本地画面不断播音频');
+  });
+
+  await runTest('独立无边框置顶窗口（渲染层双向同步/回写接力 + 主进程 BrowserWindow 与 B 站 WebContentsView 迁移契约）', async ({ w, d, popoutCalls, biliDockCalls, triggerPopoutState, triggerPopoutClosed }) => {
+    // 1. 渲染层本地视频：弹出独立窗口 -> 子窗同步进度 -> 主窗跳播同步 -> 缩回接力续播
+    await w.StudyPanel.importLocalVideo('D:\\courses\\lecture1.mp4');
+    await w.StudyPanel.seek(88, { pause: false });
+    await w.StudyPanel.setPlaybackRate(1.25);
+    const videoEl = d.getElementById('study-video');
+    assert.equal(videoEl.paused, false);
+
+    d.getElementById('study-local-popout-btn').click();
+    await tick(20);
+    assert.equal(w.StudyPanel.getState().popoutMode, true, '进入独立窗口播放模式');
+    assert.equal(videoEl.paused, true, '主窗本地视频自动暂停防双音');
+    const openCall = popoutCalls.find((c) => c.op === 'open');
+    assert(openCall && openCall.payload.mode === 'local', '调用 popoutOpen 打开本地视频独立窗');
+    assert.equal(openCall.payload.currentTime, 88);
+    assert.equal(openCall.payload.playbackRate, 1.25);
+    assert.equal(openCall.payload.paused, false);
+    assert.equal(openCall.payload.pinned, true);
+
+    // 独立子窗播放推进状态回传主窗：字幕高亮 & 速记时间戳实时同步
+    triggerPopoutState({ source: 'popout', currentTime: 340, duration: 720, paused: false, playbackRate: 1.5 });
+    await tick(10);
+    let st = w.StudyPanel.getState();
+    assert.equal(st.currentTime, 340, '独立子窗进度实时同步回主窗');
+    assert.equal(st.speed, 1.5, '独立子窗倍速实时同步回主窗');
+    assert.equal(st.activeCue?.text, 'Query 和 Key 做点积得到注意力分数。', '主窗字幕同步高亮');
+
+    // 主窗操作跳播/暂停反向同步至独立子窗
+    popoutCalls.length = 0;
+    await w.StudyPanel.seek(558);
+    assert(popoutCalls.some((c) => c.op === 'sync' && c.payload.source === 'main' && c.payload.currentTime === 558), '主窗跳播反向同步给独立子窗');
+    assert.equal(videoEl.paused, true, '独立窗口开启期间主窗跳播不唤醒主窗声音');
+
+    // 子窗点击缩回或关闭：回写精确秒数与状态无缝接力续播
+    triggerPopoutClosed({ reason: 'dock', mode: 'local', currentTime: 562, duration: 720, paused: false, playbackRate: 1.5, muted: false, volume: 0.75 });
+    await tick(20);
+    st = w.StudyPanel.getState();
+    assert.equal(st.popoutMode, false, '退出独立窗口模式');
+    assert.equal(st.currentTime, 562, '精准回写子窗播放秒数');
+    assert.equal(videoEl.currentTime, 562, '主窗 <video> 接力续播到精确秒数');
+    assert.equal(videoEl.paused, false, '子窗未暂停时缩回主窗自动接力播放');
+
+    // 2. 渲染层 B 站视频：从中栏分屏切换到独立窗口 -> 缩回自动恢复左侧小窗
+    w.StudyPanel.syncVisible(true);
+    await w.StudyPanel.syncFromBilibili();
+    await w.StudyPanel.openBilibiliUrl('https://www.bilibili.com/video/BV1Test123456');
+    await w.StudyPanel.openOrCreateArtifact('notes');
+    await tick(30);
+    await w.StudyPanel.setCenterStageMode(true);
+    popoutCalls.length = 0;
+    biliDockCalls.length = 0;
+    d.getElementById('study-center-popout-btn').click();
+    await tick(20);
+    assert.equal(w.StudyPanel.getState().centerStageMode, false, '切到独立窗口时自动收起中栏分屏');
+    assert.equal(w.StudyPanel.getState().popoutMode, true, '进入 B 站独立窗口模式');
+    assert.equal(popoutCalls.at(-1)?.payload?.mode, 'bilibili');
+
+    biliDockCalls.length = 0;
+    triggerPopoutClosed({ reason: 'dock', mode: 'bilibili' });
+    await tick(30);
+    assert.equal(w.StudyPanel.getState().popoutMode, false);
+    assert(biliDockCalls.some((c) => c.op === 'mount'), 'B 站独立窗口关闭后自动恢复左侧小窗停靠');
+
+    // 3. 主进程 study-popout.js 服务单测（无边框窗口、headless 不弹窗、B 站 View 跨窗零重载迁移、resize 贴合、isDestroyed 防护）
+    const createdWins = [];
+    const mainEvents = [];
+    const removedFromMain = [];
+    const addedToMain = [];
+    const fakeBiliView = {
+      boundsHistory: [],
+      setBounds(r) { this.boundsHistory.push(r); },
+      webContents: {
+        destroyed: false,
+        isDestroyed() { return this.destroyed; },
+        getURL: () => 'https://www.bilibili.com/video/BV1Test123456',
+        setBackgroundThrottling() {},
+        once() {},
+      },
+    };
+    const fakeMainWin = {
+      destroyed: false,
+      isDestroyed() { return this.destroyed; },
+      contentView: {
+        children: [fakeBiliView],
+        removeChildView(v) {
+          removedFromMain.push(v);
+          this.children = this.children.filter((x) => x !== v);
+        },
+        addChildView(v) {
+          addedToMain.push(v);
+          if (!this.children.includes(v)) this.children.push(v);
+        },
+      },
+      webContents: {
+        isDestroyed: () => false,
+        send(ch, data) { mainEvents.push({ ch, data }); },
+      },
+    };
+
+    class FakeBrowserWindow {
+      constructor(opts) {
+        this.opts = opts;
+        this.destroyed = false;
+        this.alwaysOnTop = !!opts.alwaysOnTop;
+        this.size = [opts.width, opts.height];
+        this.handlers = new Map();
+        this.sent = [];
+        this.contentView = {
+          children: [],
+          addChildView: (v) => { if (!this.contentView.children.includes(v)) this.contentView.children.push(v); },
+          removeChildView: (v) => { this.contentView.children = this.contentView.children.filter((x) => x !== v); },
+        };
+        this.webContents = {
+          isDestroyed: () => this.destroyed,
+          getZoomFactor: () => 1,
+          setWindowOpenHandler() {},
+          on: (ev, fn) => {
+            if (!this.handlers.has('wc:' + ev)) this.handlers.set('wc:' + ev, []);
+            this.handlers.get('wc:' + ev).push(fn);
+          },
+          send: (ch, data) => this.sent.push({ ch, data }),
+        };
+        createdWins.push(this);
+      }
+      on(ev, fn) {
+        if (!this.handlers.has(ev)) this.handlers.set(ev, []);
+        this.handlers.get(ev).push(fn);
+      }
+      once(ev, fn) { this.on(ev, fn); }
+      emit(ev, ...args) { (this.handlers.get(ev) || []).forEach((fn) => fn(...args)); }
+      isDestroyed() { return this.destroyed; }
+      getContentSize() { return this.size; }
+      setTitle(t) { this.title = t; }
+      setAlwaysOnTop(flag) { this.alwaysOnTop = !!flag; }
+      loadFile() { return Promise.resolve(); }
+      close() {
+        this.emit('close');
+        this.destroyed = true;
+        this.emit('closed');
+      }
+      destroy() {
+        this.destroyed = true;
+        this.emit('closed');
+      }
+    }
+
+    let curMini = fakeBiliView;
+    const returnedViews = [];
+    const popSvc = createPopoutService({
+      BrowserWindow: FakeBrowserWindow,
+      preloadPath: 'preload.js',
+      htmlPath: 'study-popout.html',
+      headless: true,
+      getMainWindow: () => fakeMainWin,
+      getStudyMiniView: () => curMini,
+      setStudyMiniView: (v) => { curMini = v; },
+      findBiliView: () => fakeBiliView,
+      isBiliWebContents: () => true,
+      isSafeBiliNavUrl: () => true,
+      ensureStudyMiniCss: async () => {},
+      wakeStudyMiniView: () => {},
+      onReturnBiliView: (v, meta) => {
+        returnedViews.push({ v, meta });
+        fakeMainWin.contentView.addChildView(v);
+      },
+    });
+
+    const openPopRes = await popSvc.open({ mode: 'bilibili', title: 'B站测试课', biliUrl: 'https://www.bilibili.com/video/BV1Test123456', pinned: true });
+    assert.equal(openPopRes.ok, true);
+    assert.equal(createdWins.length, 1);
+    const popWin = createdWins[0];
+    assert.equal(popWin.opts.frame, false, '独立子窗无边框 frame: false');
+    assert.equal(popWin.opts.resizable, true, '独立子窗允许四角缩放');
+    assert.equal(popWin.opts.show, false, 'headless 测试环境不意外弹窗抢焦点');
+    assert.equal(popWin.opts.skipTaskbar, true);
+    assert(removedFromMain.includes(fakeBiliView), '从主窗 contentView 移出同一个 studyMiniView');
+    assert(popWin.contentView.children.includes(fakeBiliView), '挂载同一个 studyMiniView 到独立子窗 contentView');
+
+    popWin.size = [800, 500];
+    popWin.emit('resize');
+    const lastBounds = fakeBiliView.boundsHistory.at(-1);
+    assert.deepEqual(lastBounds, { x: 0, y: 28, width: 800, height: 472 }, '子窗 resize 时实时贴合 28px 顶栏下方内容区');
+
+    popSvc.pin(false);
+    assert.equal(popWin.alwaysOnTop, false, 'setAlwaysOnTop(false) 取消置顶');
+    assert(popWin.sent.some((m) => m.ch === 'study:popout-state' && m.data.pinned === false));
+    assert(mainEvents.some((m) => m.ch === 'study:popout-state' && m.data.pinned === false));
+
+    popSvc.close({ reason: 'dock' });
+    assert.equal(popWin.contentView.children.length, 0, '关闭前从子窗 contentView 安全摘除 studyMiniView');
+    assert.equal(returnedViews.length, 1, '关闭/缩回时自动将 studyMiniView 移回主窗口');
+    assert(fakeMainWin.contentView.children.includes(fakeBiliView));
+    assert(mainEvents.some((m) => m.ch === 'study:popout-closed' && m.data.reason === 'dock'), '向主窗发送 study:popout-closed 事件');
+
+    // isDestroyed 防护：主窗销毁后再调用 dispose / close / pin 不崩溃
+    fakeMainWin.destroyed = true;
+    popSvc.dispose();
+    assert.equal(popSvc.pin(true).ok, false);
   });
 
   await runTest('顶栏极简 3 元素结构、小窗头部去重与「+ 打开视频」自动识别 B 站/本地来源', async ({ w, d, browserCalls }) => {

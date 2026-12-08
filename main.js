@@ -538,7 +538,7 @@ function createWindow() {
     event.preventDefault();if(readerClosePending)return;readerClosePending=true;const win=mainWindow;
     win.webContents.executeJavaScript('window.Reader?.prepareClose?.().then(()=>true).catch(()=>false) ?? true').then(saved=>{readerClosePending=false;if(saved&&!win.isDestroyed()){readerCloseReady=true;win.close();}}).catch(()=>{readerClosePending=false;});
   });
-  mainWindow.on('closed', () => { studyMiniView = null; browserTabViews.dispose(); mainWindow = null; bwView = null; });
+  mainWindow.on('closed', () => { studyPopout.dispose(); studyMiniView = null; browserTabViews.dispose(); mainWindow = null; bwView = null; });
   return mainWindow;
 }
 
@@ -580,7 +580,7 @@ ipcMain.handle('browser:translation-keys',(event,keys)=>{
 });
 const browserInteractions=require('./src/main/browser/browser-interactions').createService({directory:()=>path.join(app.getPath('userData'),'ai-browser-artifacts')});
 const browserColorScheme=require('./src/main/browser/browser-color-scheme').createService({nativeTheme,onError:error=>mainWindow?.webContents.send('browser:state',{colorSchemeError:String(error.message||error)})});
-app.on('will-quit',()=>{browserColorScheme.dispose();stopStudyRootWatch();});
+app.on('will-quit',()=>{browserColorScheme.dispose();stopStudyRootWatch();studyPopout.dispose();});
 const browserFullscreen=require('./src/main/browser/browser-fullscreen').createService({getWindow:()=>mainWindow,headless:HIDDEN_WINDOW});
 ipcMain.handle('browser:fullscreen', (e,enabled)=>{
   try{if(!mainWindow||e.sender!==mainWindow.webContents)throw Error('只能由MyIDE窗口操作浏览器全屏');return browserFullscreen.set(enabled);}catch(error){return {error:error.message};}
@@ -645,7 +645,7 @@ function createBwView(tabId) {
     else if (k === 'f11' && !input.control && !input.alt && !input.shift) cmd = 'fullscreen';
     else if (k === 'f10' && !input.control && !input.alt && !input.shift) cmd = 'immersive';
     else if (k === 'escape' && browserFullscreen.active) cmd = 'exit-fullscreen';
-    else if (k === 'escape' && !input.control && !input.alt && !input.meta && !input.shift && view === studyMiniView) {
+    else if (k === 'escape' && !input.control && !input.alt && !input.meta && !input.shift && view === studyMiniView && !studyPopout.isHostingView(view)) {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('study:bili-dock-key', 'escape');
       return;
     }
@@ -726,6 +726,7 @@ ipcMain.handle('browser:view-open', (_e, url, tabId, bounds) => {
     bwVisibilityRevision++;
     bwHideDesired = false;
     const v = tabId ? browserTabViews.activate(tabId) : ensureBwView();
+    if (studyPopout.isHostingView(v)) studyPopout.close({ reason: 'browser' });
     releaseStudyMiniDock({ keepView: v });
     const cv = mainWindow.contentView;
     if (Array.isArray(cv.children)) {
@@ -773,7 +774,10 @@ ipcMain.handle('browser:tab-select',(event,id)=>{
 ipcMain.handle('browser:tab-close', (event, ids) => {
   if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame || !Array.isArray(ids) || ids.some(id=>typeof id!=='string')) return {ok:false};
   bwVisibilityRevision++; browserTabViews.close(ids); bwView=browserTabViews.active;
-  if (studyMiniView && (!browserTabViews.owns(studyMiniView) || studyMiniView.webContents?.isDestroyed?.())) studyMiniView = null;
+  if (studyMiniView && (!browserTabViews.owns(studyMiniView) || studyMiniView.webContents?.isDestroyed?.())) {
+    if (studyPopout.isHostingView(studyMiniView)) studyPopout.close({ reason: 'close' });
+    studyMiniView = null;
+  }
   return {ok:true};
 });
 ipcMain.handle('browser:view-bounds', (_e, rect) => {
@@ -1200,6 +1204,62 @@ ipcMain.handle('study:bili-dock-hide', (event) => {
   if (event.sender !== mainWindow?.webContents) return { ok: false, error: '窗口不可用' };
   releaseStudyMiniDock();
   return { ok: true };
+});
+const studyPopout = require('./src/main/study/study-popout').createService({
+  BrowserWindow,
+  preloadPath: path.join(__dirname, 'src/main/study/study-popout-preload.js'),
+  htmlPath: path.join(__dirname, 'renderer', 'study-popout.html'),
+  iconPath: path.join(__dirname, 'build', 'icon.png'),
+  headless: HIDDEN_WINDOW,
+  getMainWindow: () => mainWindow,
+  getStudyMiniView: () => studyMiniView,
+  setStudyMiniView: (view) => { studyMiniView = view; },
+  findBiliView,
+  isBiliWebContents,
+  isSafeBiliNavUrl,
+  getPendingUrl: (view) => bwPendingUrls.get(view) || '',
+  ensureStudyMiniCss,
+  wakeStudyMiniView,
+  onReturnBiliView: (view) => {
+    if (!view || view.webContents?.isDestroyed?.()) {
+      if (studyMiniView === view) studyMiniView = null;
+      return;
+    }
+    studyMiniView = view;
+    const cv = mainWindow && !mainWindow.isDestroyed() ? mainWindow.contentView : null;
+    if (cv) {
+      try {
+        if (!Array.isArray(cv.children) || !cv.children.includes(view)) {
+          cv.addChildView(view);
+        }
+        view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+      } catch {}
+    }
+  },
+});
+ipcMain.handle('study:popout-open', async (event, payload) => {
+  if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
+    return { ok: false, error: '窗口不可用' };
+  }
+  return studyPopout.open(payload);
+});
+ipcMain.handle('study:popout-close', (event, opts) => {
+  const fromMain = event.sender === mainWindow?.webContents && event.senderFrame === event.sender.mainFrame;
+  const fromPopout = studyPopout.isPopoutSender(event.sender) && event.senderFrame === event.sender.mainFrame;
+  if (!fromMain && !fromPopout) return { ok: false, error: '窗口不可用' };
+  return studyPopout.close(opts);
+});
+ipcMain.handle('study:popout-pin', (event, pinned) => {
+  const fromMain = event.sender === mainWindow?.webContents && event.senderFrame === event.sender.mainFrame;
+  const fromPopout = studyPopout.isPopoutSender(event.sender) && event.senderFrame === event.sender.mainFrame;
+  if (!fromMain && !fromPopout) return { ok: false, error: '窗口不可用' };
+  return studyPopout.pin(pinned);
+});
+ipcMain.handle('study:popout-sync', (event, payload) => {
+  const fromMain = event.sender === mainWindow?.webContents && event.senderFrame === event.sender.mainFrame;
+  const fromPopout = studyPopout.isPopoutSender(event.sender) && event.senderFrame === event.sender.mainFrame;
+  if (!fromMain && !fromPopout) return { ok: false, error: '窗口不可用' };
+  return studyPopout.sync(payload, { fromMain, fromPopout });
 });
 async function controlBiliPlayer(event, { seconds, pause, rate, targetUrl } = {}) {
   if (event.sender !== mainWindow?.webContents) return { ok: false, error: '窗口不可用' };

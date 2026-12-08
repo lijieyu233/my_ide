@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' file: blob: data:; frame-src 'none'; connect-src 'none';">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MyIDE 视频播放</title>
+<link rel="stylesheet" href="study-popout.css">
+</head>
+<body>
+  <header class="popout-bar" id="popout-bar">
+    <span class="popout-title" id="popout-title">视频播放</span>
+    <div class="popout-acts">
+      <button type="button" class="popout-btn active" id="popout-pin-btn" title="始终置顶（点击取消置顶）" aria-label="始终置顶" aria-pressed="true">
+        <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 2.5h5l-.8 4.2 2.3 2v1.3H4V8.7l2.3-2zM8 10v4"/></svg>
+      </button>
+      <button type="button" class="popout-btn" id="popout-dock-btn" title="缩回主窗" aria-label="缩回主窗">
+        <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.8 5.5h2.7V2.8M13.2 5.5h-2.7V2.8M5.5 13.2v-2.7H2.8M10.5 13.2v-2.7h2.7"/></svg>
+      </button>
+      <button type="button" class="popout-btn popout-close-btn" id="popout-close-btn" title="关闭独立窗口" aria-label="关闭">
+        <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6"/></svg>
+      </button>
+    </div>
+  </header>
+  <main class="popout-stage" id="popout-stage">
+    <video id="popout-video" class="hidden" controls playsinline></video>
+  </main>
+  <script src="study-popout.js"></script>
+</body>
+</html>
