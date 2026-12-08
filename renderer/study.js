@@ -4,6 +4,8 @@ const StudyPanel = (() => {
   const RECENT_LS_KEY = 'myide-study-recent:v1';
   const AUDIO_LS_KEY = 'myide-study-audio:v1';
   const ROOT_LS_KEY = 'myide-study-root:v1';
+  const LIBRARY_MODE_LS_KEY = 'myide-study-library-mode:v1';
+  const LIBRARY_ROOT_LS_KEY = 'myide-study-library-root:v1';
   const DOCK_LS_KEY = 'myide-study-bili-dock:v1';
   const DEFAULT_STUDY_BASE = 'study';
   const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
@@ -50,6 +52,7 @@ const StudyPanel = (() => {
     '#study-layout-pop:not(.hidden)',
     '#study-more-pop:not(.hidden)',
     '#study-note-videos-pop:not(.hidden)',
+    '#study-library-pop:not(.hidden)',
   ];
 
   const LOCAL_OVERLAY_SELECTORS = [
@@ -120,6 +123,8 @@ const StudyPanel = (() => {
     outline: [], // [{ from, to, title, summary, keywords }]
     outlineSource: '', // '' | 'auto' | 'ai'
     withFrame: true,
+    libraryMode: 'library', // 'library' | 'project'
+    libraryRoot: '',
     studyBaseDir: DEFAULT_STUDY_BASE,
     courseDir: 'study/default',
     notesRelPath: 'study/default/notes.md',
@@ -164,8 +169,9 @@ const StudyPanel = (() => {
 
   let recentStudies = [];
   let courseAssetFiles = [];
-  let activePopover = ''; // '' | 'recent' | 'assets' | 'layout' | 'more' | 'noteVideos'
+  let activePopover = ''; // '' | 'recent' | 'assets' | 'layout' | 'more' | 'noteVideos' | 'library'
   let recentSelectedIdx = -1;
+  let lastWatchedStudyRoot = '';
 
   let boundNoteAbsPath = '';
   let boundNoteVideos = [];
@@ -207,6 +213,17 @@ const StudyPanel = (() => {
   let followPillEl = null;
   let statusEl = null;
   let statusCourseEl = null;
+  let statusCourseLblEl = null;
+  let libraryGuideEl = null;
+  let libraryGuidePickBtn = null;
+  let libraryGuideUseProjBtn = null;
+  let libraryPopEl = null;
+  let libraryFullPathEl = null;
+  let libraryProjOptLblEl = null;
+  let libraryPickBtn = null;
+  let libraryPickLblEl = null;
+  let libraryRevealBtn = null;
+  let libraryOpenTreeBtn = null;
   let urlInputEl = null;
   let biliMiniSlotEl = null;
   let biliMiniHintEl = null;
@@ -264,6 +281,36 @@ const StudyPanel = (() => {
     return window.App?.root || '';
   }
 
+  function normalizeRootDir(p) {
+    const raw = String(p || '').trim();
+    if (!raw) return '';
+    if (/^[a-zA-Z]:[\\/]?$/.test(raw)) return raw.slice(0, 2) + '\\';
+    if (raw === '/' || raw === '\\') return raw;
+    return raw.replace(/[\\/]+$/, '');
+  }
+
+  function dirBaseName(p) {
+    const clean = normalizeRootDir(p);
+    if (!clean) return '';
+    if (/^[a-zA-Z]:\\$/.test(clean) || clean === '/' || clean === '\\') return clean;
+    return clean.split(/[\\/]/).pop() || clean;
+  }
+
+  function isPathInsideDir(targetPath, dirPath) {
+    const t = normPath(targetPath).replace(/\\+$/, '');
+    const d = normPath(dirPath).replace(/\\+$/, '');
+    if (!t || !d) return false;
+    if (t === d) return true;
+    const prefix = d.endsWith('\\') ? d : d + '\\';
+    return t.startsWith(prefix);
+  }
+
+  function effectiveStudyRoot() {
+    return state.libraryMode === 'project'
+      ? normalizeRootDir(projectRoot())
+      : normalizeRootDir(state.libraryRoot);
+  }
+
   function normPath(p) {
     return String(p || '').replace(/\//g, '\\').toLowerCase();
   }
@@ -276,7 +323,7 @@ const StudyPanel = (() => {
     const raw = String(p || '').trim();
     if (!raw) return '';
     if (isAbsPath(raw)) return raw;
-    const root = projectRoot();
+    const root = effectiveStudyRoot();
     return root ? joinPath(root, raw) : raw;
   }
 
@@ -304,7 +351,7 @@ const StudyPanel = (() => {
   }
 
   function toRelPath(absPath) {
-    const root = projectRoot();
+    const root = effectiveStudyRoot();
     if (!root || !absPath) return absPath || '';
     const nRoot = root.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
     const nAbs = String(absPath).replace(/\\/g, '/');
@@ -678,6 +725,33 @@ const StudyPanel = (() => {
     }
   }
 
+  function loadLibraryPrefs() {
+    try {
+      const mode = localStorage.getItem(LIBRARY_MODE_LS_KEY);
+      state.libraryMode = mode === 'project' ? 'project' : 'library';
+    } catch {
+      state.libraryMode = 'library';
+    }
+    try {
+      const dir = localStorage.getItem(LIBRARY_ROOT_LS_KEY);
+      state.libraryRoot = dir ? normalizeRootDir(dir) : '';
+    } catch {
+      state.libraryRoot = '';
+    }
+  }
+
+  function saveLibraryPrefs() {
+    try { localStorage.setItem(LIBRARY_MODE_LS_KEY, state.libraryMode); } catch {}
+    try { localStorage.setItem(LIBRARY_ROOT_LS_KEY, state.libraryRoot || ''); } catch {}
+  }
+
+  function syncLibraryWatch() {
+    const target = state.libraryMode === 'library' ? normalizeRootDir(state.libraryRoot) : '';
+    if (normPath(target) === normPath(lastWatchedStudyRoot)) return;
+    lastWatchedStudyRoot = target;
+    try { void window.myIDE?.study?.watchRoot?.(target); } catch {}
+  }
+
   function loadAudioPrefs() {
     try {
       const raw = localStorage.getItem(AUDIO_LS_KEY);
@@ -712,7 +786,7 @@ const StudyPanel = (() => {
 
   function saveLocalMeta() {
     try {
-      const key = LS_KEY + ':' + (projectRoot() || 'global');
+      const key = LS_KEY + ':' + (effectiveStudyRoot() || 'global');
       localStorage.setItem(key, JSON.stringify({
         mode: state.mode,
         sourcePath: state.sourcePath,
@@ -751,7 +825,7 @@ const StudyPanel = (() => {
   }
 
   function saveRecentLocal() {
-    const key = RECENT_LS_KEY + ':' + (projectRoot() || 'global');
+    const key = RECENT_LS_KEY + ':' + (effectiveStudyRoot() || 'global');
     const serialized = (items) => JSON.stringify(items.slice(0, MAX_RECENT));
     try {
       localStorage.setItem(key, serialized(recentStudies));
@@ -764,7 +838,7 @@ const StudyPanel = (() => {
   }
 
   async function persistRecentFile() {
-    const root = projectRoot();
+    const root = effectiveStudyRoot();
     if (!root || !window.myIDE?.fs?.writeFile) return;
     try {
       const studyDir = joinPath(root, '.study');
@@ -812,7 +886,7 @@ const StudyPanel = (() => {
 
   async function persistStudyCache() {
     saveLocalMeta();
-    const root = projectRoot();
+    const root = effectiveStudyRoot();
     if (!root || !window.myIDE?.fs?.writeFile) return;
     const metaJson = JSON.stringify({
       mode: state.mode,
@@ -859,7 +933,7 @@ const StudyPanel = (() => {
   }
 
   async function persistOutlineFile(sections = state.outline, source = state.outlineSource) {
-    const root = projectRoot();
+    const root = effectiveStudyRoot();
     if (!root || !window.myIDE?.fs?.writeFile || !sections.length) return;
     try {
       await window.myIDE.fs.mkdir?.(joinPath(root, state.courseDir));
@@ -902,7 +976,7 @@ const StudyPanel = (() => {
   }
 
   async function loadCourseOutline({ seqAtStart = projectLoadSeq, courseOnly = false } = {}) {
-    const root = projectRoot();
+    const root = effectiveStudyRoot();
     if (!root || !window.myIDE?.fs?.readFile) return false;
     const candidate = await readCourseOutlineCandidate(root, seqAtStart, { courseOnly });
     if (candidate.stale) return false;
@@ -912,16 +986,17 @@ const StudyPanel = (() => {
   }
 
   async function refreshOutlineNow({ silent = false } = {}) {
-    const root = projectRoot();
+    const root = effectiveStudyRoot();
     if (!root) {
-      if (!silent) setStatus('请先打开一个项目目录');
-      return { ok: false, error: '未打开项目' };
+      const msg = state.libraryMode === 'library' ? '请先选择学习文件夹' : '请先打开一个项目目录';
+      if (!silent) setStatus(msg);
+      return { ok: false, error: msg };
     }
     const prevSig = outlineSignature();
     const seqAtStart = projectLoadSeq;
     const courseDirAtStart = state.courseDir;
     const candidate = await readCourseOutlineCandidate(root, seqAtStart);
-    if (candidate.stale || projectRoot() !== root || state.courseDir !== courseDirAtStart) {
+    if (candidate.stale || effectiveStudyRoot() !== root || state.courseDir !== courseDirAtStart) {
       return { ok: false, stale: true };
     }
     const nextSig = outlineSignature(candidate.sections, candidate.source);
@@ -945,7 +1020,7 @@ const StudyPanel = (() => {
   }
 
   async function reloadCurrentCourseOnFsChange() {
-    const rootAtStart = projectRoot();
+    const rootAtStart = effectiveStudyRoot();
     if (!rootAtStart || !window.myIDE?.fs?.readFile) return;
     const seqAtStart = projectLoadSeq;
     const courseDirAtStart = state.courseDir;
@@ -955,14 +1030,14 @@ const StudyPanel = (() => {
     const prevAssetsSig = courseAssetFiles.map((f) => f.name).join('|');
 
     const outlineCandidate = await readCourseOutlineCandidate(rootAtStart, seqAtStart);
-    if (outlineCandidate.stale || projectRoot() !== rootAtStart || state.courseDir !== courseDirAtStart) return;
+    if (outlineCandidate.stale || effectiveStudyRoot() !== rootAtStart || state.courseDir !== courseDirAtStart) return;
 
     let nextCues = null;
     let nextSubSource = state.subtitleSource;
     for (const trRel of [state.transcriptRelPath, '.study/transcript.json']) {
       try {
         const trRes = await window.myIDE.fs.readFile(joinPath(rootAtStart, trRel), 'utf8');
-        if (seqAtStart !== projectLoadSeq || projectRoot() !== rootAtStart || state.courseDir !== courseDirAtStart) return;
+        if (seqAtStart !== projectLoadSeq || effectiveStudyRoot() !== rootAtStart || state.courseDir !== courseDirAtStart) return;
         if (trRes && typeof trRes.content === 'string') {
           const parsedCues = parseSubtitleText(trRes.content, 'json');
           if (parsedCues.length) {
@@ -977,7 +1052,7 @@ const StudyPanel = (() => {
     }
 
     await refreshCourseAssets(seqAtStart);
-    if (seqAtStart !== projectLoadSeq || projectRoot() !== rootAtStart || state.courseDir !== courseDirAtStart) return;
+    if (seqAtStart !== projectLoadSeq || effectiveStudyRoot() !== rootAtStart || state.courseDir !== courseDirAtStart) return;
 
     let changed = false;
     const nextOutlineSig = outlineSignature(outlineCandidate.sections, outlineCandidate.source);
@@ -1013,7 +1088,7 @@ const StudyPanel = (() => {
   }
 
   function scheduleFsReload(info) {
-    const root = projectRoot();
+    const root = effectiveStudyRoot();
     if (!root) return;
     const cleanRoot = normPath(root).replace(/\\+$/, '');
     if (info?.root) {
@@ -1035,7 +1110,7 @@ const StudyPanel = (() => {
   }
 
   async function refreshCourseAssets(seqAtStart = projectLoadSeq) {
-    const root = projectRoot();
+    const root = effectiveStudyRoot();
     if (!root || !window.myIDE?.fs?.readDir) {
       courseAssetFiles = [];
       return;
@@ -1502,7 +1577,7 @@ const StudyPanel = (() => {
   }
 
   async function findCourseSourceJsonForFile(absPath) {
-    const root = projectRoot();
+    const root = effectiveStudyRoot();
     if (!absPath || !window.myIDE?.fs?.readFile) return null;
     const cleanRoot = root ? normPath(root).replace(/\\+$/, '') : '';
     const studyMetaRoot = root ? normPath(joinPath(root, '.study')).replace(/\\+$/, '') : '';
@@ -1568,7 +1643,7 @@ const StudyPanel = (() => {
     if (!video) return { ok: false, error: '无效的视频描述' };
     const revAtStart = ++stateRevision;
     const seq = ++projectLoadSeq;
-    const root = projectRoot();
+    const root = effectiveStudyRoot();
 
     const nextMode = video.mode === 'bilibili' ? 'bilibili' : 'local';
     if (theaterMode && state.mode !== nextMode) void setTheaterMode(false);
@@ -2012,24 +2087,37 @@ const StudyPanel = (() => {
     notify();
     return { ok: true, unbound: true };
   }
-  let lastLoadedProjectRoot = '';
+  let lastLoadedStudyRoot = '';
   let lastDockTargetKey = '';
 
-  async function loadProjectStudyFiles() {
+  async function loadStudyRootFiles() {
     clearTimeout(fsChangeTimer);
     fsChangeTimer = null;
     const seq = ++projectLoadSeq;
     const revAtStart = stateRevision;
-    const root = projectRoot();
-    if (normPath(root) !== normPath(lastLoadedProjectRoot)) {
-      lastLoadedProjectRoot = root || '';
+    const root = effectiveStudyRoot();
+    const rootChanged = normPath(root) !== normPath(lastLoadedStudyRoot);
+    const hadPrevRoot = !!lastLoadedStudyRoot;
+    if (rootChanged) {
+      lastLoadedStudyRoot = root || '';
       activeFileLoadSeq++;
       lastHandledFileKey = '';
       lastHandledStudySig = '';
       applyBoundNoteState('', [], '');
       lastBoundVideos = [];
+      if (hadPrevRoot) {
+        if (theaterMode) void setTheaterMode(false);
+        state.mode = 'local';
+        state.sourcePath = '';
+        state.biliUrl = '';
+        state.title = '';
+        state.currentTime = 0;
+        state.duration = 0;
+        state.paused = true;
+      }
     }
 
+    syncLibraryWatch();
     sourceDrawerMode = 'auto';
 
     state.cues = [];
@@ -2170,6 +2258,112 @@ const StudyPanel = (() => {
     syncBiliPolling();
     scheduleDockSync();
     notify();
+  }
+
+  async function setLibraryRoot(nextDir) {
+    const clean = normalizeRootDir(nextDir);
+    if (!clean) return { ok: false, error: '请选择有效的学习文件夹' };
+    const prevEffective = effectiveStudyRoot();
+    const hadInMemoryVideo = !prevEffective && (hasCurrentVideo() || state.cues.length > 0);
+    state.libraryMode = 'library';
+    state.libraryRoot = clean;
+    saveLibraryPrefs();
+    if (activePopover === 'library') activePopover = '';
+
+    if (hadInMemoryVideo) {
+      let hasSavedCourse = false;
+      if (window.myIDE?.fs?.readFile) {
+        try {
+          const existing = await window.myIDE.fs.readFile(joinPath(clean, '.study/source.json'), 'utf8');
+          hasSavedCourse = !!(existing && typeof existing.content === 'string');
+        } catch {}
+      }
+      if (!hasSavedCourse) {
+        lastLoadedStudyRoot = clean;
+        syncLibraryWatch();
+        syncCoursePaths();
+        await persistStudyCache();
+        await loadCourseOutline({ seqAtStart: projectLoadSeq });
+        await refreshFrameStats(clean, projectLoadSeq);
+        await refreshCourseAssets(projectLoadSeq);
+        syncUi();
+        renderTranscript();
+        renderPopovers();
+        setStatus(`已设定学习库：${dirBaseName(clean)}`);
+        notify();
+        return { ok: true, libraryMode: state.libraryMode, libraryRoot: state.libraryRoot };
+      }
+    }
+
+    await loadStudyRootFiles();
+    renderPopovers();
+    setStatus(`已设定学习库：${dirBaseName(clean)}`);
+    return { ok: true, libraryMode: state.libraryMode, libraryRoot: state.libraryRoot };
+  }
+
+  async function setLibraryMode(nextMode) {
+    const normalized = nextMode === 'project' ? 'project' : 'library';
+    if (normalized === state.libraryMode) {
+      renderPopovers();
+      return { ok: true, libraryMode: state.libraryMode, libraryRoot: state.libraryRoot };
+    }
+    const prevEffective = effectiveStudyRoot();
+    const hadInMemoryVideo = !prevEffective && (hasCurrentVideo() || state.cues.length > 0);
+    state.libraryMode = normalized;
+    saveLibraryPrefs();
+    if (activePopover === 'library') activePopover = '';
+
+    const nextRoot = effectiveStudyRoot();
+    if (hadInMemoryVideo && nextRoot) {
+      let hasSavedCourse = false;
+      if (window.myIDE?.fs?.readFile) {
+        try {
+          const existing = await window.myIDE.fs.readFile(joinPath(nextRoot, '.study/source.json'), 'utf8');
+          hasSavedCourse = !!(existing && typeof existing.content === 'string');
+        } catch {}
+      }
+      if (!hasSavedCourse) {
+        lastLoadedStudyRoot = nextRoot;
+        syncLibraryWatch();
+        syncCoursePaths();
+        await persistStudyCache();
+        await loadCourseOutline({ seqAtStart: projectLoadSeq });
+        await refreshFrameStats(nextRoot, projectLoadSeq);
+        await refreshCourseAssets(projectLoadSeq);
+        syncUi();
+        renderTranscript();
+        renderPopovers();
+        setStatus(normalized === 'project' ? '已切换为跟随当前项目' : `已切换至学习库：${dirBaseName(nextRoot)}`);
+        notify();
+        return { ok: true, libraryMode: state.libraryMode, libraryRoot: state.libraryRoot };
+      }
+    }
+
+    await loadStudyRootFiles();
+    renderPopovers();
+    setStatus(normalized === 'project'
+      ? '已切换为跟随当前项目'
+      : (state.libraryRoot ? `已切换至学习库：${dirBaseName(state.libraryRoot)}` : '请选择独立学习文件夹'));
+    return { ok: true, libraryMode: state.libraryMode, libraryRoot: state.libraryRoot };
+  }
+
+  async function chooseLibraryFolder() {
+    if (!window.myIDE?.fs?.openFolder) {
+      MI.toast('当前环境不支持选择文件夹', 'err');
+      return { ok: false, error: '不支持选择文件夹' };
+    }
+    const picked = await window.myIDE.fs.openFolder('study');
+    if (!picked) return { ok: false, cancelled: true };
+    return setLibraryRoot(picked);
+  }
+
+  function onProjectChange() {
+    if (state.libraryMode === 'library') {
+      syncUi();
+      renderPopovers();
+      return Promise.resolve({ ok: true, skipped: true, libraryMode: 'library' });
+    }
+    return loadStudyRootFiles();
   }
 
   /* ---------- 左上角 B 站小窗停靠（Mini-Dock）与剧场放大 ---------- */
@@ -2534,11 +2728,49 @@ const StudyPanel = (() => {
     if (layoutPopEl) layoutPopEl.classList.toggle('hidden', activePopover !== 'layout');
     if (morePopEl) morePopEl.classList.toggle('hidden', activePopover !== 'more');
     if (noteVideosPopEl) noteVideosPopEl.classList.toggle('hidden', activePopover !== 'noteVideos');
+    if (libraryPopEl) libraryPopEl.classList.toggle('hidden', activePopover !== 'library');
     if (recentBtn) recentBtn.setAttribute('aria-expanded', String(activePopover === 'recent'));
     if (assetsBtn) assetsBtn.setAttribute('aria-expanded', String(activePopover === 'assets'));
     if (layoutBtn) layoutBtn.setAttribute('aria-expanded', String(activePopover === 'layout'));
     if (moreBtn) moreBtn.setAttribute('aria-expanded', String(activePopover === 'more'));
     if (noteVideosBtn) noteVideosBtn.setAttribute('aria-expanded', String(activePopover === 'noteVideos'));
+    if (statusCourseEl) statusCourseEl.setAttribute('aria-expanded', String(activePopover === 'library'));
+
+    if (activePopover === 'library' && libraryPopEl) {
+      libraryPopEl.querySelectorAll('[data-lib-mode]').forEach((btn) => {
+        const act = btn.dataset.libMode === state.libraryMode;
+        btn.classList.toggle('active', act);
+        btn.setAttribute('aria-pressed', String(act));
+      });
+      const proj = projectRoot();
+      const activeRoot = effectiveStudyRoot();
+      if (libraryProjOptLblEl) {
+        libraryProjOptLblEl.textContent = proj
+          ? `跟随当前项目（${dirBaseName(proj)}）`
+          : '跟随当前项目（未打开项目）';
+      }
+      if (libraryFullPathEl) {
+        libraryFullPathEl.textContent = activeRoot
+          || (state.libraryMode === 'library' ? '尚未选择学习文件夹' : '当前未打开顶层代码项目');
+        libraryFullPathEl.title = activeRoot
+          ? `${activeRoot}\n当前课程：${state.courseDir}`
+          : '请点击「选择学习文件夹」或打开代码项目';
+      }
+      if (libraryPickLblEl) {
+        libraryPickLblEl.textContent = state.libraryRoot ? '更换学习文件夹' : '选择学习文件夹';
+      }
+      if (libraryRevealBtn) {
+        libraryRevealBtn.disabled = !activeRoot;
+        libraryRevealBtn.title = activeRoot ? `在资源管理器打开：${activeRoot}` : '当前没有可打开的目录';
+      }
+      if (libraryOpenTreeBtn) {
+        const treeTarget = state.libraryRoot || '';
+        libraryOpenTreeBtn.disabled = !treeTarget;
+        libraryOpenTreeBtn.title = treeTarget
+          ? `在左侧文件树打开此学习库：${treeTarget}`
+          : '请先选择独立学习文件夹';
+      }
+    }
 
     if (activePopover === 'noteVideos') {
       if (noteVideosNoteEl) {
@@ -2845,7 +3077,7 @@ const StudyPanel = (() => {
     }
 
     await loadCourseOutline({ courseOnly: true });
-    await refreshFrameStats(projectRoot(), projectLoadSeq);
+    await refreshFrameStats(effectiveStudyRoot(), projectLoadSeq);
     await refreshCourseAssets();
 
     if (state.mode === 'bilibili' && state.biliUrl && window.myIDE?.study?.biliState) {
@@ -2876,7 +3108,7 @@ const StudyPanel = (() => {
     const cleaned = normalizeRelDir(nextDir);
     state.studyBaseDir = cleaned;
     try {
-      localStorage.setItem(ROOT_LS_KEY + ':' + (projectRoot() || 'global'), cleaned);
+      localStorage.setItem(ROOT_LS_KEY + ':' + (effectiveStudyRoot() || 'global'), cleaned);
     } catch {}
     syncCoursePaths();
     saveLocalMeta();
@@ -2921,6 +3153,14 @@ const StudyPanel = (() => {
 
   function syncUi() {
     if (!rootEl || typeof document === 'undefined' || !rootEl.isConnected) return;
+
+    const needsLibrarySetup = state.libraryMode === 'library' && !state.libraryRoot;
+    if (libraryGuideEl) libraryGuideEl.classList.toggle('hidden', !needsLibrarySetup);
+    if (libraryGuideUseProjBtn) {
+      libraryGuideUseProjBtn.title = projectRoot()
+        ? `暂将学习文件保存在当前项目（${dirBaseName(projectRoot())}）`
+        : '切换为跟随当前项目模式';
+    }
 
     rootEl.querySelectorAll('.study-seg-btn').forEach((b) => {
       const act = b.dataset.studyMode === state.mode;
@@ -3082,8 +3322,17 @@ const StudyPanel = (() => {
       subSearchEl.placeholder = state.subView === 'outline' ? '搜索大纲…' : '搜索字幕…';
     }
     if (statusCourseEl) {
-      statusCourseEl.textContent = state.courseDir;
-      statusCourseEl.title = `当前课程目录：${state.courseDir}`;
+      const proj = projectRoot();
+      const activeRoot = effectiveStudyRoot();
+      const label = state.libraryMode === 'library'
+        ? `学习库 · ${state.libraryRoot ? dirBaseName(state.libraryRoot) : '未选择'}`
+        : `当前项目 · ${proj ? dirBaseName(proj) : '未打开'}`;
+      if (statusCourseLblEl) statusCourseLblEl.textContent = label;
+      else statusCourseEl.textContent = label;
+      statusCourseEl.classList.toggle('is-unset', state.libraryMode === 'library' && !state.libraryRoot);
+      statusCourseEl.title = activeRoot
+        ? `${state.libraryMode === 'library' ? '独立学习库' : '跟随当前项目'}：${activeRoot}\n当前课程目录：${state.courseDir}\n点击切换或管理学习库`
+        : '尚未设置学习目录，点击选择独立学习文件夹或切换模式';
     }
 
     if (theaterTitleEl) {
@@ -3427,7 +3676,7 @@ const StudyPanel = (() => {
     renderTranscript();
     highlightActiveCue({ forceScroll: true });
     notify();
-    if (state.subView === 'outline' && projectRoot()) {
+    if (state.subView === 'outline' && effectiveStudyRoot()) {
       void refreshOutlineNow({ silent: true });
     }
     return { ok: true, subView: state.subView };
@@ -3560,7 +3809,7 @@ const StudyPanel = (() => {
     }
 
     await loadCourseOutline({ courseOnly: true });
-    await refreshFrameStats(projectRoot(), projectLoadSeq);
+    await refreshFrameStats(effectiveStudyRoot(), projectLoadSeq);
     await refreshCourseAssets();
     recordCurrentStudy({ touchTime: true });
     syncUi();
@@ -3669,7 +3918,7 @@ const StudyPanel = (() => {
 
     if (switchedVideo) {
       await loadCourseOutline({ courseOnly: true });
-      await refreshFrameStats(projectRoot(), projectLoadSeq);
+      await refreshFrameStats(effectiveStudyRoot(), projectLoadSeq);
       await refreshCourseAssets();
     }
 
@@ -3982,7 +4231,7 @@ const StudyPanel = (() => {
 
     let relPath = '';
     let absPath = '';
-    const root = projectRoot();
+    const root = effectiveStudyRoot();
     if (save && root && window.myIDE?.fs?.writeBinary) {
       try {
         const framesDir = joinPath(root, state.framesDirRelPath);
@@ -4007,23 +4256,33 @@ const StudyPanel = (() => {
   }
 
   function resolveInsertTargetNotePath() {
-    const root = projectRoot();
-    if (!root) return '';
+    const root = effectiveStudyRoot();
     const activeTab = window.Viewer?.activeTab;
     if (activeTab && isMarkdownFilePath(activeTab.path) && !/^remote:\/\//i.test(activeTab.path || '') && !activeTab.reader) {
-      return activeTab.path;
+      const isBoundTab = !!(boundNoteAbsPath && boundNoteVideos.length && normPath(activeTab.path) === normPath(boundNoteAbsPath));
+      const inStudyRoot = !!(root && isPathInsideDir(activeTab.path, root));
+      if (isBoundTab || inStudyRoot) {
+        return activeTab.path;
+      }
     }
+    if (!root) return '';
     const targetRel = state.notesRelPath || `${state.courseDir}/notes.md`;
     return joinPath(root, targetRel);
   }
 
   async function ensureNotesFile({ openInEditor = true, targetAbsOverride = '', forInsert = false } = {}) {
-    const root = projectRoot();
-    if (!root) {
-      MI.toast('请先打开一个项目目录作为学习工作区', 'err');
+    const root = effectiveStudyRoot();
+    const activeTab = window.Viewer?.activeTab;
+    const hasBoundActive = !!(forInsert && activeTab && boundNoteAbsPath && boundNoteVideos.length
+      && normPath(activeTab.path) === normPath(boundNoteAbsPath));
+    if (!root && !targetAbsOverride && !hasBoundActive) {
+      const msg = state.libraryMode === 'library'
+        ? '请先选择学习文件夹（不干扰当前代码项目）'
+        : '请先打开一个项目目录作为学习工作区';
+      MI.toast(msg, 'err');
+      setStatus(msg);
       return '';
     }
-    const activeTab = window.Viewer?.activeTab;
     const targetRel = state.notesRelPath || `${state.courseDir}/notes.md`;
     let targetAbs = targetAbsOverride || (forInsert ? resolveInsertTargetNotePath() : joinPath(root, targetRel));
     if (!targetAbsOverride && !forInsert && activeTab && isMarkdownFilePath(activeTab.path) && !/^remote:\/\//i.test(activeTab.path || '')) {
@@ -4204,24 +4463,38 @@ const StudyPanel = (() => {
   }
 
   async function openOrCreateArtifact(relPathOrKind) {
-    const root = projectRoot();
+    const root = effectiveStudyRoot();
     if (!root) {
-      MI.toast('请先打开项目目录', 'err');
-      return { ok: false, error: '请先打开项目目录' };
+      const msg = state.libraryMode === 'library' ? '请先选择学习文件夹' : '请先打开项目目录';
+      MI.toast(msg, 'err');
+      return { ok: false, error: msg };
     }
     if (relPathOrKind === 'notes') {
       const abs = await ensureNotesFile({ openInEditor: true });
-      return { ok: !!abs, path: toRelPath(abs) };
+      return { ok: !!abs, path: toRelPath(abs), absPath: abs };
     }
-    const rel = relPathOrKind === 'drawio'
-      ? state.diagramRelPath
-      : relPathOrKind === 'demo'
-        ? state.demoRelPath
-        : String(relPathOrKind || '').replace(/\\/g, '/').replace(/^\/+/, '');
-    if (!rel || rel.includes('..')) {
-      return { ok: false, error: '路径必须位于当前项目目录内' };
+    let rel = '';
+    let abs = '';
+    if (relPathOrKind === 'drawio') {
+      rel = state.diagramRelPath;
+    } else if (relPathOrKind === 'demo') {
+      rel = state.demoRelPath;
+    } else {
+      const raw = String(relPathOrKind || '').trim();
+      if (isAbsPath(raw)) {
+        if (!isPathInsideDir(raw, root)) {
+          return { ok: false, error: '路径必须位于当前学习库目录内' };
+        }
+        abs = raw;
+        rel = normalizeRelDir(toRelPath(raw));
+      } else {
+        rel = raw.replace(/\\/g, '/').replace(/^\/+/, '');
+      }
     }
-    const abs = joinPath(root, rel);
+    if (!rel || rel.split('/').includes('..')) {
+      return { ok: false, error: '路径必须位于当前学习库目录内' };
+    }
+    if (!abs) abs = joinPath(root, rel);
     const dirRel = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
     if (dirRel && window.myIDE?.fs?.mkdir) {
       await window.myIDE.fs.mkdir(joinPath(root, dirRel));
@@ -4294,12 +4567,20 @@ const StudyPanel = (() => {
     }
 
     const windowText = buildContextWindow(sec, 45);
+    const studyRoot = effectiveStudyRoot();
     const boundNotePath = boundNoteAbsPath ? toRelPath(boundNoteAbsPath) : '';
     const notesPath = boundNotePath || state.notesRelPath;
     const drawioPath = state.diagramRelPath;
     const demoPath = state.demoRelPath;
     const outlinePath = state.outlineRelPath;
     const transcriptPath = state.transcriptRelPath;
+    const notesAbsPath = boundNoteAbsPath || (studyRoot ? joinPath(studyRoot, state.notesRelPath) : '');
+    const diagramAbsPath = studyRoot ? joinPath(studyRoot, drawioPath) : '';
+    const demoAbsPath = studyRoot ? joinPath(studyRoot, demoPath) : '';
+    const outlineAbsPath = studyRoot ? joinPath(studyRoot, outlinePath) : '';
+    const transcriptAbsPath = studyRoot ? joinPath(studyRoot, transcriptPath) : '';
+    const transcriptCacheAbsPath = studyRoot ? joinPath(studyRoot, '.study/transcript.json') : '';
+    const fmtTarget = (rel, abs) => (abs && normPath(abs) !== normPath(rel) ? `\`${abs}\`（相对路径 \`${rel}\`）` : `\`${rel}\``);
     const sourceLabel = state.biliUrl || state.sourcePath || '当前视频';
     const isMultiBound = boundNoteVideos.length >= 2;
     const activeVidId = (boundNoteActiveId || boundNoteVideos[0]?.id || 'v1').toLowerCase();
@@ -4309,17 +4590,19 @@ const StudyPanel = (() => {
     const curSeekAnchor = formatSeekLink(sec, label);
 
     const prompts = {
-      explain: `请结合我当前学习视频「${state.title || sourceLabel}」在 ${curSeekAnchor} 附近的字幕${imageDataUrl ? '与附带的当前画面截图' : ''}，用通俗易懂的方式帮我讲透这一段的核心概念，并在引用视频位置时使用可点击时间戳格式 ${seekHint}。`,
-      summary: `请总结当前学习视频「${state.title || sourceLabel}」的完整知识脉络，直接整理写入本课程笔记 \`${notesPath}\`（包含分节要点、关键对比表与可点击时间戳 ${seekHint}）；如果字幕较长，可读取 \`${transcriptPath}\` 或调用 \`study_transcript\` 工具分段查看。`,
-      outline: `请基于当前学习视频「${state.title || sourceLabel}」的完整字幕（可调用 \`study_transcript\` 或读取 \`${transcriptPath}\`），提炼 4–10 个带精确起止秒数的课程章节大纲，按标准 JSON 格式 \`{ "title": "${state.title || ''}", "generatedBy": "ai", "sections": [{ "from": 0, "to": 120, "title": "章节标题", "summary": "一句话要点", "keywords": ["关键词"] }] }\` 写入 \`${outlinePath}\`（写完后学习工作台会自动刷新大纲视图）。`,
-      drawio: `请基于当前视频「${state.title || sourceLabel}」的核心原理与步骤，生成一个清晰、可编辑的标准 draw.io XML 图表文件并写入 \`${drawioPath}\`，写完后调用 \`study_open_artifact\`（或在回复中告知路径）以便我直接在画板中查看与二次编辑。`,
-      html: `请围绕当前视频「${state.title || sourceLabel}」在 ${label} 讲解的核心原理，生成一个 100% 离线、单文件交互式原理演示页并保存为 \`${demoPath}\`，写完后在编辑器预览打开。`,
+      explain: `请结合我当前学习视频「${state.title || sourceLabel}」在 ${curSeekAnchor} 附近的字幕${imageDataUrl ? '与附带的当前画面截图' : ''}，用通俗易懂的方式帮我讲透这一段的核心概念，并在引用视频位置时使用可点击时间戳格式 ${seekHint}。${studyRoot ? `（当前学习库根目录：\`${studyRoot}\`）` : ''}`,
+      summary: `请总结当前学习视频「${state.title || sourceLabel}」的完整知识脉络，直接整理写入本课程笔记 ${fmtTarget(notesPath, notesAbsPath)}（包含分节要点、关键对比表与可点击时间戳 ${seekHint}）；如果字幕较长，可读取 ${fmtTarget(transcriptPath, transcriptAbsPath)} 或调用 \`study_transcript\` 工具分段查看。`,
+      outline: `请基于当前学习视频「${state.title || sourceLabel}」的完整字幕（可调用 \`study_transcript\` 或读取 ${fmtTarget(transcriptPath, transcriptAbsPath)}），提炼 4–10 个带精确起止秒数的课程章节大纲，按标准 JSON 格式 \`{ "title": "${state.title || ''}", "generatedBy": "ai", "sections": [{ "from": 0, "to": 120, "title": "章节标题", "summary": "一句话要点", "keywords": ["关键词"] }] }\` 写入 ${fmtTarget(outlinePath, outlineAbsPath)}（写完后学习工作台会自动刷新大纲视图）。`,
+      drawio: `请基于当前视频「${state.title || sourceLabel}」的核心原理与步骤，生成一个清晰、可编辑的标准 draw.io XML 图表文件并写入 ${fmtTarget(drawioPath, diagramAbsPath)}，写完后调用 \`study_open_artifact\`（或在回复中告知路径）以便我直接在画板中查看与二次编辑。`,
+      html: `请围绕当前视频「${state.title || sourceLabel}」在 ${label} 讲解的核心原理，生成一个 100% 离线、单文件交互式原理演示页并保存为 ${fmtTarget(demoPath, demoAbsPath)}，写完后在编辑器预览打开。`,
       quiz: `基于当前视频「${state.title || sourceLabel}」在 ${label} 之前已经讲过的内容，出 1 道费曼追问自测题考考我（先只出题不给答案，等我回答后再点评并标注对应时间戳 ${seekHint}）。`,
-      whisper: `请帮我把本地视频 \`${state.sourcePath || sourceLabel}\` 使用本机可用的语音转写工具（如 faster-whisper / whisper）提取带时间戳字幕，并按 \`{ "title": "${state.title || ''}", "cues": [{ "from": 0, "to": 5, "text": "..." }] }\` 格式写入 \`${transcriptPath}\`（以及 \`.study/transcript.json\`），写完后我的学习工作台会自动加载同步字幕流。`,
+      whisper: `请帮我把本地视频 \`${state.sourcePath || sourceLabel}\` 使用本机可用的语音转写工具（如 faster-whisper / whisper）提取带时间戳字幕，并按 \`{ "title": "${state.title || ''}", "cues": [{ "from": 0, "to": 5, "text": "..." }] }\` 格式写入 ${fmtTarget(transcriptPath, transcriptAbsPath)}（以及 ${fmtTarget('.study/transcript.json', transcriptCacheAbsPath)}），写完后我的学习工作台会自动加载同步字幕流。`,
     };
 
     const prompt = customPrompt || prompts[kind] || prompts.explain;
     const contextPayload = {
+      libraryMode: state.libraryMode,
+      studyRoot,
       studyMode: state.mode,
       title: state.title,
       source: sourceLabel,
@@ -4328,7 +4611,9 @@ const StudyPanel = (() => {
       currentTimeLabel: label,
       duration: Math.round(state.duration || 0),
       notesPath,
+      notesAbsPath,
       boundNotePath,
+      boundNoteAbsPath: boundNoteAbsPath || '',
       activeVideoId: boundNoteActiveId || '',
       boundVideos: boundNoteVideos.map((v) => ({
         id: v.id,
@@ -4340,9 +4625,13 @@ const StudyPanel = (() => {
         active: v.id === boundNoteActiveId,
       })),
       diagramPath: drawioPath,
+      diagramAbsPath,
       demoPath,
+      demoAbsPath,
       outlinePath,
+      outlineAbsPath,
       transcriptCachePath: transcriptPath,
+      transcriptAbsPath,
       totalCues: state.cues.length,
       nearbyTranscript: windowText || '（当前尚无字幕，可引导提取 B 站字幕或读取本地字幕文件）',
     };
@@ -4443,6 +4732,14 @@ const StudyPanel = (() => {
           <button type="button" class="study-ic-btn" id="study-layout-btn" title="调整三栏布局与视频位置" aria-label="调整布局位置" aria-expanded="false">
             ${SVG.layout}
           </button>
+        </div>
+      </div>
+
+      <div class="study-library-guide hidden" id="study-library-guide" role="region" aria-label="选择独立学习文件夹引导">
+        <span class="study-library-guide-txt">先选一个专属学习文件夹（不干扰代码项目）</span>
+        <div class="study-library-guide-acts">
+          <button type="button" class="study-mini-btn accent" id="study-guide-pick">${SVG.folder}<span>选择文件夹</span></button>
+          <button type="button" class="study-mini-btn" id="study-guide-use-project">暂用当前项目</button>
         </div>
       </div>
 
@@ -4650,9 +4947,36 @@ const StudyPanel = (() => {
         </button>
       </div>
 
+      <div class="study-popover study-popover-bottom hidden" id="study-library-pop" role="dialog" aria-label="学习库位置与模式">
+        <div class="study-pop-head">
+          <span>学习库位置</span>
+          <span>Esc 关闭</span>
+        </div>
+        <div class="study-pop-body">
+          <div class="study-pop-section-title">存储模式</div>
+          <div class="study-layout-grid">
+            <button type="button" class="study-layout-opt" data-lib-mode="library" aria-pressed="false">
+              <span>独立学习库（不干扰代码项目）</span>
+            </button>
+            <button type="button" class="study-layout-opt" data-lib-mode="project" aria-pressed="false">
+              <span id="study-lib-project-opt-lbl">跟随当前项目</span>
+            </button>
+          </div>
+          <div class="study-pop-section-title">当前目录</div>
+          <div class="study-pop-path" id="study-lib-full-path">尚未选择学习文件夹</div>
+          <div class="study-more-grid">
+            <button type="button" class="study-mini-btn accent" id="study-lib-pick">${SVG.folder}<span id="study-lib-pick-lbl">更换学习文件夹</span></button>
+            <button type="button" class="study-mini-btn" id="study-lib-reveal" title="在系统资源管理器中打开">${SVG.assets}<span>在资源管理器打开</span></button>
+          </div>
+          <button type="button" class="study-mini-btn study-lib-full-btn" id="study-lib-open-tree" title="在左侧文件树打开此学习库">${SVG.layout}<span>在左侧文件树打开此学习库</span></button>
+        </div>
+      </div>
+
       <div class="study-status-bar">
         <span id="study-status">就绪</span>
-        <span class="study-status-meta" id="study-status-course"></span>
+        <button type="button" class="study-status-meta study-status-lib-btn" id="study-status-course" aria-expanded="false" aria-haspopup="dialog">
+          ${SVG.folder}<span class="study-status-lib-lbl" id="study-status-course-lbl"></span>
+        </button>
       </div>
     `;
 
@@ -4722,6 +5046,17 @@ const StudyPanel = (() => {
     followPillEl = rootEl.querySelector('#study-follow-back');
     statusEl = rootEl.querySelector('#study-status');
     statusCourseEl = rootEl.querySelector('#study-status-course');
+    statusCourseLblEl = rootEl.querySelector('#study-status-course-lbl');
+    libraryGuideEl = rootEl.querySelector('#study-library-guide');
+    libraryGuidePickBtn = rootEl.querySelector('#study-guide-pick');
+    libraryGuideUseProjBtn = rootEl.querySelector('#study-guide-use-project');
+    libraryPopEl = rootEl.querySelector('#study-library-pop');
+    libraryFullPathEl = rootEl.querySelector('#study-lib-full-path');
+    libraryProjOptLblEl = rootEl.querySelector('#study-lib-project-opt-lbl');
+    libraryPickBtn = rootEl.querySelector('#study-lib-pick');
+    libraryPickLblEl = rootEl.querySelector('#study-lib-pick-lbl');
+    libraryRevealBtn = rootEl.querySelector('#study-lib-reveal');
+    libraryOpenTreeBtn = rootEl.querySelector('#study-lib-open-tree');
     urlInputEl = rootEl.querySelector('#study-url-input');
     biliMiniSlotEl = rootEl.querySelector('#study-bili-mini-slot');
     biliMiniHintEl = rootEl.querySelector('#study-bili-mini-hint');
@@ -4806,9 +5141,34 @@ const StudyPanel = (() => {
     noteBindCurrentBtn.onclick = () => { void bindCurrentVideoToNote(); };
 
     rootEl.querySelector('#study-assets-reveal').onclick = () => {
-      const root = projectRoot();
+      const root = effectiveStudyRoot();
       if (root) window.myIDE?.shell?.showInFolder?.(joinPath(root, state.courseDir));
     };
+    if (libraryGuidePickBtn) libraryGuidePickBtn.onclick = () => { void chooseLibraryFolder(); };
+    if (libraryGuideUseProjBtn) libraryGuideUseProjBtn.onclick = () => { void setLibraryMode('project'); };
+    if (statusCourseEl) {
+      statusCourseEl.onclick = (e) => { e.stopPropagation(); openPopover('library'); };
+    }
+    if (libraryPopEl) {
+      libraryPopEl.querySelectorAll('[data-lib-mode]').forEach((btn) => {
+        btn.onclick = () => { void setLibraryMode(btn.dataset.libMode); };
+      });
+    }
+    if (libraryPickBtn) libraryPickBtn.onclick = () => { void chooseLibraryFolder(); };
+    if (libraryRevealBtn) {
+      libraryRevealBtn.onclick = () => {
+        const root = effectiveStudyRoot();
+        if (root) window.myIDE?.shell?.showInFolder?.(root);
+      };
+    }
+    if (libraryOpenTreeBtn) {
+      libraryOpenTreeBtn.onclick = () => {
+        const target = state.libraryRoot;
+        if (!target) return;
+        closePopover();
+        void window.App?.openProject?.(target);
+      };
+    }
     const applyBaseDir = () => setStudyBaseDir(assetsBaseInputEl?.value ?? DEFAULT_STUDY_BASE);
     rootEl.querySelector('#study-base-dir-apply').onclick = applyBaseDir;
     assetsBaseInputEl.addEventListener('keydown', (e) => {
@@ -5113,6 +5473,7 @@ const StudyPanel = (() => {
   function getState() {
     const activeIdx = findActiveCueIndex(state.currentTime);
     const activeCue = activeIdx >= 0 ? state.cues[activeIdx] : null;
+    const studyRoot = effectiveStudyRoot();
     return {
       mode: state.mode,
       title: state.title,
@@ -5141,15 +5502,25 @@ const StudyPanel = (() => {
       biliPolling: !!biliPollTimer,
       filter: state.filter,
       activeCue: activeCue ? { from: activeCue.from, to: activeCue.to, time: formatTime(activeCue.from), text: activeCue.text } : null,
+      libraryMode: state.libraryMode,
+      libraryRoot: state.libraryRoot,
+      studyRoot,
+      effectiveStudyRoot: studyRoot,
+      needsLibrarySetup: state.libraryMode === 'library' && !state.libraryRoot,
       studyBaseDir: state.studyBaseDir,
       courseDir: state.courseDir,
       notesRelPath: state.notesRelPath,
+      notesAbsPath: boundNoteAbsPath || (studyRoot ? joinPath(studyRoot, state.notesRelPath) : ''),
       diagramRelPath: state.diagramRelPath,
+      diagramAbsPath: studyRoot ? joinPath(studyRoot, state.diagramRelPath) : '',
       demoRelPath: state.demoRelPath,
+      demoAbsPath: studyRoot ? joinPath(studyRoot, state.demoRelPath) : '',
       outlineRelPath: state.outlineRelPath,
+      outlineAbsPath: studyRoot ? joinPath(studyRoot, state.outlineRelPath) : '',
       framesDirRelPath: state.framesDirRelPath,
       transcriptCachePath: '.study/transcript.json',
       transcriptRelPath: state.transcriptRelPath,
+      transcriptAbsPath: studyRoot ? joinPath(studyRoot, state.transcriptRelPath) : '',
       lastFrameRelPath: state.lastFrameRelPath,
       frameCount: state.frameCount,
       boundNotePath: boundNoteAbsPath ? toRelPath(boundNoteAbsPath) : '',
@@ -5164,16 +5535,17 @@ const StudyPanel = (() => {
     if (initialized) return;
     initialized = true;
     loadAudioPrefs();
+    loadLibraryPrefs();
     renderPanelDom();
     syncCoursePaths();
     syncUi();
     renderTranscript();
-    void loadProjectStudyFiles();
+    void loadStudyRootFiles();
 
     document.addEventListener('click', (e) => {
       if (activePopover) {
-        const insidePop = recentPopEl?.contains(e.target) || assetsPopEl?.contains(e.target) || layoutPopEl?.contains(e.target) || morePopEl?.contains(e.target) || noteVideosPopEl?.contains(e.target);
-        const insideTrigger = recentBtn?.contains(e.target) || assetsBtn?.contains(e.target) || layoutBtn?.contains(e.target) || moreBtn?.contains(e.target) || noteVideosBtn?.contains(e.target);
+        const insidePop = recentPopEl?.contains(e.target) || assetsPopEl?.contains(e.target) || layoutPopEl?.contains(e.target) || morePopEl?.contains(e.target) || noteVideosPopEl?.contains(e.target) || libraryPopEl?.contains(e.target);
+        const insideTrigger = recentBtn?.contains(e.target) || assetsBtn?.contains(e.target) || layoutBtn?.contains(e.target) || moreBtn?.contains(e.target) || noteVideosBtn?.contains(e.target) || statusCourseEl?.contains(e.target);
         if (!insidePop && !insideTrigger) closePopover();
       }
       const a = e.target?.closest?.('a[href]');
@@ -5229,6 +5601,12 @@ const StudyPanel = (() => {
     } catch {}
 
     try {
+      window.myIDE?.study?.onFsChanged?.((info) => {
+        scheduleFsReload(info);
+      });
+    } catch {}
+
+    try {
       window.myIDE?.study?.onBiliDockKey?.((key) => {
         if (key === 'escape' && theaterMode) void setTheaterMode(false);
       });
@@ -5248,7 +5626,11 @@ const StudyPanel = (() => {
     toggleTheaterMode,
     setSubView,
     setStudyBaseDir,
-    onProjectChange: () => { void loadProjectStudyFiles(); },
+    effectiveStudyRoot,
+    setLibraryMode,
+    setLibraryRoot,
+    chooseLibraryFolder,
+    onProjectChange,
     onActiveFileChange,
     parseStudyFrontmatter: parseStudyYaml,
     updateStudyFrontmatter: updateMarkdownStudyFrontmatter,

@@ -580,7 +580,7 @@ ipcMain.handle('browser:translation-keys',(event,keys)=>{
 });
 const browserInteractions=require('./src/main/browser/browser-interactions').createService({directory:()=>path.join(app.getPath('userData'),'ai-browser-artifacts')});
 const browserColorScheme=require('./src/main/browser/browser-color-scheme').createService({nativeTheme,onError:error=>mainWindow?.webContents.send('browser:state',{colorSchemeError:String(error.message||error)})});
-app.on('will-quit',()=>browserColorScheme.dispose());
+app.on('will-quit',()=>{browserColorScheme.dispose();stopStudyRootWatch();});
 const browserFullscreen=require('./src/main/browser/browser-fullscreen').createService({getWindow:()=>mainWindow,headless:HIDDEN_WINDOW});
 ipcMain.handle('browser:fullscreen', (e,enabled)=>{
   try{if(!mainWindow||e.sender!==mainWindow.webContents)throw Error('只能由MyIDE窗口操作浏览器全屏');return browserFullscreen.set(enabled);}catch(error){return {error:error.message};}
@@ -934,7 +934,11 @@ ipcMain.handle('app:getVersion', () => app.getVersion());
 
 // ---------- IPC：文件系统 ----------
 ipcMain.handle('fs:openFolder', async (_event, purpose) => {
-  const title = purpose === 'new-project-parent' ? '选择新项目的上级文件夹' : '打开文件夹';
+  const title = purpose === 'new-project-parent'
+    ? '选择新项目的上级文件夹'
+    : purpose === 'study'
+      ? '选择独立学习库文件夹'
+      : '打开文件夹';
   const r = await dialog.showOpenDialog(mainWindow, { title, properties: ['openDirectory'] });
   if (r.canceled || !r.filePaths.length) return null;
   const p = path.normalize(r.filePaths[0]);
@@ -1382,6 +1386,55 @@ ipcMain.handle('study:bili-capture', async (event, targetUrl) => {
     return { ok: true, dataUrl: img.toDataURL(), width: size.width, height: size.height };
   } catch (e) {
     return { ok: false, error: '截取 B 站画面失败：' + (e?.message || e) };
+  }
+});
+
+let studyRootWatcher = null;
+let studyRootWatchTimer = null;
+let studyWatchedRoot = '';
+function stopStudyRootWatch() {
+  if (studyRootWatchTimer) {
+    clearTimeout(studyRootWatchTimer);
+    studyRootWatchTimer = null;
+  }
+  if (studyRootWatcher) {
+    try { studyRootWatcher.close(); } catch {}
+    studyRootWatcher = null;
+  }
+  studyWatchedRoot = '';
+}
+ipcMain.handle('study:watch-root', (event, rootPath) => {
+  if (mainWindow && event.sender !== mainWindow.webContents) {
+    return { ok: false, watching: '', error: '窗口不可用' };
+  }
+  stopStudyRootWatch();
+  const raw = typeof rootPath === 'string' ? rootPath.trim() : '';
+  if (!raw) return { ok: true, watching: '' };
+  const target = path.resolve(raw);
+  try {
+    if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) {
+      return { ok: false, watching: '', error: '学习库目录不存在' };
+    }
+    const WATCH_IGNORE = new Set(['.git', 'node_modules', '.obsidian', '.cache', '__pycache__', '.turbo']);
+    studyWatchedRoot = target;
+    studyRootWatcher = fs.watch(target, { recursive: true }, (_evt, filename) => {
+      const rel = String(filename || '').replace(/\\/g, '/');
+      const segs = rel.split('/');
+      if (segs.some((s) => WATCH_IGNORE.has(s))) return;
+      clearTimeout(studyRootWatchTimer);
+      studyRootWatchTimer = setTimeout(() => {
+        studyRootWatchTimer = null;
+        if (studyWatchedRoot !== target) return;
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('study:fs-changed', { root: target, path: rel });
+        }
+      }, 260);
+    });
+    studyRootWatcher.on('error', () => {}); // 防目录被删或权限变更导致未捕获异常
+    return { ok: true, watching: target };
+  } catch (e) {
+    stopStudyRootWatch();
+    return { ok: false, watching: '', error: e?.message || '监听学习库失败' };
   }
 });
 

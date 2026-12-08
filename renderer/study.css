@@ -114,6 +114,39 @@
   flex-shrink: 0;
 }
 
+/* 独立学习库首步引导条（仅未选独立目录时展示，选定即消失） */
+.study-library-guide {
+  margin: 2px 8px 4px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-input));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.study-library-guide.hidden {
+  display: none;
+}
+
+.study-library-guide-txt {
+  font-size: 0.85em;
+  color: var(--text-bright);
+  line-height: 1.35;
+}
+
+.study-library-guide-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
 .study-note-pill {
   height: 22px;
   min-width: 0;
@@ -1152,6 +1185,16 @@
   display: none;
 }
 
+.study-popover.study-popover-bottom {
+  top: auto;
+  bottom: 28px;
+}
+
+.study-lib-full-btn {
+  width: 100%;
+  justify-content: center;
+}
+
 .study-pop-head {
   padding: 6px 10px;
   font-size: 0.85em;
@@ -1510,6 +1553,49 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.study-status-lib-btn {
+  border: 0;
+  border-radius: 4px;
+  padding: 1px 5px;
+  margin: -1px -5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 60%;
+  min-width: 0;
+  cursor: pointer;
+  transition: background-color .12s, color .12s;
+}
+
+.study-status-lib-btn svg.ic {
+  width: 12px;
+  height: 12px;
+  opacity: .82;
+}
+
+.study-status-lib-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-bright);
+}
+
+.study-status-lib-btn[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+
+.study-status-lib-btn.is-unset {
+  color: var(--yellow);
+}
+
+.study-status-lib-lbl {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ---------- 应用内剧场放大播放层（半透明暗幕 + 居中纯播放器大画布 + 顶部控制条） ---------- */

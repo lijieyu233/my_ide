@@ -31,7 +31,11 @@ function createFixture(options = {}) {
   const biliDockCalls = [];
   const browserCalls = [];
   const shellCalls = [];
+  const openProjectCalls = [];
+  const openFolderCalls = [];
+  const watchRootCalls = [];
   const fsChangedCbs = [];
+  const studyFsChangedCbs = [];
   const onBiliDockKeyCbs = [];
   let biliStateCalls = 0;
   let workbenchLayout = 'default';
@@ -84,6 +88,12 @@ function createFixture(options = {}) {
     getTool() { return this.tool; },
     getPageContext() { return { id: 'project', projectContext: true }; },
     showAi() { this.aiOpen = true; },
+    async openProject(p) {
+      openProjectCalls.push(p);
+      this.root = p;
+      await w.StudyPanel?.onProjectChange?.(p);
+      return true;
+    },
     getWorkbenchLayout() { return workbenchLayout; },
     setWorkbenchLayout(next) {
       workbenchLayout = next || 'default';
@@ -121,6 +131,11 @@ function createFixture(options = {}) {
       showInFolder: (p) => shellCalls.push(p),
     },
     fs: {
+      openFolder: async (purpose) => {
+        openFolderCalls.push(purpose);
+        if (options.openFolderOverride) return options.openFolderOverride(purpose);
+        return options.pickedFolder ?? 'D:\\MyStudyLib';
+      },
       mkdir: async () => ({ ok: true }),
       readDir: async (dir) => {
         const prefix = normKey(dir).replace(/\\+$/, '') + '\\';
@@ -222,6 +237,14 @@ function createFixture(options = {}) {
         return { ok: true };
       },
       onBiliDockKey: (cb) => { if (typeof cb === 'function') onBiliDockKeyCbs.push(cb); },
+      watchRoot: async (dir) => {
+        watchRootCalls.push(dir);
+        return { ok: true, watching: dir };
+      },
+      onFsChanged: (cb) => {
+        if (typeof cb === 'function') studyFsChangedCbs.push(cb);
+        return () => {};
+      },
     },
     ai: {
       workbenchVerify: async () => ({ ok: true }),
@@ -237,6 +260,13 @@ function createFixture(options = {}) {
         },
       },
     });
+  }
+
+  if (!options.freshLibrary) {
+    w.localStorage.setItem('myide-study-library-mode:v1', options.libraryMode ?? 'project');
+    if (options.libraryRoot) {
+      w.localStorage.setItem('myide-study-library-root:v1', options.libraryRoot);
+    }
   }
 
   for (const file of ['ai-workbench-tools.js', 'ai-workbench.js', 'study.js', 'ai-workbench-study.js']) {
@@ -255,8 +285,10 @@ function createFixture(options = {}) {
 
   return {
     w, d, files, binaryFiles, openedFiles, toasts, aiCalls, biliSeeks, biliRates,
-    biliSubCalls, biliDockCalls, browserCalls, shellCalls, getBiliStateCalls: () => biliStateCalls,
+    biliSubCalls, biliDockCalls, browserCalls, shellCalls, openProjectCalls, openFolderCalls, watchRootCalls,
+    getBiliStateCalls: () => biliStateCalls,
     triggerFsChanged: (info) => fsChangedCbs.forEach((cb) => cb(info)),
+    triggerStudyFsChanged: (info) => studyFsChangedCbs.forEach((cb) => cb(info)),
     triggerBiliDockKey: (key) => onBiliDockKeyCbs.forEach((cb) => cb(key)),
     normKey, close: () => { w.StudyPanel.syncVisible(false); w.close(); },
   };
@@ -1387,8 +1419,184 @@ async function runTest(name, fn, options) {
     assert(/replaceTabContent/.test(viewerJs), 'viewer.js 暴露 replaceTabContent');
     assert(/ensureBackgroundTab/.test(browserJs), 'browser.js 暴露 ensureBackgroundTab');
     assert(/study:bili-open-background/.test(mainJs) && /biliOpenBackground:/.test(preloadJs), 'main.js / preload.js 支持 B 站后台标签定位');
+    assert(/study:watch-root/.test(mainJs) && /study:fs-changed/.test(mainJs) && /purpose === 'study'/.test(mainJs), 'main.js 注册 study:watch-root、study:fs-changed 与 openFolder study 分支');
+    assert(/watchRoot:/.test(preloadJs) && /onFsChanged:/.test(preloadJs), 'preload.js 暴露 study.watchRoot 与 study.onFsChanged');
     assert(!/#fff\b|#000\b|#0a0c10\b/i.test(cssSrc), 'study.css 新增样式仍严禁硬编码主题颜色');
   });
+
+  await runTest('未设独立学习库时显示顶部引导且绝不污染 App.root，选择文件夹后永久记忆并消失', async ({ w, d, files, binaryFiles, openFolderCalls, watchRootCalls, normKey }) => {
+    const initState = w.StudyPanel.getState();
+    assert.equal(initState.libraryMode, 'library', '默认启用独立学习库模式');
+    assert.equal(initState.libraryRoot, '', '初始未设置独立学习库路径');
+    assert.equal(initState.effectiveStudyRoot, '', '未设置学习库时 effectiveStudyRoot 返回空串');
+    assert.equal(initState.needsLibrarySetup, true);
+
+    const guide = d.getElementById('study-library-guide');
+    assert(!guide.classList.contains('hidden'), '未设学习库时在顶部展示轻引导');
+    assert(guide.textContent.includes('先选一个专属学习文件夹'));
+    assert(d.getElementById('study-status-course').textContent.includes('学习库 · 未选择'));
+
+    // 未设学习库时即便导入视频/速记/截帧/打开笔记，绝不静默写入顶层代码项目 App.root
+    await w.StudyPanel.importLocalVideo();
+    await w.StudyPanel.addQuickNote('未选库时不写入代码库');
+    await w.StudyPanel.captureFrame({ save: true });
+    const openRes = await w.StudyPanel.openOrCreateArtifact('notes');
+    assert.equal(openRes.ok, false);
+    assert.equal(
+      [...files.keys(), ...binaryFiles.keys()].some((k) => k.startsWith(normKey('D:\\study_proj\\'))),
+      false,
+      '未设学习库时绝不向 App.root 写入任何文件污染 Git'
+    );
+
+    // 点击主按钮「选择文件夹」完成引导并持久化
+    d.getElementById('study-guide-pick').click();
+    await tick(25);
+    assert.deepEqual(openFolderCalls, ['study'], '调用 window.myIDE.fs.openFolder("study")');
+    assert(guide.classList.contains('hidden'), '选定学习文件夹后引导条立即消失');
+    assert.equal(w.localStorage.getItem('myide-study-library-mode:v1'), 'library');
+    assert.equal(w.localStorage.getItem('myide-study-library-root:v1'), 'D:\\MyStudyLib');
+    assert.equal(watchRootCalls.at(-1), 'D:\\MyStudyLib', '自动挂载独立学习库目录监听');
+    assert(d.getElementById('study-status-course').textContent.includes('学习库 · MyStudyLib'));
+    assert(files.has(normKey('D:\\MyStudyLib\\.study\\source.json')), '学习元数据写入独立学习库');
+    assert.equal(
+      [...files.keys(), ...binaryFiles.keys()].some((k) => k.startsWith(normKey('D:\\study_proj\\'))),
+      false,
+      '选定学习库后仍不污染 App.root'
+    );
+  }, { freshLibrary: true, pickedFolder: 'D:\\MyStudyLib' });
+
+  await runTest('独立学习库下 onProjectChange 不打断学习现场，普通代码文件不干扰且兼容 study: Frontmatter', async ({ w, files, normKey }) => {
+    await w.StudyPanel.setLibraryRoot('D:\\MyStudyLib');
+    await w.StudyPanel.importLocalVideo('D:\\courses\\lecture1.mp4');
+    await w.StudyPanel.seek(185);
+
+    // 切换顶层代码项目（包含清空到无项目）：library 模式下完全不干扰当前学习现场
+    w.App.root = 'D:\\another_code_repo';
+    await w.StudyPanel.onProjectChange();
+    w.App.root = '';
+    await w.StudyPanel.onProjectChange();
+
+    let st = w.StudyPanel.getState();
+    assert.equal(st.sourcePath, 'D:\\courses\\lecture1.mp4', '切换代码项目不清空当前视频');
+    assert.equal(st.currentTime, 185, '切换代码项目不重置播放进度');
+    assert.equal(st.totalCues, 3, '切换代码项目不清空字幕');
+    assert.equal(st.effectiveStudyRoot, 'D:\\MyStudyLib');
+
+    // 打开普通代码文件不打断当前学习库
+    await w.StudyPanel.onActiveFileChange({ path: 'D:\\another_code_repo\\src\\index.js', name: 'index.js', content: 'console.log(1);' });
+    st = w.StudyPanel.getState();
+    assert.equal(st.sourcePath, 'D:\\courses\\lecture1.mp4');
+    assert.equal(st.currentTime, 185);
+
+    // 打开带 study: Frontmatter 的 .md 正常恢复，再切回普通代码文件不打断
+    const notePath = 'D:\\another_code_repo\\docs\\video-note.md';
+    const noteContent = w.StudyPanel.updateStudyFrontmatter('# 笔记\n', {
+      active: 'v1',
+      videos: [{ id: 'v1', title: 'B站关联课', mode: 'bilibili', url: 'https://www.bilibili.com/video/BV1Test123456', courseDir: 'study/bili1', lastTime: 220 }],
+    }).text;
+    files.set(normKey(notePath), noteContent);
+    await w.StudyPanel.onActiveFileChange({ path: notePath, name: 'video-note.md', content: noteContent });
+    st = w.StudyPanel.getState();
+    assert.equal(st.mode, 'bilibili');
+    assert.equal(st.currentTime, 220);
+
+    await w.StudyPanel.onActiveFileChange({ path: 'D:\\another_code_repo\\README.md', name: 'README.md', content: '# README' });
+    assert.equal(w.StudyPanel.getState().mode, 'bilibili', '切到普通 md 不打断恢复的学习源');
+    assert.equal(w.StudyPanel.getState().effectiveStudyRoot, 'D:\\MyStudyLib');
+  }, { freshLibrary: true });
+
+  await runTest('独立学习库下速记/笔记/截帧/大纲落盘及打开均以 libraryRoot 为根，askAi 补齐绝对路径上下文', async ({ w, d, files, binaryFiles, openedFiles, aiCalls, normKey }) => {
+    await w.StudyPanel.setLibraryRoot('D:\\MyStudyLib');
+    w.App.root = 'D:\\code_repo';
+    const codeReadme = 'D:\\code_repo\\README.md';
+    files.set(normKey(codeReadme), '# 代码仓库 README\n');
+    w.Viewer.activeTab = { id: 'tab-code', path: codeReadme, name: 'README.md', content: '# 代码仓库 README\n' };
+
+    await w.StudyPanel.syncFromBilibili();
+    await w.StudyPanel.fetchBilibiliSubtitles();
+    await w.StudyPanel.seek(340);
+
+    // 速记不得写入代码仓库 README.md，必须写入 libraryRoot 课程 notes.md
+    const qRes = await w.StudyPanel.addQuickNote('独立学习库速记内容');
+    assert.equal(qRes.ok, true);
+    assert.equal(files.get(normKey(codeReadme)), '# 代码仓库 README\n', '速记不污染代码仓库的 README.md');
+    const libNotesAbs = 'D:\\MyStudyLib\\study\\Transformer-原理精讲-123456\\notes.md';
+    assert(files.get(normKey(libNotesAbs)).includes('独立学习库速记内容'), '速记写入独立学习库 notes.md');
+
+    // 截帧、大纲、Viewer.openFile 打开均以 libraryRoot 为根
+    const cap = await w.StudyPanel.insertFrameIntoNotes();
+    assert.equal(cap.ok, true);
+    assert(cap.absPath.startsWith('D:\\MyStudyLib\\study\\Transformer-原理精讲-123456\\frames\\'));
+    assert(binaryFiles.has(normKey(cap.absPath)), '截帧 PNG 写入独立学习库');
+
+    await w.StudyPanel.generateQuickOutline();
+    const libOutlineAbs = 'D:\\MyStudyLib\\study\\Transformer-原理精讲-123456\\outline.json';
+    assert(files.has(normKey(libOutlineAbs)), '大纲写入独立学习库 outline.json');
+
+    await w.StudyPanel.openOrCreateArtifact('notes');
+    assert.equal(normKey(openedFiles.at(-1)), normKey(libNotesAbs), 'Viewer.openFile 打开独立学习库笔记');
+    await w.StudyPanel.openOrCreateArtifact('drawio');
+    const libDiagramAbs = 'D:\\MyStudyLib\\study\\Transformer-原理精讲-123456\\diagram.drawio';
+    assert.equal(normKey(openedFiles.at(-1)), normKey(libDiagramAbs), 'Viewer.openFile 打开独立学习库图表');
+
+    // askAi 携带 studyRoot 与绝对路径上下文及提示词
+    await w.StudyPanel.askAi('outline');
+    const outlineCall = aiCalls.at(-1);
+    const outlinePayload = JSON.parse(outlineCall.attachment.content);
+    assert.equal(outlinePayload.studyRoot, 'D:\\MyStudyLib');
+    assert.equal(normKey(outlinePayload.notesAbsPath), normKey(libNotesAbs));
+    assert.equal(normKey(outlinePayload.outlineAbsPath), normKey(libOutlineAbs));
+    assert.equal(normKey(outlinePayload.transcriptAbsPath), normKey('D:\\MyStudyLib\\study\\Transformer-原理精讲-123456\\transcript.json'));
+    assert.equal(normKey(outlinePayload.diagramAbsPath), normKey(libDiagramAbs));
+    assert(outlineCall.prompt.includes(libOutlineAbs), 'askAi 提示词包含独立学习库绝对路径');
+  }, { freshLibrary: true });
+
+  await runTest('底部状态栏学习库弹层、study:fs-changed 刷新大纲与切回跟随当前项目模式', async ({ w, d, files, shellCalls, openProjectCalls, watchRootCalls, triggerFsChanged, triggerStudyFsChanged, normKey }) => {
+    await w.StudyPanel.setLibraryRoot('D:\\MyStudyLib');
+    await w.StudyPanel.importLocalVideo();
+
+    const statusBtn = d.getElementById('study-status-course');
+    const libPop = d.getElementById('study-library-pop');
+    assert(statusBtn.textContent.includes('学习库 · MyStudyLib'));
+    statusBtn.click();
+    assert(!libPop.classList.contains('hidden'), '点击底栏学习库入口弹出轻量 popover');
+    assert.equal(d.getElementById('study-lib-full-path').textContent, 'D:\\MyStudyLib');
+
+    d.getElementById('study-lib-reveal').click();
+    assert.equal(shellCalls.at(-1), 'D:\\MyStudyLib', '支持在资源管理器打开学习库');
+
+    d.getElementById('study-lib-open-tree').click();
+    assert.equal(openProjectCalls.at(-1), 'D:\\MyStudyLib', '支持在左侧文件树打开此学习库');
+    assert(libPop.classList.contains('hidden'), '执行跳转后自动关闭弹层');
+
+    // study:fs-changed 触发独立学习库大纲刷新，非当前根的 fs:changed 忽略
+    w.StudyPanel.setSubView('outline');
+    assert.equal(w.StudyPanel.getState().outlineCount, 0);
+    files.set(normKey('D:\\MyStudyLib\\study\\lecture1\\outline.json'), JSON.stringify({
+      generatedBy: 'ai',
+      sections: [
+        { from: 0, to: 180, title: '第一节：背景动机' },
+        { from: 180, to: 420, title: '第二节：核心机制' },
+      ],
+    }));
+    triggerFsChanged({ root: 'D:\\other_code_proj' });
+    await tick(400);
+    assert.equal(w.StudyPanel.getState().outlineCount, 0, '非当前学习库目录变动不误触发');
+
+    triggerStudyFsChanged({ root: 'D:\\MyStudyLib', path: 'study/lecture1/outline.json' });
+    await tick(420);
+    assert.equal(w.StudyPanel.getState().outlineCount, 2, 'study:fs-changed 防抖刷新独立学习库大纲');
+
+    // 切回「跟随当前项目」模式并关闭独立 watcher
+    w.App.root = 'D:\\proj_follow';
+    statusBtn.click();
+    libPop.querySelector('[data-lib-mode="project"]').click();
+    await tick(20);
+    assert.equal(w.StudyPanel.getState().libraryMode, 'project');
+    assert.equal(w.StudyPanel.getState().effectiveStudyRoot, 'D:\\proj_follow');
+    assert.equal(watchRootCalls.at(-1), '', '切回跟随当前项目时关闭独立学习库 watcher');
+    assert(statusBtn.textContent.includes('当前项目 · proj_follow'));
+  }, { freshLibrary: true });
 
   console.log('学习工作台 ' + passed + ' 通过 / 0 失败');
 })().catch((err) => {
