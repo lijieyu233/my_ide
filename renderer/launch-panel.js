@@ -57,18 +57,53 @@ const LaunchPanel = (() => {
     const value = outcomes.get(id);
     return value && !value.ok ? labels[value.kind] + '失败：' + value.error : '';
   }
+  const ICO_INFO = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.8"/><path d="M8 7.2v3.6M8 5.2h.01"/></svg>';
+  const ICO_MORE = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="12.5" cy="8" r="1"/></svg>';
+  const ICO_COPY = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8" height="8" rx="1.3"/><path d="M10.5 5V3.5A1.2 1.2 0 0 0 9.3 2.3H3.5A1.2 1.2 0 0 0 2.3 3.5v5.8a1.2 1.2 0 0 0 1.2 1.2H5"/></svg>';
+  let configPopOpen = false;
+  function setConfigPop(open) {
+    configPopOpen = !!open;
+    const meta = q('lm-meta'), btn = q('lm-config-toggle');
+    if (meta) meta.classList.toggle('lm-meta-open', configPopOpen);
+    if (btn) btn.setAttribute('aria-expanded', String(configPopOpen));
+  }
+  function classifyLogLine(record) {
+    const t = String(record && record.text || '');
+    const s = t.trimStart();
+    if (!s) return 'lm-log-line';
+    if (/^\$\s+/.test(s)) return 'lm-log-line lm-line-cmd';
+    if (/(?:^|\b)(?:ERROR|ERR!|FATAL|EADDRINUSE|EACCES|ENOENT|Traceback|UnhandledPromiseRejection|Exception)(?:\b|:)/i.test(s)
+      || /exited with code\s+[1-9]/i.test(s)) return 'lm-log-line lm-line-err';
+    if (/(?:^|\b)(?:WARN|WARNING|DEPRECATED)(?:\b|:)/i.test(s)) return 'lm-log-line lm-line-warn';
+    if (/^(?:\[[^\]]+\]\s*)?INFO(?:\b|:)/i.test(s) || /^✓|^\s*ready in\b/i.test(s)) return 'lm-log-line lm-line-info';
+    if (/^\*\s+/.test(s) || /^scrcpy\s+\d/i.test(s)) return 'lm-log-line lm-line-dim';
+    return 'lm-log-line';
+  }
   function installOperationUI() {
     const text = document.createElement('span'); text.id = 'lm-state'; text.setAttribute('role', 'status');
     q('lm-name').parentElement.append(text);
     const notice = document.createElement('div'); notice.id = 'lm-operation'; notice.className = 'launch-operation'; notice.hidden = true;
-    notice.innerHTML = '<span id="lm-operation-text" role="status"></span><button id="lm-operation-retry" class="lp-foot-btn" hidden>重试操作</button>';
+    notice.innerHTML = '<span id="lm-operation-text" role="status"></span><button id="lm-operation-retry" class="lp-foot-btn" hidden>重试操作</button><button id="lm-operation-dismiss" type="button" class="lm-op-x" aria-label="收起提示" title="收起提示">×</button>';
     q('lm-meta').before(notice);
     const global = document.createElement('div'); global.id = 'launch-operation-summary'; global.className = 'launch-operation'; global.hidden = true;
     global.innerHTML = '<span id="launch-summary-text" role="status"></span><button id="launch-status-retry" class="lp-foot-btn" hidden>重试读取</button><button id="launch-batch-retry" class="lp-foot-btn" hidden>重试失败项</button><details id="launch-batch-details" hidden><summary>逐项结果</summary><div id="launch-batch-items"></div></details>';
     q('launch-body').before(global);
+    const cfgBtn = document.createElement('button');
+    cfgBtn.id = 'lm-config-toggle';
+    cfgBtn.type = 'button';
+    cfgBtn.className = 'lp-foot-btn lm-cfg-btn';
+    cfgBtn.title = '查看启动命令、工作目录与后端地址';
+    cfgBtn.setAttribute('aria-expanded', 'false');
+    cfgBtn.innerHTML = ICO_INFO + '<span>配置</span>';
+    cfgBtn.onclick = (ev) => { ev.stopPropagation(); closeEntryMore(); setConfigPop(!configPopOpen); };
     const more = document.createElement('details'); more.className = 'launch-entry-more';
-    more.innerHTML = '<summary class="lp-foot-btn">更多操作</summary>';
-    q('lm-edit').before(more); more.append(q('lm-edit'), q('lm-del'));
+    more.innerHTML = '<summary class="lp-foot-btn" title="更多操作（编辑 / 删除）" aria-label="更多操作">' + ICO_MORE + '</summary>';
+    q('lm-edit').before(cfgBtn, more); more.append(q('lm-edit'), q('lm-del'));
+    q('lm-operation-dismiss').onclick = () => {
+      const e = byId(selectedId);
+      if (e) { const v = outcomes.get(e.id); if (v && v.ok) outcomes.delete(e.id); }
+      q('lm-operation').hidden = true;
+    };
     q('lm-operation-retry').onclick = () => { const e = byId(selectedId), value = e && outcomes.get(e.id); if (e && value && !value.ok) value.kind === 'delete' ? removeEntry(e.id) : act(e, value.kind); };
     q('launch-status-retry').onclick = async () => {
       if (configError) { await load(); return; }
@@ -95,17 +130,36 @@ const LaunchPanel = (() => {
     const e = byId(selectedId), pending = e && (operations.get(e.id) || stOf(e.id).operation), caps = e && capabilities(e);
     setText('lm-state', e ? stateText(e) : '');
     if (e) {
+      const s = stOf(e.id), value = outcomes.get(e.id);
+      const summary = cardStatus(e);
+      const stEl = q('lm-state');
+      if (stEl) stEl.dataset.tone = summary.tone;
+      const isRun = detectedRunning(s) || showStopAct(s, caps);
       q('lm-start').disabled = !!pending || configBusy || !caps.start;
       q('lm-stop').disabled = !!pending || configBusy || !caps.stop;
       q('lm-restart').disabled = !!pending || configBusy || !caps.stop;
       q('lm-edit').disabled = !!pending || blockedConfig();
       q('lm-del').disabled = !!pending || blockedConfig();
       q('lm-open').disabled = !resolvedOpenUrl(e);
-      const s = stOf(e.id), value = outcomes.get(e.id);
-      const details = [failureText(e.id), statusError && '状态暂不可用',
-        s.evidenceError, s.readiness && (s.readiness.reason || (s.readiness.state === 'timed-out' ? '在' + s.readiness.timeoutSeconds + '秒内未确认就绪；可继续查看日志，或手动停止/重启。' : '')), value && value.ok && value.message].filter(Boolean);
-      setText('lm-operation-text', details.join('；')); q('lm-operation').hidden = !details.length;
+      // 方案 B 按钮减噪：运行中收起灰掉的「启动」，停止态收起灰掉的「停止/重启」，无地址收起灰掉的「打开」（DOM 与 disabled 属性照常维护）
+      q('lm-start').classList.toggle('lm-act-dim-hide', isRun && q('lm-start').disabled);
+      q('lm-stop').classList.toggle('lm-act-dim-hide', !isRun && q('lm-stop').disabled);
+      q('lm-restart').classList.toggle('lm-act-dim-hide', !isRun && q('lm-restart').disabled);
+      q('lm-open').classList.toggle('lm-act-dim-hide', !resolvedOpenUrl(e));
+      const errParts = [failureText(e.id), statusError && '状态暂不可用',
+        s.evidenceError, s.readiness && (s.readiness.reason || (s.readiness.state === 'timed-out' ? '在' + s.readiness.timeoutSeconds + '秒内未确认就绪；可继续查看日志，或手动停止/重启。' : ''))].filter(Boolean);
+      const okMsg = value && value.ok && value.message ? value.message : '';
+      const details = [...errParts, okMsg].filter(Boolean);
+      const opEl = q('lm-operation');
+      setText('lm-operation-text', details.join('；'));
+      // 纯成功回执（无错误且非异常）在状态已确认运行或停止后不霸占整行，仅以轻量 info 态按需浮现
+      const infoOnly = !errParts.length && !!okMsg;
+      const settledOk = infoOnly && ((value.kind === 'start' && detectedRunning(s)) || (value.kind === 'stop' && !detectedRunning(s)));
+      opEl.dataset.tone = errParts.length ? 'error' : 'info';
+      opEl.classList.toggle('lm-op-settled', settledOk);
+      opEl.hidden = !details.length;
       q('lm-operation-retry').hidden = !(value && !value.ok); q('lm-operation-retry').disabled = !!pending || blockedConfig();
+      if (q('lm-operation-dismiss')) q('lm-operation-dismiss').hidden = !infoOnly;
     } else q('lm-operation').hidden = true;
     for (const id of ['launch-start-all', 'launch-stop-all']) if (q(id)) q(id).disabled = !!batch || blockedConfig() || !!operations.size || !!statusError;
     for (const id of ['launch-add', 'launch-import', 'launch-dialog-ok', 'lm-empty-add']) if (q(id)) q(id).disabled = blockedConfig() || !!operations.size;
@@ -239,6 +293,8 @@ const LaunchPanel = (() => {
       const text = messages.join(' ');
       if (q('lm-log-status').textContent !== text) q('lm-log-status').textContent = text;
       q('lm-log-notice').hidden = !text;
+      const toolsEl = q('launch-main')?.querySelector('.lm-log-tools');
+      if (toolsEl) toolsEl.classList.toggle('lm-tools-expanded', !q('lm-log-find').hidden || !q('lm-log-notice').hidden);
     }
     function paint(view, savedAnchor = anchor(), savedSelection = selection()) {
       if (current !== view || !visible()) return;
@@ -249,7 +305,9 @@ const LaunchPanel = (() => {
       let cursor = el.firstChild;
       rows.forEach((record, index) => {
         const key = String(record.seq); let row = old.get(key);
-        if (!row) { row = document.createElement('span'); row.dataset.logSeq = key; row.className = 'lm-log-line'; }
+        if (!row) { row = document.createElement('span'); row.dataset.logSeq = key; }
+        const cls = classifyLogLine(record);
+        if (row.className !== cls) row.className = cls;
         const offset = hit && hit.seq === record.seq ? hit.offset : -1;
         const length = offset >= 0 ? hit.length : 0;
         const newline = index < rows.length - 1 ? '\n' : '';
@@ -352,7 +410,7 @@ const LaunchPanel = (() => {
       if (installed || !q('lm-log')) return; installed = true;
       const toolbar = document.createElement('div'); toolbar.className = 'lm-log-tools';
       const icon = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.5" cy="6.5" r="3.5"/><path d="m9 9 4 4"/></svg>';
-      toolbar.innerHTML = '<div class="lm-log-bar"><button id="lm-find" type="button">' + icon + '查找</button><button id="lm-latest" type="button" aria-pressed="true">暂停跟随</button><button id="lm-copy" type="button" title="复制当前显示的缓冲输出，截断时不是完整历史">复制全部</button><details class="lm-log-more"><summary>更多</summary><button id="lm-clear" type="button" title="只清空本终端的输出，不停止程序">清空输出</button></details></div>'
+      toolbar.innerHTML = '<div class="lm-log-bar"><button id="lm-find" type="button" title="查找日志 (Ctrl+F)">' + icon + '<span>查找</span></button><button id="lm-latest" type="button" aria-pressed="true">暂停跟随</button><button id="lm-copy" type="button" title="复制当前显示的缓冲输出，截断时不是完整历史">' + ICO_COPY + '<span>复制</span></button><details class="lm-log-more"><summary title="更多日志操作" aria-label="更多日志操作">' + ICO_MORE + '</summary><button id="lm-clear" type="button" title="只清空本终端的输出，不停止程序">清空输出</button></details></div>'
         + '<div id="lm-log-find" class="lm-log-find" hidden><input id="lm-log-query" type="search" aria-label="查找当前运行缓冲区" placeholder="查找当前运行缓冲区" autocomplete="off"><label><input id="lm-log-case" type="checkbox">区分大小写</label><button id="lm-log-prev" type="button" title="上一处（Shift+Enter）">上一处</button><button id="lm-log-next" type="button" title="下一处（Enter）">下一处</button><output id="lm-log-count" aria-live="off"></output><button id="lm-log-close" type="button" class="x" aria-label="关闭日志查找" title="关闭日志查找"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>'
         + '<div id="lm-log-notice" class="lm-log-notice" hidden><span id="lm-log-status" role="status" aria-live="polite"></span><button id="lm-log-retry" type="button" hidden>重试读取</button></div>';
       q('launch-main').insertBefore(toolbar, q('launch-main').querySelector('.launch-logview'));
@@ -390,6 +448,7 @@ const LaunchPanel = (() => {
         if (blocked() || composing || ev.isComposing || ev.keyCode === 229) return;
         if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'f') { if (!current) return; ev.preventDefault(); ev.stopPropagation(); find(true); }
         else if (ev.key === 'Escape' && current && current.searchOpen) { ev.preventDefault(); ev.stopPropagation(); find(false); }
+        else if (ev.key === 'Escape' && configPopOpen) { ev.preventDefault(); ev.stopPropagation(); setConfigPop(false); }
         else if (ev.key === 'Enter' && ev.target === q('lm-log-query')) { ev.preventDefault(); ev.stopPropagation(); move(ev.shiftKey ? -1 : 1); }
       });
       el.addEventListener('scroll', () => {
@@ -509,6 +568,7 @@ const LaunchPanel = (() => {
     if (nextEntryId !== renderedEntryId) {
       renderedEntryId = nextEntryId;
       closeEntryMore();
+      setConfigPop(false);
     }
     const name = q('lm-name'), port = q('lm-port'), dot = q('lm-dot'), meta = q('lm-meta');
     if (!e) {
@@ -550,11 +610,27 @@ const LaunchPanel = (() => {
     dot.title = stateText(e);
     q('lm-open').style.display = '';
     q('lm-open').title = resolvedOpenUrl(e) || '未配置打开页面的地址或端口';
-    // 展开全文可以原生选择复制；轮询不重建details，保住用户展开状态与选区。
+    // 方案 B 配置弹层：点击顶栏「配置」展开；内置一键复制且支持原生选区复制，轮询不重建 details 以保住展开态与选区。
     const values = [e.command, e.cwd || '—', e.apiOrigin || (cfg.apiOrigins[0] || '—')];
     if (meta.dataset.values !== JSON.stringify(values)) {
       meta.dataset.values = JSON.stringify(values);
-      meta.innerHTML = values.map((value, i) => '<details><summary>' + ['命令', '目录', '后端'][i] + '</summary><div>' + esc(value) + '</div></details>').join('');
+      const labelsMeta = ['启动命令', '工作目录', '后端地址'];
+      meta.innerHTML = values.map((value, i) => '<details class="lm-pop-row" open>'
+        + '<summary class="lm-pop-head"><span class="lm-pop-k">' + labelsMeta[i] + '</span>'
+        + (value && value !== '—' ? '<button type="button" class="lm-pop-copy" data-copy-idx="' + i + '" title="复制' + labelsMeta[i] + '">' + ICO_COPY + '<span>复制</span></button>' : '')
+        + '</summary><div class="lm-pop-v">' + esc(value) + '</div></details>').join('');
+      meta.querySelectorAll('.lm-pop-copy').forEach((bt) => {
+        bt.onclick = async (ev) => {
+          ev.stopPropagation();
+          const idx = Number(bt.dataset.copyIdx);
+          const v = values[idx] || '';
+          try {
+            if (window.myIDE?.clip?.copy) await window.myIDE.clip.copy(v);
+            else if (window.MI?.copyText) await MI.copyText(v);
+            toast('已复制' + labelsMeta[idx], 'ok');
+          } catch {}
+        };
+      });
     }
     refreshOperationUI();
     logReader.show(e.id);
@@ -879,6 +955,7 @@ const LaunchPanel = (() => {
 
     document.addEventListener('click', (ev) => {
       if (!ev.target.closest('details.launch-entry-more')) closeEntryMore();
+      if (configPopOpen && !ev.target.closest('#lm-meta') && !ev.target.closest('#lm-config-toggle')) setConfigPop(false);
     });
 
     const form = q('launch-form');

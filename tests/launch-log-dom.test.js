@@ -144,6 +144,31 @@ const test = async (name, run) => { await run(); passed++; console.log('  ok ' +
       f.values.a = snapshot(['新运行'], 1, 'new-generation', 'new-run'); await f.refresh();
       assert.equal(f.el.textContent, '新运行'); assert.notEqual(f.el.firstElementChild, oldRow);
     });
+    await test('方案B：配置弹层一键复制、日志语义着色不污染文本、悬浮工具条按需展开', async () => {
+      const lines = ['$ start-usb.cmd', '* daemon started', 'INFO: device ready', 'WARN: port busy', 'ERROR: bind failed'];
+      const f = await fixture(snapshot(lines));
+      assert.equal(f.el.textContent, lines.join('\n'));
+      assert(f.el.children[0].classList.contains('lm-line-cmd'));
+      assert(f.el.children[1].classList.contains('lm-line-dim'));
+      assert(f.el.children[2].classList.contains('lm-line-info'));
+      assert(f.el.children[3].classList.contains('lm-line-warn'));
+      assert(f.el.children[4].classList.contains('lm-line-err'));
+      const tools = f.w.document.querySelector('.lm-log-tools');
+      assert(!tools.classList.contains('lm-tools-expanded'));
+      f.q('lm-find').click();
+      assert(tools.classList.contains('lm-tools-expanded'));
+      f.q('lm-log-close').click();
+      assert(!tools.classList.contains('lm-tools-expanded'));
+      const cfgBtn = f.q('lm-config-toggle');
+      assert(cfgBtn && !f.q('lm-meta').classList.contains('lm-meta-open'));
+      cfgBtn.click();
+      assert(f.q('lm-meta').classList.contains('lm-meta-open'));
+      f.q('lm-meta').querySelector('.lm-pop-copy').click();
+      await tick();
+      assert.equal(f.copied.at(-1), 'echo A');
+      f.key('launch-main', 'Escape');
+      assert(!f.q('lm-meta').classList.contains('lm-meta-open'));
+    });
     console.log(`日志面板DOM：${passed} 通过 / 0 失败`);
   } finally { fixtures.forEach(dom => dom.window.close()); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
