@@ -444,4 +444,51 @@ check('KB / MB / B 仍按原样',
 check('≥100 时取整不留小数（对齐原有排版）', size(150 * 1024 ** 2) === '150 MB', size(150 * 1024 ** 2));
 check('0 与非法值不产生 NaN', size(0) === '0 B' && size(undefined) === '0 B' && size(NaN) === '0 B');
 
+// ⑳ 点击防抖动回归：表头排序图标同行、滚动槽稳定、点击切分类/排序不重建顶部监控卡也不清零 CPU/网速
+check('remote.css：排序图标为 inline-block 避免换行撑高表头',
+  /#remote-main\s+\.remote-ops-sort-ic\s*\{[^}]*display:\s*inline-block/.test(cssNow));
+check('remote.css：概览页与表格滚动区均启用 scrollbar-gutter: stable 防横向跳动',
+  /#remote-overview\s*\{[^}]*scrollbar-gutter:\s*stable/.test(cssNow)
+  && /\.remote-ops-scroll\s*\{[^}]*scrollbar-gutter:\s*stable/.test(cssNow));
+check('remote.css：分段按钮切换激活态不改 font-weight 防横向抖动',
+  !/\.remote-ops-seg\.active\s*\{[^}]*font-weight\s*:/.test(cssNow));
+
+const jitterSample = {
+  ...sample,
+  cpu: { cores: 4, load: [0.5, 0.4, 0.3], usage: { idle: 100, total: 200 } },
+  net: { rx: 10000, tx: 5000 },
+  docker: [
+    { name: 'alpha', image: 'nginx:1', status: 'Up 1 hour', cpu: 1.2, memBytes: 10 * 1024 * 1024 },
+    { name: 'beta', image: 'redis:7', status: 'Up 2 hours', cpu: 0.5, memBytes: 20 * 1024 * 1024 },
+  ],
+};
+panel.renderOverview(null);
+panel.renderOverview(jitterSample, 'docker');
+const monitorCardEl = host.querySelector('.remote-ov-card');
+const segBtnEl = host.querySelector('.remote-ops-seg[data-ops-cat="svc"]');
+const searchEl = host.querySelector('.remote-ops-search');
+const cpuBeforeClick = host.querySelector('.remote-ov-mini-head strong')?.textContent;
+check('首次渲染算出非零 CPU 使用率（50%）', cpuBeforeClick === '50%', cpuBeforeClick);
+
+// 点击「名称」列头：即使 alpha/beta 顺序未变，也必须切换表头高亮与排序下拉且不重建顶部卡片
+const nameTh = host.querySelector('[data-ops-sortcol="docker:name"]');
+nameTh.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+check('点列头排序（行序未变）仍正确高亮该列并同步下拉',
+  host.querySelector('[data-ops-sortcol="docker:name"]')?.classList.contains('is-active')
+  && host.querySelector('.remote-ops-sort')?.value === 'name');
+check('点列头排序不重建顶部监控卡、分段栏和搜索框 DOM',
+  host.querySelector('.remote-ov-card') === monitorCardEl
+  && host.querySelector('.remote-ops-seg[data-ops-cat="svc"]') === segBtnEl
+  && host.querySelector('.remote-ops-search') === searchEl);
+check('点击交互重渲染同份快照不会把 CPU 清零',
+  host.querySelector('.remote-ov-mini-head strong')?.textContent === '50%',
+  host.querySelector('.remote-ov-mini-head strong')?.textContent);
+
+// 点击切换到「服务」分类：顶部卡片与分段按钮 DOM 仍保持原地复用
+segBtnEl.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+check('点击切分类复用顶部监控卡与分段栏且正确切换激活态',
+  host.querySelector('.remote-ov-card') === monitorCardEl
+  && host.querySelector('.remote-ops-seg[data-ops-cat="svc"]') === segBtnEl
+  && segBtnEl.classList.contains('active'));
+
 console.log('远程概览：' + passed + ' 通过 / 0 失败');

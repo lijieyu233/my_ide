@@ -56,7 +56,7 @@
 #remote-notice:empty { display:none; }
 .remote-form-error { color:var(--del-text); overflow-wrap:anywhere; }
 .remote-workspace-bar { display:flex; align-items:center; justify-content:space-between; gap:1em; flex-wrap:wrap; min-height:2.95em; padding:0 1.23em; border-bottom:1px solid var(--border-pane,color-mix(in srgb,var(--border) 55%,transparent)); background:var(--bg-panel); }
-.remote-tabs { display:flex; align-self:stretch; gap:1.4em; }#remote-main .remote-tabs button { border:0; border-bottom:2px solid transparent; border-radius:0; background:transparent; color:var(--text-dim); min-height:2.85em; padding:.35em .15em; font-size:1em; }#remote-main .remote-tabs button.active { color:var(--text-bright); border-bottom-color:var(--accent); font-weight:500; }
+.remote-tabs { display:flex; align-self:stretch; gap:1.4em; }#remote-main .remote-tabs button { border:0; border-bottom:2px solid transparent; border-radius:0; background:transparent; color:var(--text-dim); min-height:2.85em; padding:.35em .15em; font-size:1em; font-weight:500; }#remote-main .remote-tabs button.active { color:var(--text-bright); border-bottom-color:var(--accent); }
 .remote-session-picker { display:flex; align-items:center; gap:.6em; min-width:0; margin-left:auto; color:var(--text-dim); font-size:.85em; }
 #remote-sessions {
   appearance:none; -webkit-appearance:none;
@@ -188,7 +188,7 @@
    布局：两列网格。左边「资源监控」跨两行占大头（三条大进度条 + 网速 + 运行时长），
    右边一列堆叠其余卡片。之前是 auto-fit 等宽网格，八张卡一样大、换行参差，
    最该被看见的 CPU/内存和「主目录占用」占同样面积，视线没有落点。 */
-#remote-overview { flex: 1; min-height: 0; overflow: auto; padding: .9em 1em 1.2em; }
+#remote-overview { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; padding: .9em 1em 1.2em; }
 /* 单列布局（2026-10-28）：右侧列已并入运维台分类，不再需要两栏 */
 .remote-ov-grid.single { grid-template-columns: minmax(0, 1fr); }
 .remote-ov-grid {
@@ -324,12 +324,12 @@
 }
 .remote-ops-seg {
   border: 0; background: transparent; color: var(--text-dim);
-  font: inherit; font-size: .86em; padding: .34em .7em; border-radius: var(--ui-radius, 6px);
+  font: inherit; font-size: .86em; font-weight: 500; padding: .34em .7em; border-radius: var(--ui-radius, 6px);
   cursor: pointer; white-space: nowrap;
 }
 .remote-ops-seg:hover { background: var(--bg-hover); color: var(--text); }
-.remote-ops-seg.active { background: var(--accent); color: var(--on-accent); font-weight: 600; }
-.remote-ops-seg em { font-style: normal; opacity: .72; font-size: .88em; margin-left: .28em; }
+.remote-ops-seg.active { background: var(--accent); color: var(--on-accent); }
+.remote-ops-seg em { font-style: normal; opacity: .72; font-size: .88em; margin-left: .28em; font-variant-numeric: tabular-nums; }
 
 .remote-ops-list { flex: 1; min-height: 0; overflow: auto; }
 .remote-ops-row {
@@ -488,14 +488,14 @@
 .remote-ops-thead { display: flex; align-items: center; gap: .6em; padding: .42em .9em .42em .9em;
   /* 与行同宽：靠 min-width: max-content 按列宽撑开，父级横向滚动 */
   min-width: max-content;
-  font-size: .78rem; color: var(--text-dim); border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--bg-panel) 45%, transparent);
+  font-size: .78rem; line-height: 1.4; color: var(--text-dim); border-bottom: 1px solid var(--border);
+  background: var(--bg-panel);
   position: sticky; top: 0; z-index: 2; }
 .remote-ops-th { min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; }
 .remote-ops-th.is-sortable { cursor: pointer; }
 .remote-ops-th.is-sortable:hover { color: var(--text-bright); }
 .remote-ops-th.is-active { color: var(--accent); font-weight: 600; }
-.remote-ops-sort-ic { width: .9em; height: .9em; vertical-align: -.15em; margin-left: .2em; }
+#remote-main .remote-ops-sort-ic { display: inline-block; width: .9em; height: .9em; vertical-align: -.15em; margin-left: .2em; }
 .remote-ops-th-acts { flex: 0 0 9.66rem; text-align: right; }
 .remote-ops-arrow { font-style: normal; opacity: .7; }
 
@@ -559,13 +559,13 @@
    flex 只能把列叠在一起。
    现在：thead 与 tbody 放进同一个横向滚动容器，各自 min-width: max-content
    按列宽撑开，超出部分滚动查看。列宽因此是稳定的，数值列仍能纵向对齐比较。 */
-.remote-ops-scroll { overflow-x: auto; overflow-y: visible; min-width: 0; }
-.remote-ops-scroll::-webkit-scrollbar { height: 8px; }
+.remote-ops-scroll { overflow: auto; max-height: 60vh; min-width: 0; scrollbar-gutter: stable; }
+.remote-ops-scroll::-webkit-scrollbar { height: 8px; width: 8px; }
 .remote-ops-scroll::-webkit-scrollbar-thumb {
   background: color-mix(in srgb, var(--text) 22%, transparent); border-radius: 4px;
 }
 .remote-ops-scroll::-webkit-scrollbar-thumb:hover {
   background: color-mix(in srgb, var(--text) 34%, transparent);
 }
-/* 滚动容器内的列表不再自己出滚动条（外层已经管了） */
-.remote-ops-scroll .remote-ops-list { overflow: visible; }
+/* 滚动容器内的列表不再自己出滚动条或被截断（外层 .remote-ops-scroll 统一管横纵滚动与粘性表头） */
+.remote-ops-scroll .remote-ops-list { overflow: visible; max-height: none; }

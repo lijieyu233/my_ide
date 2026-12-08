@@ -615,6 +615,7 @@ window.RemotePanel = (() => {
   // 不另开一条命令执行通道。
   let overviewSerial = 0, overviewTimer = null;
   let overviewCpuPrev = null, overviewNetPrev = null, overviewLastAt = 0;
+  let overviewCpuLast = 0, overviewRxLast = 0, overviewTxLast = 0;
   let overviewLast = null; // 上一份数据，供点击时取行内上下文
 
   const fmtBytes = value => {
@@ -713,18 +714,44 @@ window.RemotePanel = (() => {
     const nodes = listEl.querySelectorAll('.remote-ops-row');
     if (nodes.length !== rows.length) return false;
     for (let i = 0; i < nodes.length; i++) {
-      const btn = nodes[i].querySelector('[data-ops-key]');
-      const key = btn ? btn.dataset.opsKey : '';
+      const key = nodes[i].dataset.rowKey || nodes[i].querySelector('[data-ops-key]')?.dataset.opsKey || '';
       if (key !== String(rows[i].key)) return false;
     }
     return true;
+  }
+
+  /** 原地更新顶部资源监控卡片（不重建 DOM，点击下方分类/排序时不闪不跳）。 */
+  function patchMonitor(host, meters, netInfo) {
+    if (meters) {
+      host.querySelectorAll('.remote-ov-mini').forEach((el, i) => {
+        const m = meters[i];
+        if (!m) return;
+        if (el.dataset.level !== m.level) el.dataset.level = m.level;
+        const bar = el.querySelector('.remote-ov-mini-bar > i');
+        if (bar && bar.style.width !== m.percent + '%') bar.style.width = m.percent + '%';
+        const figure = el.querySelector('.remote-ov-mini-head strong');
+        if (figure && figure.textContent !== m.figure) figure.textContent = m.figure;
+        const foot = el.querySelector('.remote-ov-mini-foot');
+        if (foot && m.detail && foot.textContent !== m.detail) foot.textContent = m.detail;
+      });
+    }
+    if (netInfo) {
+      const setNet = (sel, text) => {
+        const el = host.querySelector(sel);
+        if (el && el.textContent !== text) el.textContent = text;
+      };
+      setNet('[data-ov-net="rx"]', netInfo.rx);
+      setNet('[data-ov-net="tx"]', netInfo.tx);
+      setNet('[data-ov-net="uptime"]', netInfo.uptime);
+      setNet('[data-ov-net="time"]', netInfo.time);
+    }
   }
 
   /**
    * 只更新已存在的行文本（骨架未变时使用）。
    * 关键：不碰 nodes，所以滚动位置、菜单展开状态、输入焦点都保留。
    */
-  function patchOpsRows(host, rows, meters) {
+  function patchOpsRows(host, rows, meters, netInfo) {
     const list = host.querySelector('#remote-ops-list');
     if (!list) return;
     const nodes = [...list.querySelectorAll('.remote-ops-row')];
@@ -742,6 +769,20 @@ window.RemotePanel = (() => {
         badge.textContent = r.badge.text;
         badge.dataset.level = r.badge.level || 'off';
       }
+      if (r.cells) {
+        for (const td of node.querySelectorAll('.remote-ops-td[data-col]')) {
+          const cid = td.dataset.col;
+          const raw = r.cells[cid];
+          const text = raw === undefined || raw === '' ? '—' : String(raw);
+          if (td.textContent !== text) td.textContent = text;
+          const tip = (r.titles && r.titles[cid]) || text;
+          if (td.title !== tip) td.title = tip;
+          if (cid === 'status' && r.badge) {
+            const lv = r.badge.level || 'off';
+            if (td.dataset.level !== lv) td.dataset.level = lv;
+          }
+        }
+      }
       set('.remote-ops-meta', r.meta || '');
       set('.remote-ops-sub', r.sub || '');
       set('.remote-ops-key', r.keyText || '');
@@ -749,21 +790,7 @@ window.RemotePanel = (() => {
       if (dot) dot.className = 'remote-ops-dot ' + r.state;
       node.classList.toggle('is-bad', !!r.bad);
     }
-    // 资源摘要条：宽度与阈值配色随数值变化，增量路径下也要更新，
-    // 否则「内存 97% 变红」这类告警不会出现（2026-10-28）
-    if (meters) {
-      host.querySelectorAll('.remote-ov-mini').forEach((el, i) => {
-        const m = meters[i];
-        if (!m) return;
-        if (el.dataset.level !== m.level) el.dataset.level = m.level;
-        const bar = el.querySelector('.remote-ov-mini-bar > i');
-        if (bar) bar.style.width = m.percent + '%';
-        const figure = el.querySelector('.remote-ov-mini-head strong');
-        if (figure && figure.textContent !== m.figure) figure.textContent = m.figure;
-        const foot = el.querySelector('.remote-ov-mini-foot');
-        if (foot && m.detail && foot.textContent !== m.detail) foot.textContent = m.detail;
-      });
-    }
+    patchMonitor(host, meters, netInfo);
 
     // 计数也要更新（筛出 N / 共 M 可能变）
     const count = host.querySelector('.remote-ops-count');
@@ -835,31 +862,47 @@ window.RemotePanel = (() => {
   function renderOverview(ov, cat) {
     if (cat) opsCat = cat;
     const host = q('remote-overview'); if (!host) return;
-    if (!ov) { host.innerHTML = '<div class="remote-empty">连接服务器后查看概览。</div>'; overviewLast = null; return; }
+    if (!ov) {
+      host.innerHTML = '<div class="remote-empty">连接服务器后查看概览。</div>';
+      overviewLast = null; overviewCpuPrev = null; overviewNetPrev = null; overviewLastAt = 0;
+      overviewCpuLast = 0; overviewRxLast = 0; overviewTxLast = 0;
+      return;
+    }
+    const isSameSample = ov === overviewLast;
     overviewLast = ov;
     const { os = {}, kernel = {}, cpu = {}, memory = {}, uptime, disks = [], listen = [], services = [], docker = [], du = [], net } = ov;
 
-    // CPU：用两次 /proc/stat 采样做差才算得准；首次没历史值就退回累计占比。
+    // CPU：用两次 /proc/stat 采样做差才算得准；点击交互重渲染同一份快照时沿用上次结果，避免进度条归零抖动。
     const now = Date.now();
-    let cpuPercent = 0;
-    if (cpu.usage) {
+    let cpuPercent = isSameSample ? overviewCpuLast : 0;
+    if (!isSameSample && cpu.usage) {
       const prev = overviewCpuPrev;
-      overviewCpuPrev = cpu.usage;
-      if (!prev) cpuPercent = Math.round((1 - cpu.usage.idle / Math.max(1, cpu.usage.total)) * 100);
-      else {
-        const dTotal = cpu.usage.total - prev.total, dIdle = cpu.usage.idle - prev.idle;
-        cpuPercent = dTotal > 0 ? Math.round((1 - dIdle / dTotal) * 100) : 0;
+      if (prev && cpu.usage === prev) {
+        cpuPercent = overviewCpuLast;
+      } else {
+        overviewCpuPrev = cpu.usage;
+        if (!prev) cpuPercent = Math.round((1 - cpu.usage.idle / Math.max(1, cpu.usage.total)) * 100);
+        else {
+          const dTotal = cpu.usage.total - prev.total, dIdle = cpu.usage.idle - prev.idle;
+          cpuPercent = dTotal > 0 ? Math.round((1 - dIdle / dTotal) * 100) : overviewCpuLast;
+        }
+        cpuPercent = Math.max(0, Math.min(100, cpuPercent));
       }
-      cpuPercent = Math.max(0, Math.min(100, cpuPercent));
+      overviewCpuLast = cpuPercent;
     }
-    // 网速：同样两次采样做差（服务端只给累计字节）。
-    let rxRate = 0, txRate = 0;
-    if (net && overviewNetPrev && overviewLastAt) {
-      const dt = Math.max(0.5, (now - overviewLastAt) / 1000);
-      rxRate = Math.max(0, (net.rx - overviewNetPrev.rx) / dt);
-      txRate = Math.max(0, (net.tx - overviewNetPrev.tx) / dt);
+    // 网速：同样两次采样做差（点击交互重渲染同一份快照时保持上次速率，不闪回 0 B/s）。
+    let rxRate = isSameSample ? overviewRxLast : 0;
+    let txRate = isSameSample ? overviewTxLast : 0;
+    if (!isSameSample) {
+      if (net && overviewNetPrev && overviewLastAt && net !== overviewNetPrev) {
+        const dt = Math.max(0.5, (now - overviewLastAt) / 1000);
+        rxRate = Math.max(0, (net.rx - overviewNetPrev.rx) / dt);
+        txRate = Math.max(0, (net.tx - overviewNetPrev.tx) / dt);
+      }
+      if (net) { overviewNetPrev = net; overviewLastAt = now; }
+      overviewRxLast = rxRate;
+      overviewTxLast = txRate;
     }
-    if (net) { overviewNetPrev = net; overviewLastAt = now; }
 
     const memPercent = pct(memory.used, memory.total);
     const diskTotal = disks.reduce((s, d) => s + d.total, 0);
@@ -886,6 +929,12 @@ window.RemotePanel = (() => {
         figure: fmtBytes(diskUsed) + ' / ' + fmtBytes(diskTotal),
         detail: disks.length + ' 个分区' },
     ];
+    const netInfo = {
+      rx: fmtRate(rxRate),
+      tx: fmtRate(txRate),
+      uptime: fmtDuration(uptime),
+      time: kernel.serverTime ? new Date(kernel.serverTime * 1000).toLocaleString() : '—',
+    };
     const monitor = card('资源监控',
       '<div class="remote-ov-minis">'
       + miniMeter('CPU', cpuPercent, cpuPercent + '%',
@@ -895,44 +944,88 @@ window.RemotePanel = (() => {
       + miniMeter('磁盘', diskPercent, fmtBytes(diskUsed) + ' / ' + fmtBytes(diskTotal),
         disks.length + ' 个分区')
       + '</div>'
-      + '<div class="remote-ov-net"><span>入站 <strong>' + fmtRate(rxRate) + '</strong></span>'
-      + '<span>出站 <strong>' + fmtRate(txRate) + '</strong></span>'
-      + '<span>运行 <strong>' + fmtDuration(uptime) + '</strong></span>'
-      + '<span>' + esc(kernel.serverTime ? new Date(kernel.serverTime * 1000).toLocaleString() : '—') + '</span></div>');
+      + '<div class="remote-ov-net"><span>入站 <strong data-ov-net="rx">' + netInfo.rx + '</strong></span>'
+      + '<span>出站 <strong data-ov-net="tx">' + netInfo.tx + '</strong></span>'
+      + '<span>运行 <strong data-ov-net="uptime">' + netInfo.uptime + '</strong></span>'
+      + '<span data-ov-net="time">' + esc(netInfo.time) + '</span></div>');
 
 
     // ── 运维台（2026-10-28 重做）──
-    // 原来每张卡片点一下只是「往终端投递一条命令」，用户必须自己去敲 restart。
-    // 现在改成分类列表 + 行内操作按钮：看到即能操作，写操作弹确认，执行后有回执。
-    // 2026-10-28 再次调整：右侧那些「只能看」的卡片（系统/磁盘/端口/目录）全部并入
-    // 运维台的分类，不再单独占一列 —— 一处看全、一处操作。
-    const opsCard = card('服务器对象 <small>写操作会先确认</small>', buildOpsPanel(ov));
+    const opsHtml = buildOpsPanel(ov);
+    const opsCard = card('服务器对象 <small>写操作会先确认</small>', opsHtml);
 
-    // 布局（2026-10-28 用户要求）：取消右侧列，所有信息都进「服务器对象」。
-    // 之前是「左主区 + 右列卡片」，右列那些信息（系统/磁盘/端口/目录）只能看不能操作，
-    // 与左侧运维台割裂；现在把它们各自变成运维台的一个分类，一处看全、一处操作。
-    // 顶部告警带（2026-10-29 P1-2，方案 241 §3.5）：只在有异常时出现。
-    // 槽位常驻、内容按需填 —— 这样增量刷新时只改这一块，
-    // 列表骨架不动（滚动位置、展开的菜单都不受影响）。
     const alertInner = buildAlertInner(collectAlerts(ov));
     const alertSlot = '<div class="remote-ov-alert" id="remote-ov-alert"'
       + (alertInner ? ' data-sig="' + esc(alertInner) + '"' : '') + '>'
       + alertInner + '</div>';
 
-    const nextHtml = '<div class="remote-ov-grid single">' + monitor + alertSlot + opsCard + '</div>';
-
-    // 增量更新（2026-10-28）：结构没变就不重建 DOM。
-    // 原来每 5 秒 innerHTML 全量重建，导致：滚动位置跳回顶部、打开的「⋯」菜单被关掉、
-    // 搜索框失焦、正在读的日志背景闪。
-    //
-    // 判据用「行键序列」而不是整段 HTML 字符串比对：浏览器会把 innerHTML 规范化
-    // （属性顺序、空白、自闭合），字符串比对几乎永远不相等，等于没做增量。
-    // 行键序列能准确表达「同一批对象、同样顺序」，正是增量更新的前提。
-    const currentList = host.querySelector('#remote-ops-list');
-    if (currentList && sameRowKeys(currentList, lastOpsRows)) {
-      patchOpsRows(host, lastOpsRows, lastMeters);
+    // 原地增量更新：外层已挂载时不再整页 innerHTML 重建（避免资源监控闪动、搜索框失焦与滚动条跳顶）。
+    const opsEl = host.querySelector('.remote-ops');
+    const opsScroll = opsEl?.querySelector('.remote-ops-scroll');
+    const currentList = opsEl?.querySelector('#remote-ops-list');
+    if (opsEl && opsScroll && currentList && lastOpsMeta) {
+      patchMonitor(host, lastMeters, netInfo);
+      const existingAlert = host.querySelector('#remote-ov-alert');
+      if (existingAlert && (existingAlert.dataset.sig || '') !== alertInner) {
+        existingAlert.dataset.sig = alertInner;
+        existingAlert.innerHTML = alertInner;
+      }
+      // 1) 分段标签原地切高亮与计数
+      for (const btn of opsEl.querySelectorAll('.remote-ops-seg[data-ops-cat]')) {
+        const cid = btn.dataset.opsCat;
+        btn.classList.toggle('active', cid === lastOpsMeta.cat);
+        const em = btn.querySelector('em');
+        const cnt = String(lastOpsMeta.counts[cid] ?? 0);
+        if (em && em.textContent !== cnt) em.textContent = cnt;
+      }
+      // 2) 工具栏原地同步（不销毁搜索框，保留输入焦点与输入法组合态）
+      const searchBox = opsEl.querySelector('.remote-ops-search');
+      if (searchBox) {
+        searchBox.dataset.opsSearch = lastOpsMeta.cat;
+        if (document.activeElement !== searchBox && searchBox.value !== lastOpsMeta.st.q) {
+          searchBox.value = lastOpsMeta.st.q;
+        }
+      }
+      const badBox = opsEl.querySelector('[data-ops-onlybad]');
+      if (badBox) {
+        badBox.dataset.opsOnlybad = lastOpsMeta.cat;
+        if (badBox.checked !== !!lastOpsMeta.st.onlyBad) badBox.checked = !!lastOpsMeta.st.onlyBad;
+      }
+      const sortSel = opsEl.querySelector('.remote-ops-sort');
+      if (sortSel) {
+        const optSig = lastOpsMeta.opts.map(([v, l]) => v + ':' + l).join('|');
+        sortSel.dataset.opsSort = lastOpsMeta.cat;
+        if (sortSel.dataset.optSig !== optSig) {
+          sortSel.dataset.optSig = optSig;
+          sortSel.innerHTML = lastOpsMeta.opts.map(([v, label]) =>
+            '<option value="' + esc(v) + '">' + esc(label) + '</option>').join('');
+        }
+        if (sortSel.value !== lastOpsMeta.sortKey) sortSel.value = lastOpsMeta.sortKey;
+      }
+      const countEl = opsEl.querySelector('.remote-ops-count');
+      if (countEl && countEl.textContent !== lastOpsMeta.countText) {
+        countEl.textContent = lastOpsMeta.countText;
+      }
+      // 3) 表格主体：分类/排序/分组/行键全部未变时原地补丁；变化时只替换表格滚区并保留滚动位置
+      if (opsEl.dataset.opsSig === lastOpsMeta.structSig && sameRowKeys(currentList, lastOpsRows)) {
+        patchOpsRows(host, lastOpsRows, null, null);
+        return;
+      }
+      const outerTop = host.scrollTop;
+      const sameCat = opsEl.dataset.currentCat === lastOpsMeta.cat;
+      const innerTop = opsScroll.scrollTop;
+      const innerLeft = opsScroll.scrollLeft;
+      opsScroll.innerHTML = lastOpsMeta.head
+        + '<div class="remote-ops-list" id="remote-ops-list">' + lastOpsMeta.body + '</div>';
+      opsEl.dataset.currentCat = lastOpsMeta.cat;
+      opsEl.dataset.opsSig = lastOpsMeta.structSig;
+      opsScroll.scrollTop = sameCat ? innerTop : 0;
+      opsScroll.scrollLeft = sameCat ? innerLeft : 0;
+      host.scrollTop = outerTop;
       return;
     }
+
+    const nextHtml = '<div class="remote-ov-grid single">' + monitor + alertSlot + opsCard + '</div>';
     host.innerHTML = nextHtml;
     bindOverviewClicks(host);
   }
@@ -1343,8 +1436,9 @@ window.RemotePanel = (() => {
     return [];
   }
 
-  // buildOpsPanel 渲染时把行数据留在这里，供增量补丁使用（同一份数据不重算）
+  // buildOpsPanel 渲染时把行数据与结构元数据留在这里，供原地增量更新使用
   let lastOpsRows = [];
+  let lastOpsMeta = null;
   // 分组块（2026-10-29）：增量补丁用它更新「收起的组」里的计数
   let lastGroups = null;
   // 资源摘要条的状态（百分比/配色/文案），同样供增量补丁更新
@@ -1399,18 +1493,20 @@ window.RemotePanel = (() => {
 
     // 工具行（2026-10-28）：搜索 / 只看异常 / 排序 / 计数
     const opts = sortOptions(opsCat);
+    const optSig = opts.map(([v, label]) => v + ':' + label).join('|');
+    const countText = rows.length === rawRows.length
+      ? '共 ' + rawRows.length
+      : '筛出 ' + rows.length + ' / 共 ' + rawRows.length;
     const toolbar = '<div class="remote-ops-tools">'
       + '<input class="remote-ops-search" type="search" placeholder="搜索名称 / 镜像 / 命令行 / 端口…"'
       + ' value="' + esc(st.q) + '" data-ops-search="' + esc(opsCat) + '" aria-label="搜索">'
       + '<label class="remote-ops-onlybad"><input type="checkbox" data-ops-onlybad="' + esc(opsCat) + '"'
       + (st.onlyBad ? ' checked' : '') + '> 只看异常</label>'
-      + '<select class="remote-ops-sort" data-ops-sort="' + esc(opsCat) + '" aria-label="排序">'
+      + '<select class="remote-ops-sort" data-ops-sort="' + esc(opsCat) + '" data-opt-sig="' + esc(optSig) + '" aria-label="排序">'
       + opts.map(([v, label]) => '<option value="' + esc(v) + '"'
         + (sortKey === v ? ' selected' : '') + '>' + esc(label) + '</option>').join('')
       + '</select>'
-      + '<span class="remote-ops-count">' + (rows.length === rawRows.length
-        ? '共 ' + rawRows.length
-        : '筛出 ' + rows.length + ' / 共 ' + rawRows.length) + '</span>'
+      + '<span class="remote-ops-count">' + countText + '</span>'
       + '</div>';
 
     // 每行带自己的动作表（按对象状态生成），不再用全局 OPS_SPEC
@@ -1483,13 +1579,13 @@ window.RemotePanel = (() => {
         // 该列若给了更详细的 title（如 CPU 的「199% ≈ 2.0 核，ps 按核心累计」），
         // 用它替代默认的单元格文本 —— 数值本身不变，只是把口径说清。
         const tip = (r.titles && r.titles[c.id]) || v;
-        return '<span class="' + cls + '" style="'
+        return '<span class="' + cls + '" data-col="' + esc(c.id) + '" style="'
           + (c.align ? 'text-align:' + c.align + ';' : '')
           + 'flex:' + colFlex(c) + '"' + level
           + ' title="' + esc(tip) + '">' + esc(v) + '</span>';
       }).join('');
 
-      return '<div class="remote-ops-row' + (r.bad ? ' is-bad' : '') + '" role="row">'
+      return '<div class="remote-ops-row' + (r.bad ? ' is-bad' : '') + '" data-row-key="' + esc(r.key) + '" role="row">'
         + nameCell + otherCells
         + '<span class="remote-ops-td remote-ops-td-acts"><div class="remote-ops-acts">' + acts + '</div></span>'
         + '</div>';
@@ -1539,7 +1635,9 @@ window.RemotePanel = (() => {
         : '<div class="remote-empty">这一类没有可显示的对象。</div>');
 
     lastOpsRows = renderRows;
-    return '<div class="remote-ops">'
+    const structSig = opsCat + '|' + sortKey + '|' + (blocks ? blocks.map(b => b.key + ':' + (b.collapsed ? 1 : 0)).join(',') : '');
+    lastOpsMeta = { cat: opsCat, counts, st, sortKey, opts, countText, head, body, structSig };
+    return '<div class="remote-ops" data-current-cat="' + esc(opsCat) + '" data-ops-sig="' + esc(structSig) + '">'
       + '<div class="remote-ops-segs">' + seg + '</div>'
       + toolbar
       // 表头与列表放进同一个横向滚动容器（2026-10-29）：
@@ -1988,11 +2086,13 @@ window.RemotePanel = (() => {
       const k = box.dataset.opsSearch;
       listState[k] = listState[k] || { q: '', sort: '', onlyBad: false };
       listState[k].q = box.value;
-      // 重渲染会丢焦点，所以记下当前的输入位置，渲染后恢复
+      // 原地更新会保留搜索框节点，仅在意外失焦时恢复焦点与光标位置
       const pos = box.selectionStart;
       if (overviewLast) renderOverview(overviewLast);
       const again = host.querySelector('[data-ops-search]');
-      if (again) { again.focus(); try { again.setSelectionRange(pos, pos); } catch {} }
+      if (again && document.activeElement !== again) {
+        again.focus(); try { again.setSelectionRange(pos, pos); } catch {}
+      }
     });
     host.addEventListener('change', event => {
       const sel = event.target.closest('[data-ops-sort]');
