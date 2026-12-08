@@ -56,6 +56,12 @@ async function test(name, run) { const f = fixture(); try { await run(f); passed
   await test('新建标签组把当前标签收进组，折叠不关闭标签，收藏分栏保留', async ({ w, q }) => {
     w.BrowserPanel.show(); w.BrowserPanel.go('https://a.test'); w.BrowserPanel.newTab('https://b.test');
     const count = w.BrowserPanel.tabs.length;
+    // 默认收起态 40px 图标条，点击顶部按钮展开后操作完整标签组与收藏
+    assert(!q('#bw-vtabs').classList.contains('expanded'), '默认处于收起态');
+    assert.equal(q('#bw-vtabs-toggle').getAttribute('aria-expanded'), 'false');
+    q('#bw-vtabs-toggle').click();
+    assert(q('#bw-vtabs').classList.contains('expanded'), '点击顶部按钮展开');
+    assert.equal(q('#bw-vtabs-toggle').getAttribute('aria-expanded'), 'true');
     // 活标签组：新建组 = 把当前标签打上 groupId，不另存快照
     w.__makeGroup('后台联调');
     assert.equal(w.Modal.stack.length, 0);
@@ -70,17 +76,22 @@ async function test(name, run) { const f = fixture(); try { await run(f); passed
     assert(q('.bw-live-group .bw-live-name').textContent === '后台联调', '组名在独立元素里（不被挤压成数字）');
     assert(q('.bw-live-group .bw-live-count').textContent === '1', '组头显示计数');
     assert(!q('.bw-live-group .bw-live-tab').closest('[hidden]'), '展开时组内标签可见');
-    // 折叠：标签仍在，只是标签栏里不渲染
-    const head = q('.bw-tab-group-head');
-    assert(head, '标签栏出现组头');
+    // 折叠：标签仍在，只是组列表里不渲染成员行
+    const head = q('.bw-live-group .bw-live-label');
+    assert(head, '标签组出现组头');
     const foldedBefore = w.BrowserPanel.tabs.length;
     head.click();
     assert.equal(w.BrowserPanel.tabs.length, foldedBefore, '折叠不关闭任何标签');
-    assert(q('.bw-tab-group.folded'), '组进入折叠态');
-    assert.equal(w.document.querySelectorAll('.bw-tab-group .bw-tab').length, 0, '折叠后组内标签不渲染');
+    assert(q('.bw-live-group.folded'), '组进入折叠态');
+    assert.equal(w.document.querySelectorAll('.bw-live-group .bw-live-tab').length, 0, '折叠后组内标签不渲染');
+    assert.equal(w.document.querySelectorAll('#bw-rail-tabs .bw-rail-tab').length, foldedBefore, '折叠组在收起图标条中仍保留所有打开标签');
     head.click();
-    assert.equal(w.document.querySelectorAll('.bw-tab-group .bw-tab').length, 1, '展开后标签回来');
+    assert.equal(w.document.querySelectorAll('.bw-live-group .bw-live-tab').length, 1, '展开后标签回来');
     q('#bw-side-favorites').click(); assert(!q('#bw-sb-list').classList.contains('hidden')); assert(q('#bw-groups-list').classList.contains('hidden')); assert.equal(q('#bw-sb-add-folder').title, '新建收藏文件夹'); q('#bw-side-groups').click(); assert.equal(q('#bw-sb-add-folder').title, '保存当前标签组');
+    // 再次点击顶部收起按钮折回 40px 图标条
+    q('#bw-vtabs-toggle').click();
+    assert(!q('#bw-vtabs').classList.contains('expanded'), '再次点击收起');
+    assert.equal(q('#bw-vtabs-toggle').getAttribute('aria-expanded'), 'false');
   });
   await test('点收藏卡片新开标签且不覆盖当前页，右键仍可在当前标签打开', async ({ w, calls, q }) => {
     w.BrowserPanel.show();
@@ -316,6 +327,7 @@ async function test(name, run) { const f = fixture(); try { await run(f); passed
   });
   await test('活标签组：组操作完整（改色/重命名/取消组合/关闭组内标签）', async ({ w, q }) => {
     w.BrowserPanel.show();
+    q('#bw-vtabs-toggle').click();
     for (const u of ['https://a.test', 'https://b.test', 'https://c.test']) w.BrowserPanel.newTab(u);
     w.__makeGroup('G1');
     await tick();
@@ -326,7 +338,7 @@ async function test(name, run) { const f = fixture(); try { await run(f); passed
     assert.equal(g.folded, false, '默认展开');
 
     // 改色
-    const head = q('.bw-tab-group-head');
+    const head = q('.bw-live-group-head');
     head.dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
     const colorItem = [...q('#ctx-menu').querySelectorAll('.ctx-item')].find(b => b.textContent.includes('更改颜色'));
     assert(colorItem, '组菜单有「更改颜色」: ' + [...q('#ctx-menu').querySelectorAll('.ctx-item')].map(b => b.textContent).join('|'));
@@ -337,18 +349,19 @@ async function test(name, run) { const f = fixture(); try { await run(f); passed
     dots.find(d => d.dataset.color === 'pink').click();
     await tick();
     assert.equal(groups()[0].color, 'pink', '颜色已改');
-    assert.equal(q('.bw-tab-group').dataset.groupColor, 'pink', '标签栏组容器跟随颜色');
+    assert.equal(q('.bw-live-group').dataset.groupColor, 'pink', '组容器跟随颜色');
+    assert.equal(q('#bw-rail-tabs .bw-rail-tab.grouped').dataset.groupColor, 'pink', '收起图标条同步组色');
 
     // 重命名（走模态）
     w.Modal.prompt = async () => 'G1-改';
-    head.dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    q('.bw-live-group-head').dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
     [...q('#ctx-menu').querySelectorAll('.ctx-item')].find(b => b.textContent.includes('重命名')).click();
     await tick(); await tick();
     assert.equal(groups()[0].name, 'G1-改', '组名已改');
 
     // 取消组合：标签保留
     const before = w.BrowserPanel.tabs.length;
-    head.dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    q('.bw-live-group-head').dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
     [...q('#ctx-menu').querySelectorAll('.ctx-item')].find(b => b.textContent.includes('取消组合')).click();
     await tick(); await tick();
     assert.equal(groups().length, 0, '组被移除');
@@ -376,12 +389,11 @@ async function test(name, run) { const f = fixture(); try { await run(f); passed
   });
   await test('拖动改变组籍：拖到组头上加入该组，拖到组外标签上离开组', async ({ w, q }) => {
     w.BrowserPanel.show();
+    q('#bw-vtabs-toggle').click();
     for (const u of ['https://a.test', 'https://b.test', 'https://c.test']) w.BrowserPanel.newTab(u);
     const blank = w.BrowserPanel.tabs.find(t => !t.url);
     if (blank) w.BrowserPanel.closeTabs([blank.id]);
     // 先把 a 建组
-    const rowA = [...q('#bw-tabs').querySelectorAll('.bw-tab')].find(r => (r.title || '').includes('a.test'));
-    // 通过 UI 建组（浮层形式）
     w.__makeGroup('G', w.BrowserPanel.tabs.filter(t => t.url === 'https://a.test'));
     await tick();
     const groups = () => JSON.parse(w.localStorage.getItem('myide-browser-tab-groups')).groups;
@@ -390,14 +402,14 @@ async function test(name, run) { const f = fixture(); try { await run(f); passed
     assert.equal(groupIdOf('https://a.test'), gid, 'a 在组里');
     assert(!groupIdOf('https://b.test'), 'b 不在组里');
 
-    // 把 b 拖到组头上 → 加入组
+    // 把 b 拖到组头上 → 加入组（展开态列表）
     const dt = { setData() {}, getData() { return ''; }, effectAllowed: '', dropEffect: '' };
     const idOf = url => (w.BrowserPanel.tabs.find(t => t.url === url) || {}).id;
-    const byId = id => [...q('#bw-tabs').querySelectorAll('.bw-tab')].find(el => el.dataset.tabId === id);
-    const tabOf = url => byId(idOf('https://' + url));
-    assert(tabOf('b.test'), '找到 b 标签的 DOM 节点');
-    const bTab = tabOf('b.test'), head = q('.bw-tab-group-head');
-    bTab.dispatchEvent(Object.assign(new w.Event('dragstart', { bubbles: true }), { dataTransfer: dt }));
+    const rowById = id => [...q('#bw-groups-list').querySelectorAll('.bw-session-tab')].find(el => el.dataset.tabId === id);
+    const rowOf = url => rowById(idOf('https://' + url));
+    assert(rowOf('b.test'), '找到 b 标签的 DOM 节点');
+    const bRow = rowOf('b.test'), head = q('.bw-live-group-head');
+    bRow.dispatchEvent(Object.assign(new w.Event('dragstart', { bubbles: true }), { dataTransfer: dt }));
     head.dispatchEvent(Object.assign(new w.Event('dragover', { bubbles: true, cancelable: true }), { dataTransfer: dt, clientY: 1 }));
     head.dispatchEvent(Object.assign(new w.Event('drop', { bubbles: true, cancelable: true }), { dataTransfer: dt, clientY: 1 }));
     await tick();
@@ -406,10 +418,19 @@ async function test(name, run) { const f = fixture(); try { await run(f); passed
 
     // 把 b 拖到一个组外标签上 → 退出组
     assert(!groupIdOf('https://c.test'), 'c 不在组里');
-    tabOf('b.test').dispatchEvent(Object.assign(new w.Event('dragstart', { bubbles: true }), { dataTransfer: dt }));
-    tabOf('c.test').dispatchEvent(Object.assign(new w.Event('drop', { bubbles: true, cancelable: true }), { dataTransfer: dt, clientY: 1 }));
+    rowOf('b.test').dispatchEvent(Object.assign(new w.Event('dragstart', { bubbles: true }), { dataTransfer: dt }));
+    rowOf('c.test').dispatchEvent(Object.assign(new w.Event('drop', { bubbles: true, cancelable: true }), { dataTransfer: dt, clientY: 1 }));
     await tick();
     assert(!groupIdOf('https://b.test'), 'b 已退出组');
+
+    // 收起态图标条也支持跨组拖拽调整归属
+    q('#bw-vtabs-toggle').click();
+    const railById = id => [...q('#bw-rail-tabs').querySelectorAll('.bw-rail-tab')].find(el => el.dataset.tabId === id);
+    const railB = railById(idOf('https://b.test')), railA = railById(idOf('https://a.test'));
+    railB.dispatchEvent(Object.assign(new w.Event('dragstart', { bubbles: true }), { dataTransfer: dt }));
+    railA.dispatchEvent(Object.assign(new w.Event('drop', { bubbles: true, cancelable: true }), { dataTransfer: dt, clientY: 1 }));
+    await tick();
+    assert.equal(groupIdOf('https://b.test'), gid, '收起态把 b 拖到组内成员上也加入组');
   });
   await test('组容器不能设 draggable：原生 drag 会抢占 pointer 拖拽', async ({ w, q }) => {
     w.BrowserPanel.show();
@@ -482,8 +503,9 @@ async function test(name, run) { const f = fixture(); try { await run(f); passed
     assert.notEqual(after, before, '松手后顺序改变: ' + before + ' → ' + after);
     assert.equal(q('#bw-groups-list').querySelectorAll('.drop-before,.drop-after').length, 0, '松手后清掉落点标记');
   });
-  await test('折叠组在标签栏只出现一个组头（成员不会被重复画成多个胶囊）', async ({ w, q }) => {
+  await test('折叠组在垂直标签栏只出现一个组头（成员不会被重复画成多个组容器）', async ({ w, q }) => {
     w.BrowserPanel.show();
+    q('#bw-vtabs-toggle').click();
     for (const u of ['https://a.test', 'https://b.test', 'https://c.test', 'https://d.test']) w.BrowserPanel.newTab(u);
     const blank = w.BrowserPanel.tabs.find(t => !t.url);
     if (blank) w.BrowserPanel.closeTabs([blank.id]);
@@ -493,30 +515,28 @@ async function test(name, run) { const f = fixture(); try { await run(f); passed
     await tick();
     const groups = JSON.parse(w.localStorage.getItem('myide-browser-tab-groups')).groups;
     const gid = groups[0].id;
-    const head = q('.bw-tab-group-head');
+    const head = q('#bw-groups-list .bw-live-group-head .bw-live-label');
     assert(head, '展开态有一个组头');
     head.click();
     await tick();
-    // ⚠ 关键回归点：折叠时不执行 makeTab，若不用「一次性标记全部成员」的方式去重，
-    //   state.tabs 里同组的每个成员都会各建一个组头 —— 4 成员组就渲染 4 个胶囊
-    //   （用户截图里那两对「1 4」）。
-    const heads = [...q('#bw-tabs').querySelectorAll('.bw-tab-group-head')];
+    const heads = [...q('#bw-groups-list').querySelectorAll('.bw-live-group-head')];
     assert.equal(heads.length, 1, '折叠后只能有一个组头，实际 ' + heads.length);
-    const boxes = [...q('#bw-tabs').querySelectorAll('.bw-tab-group')];
+    const boxes = [...q('#bw-groups-list').querySelectorAll('.bw-live-group')];
     assert.equal(boxes.length, 1, '只能有一个组容器，实际 ' + boxes.length);
-    assert.equal(heads[0].querySelector('.bw-tg-count').textContent, '3', '折叠后计数仍是 3');
-    assert.equal(boxes[0].querySelectorAll('.bw-tab').length, 0, '折叠时组内标签不渲染');
+    assert.equal(heads[0].querySelector('.bw-live-count').textContent, '3', '折叠后计数仍是 3');
+    assert.equal(boxes[0].querySelectorAll('.bw-live-tab').length, 0, '折叠时组内标签行不渲染');
     assert.equal(w.BrowserPanel.tabs.filter(t => t.groupId === gid).length, 3, '三个成员仍在（没被关闭）');
-    heads[0].click();
+    assert.equal(q('#bw-rail-tabs').querySelectorAll('.bw-rail-tab').length, 4, '收起图标条中仍完整保留所有标签');
+    heads[0].querySelector('.bw-live-label').click();
     await tick();
-    assert.equal(q('#bw-tabs').querySelectorAll('.bw-tab-group-head').length, 1, '展开后仍只有一个组头');
-    assert.equal(q('#bw-tabs').querySelectorAll('.bw-tab-group .bw-tab').length, 3, '展开后三个成员都回来');
+    assert.equal(q('#bw-groups-list').querySelectorAll('.bw-live-group-head').length, 1, '展开后仍只有一个组头');
+    assert.equal(q('#bw-groups-list').querySelectorAll('.bw-live-group .bw-live-tab').length, 3, '展开后三个成员都回来');
   });
   await test('标签右键菜单每项都有内联 SVG 图标，并用分隔线分成四组', async ({ w, q }) => {
     w.BrowserPanel.show();
     w.BrowserPanel.newTab('https://a.test');
     w.BrowserPanel.newTab('https://b.test');
-    const row = q('#bw-tabs .bw-tab');
+    const row = q('#bw-rail-tabs .bw-rail-tab');
     row.dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
     await tick();
     const menu = q('#ctx-menu');
@@ -539,42 +559,35 @@ async function test(name, run) { const f = fixture(); try { await run(f); passed
     assert(order.indexOf('---') < order.indexOf('刷新此标签'), '刷新属于第二组');
     assert(order.indexOf('关闭标签') > order.lastIndexOf('---'), '「关闭标签」在最后一组');
   });
-  await test('标签栏组头胶囊：组名可压缩、计数与箭头不被挤、不再卡 150px 上限', async ({ w, q }) => {
+  await test('已移除顶部横向标签栏，组头名字可省略且计数不被挤压', async ({ w, q }) => {
     w.BrowserPanel.show();
+    assert.equal(q('.bw-tab-strip'), null, '已移除顶部横向 .bw-tab-strip');
+    assert.equal(q('#bw-tabs'), null, '已移除顶部 #bw-tabs');
+    assert.equal(q('#browser-panel').firstElementChild.className, 'browser-toolbar', '.browser-toolbar 直接位于 #browser-panel 最顶部');
+    q('#bw-vtabs-toggle').click();
     for (const u of ['https://a.test', 'https://b.test']) w.BrowserPanel.newTab(u);
-    // 用长组名，复现用户截图里「PriceAI 价格监控」顶到计数与箭头的情况
     w.__makeGroup('PriceAI 价格监控', w.BrowserPanel.tabs.filter(t => t.url === 'https://b.test'));
     await tick();
     const css = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'styles.css'), 'utf8');
-    const rule = (css.match(/\.bw-tab-group-head\s*\{[^}]*\}/) || [''])[0];
-    const maxW = parseFloat((rule.match(/max-width:\s*(\d+)px/) || [0, 0])[1]);
-    assert(maxW >= 200, '组头 max-width 不能卡在 150px（长组名会顶满、右边圆角被裁）: ' + maxW);
-    assert(/box-sizing:\s*border-box/.test(rule), '组头需要 border-box（padding 不该把胶囊撑破）');
-    // 组名是唯一可压缩项：min-width:0 + 省略号；计数与箭头不可压缩
-    const nameRule = (css.match(/\.bw-tg-name\s*\{[^}]*\}/) || [''])[0];
-    assert(/min-width:\s*0/.test(nameRule), '.bw-tg-name 需要 min-width:0 才能用省略号: ' + nameRule);
-    assert(/text-overflow:\s*ellipsis/.test(nameRule), '.bw-tg-name 需要省略号');
-    const countRule = (css.match(/\.bw-tg-count\s*\{[^}]*\}/) || [''])[0];
-    assert(/flex:\s*0 0 auto|flex-shrink:\s*0/.test(countRule), '计数不可被压缩: ' + countRule);
-    // DOM 顺序：色点 → 组名 → 计数 → 箭头
-    const head = q('#bw-tabs .bw-tab-group-head');
-    const kinds = [...head.children].map(el => el.className);
-    assert.equal(kinds.join(','), 'bw-tg-dot,bw-tg-name,bw-tg-count,bw-tg-caret', '组头元素顺序: ' + kinds.join(','));
-    assert.equal(head.querySelector('.bw-tg-name').textContent, 'PriceAI 价格监控', '长组名完整写入（靠 CSS 省略，不靠截断字符串）');
-    assert.equal(head.querySelector('.bw-tg-count').textContent, '1', '计数正确');
+    const nameRule = (css.match(/\.bw-live-name\s*\{[^}]*\}/) || [''])[0];
+    assert(/min-width:\s*0/.test(nameRule), '.bw-live-name 需要 min-width:0 才能用省略号: ' + nameRule);
+    assert(/text-overflow:\s*ellipsis/.test(nameRule), '.bw-live-name 需要省略号');
+    const countRule = (css.match(/\.bw-live-count\s*\{[^}]*\}/) || [''])[0];
+    assert(/flex-shrink:\s*0/.test(countRule), '计数不可被压缩: ' + countRule);
+    const head = q('#bw-groups-list .bw-live-group-head');
+    assert.equal(head.querySelector('.bw-live-name').textContent, 'PriceAI 价格监控', '长组名完整写入（靠 CSS 省略）');
+    assert.equal(head.querySelector('.bw-live-count').textContent, '1', '计数正确');
   });
-  await test('宿主快捷键、中键关闭、拖动排序和菜单禁用确实生效', async ({ w, q }) => {
+  await test('宿主快捷键、中键关闭、竖排拖动排序和菜单禁用确实生效', async ({ w, q }) => {
     w.BrowserPanel.show(); w.BrowserPanel.go('https://a.test'); const a=w.BrowserPanel.activeTabId;
     const key=(value,shift=false)=>w.document.dispatchEvent(new w.KeyboardEvent('keydown',{key:value,ctrlKey:true,shiftKey:shift,bubbles:true,cancelable:true}));
     key('t'); assert.equal(w.BrowserPanel.tabs.length,2); w.BrowserPanel.go('https://b.test'); const b=w.BrowserPanel.activeTabId;
-    const source=q('#bw-tabs [data-tab-id="'+b+'"]'),target=q('#bw-tabs [data-tab-id="'+a+'"]'); source.ondragstart({dataTransfer:{setData(){}}}); target.ondrop({preventDefault(){},stopPropagation(){}});
+    const source=q('#bw-rail-tabs [data-tab-id="'+b+'"]'),target=q('#bw-rail-tabs [data-tab-id="'+a+'"]'); source.ondragstart({dataTransfer:{setData(){}}}); target.ondrop({preventDefault(){},stopPropagation(){}});
     assert.equal(w.BrowserPanel.tabs[0].id,b); assert.equal(w.BrowserPanel.activeTabId,b);
     key('w'); assert.equal(w.BrowserPanel.tabs.length,1); key('t',true); assert.equal(w.BrowserPanel.tabs.length,2); const reopened=w.BrowserPanel.activeTabId;
-    // ⚠ 必须限定 #bw-tabs：侧栏的行现在也带 data-tab-id，全局 querySelector
-    // 会抓到侧栏那一行（那里没绑 auxclick），断言就会误判。
-    q('#bw-tabs [data-tab-id="'+reopened+'"]').dispatchEvent(new w.MouseEvent('auxclick',{button:1,bubbles:true,cancelable:true})); assert.equal(w.BrowserPanel.tabs.length,1);
-    q('#bw-tab-menu').click(); const other=[...w.document.querySelectorAll('#ctx-menu button')].find(b=>b.textContent==='关闭其他标签'); assert(other.disabled);
-    w.BrowserPanel.hide(); assert.equal(w.document.querySelectorAll('.bw-tab-select[tabindex="0"]').length,0);
+    q('#bw-rail-tabs [data-tab-id="'+reopened+'"]').dispatchEvent(new w.MouseEvent('auxclick',{button:1,bubbles:true,cancelable:true})); assert.equal(w.BrowserPanel.tabs.length,1);
+    q('#bw-rail-tabs .bw-rail-tab').dispatchEvent(new w.MouseEvent('contextmenu',{bubbles:true,cancelable:true})); const other=[...w.document.querySelectorAll('#ctx-menu button')].find(btn=>btn.textContent==='关闭其他标签'); assert(other.disabled);
+    w.BrowserPanel.hide(); assert.equal(w.document.querySelectorAll('.bw-rail-tab[tabindex="0"]').length,0);
   });
   await test('存储拒绝明确提示，过期的新建组浮层不能修改新项目', async ({ w, q }) => {
     w.BrowserPanel.show(); w.BrowserPanel.go('https://a.test');
@@ -596,17 +609,60 @@ async function test(name, run) { const f = fixture(); try { await run(f); passed
     assert.equal(w.BrowserPanel.saveTabs().ok, false);
     await tick();
   });
-  await test('标签滚轮兼容像素行页单位，缩放手势和未溢出时保留默认行为', async ({w,q,push})=>{
-    w.BrowserPanel.show();w.BrowserPanel.newTab();const list=q('#bw-tabs');
-    let width=300;Object.defineProperty(list,'clientWidth',{get:()=>width});Object.defineProperty(list,'scrollWidth',{get:()=>900});
-    const wheel=options=>{const e=new w.WheelEvent('wheel',{bubbles:true,cancelable:true,...options});list.dispatchEvent(e);return e.defaultPrevented;};
-    list.scrollLeft=0;assert(wheel({deltaY:60}));assert.equal(list.scrollLeft,60);
-    assert(wheel({deltaX:80,deltaY:5}));assert.equal(list.scrollLeft,140);
-    assert(wheel({deltaY:2,deltaMode:1}));assert.equal(list.scrollLeft,204);
-    assert(wheel({deltaY:1,deltaMode:2}));assert.equal(list.scrollLeft,504);
-    assert(!wheel({deltaY:60,ctrlKey:true}));assert(!wheel({deltaY:60,metaKey:true}));assert.equal(list.scrollLeft,504);
-    push({tabId:w.BrowserPanel.tabs[0].id,title:'后台标题刷新'});assert.equal(list.scrollLeft,504);
-    width=900;assert(!wheel({deltaY:60}));assert.equal(list.scrollLeft,504);
+  await test('垂直标签栏收起态：favicon 渲染与回退、底部按钮直达收藏、竖向滚动位置保持', async ({ w, q, push }) => {
+    w.BrowserPanel.show();
+    w.BrowserPanel.go('https://a.test');
+    const a = w.BrowserPanel.activeTabId;
+    w.BrowserPanel.newTab('https://b.test');
+    const b = w.BrowserPanel.activeTabId;
+
+    // 默认收起态结构与 CSS 校验
+    const css = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'styles.css'), 'utf8');
+    assert(/#bw-vtabs\s*\{[^}]*width:\s*40px/.test(css), '收起态默认宽度 ~40px');
+    assert(/#bw-vtabs\.expanded\s*\{[^}]*width:\s*236px/.test(css), '展开态宽度 ~236px');
+    assert(/#bw-rail-tabs\s*\{[^}]*scrollbar-width:\s*none/.test(css), '收起态图标列表隐藏滚动条');
+    assert(/\.bw-rail-tab\.active::before\s*\{[^}]*background:\s*var\(--accent\)/.test(css), '激活标签左侧带 --accent 指示条');
+    assert(/body\.browser-fullscreen #bw-vtabs\s*\{\s*display:\s*none;?\s*\}/.test(css) && /body\.browser-immersive #bw-vtabs\s*\{\s*display:\s*none;?\s*\}/.test(css), '浏览器全屏与页内沉浸全屏隐藏垂直标签栏');
+
+    const toggleBtn = q('#bw-vtabs-toggle');
+    assert.equal(toggleBtn.getAttribute('aria-expanded'), 'false');
+    assert.equal(toggleBtn.title, '展开标签组与收藏');
+    assert(toggleBtn.querySelector('svg.ic'), '顶部展开按钮为线性 SVG');
+
+    // 无 favicon 时显示默认网页线性 SVG；推送 favicon 后显示 img，报错时回退
+    const tabItemA = () => q('#bw-rail-tabs [data-tab-id="' + a + '"]');
+    assert(tabItemA().querySelector('svg.ic'), '无 favicon 时显示默认 SVG 图标');
+    assert(!tabItemA().querySelector('.bw-tab-favicon'), '尚未设置 favicon 时无 img');
+    push({ tabId: a, favicon: 'https://a.test/icon.png', title: '站点 A' });
+    const img = tabItemA().querySelector('.bw-tab-favicon');
+    assert(img && img.getAttribute('src') === 'https://a.test/icon.png', '收到 favicon 后渲染图片图标');
+    assert(tabItemA().classList.contains('has-favicon'));
+    assert(tabItemA().title.includes('站点 A') && tabItemA().title.includes('https://a.test'), '悬浮提示含完整标题与网址');
+    img.dispatchEvent(new w.Event('error'));
+    assert(!tabItemA().classList.contains('has-favicon') && !tabItemA().querySelector('.bw-tab-favicon'), '图标加载失败自动移除并回退默认 SVG');
+
+    // 激活切换与箭头导航
+    assert(q('#bw-rail-tabs [data-tab-id="' + b + '"]').classList.contains('active'));
+    tabItemA().click();
+    assert.equal(w.BrowserPanel.activeTabId, a, '左键点击收起态图标激活标签');
+    assert(tabItemA().classList.contains('active'));
+
+    // 竖向滚动位置在后台状态刷新时不跳回顶部
+    const list = q('#bw-rail-tabs');
+    list.scrollTop = 120;
+    push({ tabId: b, title: '后台标题刷新' });
+    assert.equal(list.scrollTop, 120, '后台状态更新保留垂直滚动位置');
+
+    // 底部 + 按钮新建标签，★ 按钮展开并直接切换到「收藏」视图
+    const beforeNew = w.BrowserPanel.tabs.length;
+    q('#bw-tab-new').click();
+    assert.equal(w.BrowserPanel.tabs.length, beforeNew + 1, '底部 + 按钮新建标签页');
+    assert(!q('#bw-vtabs').classList.contains('expanded'), '新建标签后仍保持收起态');
+    q('#bw-rail-favs').click();
+    assert(q('#bw-vtabs').classList.contains('expanded'), '点击底部 ★ 直接展开垂直标签栏');
+    assert.equal(q('#bw-side-favorites').getAttribute('aria-selected'), 'true', '并直接切到收藏视图');
+    assert(!q('#bw-sb-list').classList.contains('hidden'), '收藏列表可见');
+    assert(q('#bw-groups-list').classList.contains('hidden'), '标签组列表隐藏');
   });
   console.log('浏览器标签交互 ' + passed + ' 通过 / 0 失败');
 })().catch(error => { console.error(error.stack); process.exitCode = 1; });

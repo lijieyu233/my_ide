@@ -472,6 +472,42 @@ async function testDom(name, fn, options) {
     }
   });
 
+  await testDom('垂直标签栏展开/收起及全屏状态实时同步原生 viewBounds', async f => {
+    const { w, d, calls, setViewRect, q } = f;
+    w.BrowserPanel.show();
+    w.BrowserPanel.go('https://vtabs-bounds.test');
+    await tick();
+
+    calls.length = 0;
+    setViewRect({ x: 240, y: 72, left: 240, top: 72, right: 1200, bottom: 820, width: 960, height: 748 });
+    q('#bw-vtabs-toggle').click();
+    assert.equal(w.BrowserPanel.vtabsExpanded, true, '点击展开垂直标签栏');
+    setViewRect({ x: 436, y: 72, left: 436, top: 72, right: 1200, bottom: 820, width: 764, height: 748 });
+    // 展开动作应立即同步一次 viewBounds，保证原生视口紧贴 236px 垂直标签栏右侧
+    await new Promise(r => setTimeout(r, 40));
+    const expandedBounds = calls.filter(c => c.op === 'bounds').map(c => JSON.parse(JSON.stringify(c.rect)));
+    assert(expandedBounds.length >= 1, '展开垂直标签栏触发 viewBounds 同步');
+    assert.deepEqual(expandedBounds.at(-1), { x: 436, y: 72, width: 764, height: 748 }, 'WebContentsView 边界紧贴展开后标签栏右侧');
+
+    // 收起折回 40px 时也实时同步
+    calls.length = 0;
+    setViewRect({ x: 240, y: 72, left: 240, top: 72, right: 1200, bottom: 820, width: 960, height: 748 });
+    q('#bw-vtabs-toggle').click();
+    assert.equal(w.BrowserPanel.vtabsExpanded, false, '点击收起垂直标签栏');
+    await new Promise(r => setTimeout(r, 40));
+    const collapsedBounds = calls.filter(c => c.op === 'bounds').map(c => JSON.parse(JSON.stringify(c.rect)));
+    assert(collapsedBounds.length >= 1, '收起垂直标签栏触发 viewBounds 同步');
+    assert.deepEqual(collapsedBounds.at(-1), { x: 240, y: 72, width: 960, height: 748 }, '收起后边界紧贴 40px 图标条右侧');
+
+    // 切入页内全屏（immersive）同步刷新 bounds
+    calls.length = 0;
+    setViewRect({ x: 0, y: 72, left: 0, top: 72, right: 1200, bottom: 820, width: 1200, height: 748 });
+    q('#bw-immersive').click();
+    assert(d.body.classList.contains('browser-immersive'));
+    await new Promise(r => setTimeout(r, 40));
+    assert.deepEqual(JSON.parse(JSON.stringify(calls.filter(c => c.op === 'bounds').at(-1)?.rect)), { x: 0, y: 72, width: 1200, height: 748 }, '页内全屏同步铺满');
+  });
+
   console.log('浏览器遮挡与新标签页 DOM ' + passed + ' 通过 / 0 失败');
 })().catch(error => {
   console.error(error.stack || error);

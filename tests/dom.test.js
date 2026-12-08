@@ -5580,28 +5580,41 @@ assert_(panel, 'CM6 搜索面板出现');
     assert_(n('') === null, '空输入返回 null');
   });
 
-  await okAsync('内置浏览器：面板开关 + 默认收藏空状态', async () => {
+  await okAsync('内置浏览器：面板开关 + 默认收藏空状态 + 不占用主侧栏', async () => {
+    click($(dom, '#tool-project'));
+    await tick();
+    assert_(!$(dom, '#panel-project').classList.contains('hidden'), '前置：左侧主侧栏显示 #panel-project');
     click($(dom, '#tool-browser'));
     await tick();
     assert_(!$(dom, '#browser-panel').classList.contains('hidden'), '工具条按钮打开面板');
     assert_($(dom, '#tool-browser').classList.contains('active'), '按钮高亮');
-    // 收藏列表在左侧主侧栏 panel-browser：浏览器工具激活时显示（不另设独立侧栏）
-    const sbPanel = $(dom, '#panel-browser');
-    assert_(sbPanel, 'panel-browser 存在于主侧栏');
-    assert_(!sbPanel.classList.contains('hidden'), '浏览器激活 → 收藏面板显示');
+    assert_(!$(dom, '#panel-browser'), '主侧栏不再存在 panel-browser');
+    assert_(!$(dom, '#panel-project').classList.contains('hidden'), '打开浏览器保留原左侧主侧栏 #panel-project');
+    assert_(!$(dom, '.bw-tab-strip') && !$(dom, '#bw-tabs'), '已移除顶部重复横向标签栏');
+    assert_($(dom, '#browser-panel').firstElementChild.className === 'browser-toolbar', '导航与地址栏直接位于最顶部');
+    const vtabs = $(dom, '#bw-vtabs'), toggleBtn = $(dom, '#bw-vtabs-toggle');
+    assert_(vtabs && !vtabs.classList.contains('expanded'), '垂直标签栏默认处于收起态');
+    assert_(toggleBtn && toggleBtn.getAttribute('aria-expanded') === 'false', '展开按钮 aria-expanded 为 false');
+    assert_(!$(dom, '#bw-vtabs-rail').classList.contains('hidden') && $(dom, '#bw-vtabs-drawer').classList.contains('hidden'), '默认显示竖排图标条、隐藏抽屉');
+    click($(dom, '#bw-rail-favs'));
+    await tick();
+    assert_(vtabs.classList.contains('expanded') && toggleBtn.getAttribute('aria-expanded') === 'true', '点击底部 ★ 直接展开垂直标签栏');
+    assert_(!$(dom, '#bw-sb-list').classList.contains('hidden'), '展开并直接切到收藏视图');
     const sbItems = $allIn($(dom, '#bw-sb-list'), '.bw-sb-item');
-    assert_(sbItems.length === 5, '侧栏收藏列表渲染 5 个默认收藏, got ' + sbItems.length);
+    assert_(sbItems.length === 5, '收藏列表渲染 5 个默认收藏, got ' + sbItems.length);
+    click(toggleBtn);
+    await tick();
+    assert_(!vtabs.classList.contains('expanded'), '再次点击顶部收起按钮折回 40px 图标条');
     const chips = $allIn($(dom, '#be-favs'), '.be-chip');
     assert_(chips.length === 5, '默认收藏 5 个, got ' + chips.length);
     assert_(chips.some((c) => (c.querySelector('.be-chip-title') || c).textContent === 'GitHub'), '默认收藏含 GitHub');
-    // 切回项目工具：收藏面板让位（主区浏览器面板同时收起）
+    // 切回项目工具：主区浏览器面板收起
     click($(dom, '#tool-project'));
     await tick();
-    assert_(sbPanel.classList.contains('hidden'), '切走浏览器 → 收藏面板隐藏');
     assert_($(dom, '#browser-panel').classList.contains('hidden'), '浏览器面板收起');
     click($(dom, '#tool-browser'));
     await tick();
-    assert_(!sbPanel.classList.contains('hidden'), '再开浏览器 → 收藏面板恢复');
+    assert_(!$(dom, '#browser-panel').classList.contains('hidden'), '再开浏览器恢复面板');
     click($(dom, '#tool-browser'));
     await tick();
     assert_($(dom, '#browser-panel').classList.contains('hidden'), '再点一次收起面板');
@@ -5672,27 +5685,33 @@ assert_(panel, 'CM6 搜索面板出现');
     g(dom,'App.showTool("browser")');await tick();const before=g(dom,'JSON.stringify({ai:localStorage.getItem("myide-ai-open"),left:document.body.classList.contains("sidebar-collapsed"),right:document.body.classList.contains("rsb-collapsed")})'),btn=$(dom,'#bw-fullscreen');click(btn);await tick();assert_(dom.window.document.body.classList.contains('browser-fullscreen'),'按钮进入全屏');assert_(btn.getAttribute('aria-pressed')==='true','可读全屏状态');key(dom,'F11');await tick();assert_(!dom.window.document.body.classList.contains('browser-fullscreen'),'F11退出');key(dom,'F11');await tick();key(dom,'Escape');await tick();assert_(!dom.window.document.body.classList.contains('browser-fullscreen'),'Esc退出');click(btn);await tick();g(dom,'App.showTool("project")');await tick();assert_(!dom.window.document.body.classList.contains('browser-fullscreen'),'切页自动退出');assert_((calls.browserFullscreen||[]).at(-1)===false,'请求恢复窗口');assert_(g(dom,'JSON.stringify({ai:localStorage.getItem("myide-ai-open"),left:document.body.classList.contains("sidebar-collapsed"),right:document.body.classList.contains("rsb-collapsed")})')===before,'无额外持久布局改变');click($(dom,'#tool-project'));await tick();
   });
 
-  // 回归：sideCollapsed 残留（先收起项目面板，再切浏览器 → 收藏面板必须显示）
-  await okAsync('内置浏览器：收起侧栏后再切浏览器 → 收藏面板显示（sideCollapsed 残留回归）', async () => {
-    // 1. 激活 project 再点一次 → 收起（sideCollapsed = true, activeTool = null）
+  // 回归：打开浏览器不强占或强行展开左侧主侧栏（保留收起态与其他工具面板状态）
+  await okAsync('内置浏览器：打开时不强行切换或展开左侧主侧栏 #sidebar', async () => {
+    // 1. 先收起项目面板（sideCollapsed = true, activeTool = null）
     click($(dom, '#tool-project'));
     await tick();
     click($(dom, '#tool-project'));
     await tick();
     assert_($(dom, '#panel-project').classList.contains('hidden'), '项目面板已收起');
-    // 2. 切到浏览器：sideCollapsed 必须被重置，panel-browser 显示
+    // 2. 切到浏览器：主侧栏保持收起，不被强行展开
     click($(dom, '#tool-browser'));
     await tick();
-    assert_(!$(dom, '#panel-browser').classList.contains('hidden'), '收起后切浏览器 → 收藏面板显示');
-    assert_($(dom, '#panel-project').classList.contains('hidden'), '项目面板互斥隐藏');
-    // 3. Ctrl+6 收起再打开，收藏面板仍在
-    key(dom, '6', { ctrl: true });
-    await tick();
-    key(dom, '6', { ctrl: true });
-    await tick();
-    assert_(!$(dom, '#panel-browser').classList.contains('hidden'), 'Ctrl+6 开关后收藏面板仍在');
+    assert_(!$(dom, '#browser-panel').classList.contains('hidden'), '浏览器主区打开');
+    assert_($(dom, '#panel-project').classList.contains('hidden'), '原本收起的主侧栏保持收起不被强行展开');
+    // 3. 整体收起左栏时，Ctrl+6 / switchTool 也不得强行展开主侧栏，再点一次仍可关闭浏览器
     click($(dom, '#tool-browser'));
-    await tick(); // 收起浏览器，恢复现场
+    await tick();
+    await g(dom, 'App.toggleSidebar(true)');
+    await tick();
+    assert_(dom.window.document.body.classList.contains('sidebar-collapsed'), '左栏已整体收起');
+    key(dom, '6', { ctrl: true });
+    await tick();
+    assert_(!$(dom, '#browser-panel').classList.contains('hidden'), 'Ctrl+6 打开浏览器');
+    assert_(dom.window.document.body.classList.contains('sidebar-collapsed'), 'Ctrl+6 打开浏览器不强行展开左栏');
+    click($(dom, '#tool-browser'));
+    await tick();
+    assert_($(dom, '#browser-panel').classList.contains('hidden'), '左栏收起状态下再次点击浏览器图标仍可关闭');
+    await g(dom, 'App.toggleSidebar(false)');
     click($(dom, '#tool-project'));
     await tick();
   });
@@ -5766,7 +5785,7 @@ assert_(panel, 'CM6 搜索面板出现');
   });
 
   await okAsync('内置浏览器：收藏文件夹（新建/移动/折叠/删除）', async () => {
-    g(dom, 'BrowserPanel.switchSidebar("favorites")');
+    g(dom, 'BrowserPanel.switchSidebar("favorites");BrowserPanel.setVtabsExpanded(true)');
     await g(dom, 'BrowserPanel.open("https://example.com/f1")');
     await tick();
     stateCb.browser({ navigated: true, url: 'https://example.com/f1', title: 'F1' });
@@ -5859,12 +5878,13 @@ assert_(panel, 'CM6 搜索面板出现');
     // 清理现场
     await g(dom, 'BrowserPanel.removeFav("https://example.com/f1")');
     dom.window.localStorage.setItem('myide-browser-folders', '[]');
+    g(dom, 'BrowserPanel.setVtabsExpanded(false)');
     await g(dom, 'BrowserPanel.hide()');
   });
 
   // 收藏侧栏：缩进（组内容凹进去）+ 拖动换位置（拖到条目 = 精确插入、拖到文件夹 = 放进该组、拖到提示行/空白 = 回根目录）
   await okAsync('内置浏览器：收藏侧栏缩进 + 拖动换位置', async () => {
-    g(dom, 'BrowserPanel.switchSidebar("favorites")');
+    g(dom, 'BrowserPanel.switchSidebar("favorites");BrowserPanel.setVtabsExpanded(true)');
     const seed = [
       { url: 'https://a.example', title: 'A', ts: 1, folder: '' },
       { url: 'https://b.example', title: 'B', ts: 2, folder: '文档' },
@@ -5960,6 +5980,7 @@ assert_(panel, 'CM6 搜索面板出现');
     // 清理现场（下一组用例复用默认收藏）
     dom.window.localStorage.removeItem('myide-browser-favs');
     dom.window.localStorage.setItem('myide-browser-folders', '[]');
+    g(dom, 'BrowserPanel.setVtabsExpanded(false)');
     await g(dom, 'BrowserPanel.hide()');
   });
 
@@ -5970,7 +5991,7 @@ assert_(panel, 'CM6 搜索面板出现');
     const btn = $(dom, '#bw-dark');
     assert_(btn, '工具栏有网页深色按钮');
     assert_(!$(dom,'#bw-favs'),'工具栏没有重复收藏夹按钮');
-    assert_($(dom,'#bw-fav')&&$(dom,'#panel-browser'),'收藏星号与左侧收藏列表保留');
+    assert_($(dom,'#bw-fav')&&$(dom,'#bw-vtabs')&&$(dom,'#bw-sb-list'),'收藏星号与垂直标签栏收藏列表保留');
     assert_(!!btn.querySelector('svg.ic'), '按钮是内联 SVG（不是 emoji）');
     const mode = () => g(dom, 'BrowserPanel.darkMode');
     const icons = [];
@@ -6005,7 +6026,7 @@ assert_(panel, 'CM6 搜索面板出现');
   });
 
   await okAsync('内置浏览器：HTML 浮层弹出时 WebContentsView 让位（防原生层遮挡）', async () => {
-    g(dom, 'BrowserPanel.switchSidebar("favorites")');
+    g(dom, 'BrowserPanel.switchSidebar("favorites");BrowserPanel.setVtabsExpanded(true)');
     await g(dom, 'BrowserPanel.open("https://example.com/ov")');
     await tick(); await tick();
     const opens0 = (calls.viewOpen || []).length;
@@ -6031,6 +6052,7 @@ assert_(panel, 'CM6 搜索面板出现');
     await tick(); await tick(); await tick();
     assert_(dom.window.document.getElementById('ctx-menu').classList.contains('hidden'), '点空白处菜单关闭');
     assert_((calls.viewOpen || []).length > opens1, '菜单关闭后 view 挂回');
+    g(dom, 'BrowserPanel.setVtabsExpanded(false)');
     await g(dom, 'BrowserPanel.hide()');
   });
 

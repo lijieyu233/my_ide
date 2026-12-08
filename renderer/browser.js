@@ -32,6 +32,8 @@ const BrowserPanel = (() => {
   const IC_MOON = IC('<path d="M13.2 9.8A5.5 5.5 0 0 1 6.2 2.8a5.5 5.5 0 1 0 7 7z"/>');
   const IC_SUN = IC('<circle cx="8" cy="8" r="3.1"/><path d="M8 1.5v1.7M8 12.8v1.7M1.5 8h1.7M12.8 8h1.7M3.4 3.4l1.2 1.2M11.4 11.4l1.2 1.2M12.6 3.4l-1.2 1.2M4.6 11.4l-1.2 1.2"/>');
   const IC_SYSTEM = IC('<rect x="2.3" y="3" width="11.4" height="7.6" rx="1.3"/><path d="M6.2 13.4h3.6M8 10.6v2.8"/>');
+  const IC_VTABS_EXPAND = IC('<rect x="2" y="2.6" width="12" height="10.8" rx="1.4"/><path d="M5.6 2.6v10.8M8.4 6.2L10.4 8 8.4 9.8"/>');
+  const IC_VTABS_COLLAPSE = IC('<rect x="2" y="2.6" width="12" height="10.8" rx="1.4"/><path d="M5.6 2.6v10.8M10.4 6.2L8.4 8l2 1.8"/>');
 
   // ---------- 网页深色模式 ----------
   // 主进程只对原生网页视图应用偏好与强制深色，网站不支持深色时也能切换。
@@ -172,6 +174,7 @@ const BrowserPanel = (() => {
   // 浏览器标签是**全局**的，不随项目切换（2026-11-02 用户要求）。
   // 原来这里是 projectTabStores: Map<项目路径, store>，切项目换一套标签。
   let tabStore, sidebarMode = 'groups', draggingTab = null;
+  let vtabsExpanded = false, vtabsSyncRaf = 0;
   let aiTabEpoch = 0, aiTabSignature = '';
   const aiTabSnapshots = new Map();
   function tabSignature() {
@@ -284,146 +287,186 @@ const BrowserPanel = (() => {
    * 那同样是「切换项目影响浏览器」。
    */
   function setProject() { /* 刻意留空：见上面的注释 */ }
-  function syncTabStrip(reveal = false) {
-    const list = document.getElementById('bw-tabs'), prev = document.getElementById('bw-tab-prev'), next = document.getElementById('bw-tab-next');
-    if (!list || !prev || !next || !list.clientWidth) return;
-    const gap = parseFloat(getComputedStyle(list.parentElement).gap) || 0;
-    // 把滚动按钮占用的宽度还原后再判断，避免刚好放得下时按钮反复显隐。
-    const available = list.clientWidth + (prev.hidden ? 0 : prev.offsetWidth + gap) + (next.hidden ? 0 : next.offsetWidth + gap);
-    const required = [...list.children].reduce((total, item) => total + item.offsetWidth, 0) + Math.max(0, list.children.length - 1) * (parseFloat(getComputedStyle(list).gap) || 0);
-    prev.hidden = next.hidden = required <= available + 1;
-    if (reveal) {
-      const active = list.querySelector('.bw-tab.active');
-      if (active) {
-        const edge = list.getBoundingClientRect(), tab = active.getBoundingClientRect();
-        if (tab.left < edge.left) list.scrollLeft -= edge.left - tab.left;
-        else if (tab.right > edge.right) list.scrollLeft += tab.right - edge.right;
-      }
+  const VALID_FAVICON = /^(?:https?:|data:image\/)/i;
+  function applyTabFavicon(targetEl, tabId, fallbackSvg) {
+    targetEl.innerHTML = fallbackSvg;
+    targetEl.classList.remove('has-favicon');
+    const favicon = tabRuntime.get(tabId)?.favicon;
+    if (favicon && VALID_FAVICON.test(favicon)) {
+      const icon = document.createElement('img');
+      icon.className = 'bw-tab-favicon';
+      icon.alt = '';
+      icon.src = favicon;
+      icon.onerror = () => { icon.remove(); targetEl.classList.remove('has-favicon'); };
+      targetEl.prepend(icon);
+      targetEl.classList.add('has-favicon');
     }
-    prev.disabled = list.scrollLeft <= 1;
-    next.disabled = list.scrollLeft >= list.scrollWidth - list.clientWidth - 1;
   }
-  function initTabStrip() {
-    const list = document.getElementById('bw-tabs');
-    const scroll = direction => { list.scrollLeft += direction * Math.max(176, list.clientWidth * .75); syncTabStrip(); };
-    document.getElementById('bw-tab-prev').onclick = () => scroll(-1);
-    document.getElementById('bw-tab-next').onclick = () => scroll(1);
-    list.addEventListener('scroll', () => syncTabStrip());
-    list.addEventListener('wheel', event => {
-      if (event.ctrlKey || event.metaKey || list.scrollWidth <= list.clientWidth) return;
-      const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
-      if (!delta) return;
-      event.preventDefault();
-      list.scrollLeft += delta * (event.deltaMode === 1 ? 32 : event.deltaMode === 2 ? list.clientWidth : 1);
-      syncTabStrip();
-    }, { passive: false });
-    if (typeof ResizeObserver === 'function') new ResizeObserver(() => syncTabStrip(true)).observe(list.parentElement);
-    window.addEventListener('resize', () => syncTabStrip(true));
+  function clearRailDropMarks() {
+    const list = document.getElementById('bw-rail-tabs');
+    if (!list) return;
+    list.querySelectorAll('.drop-before, .drop-after, .dragging').forEach(el => el.classList.remove('drop-before', 'drop-after', 'dragging'));
   }
-  function renderTabs() {
+  function cancelVtabsSync() {
+    if (vtabsSyncRaf) {
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(vtabsSyncRaf);
+      vtabsSyncRaf = 0;
+    }
+  }
+  function scheduleVtabsBoundsSync() {
+    syncBounds();
+    cancelVtabsSync();
+    if (!visible || typeof requestAnimationFrame !== 'function') return;
+    const startedAt = Date.now();
+    const step = () => {
+      if (!visible) { vtabsSyncRaf = 0; return; }
+      syncBounds();
+      if (Date.now() - startedAt < 260) {
+        vtabsSyncRaf = requestAnimationFrame(step);
+      } else {
+        vtabsSyncRaf = 0;
+      }
+    };
+    vtabsSyncRaf = requestAnimationFrame(step);
+  }
+  function syncVtabsScrollHint() {
+    const head = document.querySelector('#bw-vtabs .bw-vtabs-head');
+    if (!head) return;
+    const activeList = sidebarMode === 'favorites' ? sbListEl : document.getElementById('bw-groups-list');
+    head.classList.toggle('is-scrolled', !!(vtabsExpanded && activeList && activeList.scrollTop > 4));
+  }
+  function setVtabsExpanded(expanded, { focus = false, sync = true } = {}) {
+    const next = !!expanded;
+    const changed = vtabsExpanded !== next;
+    vtabsExpanded = next;
+    const vtabs = document.getElementById('bw-vtabs');
+    const toggleBtn = document.getElementById('bw-vtabs-toggle');
+    const rail = document.getElementById('bw-vtabs-rail');
+    const drawer = document.getElementById('bw-vtabs-drawer');
+    if (vtabs) {
+      vtabs.classList.toggle('expanded', next);
+      vtabs.dataset.expanded = String(next);
+    }
+    if (rail) rail.classList.toggle('hidden', next);
+    if (drawer) drawer.classList.toggle('hidden', !next);
+    if (toggleBtn) {
+      toggleBtn.setAttribute('aria-expanded', String(next));
+      const title = next ? '收起垂直标签栏' : '展开标签组与收藏';
+      toggleBtn.title = title;
+      toggleBtn.setAttribute('aria-label', title);
+      toggleBtn.innerHTML = next ? IC_VTABS_COLLAPSE : IC_VTABS_EXPAND;
+    }
+    renderTabs();
+    if (next) { renderGroups(); renderSidebar(); }
+    syncVtabsScrollHint();
+    if (focus && toggleBtn) toggleBtn.focus({ preventScroll: true });
+    if (sync && (changed || visible)) scheduleVtabsBoundsSync();
+  }
+  function revealActiveRailTab() {
+    const list = document.getElementById('bw-rail-tabs');
+    const active = list?.querySelector('.bw-rail-tab.active');
+    if (!list || !active) return;
+    const edge = list.getBoundingClientRect(), tab = active.getBoundingClientRect();
+    if (!edge.height || !tab.height) return;
+    if (tab.top < edge.top) list.scrollTop -= edge.top - tab.top + 4;
+    else if (tab.bottom > edge.bottom) list.scrollTop += tab.bottom - edge.bottom + 4;
+  }
+  function renderTabs(reveal = false) {
     if (!tabStore) return;
     tabSignature();
-    const list = document.getElementById('bw-tabs'), state = tabStore.state;
-    const focused = document.activeElement?.closest('.bw-tab');
-    const focusId = focused?.dataset.tabId, focusClose = document.activeElement?.classList.contains('bw-tab-close');
-    const previousActive = list.querySelector('.bw-tab.active')?.dataset.tabId;
-    const scroll = list.scrollLeft; list.replaceChildren();
-    // 组按「首次出现的顺序」排，这样用户把标签拖进组或调顺序时，组不会乱跳。
-    // 标签在组里必须连续：渲染时按组归拢，组外的保持原序穿插 —— 与 Edge 一致，
-    // 标签栏上一眼就能看出「这几个是一伙的」。
+    const list = document.getElementById('bw-rail-tabs');
+    if (!list) return;
+    const state = tabStore.state;
+    const focused = document.activeElement?.closest('.bw-rail-tab');
+    const focusId = focused?.dataset.tabId;
+    const previousActive = list.querySelector('.bw-rail-tab.active')?.dataset.tabId;
+    const scroll = list.scrollTop;
+    list.replaceChildren();
     const groups = tabStore.groups();
     const groupById = new Map(groups.map(g => [g.id, g]));
-    const rendered = new Set();
-    const makeTab = (tab) => {
-      rendered.add(tab.id);
+    const orderedTabs = [];
+    const pushed = new Set();
+    // 与展开态保持相同的归拢顺序：组出现在第一个成员的位置，未分组标签穿插其间
+    for (const tab of state.tabs) {
+      if (pushed.has(tab.id)) continue;
       const group = tab.groupId ? groupById.get(tab.groupId) : null;
-      const item = document.createElement('div'); item.className = 'bw-tab' + (state.active === tab.id ? ' active' : ''); item.dataset.tabId = tab.id; item.draggable = true;
+      if (!group) {
+        pushed.add(tab.id);
+        orderedTabs.push(tab);
+        continue;
+      }
+      for (const mate of state.tabs) {
+        if (mate.groupId === group.id && !pushed.has(mate.id)) {
+          pushed.add(mate.id);
+          orderedTabs.push(mate);
+        }
+      }
+    }
+    for (const tab of orderedTabs) {
+      const group = tab.groupId ? groupById.get(tab.groupId) : null;
+      const item = document.createElement('div');
+      const isActive = state.active === tab.id;
+      item.className = 'bw-rail-tab' + (isActive ? ' active' : '');
+      item.dataset.tabId = tab.id;
+      item.setAttribute('role', 'tab');
+      item.setAttribute('aria-selected', String(isActive));
+      item.setAttribute('aria-label', tab.title || '新标签页');
+      item.tabIndex = visible && !vtabsExpanded && isActive ? 0 : -1;
+      item.draggable = true;
       if (group) { item.classList.add('grouped'); item.dataset.groupColor = group.color || 'blue'; }
-      const select = document.createElement('button'); select.className = 'bw-tab-select'; select.setAttribute('role', 'tab'); select.setAttribute('aria-selected', String(state.active === tab.id)); select.tabIndex = visible && state.active === tab.id ? 0 : -1;
-      select.title = (tab.title || '新标签页') + (tab.url ? '\n' + tab.url : '') + (group ? '\n组：' + group.name : ''); select.innerHTML = IC_PAGE;
-      const favicon = tabRuntime.get(tab.id)?.favicon;
-      if (favicon && /^https?:/i.test(favicon)) { const icon = document.createElement('img'); icon.className = 'bw-tab-favicon'; icon.alt = ''; icon.src = favicon; icon.onerror = () => { icon.remove(); select.classList.remove('has-favicon'); }; select.prepend(icon); select.classList.add('has-favicon'); }
-      const label = document.createElement('span'); label.className = 'bw-tab-label'; label.textContent = tab.title || '新标签页'; select.append(label);
-      select.onclick = () => activateTab(tab.id); select.onkeydown = event => { if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') { event.preventDefault(); cycleTab(event.key === 'ArrowLeft' ? -1 : 1); document.querySelector('.bw-tab.active .bw-tab-select')?.focus(); } };
-      const close = document.createElement('button'); close.className = 'bw-tab-close'; close.innerHTML = IC_CLOSE; close.title = '关闭标签'; close.setAttribute('aria-label', '关闭 ' + (tab.title || '新标签页')); close.onclick = event => { event.stopPropagation(); closeTabs([tab.id]); };
-      item.append(select, close); item.onauxclick = event => { if (event.button === 1) { event.preventDefault(); closeTabs([tab.id]); } };
+      item.title = (tab.title || '新标签页') + (tab.url ? '\n' + tab.url : '') + (group ? '\n组：' + group.name : '');
+      applyTabFavicon(item, tab.id, IC_GLOBE);
+      if (tabRuntime.get(tab.id)?.loading) item.classList.add('loading');
+      item.onclick = () => activateTab(tab.id);
+      item.onkeydown = event => {
+        if (event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+          event.preventDefault();
+          cycleTab(event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : 1);
+          document.querySelector('#bw-rail-tabs .bw-rail-tab.active')?.focus({ preventScroll: true });
+        } else if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          activateTab(tab.id);
+        }
+      };
+      item.onauxclick = event => { if (event.button === 1) { event.preventDefault(); closeTabs([tab.id]); } };
       item.oncontextmenu = event => { event.preventDefault(); event.stopPropagation(); openTabMenu(tab.id, event.clientX, event.clientY); };
-      item.ondragstart = event => { draggingTab = tab.id; event.dataTransfer?.setData('text/plain', tab.id); if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'; item.classList.add('dragging'); };
-      item.ondragover = event => { if (draggingTab) { event.preventDefault(); item.classList.add('drop-tab'); } };
-      item.ondragleave = () => item.classList.remove('drop-tab');
+      item.ondragstart = event => {
+        draggingTab = tab.id;
+        try { event.dataTransfer?.setData('text/plain', tab.id); if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'; } catch {}
+        item.classList.add('dragging');
+      };
+      item.ondragover = event => {
+        if (!draggingTab || draggingTab === tab.id) return;
+        event.preventDefault(); event.stopPropagation();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+        const r = item.getBoundingClientRect();
+        const after = !!r.height && event.clientY - r.top > r.height / 2;
+        clearRailDropMarks();
+        item.classList.add(after ? 'drop-after' : 'drop-before');
+      };
+      item.ondragleave = () => item.classList.remove('drop-before', 'drop-after');
       item.ondrop = event => {
         if (!draggingTab) return;
         event.preventDefault(); event.stopPropagation();
         const moving = draggingTab; draggingTab = null;
-        // 拖到「属于不同组」的标签上时，连归属一起改 —— Edge 就是这样：位置走到哪、
-        // 组籍跟到哪。同一组内拖动只调顺序，不碰 groupId（否则一次拖动会把整组
-        // 的成员关系重算一遍，视觉上虽然一样但会多写一次存储）。
+        const r = item.getBoundingClientRect();
+        const after = !!r.height && event.clientY - r.top > r.height / 2;
+        clearRailDropMarks();
+        if (moving === tab.id) return;
         const movingTab = state.tabs.find(t => t.id === moving);
-        if (movingTab && moving !== tab.id && (movingTab.groupId || null) !== (tab.groupId || null)) {
+        if (movingTab && (movingTab.groupId || null) !== (tab.groupId || null)) {
           if (tab.groupId) tabStore.addToGroup(tab.groupId, [moving]);
           else tabStore.removeFromGroup([moving]);
         }
-        tabStore.reorder(moving, tab.id);
+        reorderAfter(moving, tab.id, after);
         renderTabs(); renderGroups(); storageStatus();
       };
-      item.ondragend = () => { draggingTab = null; document.querySelectorAll('.bw-tab.dragging,.bw-tab.drop-tab').forEach(el => el.classList.remove('dragging', 'drop-tab')); };
-      if (tabRuntime.get(tab.id)?.loading) item.classList.add('loading');
-      return item;
-    };
-    for (const tab of state.tabs) {
-      if (rendered.has(tab.id)) continue;
-      const group = tab.groupId ? groupById.get(tab.groupId) : null;
-      if (!group) { list.append(makeTab(tab)); continue; }
-      // ⚠ 先把这个组的「全部成员」一次性记进 rendered，再决定画不画它们。
-      // 只在展开分支里靠 makeTab 顺带记录是错的：折叠时一个都不执行，rendered
-      // 始终为空，循环继续走到同组的第二个成员，于是又新建一个组头 ——
-      // 实测一个 4 成员的折叠组会渲染出 4 个一模一样的胶囊（用户截图里那两对
-      // 「1 4」就是这个 bug，横向滚动后正好露出两对）。
-      for (const mate of state.tabs) if (mate.groupId === group.id) rendered.add(mate.id);
-      // 组的容器：折叠时只画组头，组内标签完全不渲染（但不会被关闭）。
-      const box = document.createElement('div');
-      box.className = 'bw-tab-group' + (group.folded ? ' folded' : '');
-      box.dataset.groupId = group.id; box.dataset.groupColor = group.color || 'blue';
-      const head = document.createElement('button');
-      head.className = 'bw-tab-group-head'; head.type = 'button';
-      head.title = group.name + '（点击' + (group.folded ? '展开' : '折叠') + '，不会关闭组内标签）';
-      head.setAttribute('aria-expanded', String(!group.folded));
-      head.innerHTML = '<span class="bw-tg-dot"></span><span class="bw-tg-name"></span><span class="bw-tg-count"></span>';
-      head.querySelector('.bw-tg-name').textContent = group.name;
-      // 折叠态给一个方向提示：只有圆点时，用户看不出「点了会展开还是收起」。
-      const caret = document.createElement('span');
-      caret.className = 'bw-tg-caret';
-      caret.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="' + (group.folded ? 'M6 4l4 4-4 4' : 'M4 6l4 4 4-4') + '"/></svg>';
-      head.append(caret);
-      box.append(head);
-      // 折叠时只画组头：组内标签完全不进 DOM（但仍在 state.tabs 里，不会被关掉）。
-      // 内容仍在但用 CSS 隐藏会让 width/flex 计算把它们算进去，标签栏会留一条空的组带。
-      if (!group.folded) for (const mate of state.tabs) {
-        if (mate.groupId !== group.id) continue;
-        box.append(makeTab(mate));
-      }
-      head.querySelector('.bw-tg-count').textContent = String(state.tabs.filter(t => t.groupId === group.id).length);
-      head.onclick = event => { event.stopPropagation(); tabStore.setGroupFolded(group.id, !group.folded); renderTabs(); renderGroups(); };
-      head.oncontextmenu = event => { event.preventDefault(); event.stopPropagation(); openGroupMenu(group.id, event.clientX, event.clientY); };
-      // 把标签拖到组头上 = 加入这个组（不用先展开、也不用走菜单）。
-      // 拖的是组内标签时，等同于「留在这个组」—— 只在位置上有意义，所以不重复处理。
-      head.ondragover = event => { if (!draggingTab) return; event.preventDefault(); event.stopPropagation(); box.classList.add('drop-into-group'); if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'; };
-      head.ondragleave = () => box.classList.remove('drop-into-group');
-      head.ondrop = event => {
-        if (!draggingTab) return;
-        event.preventDefault(); event.stopPropagation();
-        box.classList.remove('drop-into-group');
-        const moving = draggingTab; draggingTab = null;
-        const movingTab = state.tabs.find(t => t.id === moving);
-        if (!movingTab || movingTab.groupId === group.id) return;
-        tabStore.addToGroup(group.id, [moving]);
-        renderTabs(); renderGroups(); storageStatus();
-      };
-      list.append(box);
+      item.ondragend = () => { draggingTab = null; clearRailDropMarks(); };
+      list.append(item);
     }
-    list.scrollLeft = scroll;
-    syncTabStrip(previousActive !== state.active);
-    if (focusId && visible) list.querySelector('[data-tab-id="' + focusId + '"] ' + (focusClose ? '.bw-tab-close' : '.bw-tab-select'))?.focus({ preventScroll: true });
+    list.scrollTop = scroll;
+    if (reveal || previousActive !== state.active) revealActiveRailTab();
+    if (focusId && visible && !vtabsExpanded) list.querySelector('[data-tab-id="' + focusId + '"]')?.focus({ preventScroll: true });
   }
   function presentTab() {
     const tab = tabStore.active, runtime = tabRuntime.get(tab.id) || {};
@@ -458,8 +501,7 @@ const BrowserPanel = (() => {
   }
   function activateTab(tabId) {
     if (!tabStore.activate(tabId)) return;
-    clearOverlayImage(); overlayHid = false; closeDd(); renderTabs(); renderGroups(); storageStatus(); presentTab();
-    syncTabStrip(true);
+    clearOverlayImage(); overlayHid = false; closeDd(); renderTabs(true); renderGroups(); storageStatus(); presentTab();
   }
   function ensureBackgroundTab(url, { activate = true, markMounted = false } = {}) {
     if (!tabStore) return null;
@@ -689,7 +731,7 @@ const BrowserPanel = (() => {
       // ④ 恢复与关闭
       { icon: I.undo, label: '重新打开关闭的标签', disabled: !state.closed.length, run: reopenTab },
       { icon: I.closeOthers, label: '关闭其他标签', disabled: state.tabs.length < 2, run: () => closeTabs(state.tabs.filter(t => t.id !== tab.id).map(t => t.id)) },
-      { icon: I.closeRight, label: '关闭右侧标签', disabled: index === state.tabs.length - 1, run: () => closeTabs(state.tabs.slice(index + 1).map(t => t.id)) },
+      { icon: I.closeRight, label: '关闭下方标签', disabled: index === state.tabs.length - 1, run: () => closeTabs(state.tabs.slice(index + 1).map(t => t.id)) },
       { icon: I.close, label: '关闭标签', danger: true, run: () => closeTabs([tab.id]) },
     ], x, y);
   }
@@ -784,7 +826,7 @@ const BrowserPanel = (() => {
   function saveTabGroup(snapshot, x, y) {
     const picked = (snapshot || [tabStore.active]).filter(t => t && t.url);
     if (!picked.length) { MI.toast('先把网页打开再分组', 'err'); return; }
-    const anchor = document.querySelector('#bw-side-groups') || document.getElementById('bw-tabs');
+    const anchor = (vtabsExpanded ? document.querySelector('#bw-side-groups') : document.getElementById('bw-vtabs-toggle')) || document.getElementById('bw-vtabs');
     const r = anchor ? anchor.getBoundingClientRect() : null;
     openNewGroupPopover(picked,
       Number.isFinite(x) ? x : (r ? Math.round(r.left) + 12 : 40),
@@ -853,7 +895,7 @@ const BrowserPanel = (() => {
     document.getElementById('bw-side-favorites').setAttribute('aria-selected', String(mode === 'favorites'));
     document.getElementById('bw-groups-list').classList.toggle('hidden', mode !== 'groups'); sbListEl.classList.toggle('hidden', mode !== 'favorites');
     const add = document.getElementById('bw-sb-add-folder'); add.title = mode === 'groups' ? '保存当前标签组' : '新建收藏文件夹'; add.setAttribute('aria-label', add.title);
-    renderGroups(); renderSidebar();
+    renderGroups(); renderSidebar(); syncVtabsScrollHint();
   }
   // 侧栏「标签组」列表：与 Edge 一样是**内联**的 —— 组头和组内标签在同一个列表里
   // 按标签的真实顺序排，未分组的标签穿插其间；组本身可以拖动改变位置。
@@ -884,7 +926,7 @@ const BrowserPanel = (() => {
       const pick = () => activateTab(tab.id);
       row.onclick = pick;
       row.onkeydown = event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); pick(); } };
-      const ico = document.createElement('span'); ico.className = 'bw-session-ico'; ico.innerHTML = IC_PAGE;
+      const ico = document.createElement('span'); ico.className = 'bw-session-ico'; applyTabFavicon(ico, tab.id, IC_GLOBE);
       const nm = document.createElement('span'); nm.className = 'bw-session-name'; nm.textContent = tab.title || '新标签页';
       const cls = document.createElement('button');
       cls.className = 'bw-session-close'; cls.innerHTML = IC_CLOSE; cls.title = '关闭标签';
@@ -1383,7 +1425,14 @@ const BrowserPanel = (() => {
       showError(s.err, true);
       return;
     }
-    if (tabStore && !s.tabId) { const patch = {}; if (s.navigated && s.url && BrowserTabs.validURL(s.url)) patch.url = s.url; if (s.title) patch.title = s.title; if (Object.keys(patch).length) { tabStore.update(tabStore.active.id, patch); renderTabs(); renderGroups(); storageStatus(); } }
+    if (tabStore && !s.tabId) {
+      const patch = {};
+      if (s.navigated && s.url && BrowserTabs.validURL(s.url)) patch.url = s.url;
+      if (s.title) patch.title = s.title;
+      if (s.favicon !== undefined) tabRuntime.set(tabStore.active.id, { ...tabRuntime.get(tabStore.active.id), favicon: s.favicon });
+      if (Object.keys(patch).length) { tabStore.update(tabStore.active.id, patch); storageStatus(); }
+      if (s.favicon !== undefined || Object.keys(patch).length) { renderTabs(); renderGroups(); }
+    }
     if (s.navigated && s.url) {
       currentUrl = s.url;
       renderDefaultButton();
@@ -1644,8 +1693,12 @@ const BrowserPanel = (() => {
     visible = true;
     panel.classList.remove('hidden');
     syncToolBtn();
-    renderSidebar(); // 收藏列表在左侧栏 panel-browser（App.renderToolStrip 控制显隐）
-    if (tabStore) { renderTabs(); syncTabStrip(true); renderGroups(); storageStatus(); presentTab(); startHeal(); closeDd(); return; }
+    renderSidebar();
+    if (tabStore) {
+      renderTabs(true); renderGroups(); storageStatus(); syncVtabsScrollHint(); presentTab(); startHeal(); closeDd();
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => syncBounds());
+      return;
+    }
     if (hasPage) { // 恢复网页显示（view 实例保留在主进程，登录态不丢）
       document.getElementById('browser-empty').classList.add('hidden');
       viewEl.classList.remove('hidden');
@@ -1663,6 +1716,7 @@ const BrowserPanel = (() => {
     if (!visible) return;
     saveTabs();
     visible = false;
+    cancelVtabsSync();
     closeProxySettings();
     renderTabs();
     if(fullscreen||fullscreenWanted)setFullscreen(false);
@@ -1693,6 +1747,7 @@ const BrowserPanel = (() => {
   function applyFullscreen(enabled){
     fullscreen=!!enabled;document.body.classList.toggle('browser-fullscreen',fullscreen);
     const button=document.getElementById('bw-fullscreen');if(button){button.classList.toggle('active',fullscreen);button.setAttribute('aria-pressed',String(fullscreen));button.title=fullscreen?'退出浏览器全屏 (F11 / Esc)':'浏览器全屏 (F11)';button.setAttribute('aria-label',fullscreen?'退出浏览器全屏':'浏览器全屏');}
+    syncBounds();
     requestAnimationFrame(()=>requestAnimationFrame(syncBounds));
   }
   async function setFullscreen(enabled){
@@ -1747,8 +1802,9 @@ const BrowserPanel = (() => {
       button.title = on ? '退出页内全屏 (F10)' : '页内全屏：收起左右侧边栏，让网页占满宽度 (F10)';
       button.setAttribute('aria-label', on ? '退出页内全屏' : '页内全屏');
     }
-    // 侧栏一收，网页容器的 rect 立刻变了；原生 WebContentsView 不在 HTML 布局里，
-    // 必须显式重新上报 bounds，否则网页会停在旧位置（右边留一条空白）。
+    // 侧栏与垂直标签栏收起后，网页容器的 rect 立刻变了；原生 WebContentsView 不在 HTML 布局里，
+    // 必须显式重新上报 bounds，否则网页会停在旧位置（留一条空白或被遮挡）。
+    syncBounds();
     requestAnimationFrame(() => { syncBounds(); requestAnimationFrame(syncBounds); });
   }
   function setImmersive(enabled) {
@@ -2251,13 +2307,12 @@ const BrowserPanel = (() => {
     favBtn = document.getElementById('bw-fav');
     ddEl = document.getElementById('bw-dd');
     viewEl = document.getElementById('browser-view');
-    sbListEl = document.getElementById('bw-sb-list'); // 左侧主侧栏里的收藏列表
+    sbListEl = document.getElementById('bw-sb-list'); // 垂直标签栏抽屉里的收藏列表
     // 网页深色：按钮三态循环 + 启动时把上次的选择推给主进程（nativeTheme）
     darkBtnEl = document.getElementById('bw-dark');
     if (darkBtnEl) darkBtnEl.onclick = (e) => { e.stopPropagation(); cycleDarkMode(); };
     initDarkMode();
     initProxySettings();
-    initTabStrip();
     tabStore = BrowserTabs.create(localStorage);
     // load 不带项目：作用域恒为 @global。传 null 只为让老数据迁移逻辑知道
     // 「当前是哪个项目」—— 它会把该项目名下的旧标签接管到全局（见 adoptLegacySession）。
@@ -2265,12 +2320,27 @@ const BrowserPanel = (() => {
     // 一次性把旧的「快照组」（带 tabs 数组的那种）迁移成活标签组：打开其中的网页
     // 并归入同名组。失败不阻断启动 —— 旧的浏览器不该因为一组数据迁移失败就打不开。
     try { tabStore.migrateLegacyGroups(); } catch {}
-    renderTabs(); switchSidebar('groups'); storageStatus();
+    setVtabsExpanded(false, { sync: false });
+    switchSidebar('groups'); storageStatus();
+    const vtabsEl = document.getElementById('bw-vtabs');
+    const toggleVtabsBtn = document.getElementById('bw-vtabs-toggle');
+    if (toggleVtabsBtn) toggleVtabsBtn.onclick = () => setVtabsExpanded(!vtabsExpanded);
+    const railFavsBtn = document.getElementById('bw-rail-favs');
+    if (railFavsBtn) railFavsBtn.onclick = () => { switchSidebar('favorites'); setVtabsExpanded(true); };
     document.getElementById('bw-tab-new').onclick = () => newTab();
-    document.getElementById('bw-tab-menu').onclick = event => { event.stopPropagation(); const r=event.currentTarget.getBoundingClientRect(); openTabMenu(tabStore.active.id,r.right,r.bottom+4); };
     document.getElementById('bw-side-groups').onclick = () => switchSidebar('groups');
     document.getElementById('bw-side-favorites').onclick = () => switchSidebar('favorites');
-    document.getElementById('bw-tabs').oncontextmenu = event => { if (event.target.closest('.bw-tab')) return; event.preventDefault(); event.stopPropagation(); openTabMenu(tabStore.active.id,event.clientX,event.clientY); };
+    const railTabsEl = document.getElementById('bw-rail-tabs');
+    if (railTabsEl) railTabsEl.oncontextmenu = event => { if (event.target.closest('.bw-rail-tab')) return; event.preventDefault(); event.stopPropagation(); openTabMenu(tabStore.active.id, event.clientX, event.clientY); };
+    const groupsListEl = document.getElementById('bw-groups-list');
+    if (groupsListEl) {
+      groupsListEl.oncontextmenu = event => { if (event.target.closest('.bw-session-tab, .bw-live-group')) return; event.preventDefault(); event.stopPropagation(); openTabMenu(tabStore.active.id, event.clientX, event.clientY); };
+      groupsListEl.addEventListener('scroll', syncVtabsScrollHint, { passive: true });
+    }
+    if (sbListEl) sbListEl.addEventListener('scroll', syncVtabsScrollHint, { passive: true });
+    if (vtabsEl) vtabsEl.addEventListener('transitionend', event => {
+      if (event.target === vtabsEl && event.propertyName === 'width') { cancelVtabsSync(); syncBounds(); }
+    });
     window.addEventListener('beforeunload',saveTabs);
     // 列表空白处 = 根目录落点（分组外的区域本来就是「根」；子元素都 stopPropagation，不会误判）
     if (sbListEl) {
@@ -2473,6 +2543,7 @@ const BrowserPanel = (() => {
     cycleDarkMode, get darkMode() { return darkMode; },
     setFullscreen,get fullscreen(){return fullscreen;},
     setImmersive,get immersive(){return immersive;},
+    setVtabsExpanded, get vtabsExpanded() { return vtabsExpanded; },
     // 仅自检用：从 localStorage 重新读一遍标签（验证截断列表、老数据迁移等
     // 需要「先塞数据再加载」的场景；正常流程只在启动时 load 一次）
     __testReloadTabs: () => { tabStore.load(window.App?.root || null); renderTabs(); renderGroups(); storageStatus(); return tabStore.state; },

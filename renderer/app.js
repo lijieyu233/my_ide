@@ -252,30 +252,25 @@ const App = (() => {
   function setToolState(next, { preserveSidebar = false } = {}) {
     const prev = activeTool;
     if (next === 'browser' && prev !== 'browser') {
-      browserReturn = {tool:prev,sideTool,sideCollapsed,preserveSidebar};
+      browserReturn = { tool: prev, sideTool, sideCollapsed };
       editorCollapsed = false;
     }
     activeTool = next;
     if (SIDE_TOOLS.includes(next)) sideTool = next;
-    // ★ 任何工具激活 = 侧栏面板可见。此前仅 SIDE_TOOLS/db 重置 sideCollapsed，
-    //   切到 browser 时残留 true → 收藏面板永不显示（sideCollapsed 与 body 的
-    //   sidebar-collapsed 是两个独立状态，toggleSidebar 只动后者）
-    if(next!=='bookshelf' && !preserveSidebar)sideCollapsed = false;
-    if(prev!==next || next!=='browser')applyToolChange(prev, next);
+    // 浏览器与书架均不占用左侧主侧栏 #sidebar，因此不强行展开或重设侧栏折叠态
+    if (next !== 'bookshelf' && next !== 'browser' && !preserveSidebar) sideCollapsed = false;
+    if (prev !== next) applyToolChange(prev, next);
     renderToolStrip();
     saveToolState();
   }
 
   function switchTool(name) {
     if (!ALL_TOOLS.includes(name)) return;
-    // 侧栏整体收起（⏴）时点击任何工具项：先展开侧栏，本次点击只做展开不做收起切换
+    // 侧栏整体收起（⏴）时点击占用侧栏的工具项：先展开侧栏，本次点击只做展开不做收起切换；
+    // 浏览器与书架在主区独立运行，不强占或强行展开左侧主侧栏。
     const wasCollapsed = document.body.classList.contains('sidebar-collapsed');
-    if (wasCollapsed&&name!=='bookshelf') toggleSidebar(false);
-    if (name === 'browser' && activeTool === 'browser' && browserReturn?.preserveSidebar) {
-      showTool('browser');
-      return;
-    }
-    if (activeTool === name && (!wasCollapsed||name==='bookshelf')) { // 再点一次收起（PyCharm 行为）
+    if (wasCollapsed && name !== 'bookshelf' && name !== 'browser') toggleSidebar(false);
+    if (activeTool === name && (!wasCollapsed || name === 'bookshelf' || name === 'browser')) { // 再点一次收起（PyCharm 行为）
       if (name === 'browser') { closeBrowser(); return; }
       if (SIDE_TOOLS.includes(name)) sideCollapsed = true;
       else sideCollapsed = false;
@@ -288,8 +283,8 @@ const App = (() => {
     }
   }
   function getSidePanelTool() {
-    const sidebarTool = activeTool === 'browser' && browserReturn?.preserveSidebar ? browserReturn.tool : activeTool;
-    return ['db', 'remote', 'browser'].includes(sidebarTool) ? sidebarTool : sideTool;
+    const sidebarTool = activeTool === 'browser' ? (browserReturn?.tool ?? sideTool) : activeTool;
+    return ['db', 'remote'].includes(sidebarTool) ? sidebarTool : sideTool;
   }
   function isSessionsSidebarActive() {
     return !sideCollapsed && !document.body.classList.contains('sidebar-collapsed') && getSidePanelTool() === 'sessions';
@@ -300,10 +295,8 @@ const App = (() => {
     const keepSessions = auto && name !== 'sessions' && isSessionsSidebarActive();
     if (keepSessions && name !== 'browser') return;
     preserveSidebar = name === 'browser' && (preserveSidebar || keepSessions);
-    if (!preserveSidebar && name!=='bookshelf'&&document.body.classList.contains('sidebar-collapsed')) toggleSidebar(false);
-    const revealBrowserSidebar = name === 'browser' && activeTool === 'browser' && !preserveSidebar && browserReturn?.preserveSidebar;
-    if (revealBrowserSidebar) browserReturn.preserveSidebar = false;
-    if (activeTool !== name || !preserveSidebar && (sideCollapsed || revealBrowserSidebar)) setToolState(name, { preserveSidebar });
+    if (!preserveSidebar && name !== 'bookshelf' && name !== 'browser' && document.body.classList.contains('sidebar-collapsed')) toggleSidebar(false);
+    if (activeTool !== name || (!preserveSidebar && name !== 'bookshelf' && name !== 'browser' && sideCollapsed)) setToolState(name, { preserveSidebar });
     if (name === 'browser') setEditorCollapsed(false);
   }
   function hideSideTool(name) {
@@ -313,12 +306,12 @@ const App = (() => {
 
   function closeBrowser() {
     if (activeTool !== 'browser') return;
-    const previous = browserReturn || {tool:null,sideTool,sideCollapsed:false};
+    const previous = browserReturn || { tool: null, sideTool, sideCollapsed: false };
     browserReturn = null;
-    setToolState(previous.tool);
+    setToolState(previous.tool, { preserveSidebar: true });
     sideTool = previous.sideTool;
     sideCollapsed = previous.sideCollapsed;
-    renderToolStrip();saveToolState();
+    renderToolStrip(); saveToolState();
   }
 
   // ---------- AI 右侧面板（独立停靠，不参与左侧互斥） ----------
@@ -394,20 +387,20 @@ const App = (() => {
   let lastAiVisibility;
   let lastProjectPanelVisible = false;
   function renderToolStrip() {
-    const sidebarTool = activeTool === 'browser' && browserReturn?.preserveSidebar ? browserReturn.tool : activeTool;
+    const sidebarTool = activeTool === 'browser' ? (browserReturn?.tool ?? sideTool) : activeTool;
     // 互斥工具的按钮高亮，AI 面板独立处理。
     for (const t of ALL_TOOLS) {
       const b = document.getElementById('tool-' + t);
-      if (b) b.classList.toggle('active', sidebarTool === t);
+      if (b) b.classList.toggle('active', activeTool === t);
     }
     document.getElementById('tool-bookshelf')?.setAttribute('aria-pressed',String(activeTool==='bookshelf'));
     document.getElementById('tool-sessions')?.setAttribute('aria-pressed',String(sidebarTool==='sessions'&&!sideCollapsed));
-    // 侧栏面板：db 激活时显示连接/表列表；browser 激活时显示收藏列表；log 期间保留上次侧栏
+    // 侧栏面板：db/remote 激活时显示对应侧栏；browser/log/bookshelf 保留原左侧栏面板
     let sidePanel = sideTool;
-    if (['db', 'remote', 'browser'].includes(sidebarTool)) sidePanel = sidebarTool;
+    if (['db', 'remote'].includes(sidebarTool)) sidePanel = sidebarTool;
     // 每个工具窗口独占侧栏。曾把大纲挂在项目树下面做成上下分栏，
     // 用户反馈"下面的大纲去掉"→ 已撤（大纲仍是独立工具窗口，见 #panel-outline）。
-    for (const t of ['project', 'sessions', 'outline', 'search', 'git', 'tasks', 'launch', 'study', 'db', 'remote', 'browser']) {
+    for (const t of ['project', 'sessions', 'outline', 'search', 'git', 'tasks', 'launch', 'study', 'db', 'remote']) {
       const p = document.getElementById('panel-' + t);
       if (p) p.classList.toggle('hidden', sideCollapsed || sidePanel !== t);
     }
@@ -1615,7 +1608,7 @@ const App = (() => {
   }
 
   // ---------- 悬浮岛屿：滚动显线（内容滚入头部下方才浮现发丝线与轻投影） ----------
-  const SIDEBAR_SCROLL_SEL = '#tree, #outline, #cd-files, #db-tables, #tasks-body, #launch-body, #remote-profiles, #search-list, #bw-groups-list:not(.hidden), #bw-sb-list:not(.hidden), .ai-hist-rows';
+  const SIDEBAR_SCROLL_SEL = '#tree, #outline, #cd-files, #db-tables, #tasks-body, #launch-body, #remote-profiles, #search-list, .ai-hist-rows';
   function syncSidebarScrollHint() {
     const sidebar = document.getElementById('sidebar');
     if (!sidebar) return;

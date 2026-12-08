@@ -199,18 +199,6 @@
       <div class="db-side-head">数据表</div>
       <div id="db-tables"><div class="db-hint sb-empty"><svg class="ic sb-empty-ic" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 1.1 2.24 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.24 2 5 2s5-.9 5-2"/></svg><div class="sb-empty-title">尚未连接数据库</div><div class="sb-empty-sub">连接后此处显示表列表</div></div></div>
     </div>
-    <!-- 浏览器侧栏：当前标签与手动标签组独立于收藏；网页在主区。 -->
-    <div id="panel-browser" class="hidden">
-      <!-- 收藏沿用同一术语；＋ 随当前分栏执行保存标签组或新建收藏文件夹。 -->
-      <div class="panel-title bw-sidebar-head"><div class="bw-sidebar-switch" role="tablist" aria-label="浏览器侧栏">
-        <button id="bw-side-groups" role="tab" aria-selected="true">标签组</button><button id="bw-side-favorites" role="tab" aria-selected="false">收藏</button></div>
-        <span class="panel-title-actions">
-          <button id="bw-sb-add-folder" class="bw-sb-act" title="新建收藏文件夹" aria-label="新建收藏文件夹"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
-        </span>
-      </div>
-      <div id="bw-groups-list"></div>
-      <div id="bw-sb-list" class="hidden"></div>
-    </div>
     <div id="panel-study" class="hidden" role="region" aria-label="学习工作台"></div>
     <!-- 任务工具窗口（侧栏清单；DAG 依赖图在主区 #tasks-dag-panel，Ctrl+9） -->
     <div id="panel-tasks" class="hidden">
@@ -338,8 +326,6 @@
       </div>
     </div>
     <div id="browser-panel" class="hidden">
-      <div class="bw-tab-strip"><button id="bw-tab-prev" class="bw-tab-action bw-tab-scroll" title="向左滚动标签" aria-label="向左滚动标签" hidden><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 4L6 8l4 4"/></svg></button><div id="bw-tabs" role="tablist" aria-label="网页标签"></div><button id="bw-tab-next" class="bw-tab-action bw-tab-scroll" title="向右滚动标签" aria-label="向右滚动标签" hidden><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4l4 4-4 4"/></svg></button><button id="bw-tab-new" class="bw-tab-action" title="新标签页 (Ctrl+T)" aria-label="新标签页"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button><button id="bw-tab-menu" class="bw-tab-action" title="标签操作" aria-label="标签操作" aria-haspopup="menu"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg></button></div>
-      <div id="bw-save-status" role="status" hidden></div>
       <div class="browser-toolbar">
         <div class="bw-nav-group">
           <button id="bw-back" class="vt-btn" title="后退 (Alt+←)" aria-label="后退"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8H3.5M7 4.2L3.2 8 7 11.8"/></svg></button>
@@ -385,8 +371,32 @@
           </div>
         </form>
       </div>
+      <div id="bw-save-status" role="status" hidden></div>
       <div class="browser-prog"><div id="bw-prog"></div></div>
       <div class="browser-body">
+        <!-- 垂直标签栏：默认收起为 ~40px 极窄图标条，点击展开为 ~236px 完整标签组与收藏面板 -->
+        <aside id="bw-vtabs" class="bw-vtabs" data-expanded="false" aria-label="垂直标签栏">
+          <div class="bw-vtabs-head">
+            <button id="bw-vtabs-toggle" type="button" class="vt-btn bw-vtabs-toggle" aria-expanded="false" aria-controls="bw-vtabs-drawer" title="展开标签组与收藏" aria-label="展开标签组与收藏"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.6" width="12" height="10.8" rx="1.4"/><path d="M5.6 2.6v10.8M8.4 6.2L10.4 8 8.4 9.8"/></svg></button>
+            <div class="bw-sidebar-switch" role="tablist" aria-label="垂直标签栏视图">
+              <button id="bw-side-groups" role="tab" aria-selected="true">标签组</button><button id="bw-side-favorites" role="tab" aria-selected="false">收藏</button>
+            </div>
+            <span class="bw-vtabs-head-actions">
+              <button id="bw-sb-add-folder" type="button" class="bw-sb-act" title="保存当前标签组" aria-label="保存当前标签组"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
+            </span>
+          </div>
+          <div id="bw-vtabs-rail" class="bw-vtabs-rail">
+            <div id="bw-rail-tabs" class="bw-rail-tabs" role="tablist" aria-orientation="vertical" aria-label="已打开标签"></div>
+          </div>
+          <div id="bw-vtabs-drawer" class="bw-vtabs-drawer hidden">
+            <div id="bw-groups-list"></div>
+            <div id="bw-sb-list" class="hidden"></div>
+          </div>
+          <div class="bw-vtabs-foot">
+            <button id="bw-tab-new" type="button" class="vt-btn bw-vtabs-new" title="新标签页 (Ctrl+T)" aria-label="新标签页"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg><span class="bw-vtabs-new-label">新建标签页</span></button>
+            <button id="bw-rail-favs" type="button" class="vt-btn bw-vtabs-favs" title="收藏" aria-label="收藏"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l1.85 3.75 4.14.6-3 2.92.71 4.13L8 11.45 4.3 13.4l.71-4.13-3-2.92 4.14-.6z"/></svg></button>
+          </div>
+        </aside>
         <div class="browser-main">
           <div id="browser-view" class="hidden"></div>
           <div id="browser-error" class="hidden">
