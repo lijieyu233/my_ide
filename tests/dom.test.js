@@ -650,7 +650,7 @@ const $allIn = (el, sel) => [...el.querySelectorAll(sel)];
 const $$ = (dom, sel) => [...dom.window.document.querySelectorAll(sel)];
 
 const click = (el) => el.dispatchEvent(new el.ownerDocument.defaultView.MouseEvent('click', { bubbles: true, cancelable: true }));
-const key = (dom, k, opts = {}) => dom.window.document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ctrlKey: opts.ctrl || false, altKey: opts.alt || false, shiftKey: opts.shift || false }));
+const key = (dom, k, opts = {}) => dom.window.document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ctrlKey: opts.ctrl || false, altKey: opts.alt || false, shiftKey: opts.shift || false, repeat: opts.repeat || false }));
 function assert_(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed'); }
 
 (async () => {
@@ -6448,6 +6448,7 @@ assert_(panel, 'CM6 搜索面板出现');
     await tick();
     assert_(panel.classList.contains('hidden'), '关闭按钮收起面板');
     assert_(!$(dom, '#tool-ai').classList.contains('active'), '按钮取消高亮');
+    while (dom.window.Modal.stack.length) dom.window.Modal.hide();
   });
 
   await okAsync('AI 助手：右侧栏收起后，星形按钮和快捷键都能直接打开面板', async () => {
@@ -6468,11 +6469,19 @@ assert_(panel, 'CM6 搜索面板出现');
 
     click(aiButton);
     assert_(panel.classList.contains('hidden'), '再次点击收起 AI');
-    click(sidebarButton);
+    dom.window.App.toggleRightSidebar(true);
+    assert_(panel.classList.contains('hidden') && dom.window.document.body.classList.contains('rsb-collapsed'), '右侧栏和 AI 均处于收起态');
     key(dom, '8', { ctrl: true });
     assert_(!panel.classList.contains('hidden'), '右侧栏和 AI 均收起时快捷键仍可打开');
+    assert_(!sidebarButton.classList.contains('collapsed'), '快捷键打开时同时解除右侧栏收起');
+    key(dom, '8', { ctrl: true, repeat: true });
+    assert_(!panel.classList.contains('hidden'), '长按重复事件不抖动收起');
     key(dom, '8', { ctrl: true });
-    assert_(!panel.classList.contains('hidden'), '重复按显示快捷键保持面板打开');
+    assert_(panel.classList.contains('hidden'), '再次按 #tool-ai 快捷键（Ctrl+8）可收起面板');
+    key(dom, '1', { alt: true });
+    assert_(!panel.classList.contains('hidden'), 'Alt+1 可重新打开 AI 面板');
+    key(dom, '1', { alt: true });
+    assert_(panel.classList.contains('hidden'), '再次按 Alt+1 可收起 AI 面板');
     assert_(dom.window.App.getTool() === currentTool, '当前工作区保持不变');
     click($(dom, '#ai-close'));
   });

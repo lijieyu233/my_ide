@@ -277,5 +277,28 @@ async function test(name,fn){const f=fixture();try{await fn(f);passed++;console.
   fixAll.click();
   assert(!d.body.classList.contains('chrome-autohide-top')&&!d.body.classList.contains('chrome-autohide-left'),'一键恢复固定状态');
  });
+ await test('#tool-ai 快捷键支持展开与收起，输入焦点与原生网页均生效且长按不抖动',async f=>{
+  const {w,d,key}=f;
+  let aiOpen=false;
+  w.App.toggleAi=()=>{aiOpen=!aiOpen;};
+  const input=d.createElement('textarea');
+  d.body.append(input);input.focus();
+  input.addEventListener('keydown',event=>event.stopPropagation());
+  assert(key('1',{altKey:true},input).defaultPrevented);
+  assert.equal(aiOpen,true,'Alt+1 在输入焦点内可展开 AI 面板');
+  assert(key('1',{altKey:true,repeat:true},input).defaultPrevented);
+  assert.equal(aiOpen,true,'长按 Alt+1 不重复抖动');
+  assert(key('1',{altKey:true},input).defaultPrevented);
+  assert.equal(aiOpen,false,'再次按 Alt+1 可收起 AI 面板');
+  assert(key('8',{ctrlKey:true},input).defaultPrevented);
+  assert.equal(aiOpen,true,'Ctrl+8 可展开 AI 面板');
+  assert(key('8',{ctrlKey:true},input).defaultPrevented);
+  assert.equal(aiOpen,false,'再次按 Ctrl+8 可收起 AI 面板');
+  assert.equal(w.matchBrowserKey({type:'keyDown',key:'1',alt:true}),'tool-ai');
+  w.nativeAction('tool-ai');await tick();
+  assert.equal(aiOpen,true,'原生浏览器转发 tool-ai 可展开');
+  w.nativeAction('tool-ai');await tick();
+  assert.equal(aiOpen,false,'原生浏览器再次转发 tool-ai 可收起');
+ });
  console.log('功能栏排序与快捷键 '+passed+' 通过 / 0 失败');
 })().catch(error=>{console.error(error);process.exitCode=1;});
