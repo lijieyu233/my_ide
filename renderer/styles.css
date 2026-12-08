@@ -9079,8 +9079,10 @@ body.style-construct:not(.editor-fullscreen):not(.browser-fullscreen) :is(#sideb
   box-shadow: none;
   border-radius: 0;
 }
-body.style-construct #toolbar {
+body.style-construct:not(.chrome-autohide-top) #toolbar {
   position: relative;
+}
+body.style-construct #toolbar {
   padding-top: 3px;
   border-bottom: 1px solid var(--seam-color);
   background: var(--construct-rail-bg);
@@ -9334,7 +9336,7 @@ body.style-impress {
   --island-radius: 12px;
   --ui-radius: 8px;
 }
-body.style-impress #toolbar {
+body.style-impress:not(.chrome-autohide-top) #toolbar {
   position: relative;
 }
 body.style-impress #toolbar::before {

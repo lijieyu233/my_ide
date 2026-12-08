@@ -300,5 +300,32 @@ async function test(name,fn){const f=fixture();try{await fn(f);passed++;console.
   w.nativeAction('tool-ai');await tick();
   assert.equal(aiOpen,false,'原生浏览器再次转发 tool-ai 可收起');
  });
+ await test('构成/印象等风格主题下顶栏与左侧工具条自动隐藏保持脱离文档流',async f=>{
+  const {w,d,q}=f;
+  const css=read('styles.css');
+  const st=d.createElement('style');
+  st.textContent=css;
+  d.head.append(st);
+  const toolbar=q('#toolbar'), strip=q('#tool-strip');
+  const styles=['style-jelly','style-construct','style-impress','style-pixel','style-pop','style-atom','style-cyber'];
+  for(const cls of styles){
+    d.body.classList.remove(...styles,'chrome-autohide-top','chrome-peek-top','chrome-autohide-left','chrome-peek-left');
+    d.body.classList.add(cls);
+    if(cls==='style-construct'||cls==='style-impress'){
+      assert.equal(w.getComputedStyle(toolbar).position,'relative',`${cls} 非自动隐藏态保持 position: relative`);
+    }
+    d.body.classList.add('chrome-autohide-top','chrome-autohide-left');
+    assert.equal(w.getComputedStyle(toolbar).position,'fixed',`${cls} + chrome-autohide-top 顶栏必须保持 position: fixed`);
+    assert.equal(w.getComputedStyle(strip).position,'absolute',`${cls} + chrome-autohide-left 左侧工具条必须保持 position: absolute`);
+    d.body.classList.add('chrome-peek-top','chrome-peek-left');
+    assert.equal(w.getComputedStyle(toolbar).position,'fixed',`${cls} + chrome-peek-top 滑出态保持 position: fixed`);
+    assert.equal(w.getComputedStyle(strip).position,'absolute',`${cls} + chrome-peek-left 滑出态保持 position: absolute`);
+  }
+  assert(!/body\.style-(?:construct|impress)\s+#toolbar\s*\{[^}]*position\s*:/m.test(css),'style-construct / style-impress 不得无条件覆盖 #toolbar 的 position');
+  assert(/body\.style-construct:not\(\.chrome-autohide-top\)\s+#toolbar\s*\{[^}]*position\s*:\s*relative/.test(css),'style-construct 仅在非自动隐藏态设 position: relative');
+  assert(/body\.style-impress:not\(\.chrome-autohide-top\)\s+#toolbar\s*\{[^}]*position\s*:\s*relative/.test(css),'style-impress 仅在非自动隐藏态设 position: relative');
+  assert(/body\.style-construct\s+#toolbar\s*\{[^}]*background:\s*var\(--construct-rail-bg\)[^}]*\}/.test(css),'style-construct 顶栏滑出态保留构成主义轨道底色与边线');
+  assert(!/body\.style-[a-z-]+\s+#tool-strip\s*\{[^}]*position\s*:/m.test(css),'所有风格主题不得覆盖 #tool-strip 的 position');
+ });
  console.log('功能栏排序与快捷键 '+passed+' 通过 / 0 失败');
 })().catch(error=>{console.error(error);process.exitCode=1;});
