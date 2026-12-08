@@ -1,7 +1,7 @@
 {
   "name": "my-ide",
   "version": "0.8.5-preview.1",
-  "description": "AI-powered local workspace for Windows: project documents, code, browser, Git, SSH and database tools",
+  "description": "KiraKira (MyIDE) — Anime-friendly, AI-powered local workspace for Windows: desktop pet companion, Bilibili study dock, CBZ manga & EPUB/TXT reader, Markdown/Draw.io/code, Git, SSH & database tools",
   "main": "main.js",
   "private": true,
   "scripts": {
@@ -192,15 +192,30 @@
   },
   "homepage": "https://lijieyu233.github.io/my_ide/",
   "keywords": [
-    "markdown-editor",
+    "kirakira",
+    "anime",
+    "acg",
+    "otaku",
+    "desktop-pet",
+    "bilibili",
+    "manga-reader",
+    "comic-reader",
+    "cbz-reader",
+    "epub-reader",
+    "ai-agent",
     "ai-assistant",
+    "ai-workbench",
+    "markdown-editor",
     "code-editor",
+    "codemirror",
+    "drawio",
+    "git-client",
+    "ssh-client",
+    "database-client",
     "electron",
     "windows",
-    "codemirror",
-    "git-client",
     "desktop-app",
-    "epub-reader"
+    "local-first"
   ],
   "license": "MIT"
 }

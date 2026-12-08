@@ -1,8 +1,16 @@
 # GitHub 可发现性维护
 
-目标是让读者、搜索引擎和检索型 AI 准确识别 MyIDE 用途，找到功能证据与运行方法。索引、排名和 AI 引用不由项目控制，不保证本轮修改立即带来结果。
+目标是让读者、搜索引擎和检索型 AI 准确识别 KiraKira（MyIDE）用途，找到功能证据与运行方法。索引、排名和 AI 引用不由项目控制，不保证本轮修改立即带来结果。
 
-## 本轮交付检查表（2026-10-22）
+## 本轮升级记录（2026-12-08：二次元/动漫方向可发现性）
+
+- [x] 更新 GitHub About：`✨ KiraKira (MyIDE) — 二次元友好 × AI 驱动的本地全能工作台 | 桌面宠物陪伴 · B站小窗学习/字幕大纲 · CBZ漫画/EPUB轻小说书架 · Markdown/Draw.io/代码/Git/SSH/DB | Anime-friendly AI local workspace for Windows`。
+- [x] 精确更新 20 个 GitHub Topics：`anime`, `acg`, `otaku`, `desktop-pet`, `bilibili`, `manga-reader`, `comic-reader`, `cbz-reader`, `kirakira`, `ai-agent`, `ai-assistant`, `ai-workbench`, `markdown-editor`, `code-editor`, `electron`, `windows`, `desktop-app`, `epub-reader`, `git-client`, `local-first`（全部对应已落地能力，不使用未实现功能或隐藏关键词）。
+- [x] 升级 [README](../README.md)：顶部增加星芒 K 徽标（`build/icon.png`）、**✨ KiraKira（闪闪发光的工作台 / MyIDE）** 标题与 Shields.io 徽章，新增独立的「二次元 & 沉浸陪伴体验」板块（桌面宠物陪伴、自定义壁纸与 22 套主题外观、B 站小窗学习/剧场放大/字幕大纲/多视频笔记绑定、CBZ 漫画与 EPUB/TXT 轻小说书架），并更新多引擎 AI 协作（OpenAI 兼容 / Antigravity / Codex / DSH）、Draw.io/Mermaid 与开发工具能力说明。
+- [x] 更新 [package.json](../package.json) 的 `description` 与 `keywords`（保留 `name`、`productName`、`appId` 不变，避免影响用户数据目录及既有测试）。
+- [x] 更新 [docs 构建脚本](../scripts/build-docs.js) 与 [站点样式](site.css)：为首页补充 KiraKira 副名称（保留 `schema.name === 'MyIDE'`）与 `build/icon.png` 静态站点映射，确保 GitHub Pages 与 `test:docs` 一致通过。
+
+## 先前交付检查表（2026-10-22）
 
 - [x] 中英文 README 以 AI 协作、本地项目资料和开发工具的完整工作流介绍产品。
 - [x] 首页提供隔离项目实机截图、源码启动、开发版状态、功能范围和问题入口。
@@ -17,13 +25,19 @@
 - [x] 从用户指南生成 13 页静态文档站，含 canonical、双语入口、结构化信息和 sitemap。
 - [x] GitHub Pages 部署成功并核对线上页面，主页改为实际站点。
 
-## GitHub 配置结果
+## 当前 GitHub 配置（2026-12-08 更新）
 
-- 默认分支：dev；main 保留在 fa044b96029c943299ef5e125dd987a158bd5ea2，未强推或合并历史分叉。
+- 默认分支：`dev`；`main` 保留在 `fa044b96029c943299ef5e125dd987a158bd5ea2`，未强推或合并历史分叉。
+- About：`✨ KiraKira (MyIDE) — 二次元友好 × AI 驱动的本地全能工作台 | 桌面宠物陪伴 · B站小窗学习/字幕大纲 · CBZ漫画/EPUB轻小说书架 · Markdown/Draw.io/代码/Git/SSH/DB | Anime-friendly AI local workspace for Windows`
+- 主页：[公开文档站](https://lijieyu233.github.io/my_ide/)
+- Topics（20 个）：`anime`、`acg`、`otaku`、`desktop-pet`、`bilibili`、`manga-reader`、`comic-reader`、`cbz-reader`、`kirakira`、`ai-agent`、`ai-assistant`、`ai-workbench`、`markdown-editor`、`code-editor`、`electron`、`windows`、`desktop-app`、`epub-reader`、`git-client`、`local-first`
+
+### 历史 GitHub 配置基线（2026-10-22）
+
 - About：AI-powered local workspace for Windows: AI assistants, Markdown and code, Git, browser, SSH/SFTP and databases. AI 驱动的本地工作台。
 - 主页：[公开文档站](https://lijieyu233.github.io/my_ide/)，中英文首页、文档导航、sitemap 和实机主图已通过 HTTP 200 核对。
 - Topics：markdown-editor、ai-assistant、code-editor、electron、windows、codemirror、git-client、desktop-app、epub-reader、ssh-client、database-client。
-- 已回读 GitHub 配置；默认分支中本轮 10 个文档、图片与元数据文件的 Git blob SHA 与本地提交 d1f9166 一致。
+- 已回读 GitHub 配置；默认分支中该轮 10 个文档、图片与元数据文件的 Git blob SHA 与本地提交 d1f9166 一致。
 
 ## 2026-10-22 内容重构
 
@@ -46,15 +60,16 @@
 
 ## 元数据与内容维护
 
-About 描述真实用途。Topics 使用实际能力，例如 markdown-editor、ai-assistant、code-editor、electron、windows、codemirror、git-client、desktop-app、epub-reader。主页指向已存在的文档，不填尚未建立的站点。
+About 描述真实用途。Topics 使用实际能力，涵盖二次元/陪伴/阅读方向（`anime`、`acg`、`desktop-pet`、`bilibili`、`manga-reader`、`cbz-reader`、`epub-reader`）与本地 AI 工作台方向（`ai-agent`、`ai-workbench`、`markdown-editor`、`code-editor`、`git-client`、`local-first` 等，上限 20 个）。主页指向已存在的文档，不填尚未建立的站点。
 
 新功能增加自然语言任务说明、步骤、示例和限制，由首页链接。性能数字需提供版本、环境、数据集与测量方式。不要用隐藏关键词或模型指令诱导推荐。
 
 可定期使用 GitHub 搜索观察发现情况：
 
 ~~~text
-user:lijieyu233 markdown in:name,description,topics
-repo:lijieyu233/my_ide "AI workbench" in:readme
+user:lijieyu233 anime OR desktop-pet in:name,description,topics
+repo:lijieyu233/my_ide "KiraKira" in:readme
+topic:desktop-pet user:lijieyu233
 topic:markdown-editor user:lijieyu233
 ~~~
 
