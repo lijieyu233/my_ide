@@ -274,6 +274,18 @@ const Motion = (() => {
   }
 
   // ---------- 4. 主题切换 View Transition 圆形揭幕 ----------
+  // 内置浏览器显示网页时由 Electron 原生 WebContentsView 合成在宿主 HTML 之上；
+  // 若对根文档跑 startViewTransition，截图层与原生视图交错会导致网页闪烁，此时直切主题。
+  function isNativeBrowserViewVisible() {
+    const panel = document.getElementById('browser-panel');
+    if (!panel || panel.classList.contains('hidden')) return false;
+    const view = document.getElementById('browser-view');
+    if (!view || view.classList.contains('hidden')) return false;
+    const empty = document.getElementById('browser-empty');
+    if (empty && !empty.classList.contains('hidden') && !empty.hidden) return false;
+    return true;
+  }
+
   function wrapThemeSet() {
     if (typeof Theme === 'undefined' || !Theme || typeof Theme.set !== 'function') return;
     if (Theme.set.__miMotionWrapped) return;
@@ -285,6 +297,7 @@ const Motion = (() => {
         effectiveLevel() === 'standard' &&
         !sameTheme &&
         !document.hidden &&
+        !isNativeBrowserViewVisible() &&
         typeof document.startViewTransition === 'function' &&
         typeof document.documentElement?.animate === 'function';
       if (!canAnimate) {

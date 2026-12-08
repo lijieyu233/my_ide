@@ -423,6 +423,55 @@ async function testDom(name, fn, options) {
     assert.equal(w.BrowserPanel.url, 'https://example.org/docs');
   });
 
+  await testDom('主题菜单不与网页重叠时不摘除视图；重叠关闭时保留快照直至 viewOpen 落地防闪烁', async f => {
+    const { w, d, q, calls, setViewRect } = f;
+    w.BrowserPanel.show();
+    w.BrowserPanel.go('https://example.com');
+    await tick();
+    const viewEl = q('#browser-view');
+    setViewRect({ left: 200, top: 70, right: 900, bottom: 700, width: 700, height: 630 });
+
+    let menu = q('#theme-menu');
+    if (!menu) { menu = d.createElement('div'); menu.id = 'theme-menu'; menu.hidden = true; d.body.append(menu); }
+
+    // 1. 主题菜单落在右侧 AI 面板上方（left=960 > right=900），与网页零重叠 → 不触发 viewHide
+    menu.getBoundingClientRect = () => ({ left: 960, top: 42, right: 1180, bottom: 360, width: 220, height: 318 });
+    calls.length = 0;
+    menu.hidden = false;
+    await tick();
+    assert.equal(calls.filter(c => c.op === 'hide').length, 0, '不与网页重叠的主题菜单不摘除原生视图');
+    menu.hidden = true;
+    await tick();
+
+    // 2. 主题菜单与网页重叠 → 摘除并贴快照；关闭后直到 viewOpen resolve 前都保留快照桥接
+    menu.getBoundingClientRect = () => ({ left: 680, top: 42, right: 900, bottom: 360, width: 220, height: 318 });
+    const origHide = w.myIDE.browser.viewHide;
+    const origOpen = w.myIDE.browser.viewOpen;
+    w.myIDE.browser.viewHide = async (opts) => {
+      calls.push({ op: 'hide', opts });
+      return { ok: true, image: 'data:image/png;base64,iVBORw0KGgo=' };
+    };
+    let resolveOpen;
+    w.myIDE.browser.viewOpen = (url, tabId, bounds) => {
+      calls.push({ op: 'open', url, tabId, bounds });
+      return new Promise(r => { resolveOpen = () => r({ ok: true }); });
+    };
+    try {
+      menu.hidden = false;
+      await tick(); await tick();
+      assert(viewEl.querySelector('.bw-overlay-snapshot'), '重叠期间显示网页快照');
+      menu.hidden = true;
+      await tick();
+      assert(viewEl.querySelector('.bw-overlay-snapshot'), 'viewOpen 完成前保持快照不出现空白闪烁');
+      resolveOpen();
+      await tick(); await new Promise(r => setTimeout(r, 35));
+      assert(!viewEl.querySelector('.bw-overlay-snapshot'), 'viewOpen 落地一帧后清理桥接快照');
+    } finally {
+      w.myIDE.browser.viewHide = origHide;
+      w.myIDE.browser.viewOpen = origOpen;
+    }
+  });
+
   console.log('浏览器遮挡与新标签页 DOM ' + passed + ' 通过 / 0 失败');
 })().catch(error => {
   console.error(error.stack || error);

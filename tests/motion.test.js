@@ -286,6 +286,19 @@ function createFixture({ saved = {}, reducedMedia = false, withViewTransition = 
       await tick(10);
       assert.equal(w.Theme.current(), 'codex');
       assert.equal(f.getVtCalls(), 1, 'motion-off 下应直接同步切主题，不触发 View Transition');
+
+      // 内置浏览器显示网页时跳过 root View Transition，避免与原生 WebContentsView 交错闪烁
+      w.Motion.setLevel('standard');
+      const bwPanel = d.getElementById('browser-panel');
+      const bwView = d.getElementById('browser-view');
+      const bwEmpty = d.getElementById('browser-empty');
+      bwPanel.classList.remove('hidden');
+      bwView.classList.remove('hidden');
+      if (bwEmpty) bwEmpty.classList.add('hidden');
+      w.Theme.set('antigravity');
+      await tick(10);
+      assert.equal(w.Theme.current(), 'antigravity');
+      assert.equal(f.getVtCalls(), 1, '内置浏览器显示网页时应直切主题，不触发 View Transition');
     } finally {
       f.close();
     }

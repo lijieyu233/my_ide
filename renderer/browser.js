@@ -1218,7 +1218,25 @@ const BrowserPanel = (() => {
     const focusOnLoad = url && !keepHostFocus.delete(tabId) && focusPage;
     if (tabId) mountedTabs.add(tabId);
     nativeMounted = true;
-    b.viewOpen(url || null, tabId, validBounds).then(r => { if (r?.error) { nativeMounted = false; mountedTabs.delete(tabId); if (tabStore?.active.id === tabId) showError(r.error, true); } }).catch(error => { nativeMounted = false; mountedTabs.delete(tabId); if (tabStore?.active.id === tabId) showError(error.message, true); });
+    const mountOverlayRev = overlayRevision;
+    const dropBridgeSnapshot = () => {
+      if (overlayImage && !overlayHid && overlayRevision === mountOverlayRev) clearOverlayImage();
+    };
+    Promise.resolve(b.viewOpen(url || null, tabId, validBounds)).then(r => {
+      if (r?.error) {
+        nativeMounted = false; mountedTabs.delete(tabId);
+        dropBridgeSnapshot();
+        if (tabStore?.active.id === tabId) showError(r.error, true);
+        return;
+      }
+      if (overlayImage && !overlayHid && overlayRevision === mountOverlayRev) {
+        requestAnimationFrame(() => dropBridgeSnapshot());
+      }
+    }).catch(error => {
+      nativeMounted = false; mountedTabs.delete(tabId);
+      dropBridgeSnapshot();
+      if (tabStore?.active.id === tabId) showError(error.message, true);
+    });
     requestAnimationFrame(() => requestAnimationFrame(() => {
       syncBounds();
       if (focusOnLoad && shouldMountNativeView() && tabStore?.active.id === tabId) b.viewNav('focus');
@@ -1263,10 +1281,27 @@ const BrowserPanel = (() => {
     '.ai-perm-pop:not([hidden]):not(.hidden)',
     '#statusbar.sb-fonts-open',
   ];
+  const GEOM_OVERLAY_SELECTORS = new Set([
+    '#theme-menu:not([hidden])',
+    '#toolbar-more-pop:not([hidden])',
+  ]);
+  function overlapsBrowserView(el) {
+    if (!el || !viewEl) return true;
+    const r = el.getBoundingClientRect();
+    const vr = viewEl.getBoundingClientRect();
+    // 未完成布局或测试环境（0x0）保守视为重叠，防止浮层被原生视图盖住
+    if (!r || !vr || r.width <= 0 || r.height <= 0 || vr.width <= 0 || vr.height <= 0) return true;
+    return r.left < vr.right && r.right > vr.left && r.top < vr.bottom && r.bottom > vr.top;
+  }
   function overlayOpen() {
     if (visualizationOpen() || dshPopoverOpen()) return true;
     return OVERLAY_SELECTORS.some(sel => {
-      try { return !!document.querySelector(sel); } catch { return false; }
+      try {
+        const el = document.querySelector(sel);
+        if (!el) return false;
+        if (GEOM_OVERLAY_SELECTORS.has(sel)) return overlapsBrowserView(el);
+        return true;
+      } catch { return false; }
     });
   }
   let overlayHid = false; // 当前因浮层主动摘掉 view（与面板自身隐藏区分开）
@@ -1310,9 +1345,11 @@ const BrowserPanel = (() => {
       }
     } else if (overlayHid) {
       overlayHid = false;
-      clearOverlayImage();
+      overlayRevision++; // 作废未落地的旧隐藏截图回调，但保留当前已贴上的快照直到原生视图重新挂回，消除空底闪烁
       if (shouldMountNativeView()) {
         mountView(tabStore && !mountedTabs.has(tabStore.active.id) ? tabStore.active.url : null);
+      } else {
+        clearOverlayImage();
       }
     }
   }
