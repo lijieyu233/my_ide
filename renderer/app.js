@@ -1767,7 +1767,7 @@ const App = (() => {
         bubbles: true, cancelable: true,
       }));
     });
-    const actionButtons = { 'btn-open': 'open-folder', 'btn-open2': 'open-folder', 'btn-commands': 'command-palette',
+    const actionButtons = { 'btn-open': 'open-folder', 'btn-open2': 'open-folder',
       'btn-search': 'search', 'btn-settings': 'settings', 'btn-help': 'help' };
     const syncActionButtons = () => {
       const bindings = new Map(Shortcuts.bindings().map(binding => [binding.id, binding]));

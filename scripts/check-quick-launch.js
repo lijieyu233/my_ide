@@ -208,10 +208,6 @@ app.whenReady().then(async () => {
     check('编辑区真实入口快捷键只执行新动作且系统分派目标准确', opened.length===beforeKeyOpen+1&&opened.at(-1)[1]==='https://example.com/docs'&&await probe('!window.__qlPreviousCalls'));
     await probe('App.showTool("quick-launch");document.getElementById("ql-keys").click();document.querySelector("[data-key-action=tool-quick-launch] .set-combo").click();document.getElementById("set-x").click()'); await key('z',90,'',3);
     check('设置X关闭立即释放捕获，迟到组合键不改绑定', await probe('!Shortcuts.isCapturing()&&Shortcuts.bindings().find(b=>b.id==="tool-quick-launch").effectiveCombos.includes("ctrl+alt+q")'));
-    const beforePalette = opened.length;
-    await probe('CommandPalette.open();(()=>{const i=document.getElementById("command-input");i.value="快速启动：项目文档";i.dispatchEvent(new Event("input"));i.focus()})()');
-    await key('Enter',13,'\r'); await wait('Modal.stack.length===0');
-    check('真实查找命令允许自己的弹窗执行快速启动入口', opened.length===beforePalette+1&&opened.at(-1)[1]==='https://example.com/docs');
     await probe('Help.open()');
     check('帮助页使用有效键位并明确未绑定', await probe('document.querySelector(".help-table").textContent.includes("ctrl + alt + j")&&document.querySelector(".help-table").textContent.includes("未绑定")'));
     await probe('Modal.hide();window.__qlReloadMarker=true');

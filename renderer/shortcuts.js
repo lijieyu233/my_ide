@@ -169,7 +169,7 @@ const Shortcuts = (() => {
   }
   function onChanged(listener) { listeners.add(listener); return () => listeners.delete(listener); }
   function describe(id, metadata) { if (registry[id]) { Object.assign(registry[id], metadata, { palette: true }); changed(); } }
-  function invalidateContext() { projectEpoch++; window.CommandPalette?.invalidate(); changed(); }
+  function invalidateContext() { projectEpoch++; changed(); }
 
   function codeToKey(code) {
     if (typeof code !== 'string' || !code) return '';
@@ -538,4 +538,3 @@ Shortcuts.register('study-capture-frame', { desc: '学习工作台：截取当�
   isEnabled: () => !!window.StudyPanel || '学习工作台未加载', run: () => { App.showTool('study'); window.StudyPanel.insertFrameIntoNotes(); } });
 Shortcuts.register('study-import-video', { desc: '学习工作台：导入本地学习视频', keys: [], palette: true, category: '工作台', aliases: ['study video', '导入视频', '本地视频'],
   isEnabled: () => !!window.StudyPanel || '学习工作台未加载', run: () => { App.showTool('study'); window.StudyPanel.importLocalVideo(); } });
-Shortcuts.register('command-palette', { desc: '查找命令', keys: ['ctrl+shift+p'], run: () => CommandPalette.open() });

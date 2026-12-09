@@ -201,27 +201,36 @@ const Session = (() => {
 
   function showRestoreReport() { /* 状态栏常驻恢复弹窗入口已取消，改为静默自愈 */ }
 
-  // 目录或文件迁移路径后同步改写当前项目的会话记录，确保重开后仍回到新路径
-  function replacePath(oldPath, newPath, isDir = false) {
-    if (!App.root || !oldPath || !newPath) return;
-    try {
-      const k = KEY(App.root), raw = localStorage.getItem(k);
-      if (!raw) return;
-      const state = JSON.parse(raw);
-      if (!state || typeof state !== 'object' || Array.isArray(state)) return;
-      const remap = (p) => {
-        if (typeof p !== 'string') return p;
-        const next = DocumentPaths.remap(p, oldPath, newPath, isDir);
-        return next || p;
-      };
-      if (Array.isArray(state.tabs)) state.tabs = state.tabs.map((it) => typeof it === 'string' ? remap(it) : { ...it, p: remap(it.p) });
-      if (state.active) state.active = remap(state.active);
-      if (Array.isArray(state.expanded)) state.expanded = state.expanded.map(remap);
-      if (state.editorLayout?.panes) state.editorLayout.panes = state.editorLayout.panes.map((pane) => ({ ...pane, path: pane.path ? remap(pane.path) : null, tabs: (pane.tabs || []).map(remap) }));
-      localStorage.setItem(k, JSON.stringify(state));
-    } catch {}
+  function pathsMoved(from, to) {
+    // 未激活项目也有已存标签，不能只更新当前 Session 后等下一次打开旧路径失败。
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith('myide-session:')) continue;
+      try {
+        const state = JSON.parse(localStorage.getItem(key));
+        if (!state || typeof state !== 'object') continue;
+        if (Array.isArray(state.tabs)) state.tabs = state.tabs.map(t => typeof t === 'string' ? DocumentPaths.map(t, from, to) : { ...t, p: DocumentPaths.map(t.p, from, to) });
+        if (state.active) state.active = DocumentPaths.map(state.active, from, to);
+        if (Array.isArray(state.expanded)) state.expanded = state.expanded.map(p => DocumentPaths.map(p, from, to));
+        if (state.editorLayout?.panes) state.editorLayout.panes = state.editorLayout.panes.map(pane => ({ ...pane, path: pane.path ? DocumentPaths.map(pane.path, from, to) : null, tabs: (pane.tabs || []).map(p => DocumentPaths.map(p, from, to)) }));
+        localStorage.setItem(key, JSON.stringify(state));
+      } catch {}
+    }
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith('myide-session-current:')) continue;
+      try {
+        const saved = JSON.parse(localStorage.getItem(key)), state = saved?.state;
+        if (!state) continue;
+        if (Array.isArray(state.tabs)) state.tabs = state.tabs.map(t => typeof t === 'string' ? DocumentPaths.map(t, from, to) : { ...t, p: DocumentPaths.map(t.p, from, to) });
+        if (state.active) state.active = DocumentPaths.map(state.active, from, to);
+        if (Array.isArray(state.expanded)) state.expanded = state.expanded.map(p => DocumentPaths.map(p, from, to));
+        localStorage.setItem(key, JSON.stringify(saved));
+      } catch {}
+    }
+    save();
   }
 
-  return { save, saveNow, restore, replacePath, getRestoreReport, showRestoreReport };
+  return { save, saveNow, restore, pathsMoved, getRestoreReport, showRestoreReport };
 })();
 window.Session = Session;

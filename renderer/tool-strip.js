@@ -317,7 +317,7 @@ window.ToolStrip = (() => {
     })));
   }
   const fixedAliases = {
-    'btn-open': 'open-folder', 'btn-open2': 'open-folder', 'btn-commands': 'command-palette',
+    'btn-open': 'open-folder', 'btn-open2': 'open-folder',
     'btn-search': 'search', 'btn-settings': 'settings', 'btn-help': 'help',
     'navigation-back': 'navigation-back', 'navigation-forward': 'navigation-forward',
     'ai-close': 'ai-toggle', 'gl-close': 'hide-log',
