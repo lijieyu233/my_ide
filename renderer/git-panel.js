@@ -3937,17 +3937,21 @@ const GitPanel = (() => {
     const afterSwitch = () => { if (window.GitLog && GitLog.isOpen()) GitLog.refresh(); };
     const box = document.createElement('div');
     box.id = 'br-box';
+    box.className = 'git-branch-dialog';
     Modal.show(box);
     box.innerHTML = `
-      <div class="m-head">分支与标签 ${closeBtn('br-x')}</div>
-      <div class="m-body">
-        <div class="br-new">
-          <input id="br-new-input" type="text" placeholder="新建分支名…" spellcheck="false">
-          <button class="tb-btn" id="br-new-btn">${IC.plus} 新建</button>
+      <div class="m-head"><span class="br-head-title"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="4.2" cy="12" r="1.7"/><circle cx="4.2" cy="4" r="1.7"/><circle cx="11.8" cy="7" r="1.7"/><path d="M4.2 5.7v4.6M5.9 12h2.5a3.4 3.4 0 0 0 3.4-3.4v-.1"/></svg>分支与标签</span> ${closeBtn('br-x')}</div>
+      <div class="br-new">
+        <input id="br-new-input" type="text" placeholder="输入新分支名…" spellcheck="false" autocomplete="off">
+        <button class="tb-btn br-new-btn" id="br-new-btn" type="button">${IC.plus}<span>新建</span></button>
+      </div>
+      <div class="m-body br-body">
+        <div class="br-sec">
+          <div class="br-sec-head"><span>本地分支</span><span class="br-sec-count">${r.branches.length}</span></div>
+          <div id="br-list" class="br-sec-list"></div>
         </div>
-        <div id="br-list" style="max-height:240px;overflow:auto"></div>
-        <div id="br-remotes" style="border-top:1px solid var(--border-mid);margin-top:8px;padding-top:8px;max-height:180px;overflow:auto"></div>
-        <div id="br-tags" style="border-top:1px solid var(--border-mid);margin-top:8px;padding-top:8px;max-height:180px;overflow:auto"></div>
+        <div id="br-remotes" class="br-sec"></div>
+        <div id="br-tags" class="br-sec"></div>
       </div>`;
     document.getElementById('br-x').onclick = () => Modal.hide();
     const newInput = document.getElementById('br-new-input');
@@ -3971,21 +3975,24 @@ const GitPanel = (() => {
     const tr = await window.myIDE.git.listTags(root);
     if (tagsBox) {
       tagsBox.innerHTML = '';
+      const tagCount = tr.tags ? tr.tags.length : 0;
       const tHead = document.createElement('div');
-      tHead.style.cssText = 'font-size:12px;color:var(--text-dim);margin-bottom:4px';
-      tHead.textContent = '标签' + (tr.tags && tr.tags.length ? ' (' + tr.tags.length + ')' : '');
+      tHead.className = 'br-sec-head';
+      tHead.innerHTML = '<span>标签</span>' + (tagCount ? '<span class="br-sec-count">' + tagCount + '</span>' : '');
       tagsBox.appendChild(tHead);
-      if (!tr.tags || !tr.tags.length) {
+      if (!tagCount) {
         const d = document.createElement('div');
-        d.className = 'git-empty';
+        d.className = 'git-empty br-empty';
         d.textContent = '暂无标签';
         tagsBox.appendChild(d);
       } else {
+        const tList = document.createElement('div');
+        tList.className = 'br-sec-list';
         for (const t of tr.tags.slice(0, 50)) {
           const row = document.createElement('div');
           row.className = 'br-item';
-          row.innerHTML = `<span style="color:var(--accent)">${IC.tag}</span><span class="rm-name">${esc(t.name)}</span>` +
-            `<span class="rm-url" title="${esc(t.message || '')}">${esc(t.message || '')}</span><span class="gl-date" style="margin-left:auto">${fmtDate(t.timestamp)}</span>`;
+          row.innerHTML = `<span class="br-cur br-ic-tag">${IC.tag}</span><span class="rm-name">${esc(t.name)}</span>` +
+            `<span class="rm-url" title="${esc(t.message || '')}">${esc(t.message || '')}</span><span class="gl-date br-date">${fmtDate(t.timestamp)}</span>`;
           row.title = '点击检出（detached）：' + t.name;
           row.onclick = async () => {
             const cr = await window.myIDE.git.checkout(root, t.name);
@@ -3997,8 +4004,9 @@ const GitPanel = (() => {
               MI.toast('检出失败: ' + cr.error, 'err');
             }
           };
-          tagsBox.appendChild(row);
+          tList.appendChild(row);
         }
+        tagsBox.appendChild(tList);
       }
     }
     // 远程分支（M4 收尾）：本地分支列表下面单独一节 —— PyCharm Branches 的 Remote 分区。
@@ -4006,18 +4014,22 @@ const GitPanel = (() => {
     const remoteBox = document.getElementById('br-remotes');
     if (remoteBox) {
       remoteBox.innerHTML = '';
+      const remCount = r.remotes ? r.remotes.length : 0;
       const rHead = document.createElement('div');
-      rHead.style.cssText = 'font-size:12px;color:var(--text-dim);margin-bottom:4px';
-      rHead.textContent = '远程分支' + (r.remotes && r.remotes.length ? ' (' + r.remotes.length + ')' : '');
+      rHead.className = 'br-sec-head';
+      rHead.innerHTML = '<span>远程分支</span>' + (remCount ? '<span class="br-sec-count">' + remCount + '</span>' : '');
       remoteBox.appendChild(rHead);
       if (r.upstream) {
         const up = document.createElement('div');
         up.className = 'br-item br-up';
-        up.innerHTML = '<span class="br-cur"></span><span class="rm-name"></span>';
-        up.querySelector('.rm-name').textContent = '当前分支跟踪 ' + r.upstream;
+        up.innerHTML = '<span class="br-cur br-ic-up"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.5 9.5a3.2 3.2 0 0 0 4.5 0l1.8-1.8a3.2 3.2 0 0 0-4.5-4.5L7.2 4.3"/><path d="M9.5 6.5a3.2 3.2 0 0 0-4.5 0L3.2 8.3a3.2 3.2 0 0 0 4.5 4.5l1.1-1.1"/></svg></span>'
+          + '<span class="rm-name br-up-text"><span>当前分支跟踪</span><code class="br-up-pill"></code></span>';
+        up.querySelector('.br-up-pill').textContent = r.upstream;
         up.title = 'pull / push 的默认去向';
-        const un = document.createElement('span');
-        un.className = 'br-more'; un.textContent = '解除'; un.style.opacity = '1';
+        const un = document.createElement('button');
+        un.type = 'button';
+        un.className = 'br-more br-untrack';
+        un.textContent = '解除跟踪';
         un.title = '解除当前分支的 upstream 跟踪';
         un.onclick = async (e) => {
           e.stopPropagation();
@@ -4030,14 +4042,21 @@ const GitPanel = (() => {
       }
       if (!canOps) {
         const d = document.createElement('div');
-        d.className = 'git-empty';
-        d.textContent = r.remotes && r.remotes.length ? '远程分支操作需要本机 git（设置 → Git → 原生 Git 后端）' : '暂无远程分支';
+        d.className = 'git-empty br-empty';
+        d.textContent = remCount ? '远程分支操作需要本机 git（设置 → Git → 原生 Git 后端）' : '暂无远程分支';
+        remoteBox.appendChild(d);
+      } else if (!remCount) {
+        const d = document.createElement('div');
+        d.className = 'git-empty br-empty';
+        d.textContent = '暂无远程分支';
         remoteBox.appendChild(d);
       } else {
+        const rList = document.createElement('div');
+        rList.className = 'br-sec-list';
         for (const rb of (r.remotes || []).slice(0, 30)) {
           const row = document.createElement('div');
           row.className = 'br-item';
-          row.innerHTML = '<span class="br-cur" style="color:var(--text-dim)">' + IC.remoteBr + '</span><span class="rm-name"></span><span class="br-more" title="更多操作">' + IC.more + '</span>';
+          row.innerHTML = '<span class="br-cur br-ic-remote">' + IC.remoteBr + '</span><span class="rm-name"></span><button type="button" class="br-more" title="更多操作" aria-label="更多操作">' + IC.more + '</button>';
           row.querySelector('.rm-name').textContent = rb;
           row.title = rb + '（点击 ⋯ 看操作；检出会新建同名本地分支）';
           row.querySelector('.br-more').onclick = (e) => {
@@ -4072,22 +4091,24 @@ const GitPanel = (() => {
                 } },
             ]);
           };
-          remoteBox.appendChild(row);
+          rList.appendChild(row);
         }
+        remoteBox.appendChild(rList);
       }
     }
     if (!r.branches.length) {
-      list.innerHTML = '<div class="git-empty">暂无分支</div>';
+      list.innerHTML = '<div class="git-empty br-empty">暂无分支</div>';
       return;
     }
     for (const b of r.branches) {
+      const isCur = b === r.current;
       const row = document.createElement('div');
-      row.className = 'br-item' + (b === r.current ? ' current' : '');
-      row.innerHTML = `<span class="br-cur">${b === r.current ? IC.checkSm : ''}</span><span class="rm-name">${esc(b)}</span><span class="br-more" title="更多分支操作">${IC.more}</span>`;
-      row.title = b === r.current ? '当前分支' : '点击切换到 ' + b;
+      row.className = 'br-item' + (isCur ? ' current' : '');
+      row.innerHTML = `<span class="br-cur">${isCur ? IC.checkSm : '<svg class="ic br-ic-local" viewBox="0 0 16 16" aria-hidden="true"><circle cx="4.5" cy="11.5" r="1.4"/><circle cx="4.5" cy="4.5" r="1.4"/><path d="M4.5 5.9v4.2"/></svg>'}</span><span class="rm-name">${esc(b)}</span>${isCur ? '<span class="br-badge">当前</span>' : ''}<button type="button" class="br-more" title="更多分支操作" aria-label="更多分支操作">${IC.more}</button>`;
+      row.title = isCur ? '当前分支' : '点击切换到 ' + b;
       row.onclick = async (e) => {
         if (e.target.closest('.br-more')) return;  // ⋯ 自己有菜单
-        if (b === r.current) return;
+        if (isCur) return;
         const cr = await window.myIDE.git.checkout(root, b);
         if (cr.ok) {
           Modal.hide();
@@ -4098,7 +4119,6 @@ const GitPanel = (() => {
         }
       };
       // M4-C：分支操作菜单（PyCharm Branches 的那套：从它新建 / 合并进来 / 变基上去 / 改名 / 删除）
-      const isCur = b === r.current;
       row.querySelector('.br-more').onclick = (e) => {
         e.stopPropagation();
         const items = [];

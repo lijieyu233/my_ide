@@ -15,8 +15,9 @@ const AiPanel = (() => {
     panel?.style.setProperty('--ai-font-size', aiFontSize + 'px');
     if (save) try { localStorage.setItem(LS_FONT, String(aiFontSize)); } catch { MI.toast('字号已调整，但未能保存；重启后可能恢复默认值', 'err'); }
     const value = readingPop?.querySelector('#ai-font-value');if(value)value.textContent = aiFontSize + ' px';
-    const minus = readingPop?.querySelector('#ai-font-dec'), plus = readingPop?.querySelector('#ai-font-inc');
+    const minus = readingPop?.querySelector('#ai-font-dec'), plus = readingPop?.querySelector('#ai-font-inc'), reset = readingPop?.querySelector('#ai-font-reset');
     if(minus)minus.disabled = aiFontSize === AI_FONT_MIN;if(plus)plus.disabled = aiFontSize === AI_FONT_MAX;
+    if(reset)reset.classList.toggle('is-default', aiFontSize === AI_FONT_DEFAULT);
     if(save)autoGrowInput();
   }
   function closeReadingSettings(focus = false) {
@@ -30,7 +31,7 @@ const AiPanel = (() => {
     event?.stopPropagation();
     if(readingPop){closeReadingSettings();return;}
     const box=document.createElement('div');box.className='ai-reading-pop';box.setAttribute('role','dialog');box.setAttribute('aria-label','AI 助手字号');
-    box.innerHTML='<strong>AI 助手字号</strong><div class="ai-font-controls"><button id="ai-font-dec" type="button" aria-label="减小 AI 助手字号"><svg class="ic" style="margin:auto;width:12px;height:12px" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9"/></svg></button><output id="ai-font-value" aria-live="polite"></output><button id="ai-font-inc" type="button" aria-label="增大 AI 助手字号"><svg class="ic" style="margin:auto;width:12px;height:12px" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg></button><button id="ai-font-reset" type="button">重置</button></div><p>只调整对话和输入文字，不影响侧栏或编辑器。</p>';
+    box.innerHTML='<div class="ai-reading-head"><strong>AI 助手字号</strong><button id="ai-font-reset" type="button" title="恢复默认字号 (13 px)">恢复默认</button></div><div class="ai-font-controls"><button id="ai-font-dec" type="button" aria-label="减小 AI 助手字号"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9"/></svg></button><output id="ai-font-value" aria-live="polite"></output><button id="ai-font-inc" type="button" aria-label="增大 AI 助手字号"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg></button></div><p>仅调整对话与输入区文字大小，不影响侧栏与编辑器。</p>';
     panel.appendChild(box);readingPop=box;applyAiFont(aiFontSize);
     window.BrowserPanel?.syncOverlay?.();
     box.querySelector('#ai-font-dec').onclick=()=>applyAiFont(aiFontSize-1,true);

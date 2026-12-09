@@ -336,15 +336,22 @@ const Viewer = (() => {
     const tab = currentTab();
     if (!tab || tab.tooLarge || tab.mode == null || IMG_EXTS.has(extOf(tab.name)) || MEDIA_EXTS.has(extOf(tab.name)) || OFFICE_EXTS.has(extOf(tab.name))) return;
     const path = tab.path, revision = tab.editRevision, box = document.createElement('div');
+    const fileName = tab.name || String(path || '').split(/[\\/]/).pop() || path;
     box.className = 'encoding-dialog'; box.dataset.selfEsc = '1';
     box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', '文件编码');
-    box.innerHTML = '<div class="m-head">文件编码<button type="button" class="x encoding-close" aria-label="关闭"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>'
-      + '<div class="m-body"><div class="encoding-file"></div><p class="encoding-current"></p>'
-      + '<label>编码 <select class="encoding-choice"><option value="utf8">UTF-8</option><option value="utf16le">UTF-16LE</option><option value="utf16be">UTF-16BE</option><option value="gbk">GBK</option></select></label>'
-      + '<label class="encoding-bom"><input type="checkbox">保留 BOM</label>'
-      + '<p class="encoding-note">以指定编码保存会转换当前内存正文。重新打开只读取磁盘，需先保存未保存修改。GBK无法表示的字符会拒绝写入。</p></div>'
+    box.innerHTML = '<div class="m-head"><span class="encoding-head-title"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.5h6l3 3v8h-9z"/><path d="M9.5 2.5v3h3M5.8 9.2h4.4M5.8 11.4h2.8"/></svg>文件编码</span><button type="button" class="x encoding-close" aria-label="关闭"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>'
+      + '<div class="m-body">'
+      + '<div class="encoding-target"><div class="encoding-target-meta"><div class="encoding-filename"></div><div class="encoding-file"></div></div><span class="encoding-current"></span></div>'
+      + '<div class="encoding-controls">'
+      + '<label class="encoding-field"><span class="encoding-label">目标编码</span><select class="encoding-choice"><option value="utf8">UTF-8</option><option value="utf16le">UTF-16LE</option><option value="utf16be">UTF-16BE</option><option value="gbk">GBK</option></select></label>'
+      + '<label class="encoding-bom"><input type="checkbox"><span>保留 BOM</span></label>'
+      + '</div>'
+      + '<p class="encoding-note"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="M8 7.3v3.5"/><circle cx="8" cy="5.1" r=".6" fill="currentColor" stroke="none"/></svg><span>以指定编码保存会转换当前内存正文；重新打开仅读取磁盘（需先保存未保存修改）；GBK 无法表示的字符会拒绝写入。</span></p></div>'
       + '<div class="m-foot"><button class="tb-btn m-cancel">取消</button><button class="tb-btn encoding-reopen">按此编码重新打开</button><button class="tb-btn m-ok encoding-save">以此编码保存</button></div>';
-    box.querySelector('.encoding-file').textContent = path;
+    box.querySelector('.encoding-filename').textContent = fileName;
+    const fileEl = box.querySelector('.encoding-file');
+    fileEl.textContent = path;
+    fileEl.title = path;
     box.querySelector('.encoding-current').textContent = '当前：' + formatLabel(tab);
     const choice = box.querySelector('select'), checkbox = box.querySelector('input');
     choice.value = tab.encoding || 'utf8'; checkbox.checked = !!tab.textFormat?.bom;
