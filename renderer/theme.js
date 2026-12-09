@@ -297,7 +297,24 @@ const Theme = (() => {
       menu.replaceChildren(...nodes);
       const bounds = trigger.getBoundingClientRect();
       menu.style.top = (bounds.bottom + 6) + 'px';
-      menu.style.right = Math.max(8, window.innerWidth - bounds.right) + 'px';
+      const menuW = Math.min(238, Math.max(160, window.innerWidth - 16));
+      const defaultRight = Math.max(8, window.innerWidth - bounds.right);
+      const defaultLeft = window.innerWidth - defaultRight - menuW;
+      const bv = document.getElementById('browser-view');
+      const bp = document.getElementById('browser-panel');
+      const vr = (bv && bp && !bp.classList.contains('hidden') && !bv.classList.contains('hidden'))
+        ? bv.getBoundingClientRect()
+        : null;
+      const overlapsDefault = !!(vr && vr.width > 0 && vr.height > 0 && defaultLeft < vr.right && (window.innerWidth - defaultRight) > vr.left);
+      if (overlapsDefault && (window.innerWidth - vr.right - 8 >= menuW)) {
+        // 右侧面板空间足够时向右展开避开内置浏览器视口，打开主题菜单与切换主题均不摘除 WebContentsView
+        const left = Math.min(window.innerWidth - menuW - 8, Math.max(bounds.left, vr.right + 4));
+        menu.style.left = left + 'px';
+        menu.style.right = 'auto';
+      } else {
+        menu.style.left = '';
+        menu.style.right = defaultRight + 'px';
+      }
       menu.hidden = false;
       trigger.setAttribute('aria-expanded','true');
       (buttons.find(item => item.dataset.theme === current()) || buttons[0])?.focus();

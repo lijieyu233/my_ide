@@ -742,10 +742,15 @@ let bwActiveSnapshotRevision = 0;
 function applyBwBounds(view, rect) {
   if (!view || !rect) return;
   const z = mainWindow ? mainWindow.webContents.getZoomFactor() : 1;
-  view.setBounds({
+  const next = {
     x: Math.round(rect.x * z), y: Math.round(rect.y * z),
     width: Math.max(0, Math.round(rect.width * z)), height: Math.max(0, Math.round(rect.height * z)),
-  });
+  };
+  try {
+    const cur = typeof view.getBounds === 'function' ? view.getBounds() : null;
+    if (cur && cur.x === next.x && cur.y === next.y && cur.width === next.width && cur.height === next.height) return;
+  } catch {}
+  view.setBounds(next);
 }
 ipcMain.handle('browser:view-open', (_e, url, tabId, bounds) => {
   try {
@@ -768,11 +773,23 @@ ipcMain.handle('browser:view-open', (_e, url, tabId, bounds) => {
     if (bounds && Number.isFinite(bounds.x) && Number.isFinite(bounds.y) && Number.isFinite(bounds.width) && Number.isFinite(bounds.height) && bounds.width > 0 && bounds.height > 0) {
       applyBwBounds(v, bounds);
     }
-    const overlays = Array.isArray(cv.children) ? cv.children.filter(c => c !== v && !browserTabViews.owns(c)) : [];
-    cv.addChildView(v);
-    for (const ov of overlays) { try { cv.addChildView(ov); } catch {} }
-    if (typeof aiApprovalView !== 'undefined' && aiApprovalView && !aiApprovalView.webContents?.isDestroyed?.()) {
-      try { cv.addChildView(aiApprovalView); } catch {}
+    const children = Array.isArray(cv.children) ? cv.children : [];
+    const alreadyAttached = children.includes(v);
+    const overlays = children.filter(c => c !== v && !browserTabViews.owns(c));
+    if (!alreadyAttached) {
+      cv.addChildView(v);
+      for (const ov of overlays) { try { cv.addChildView(ov); } catch {} }
+      if (typeof aiApprovalView !== 'undefined' && aiApprovalView && !aiApprovalView.webContents?.isDestroyed?.()) {
+        try { cv.addChildView(aiApprovalView); } catch {}
+      }
+    } else if (overlays.length) {
+      const vIdx = children.indexOf(v);
+      if (overlays.some(ov => children.indexOf(ov) < vIdx)) {
+        for (const ov of overlays) { try { cv.addChildView(ov); } catch {} }
+      }
+      if (typeof aiApprovalView !== 'undefined' && aiApprovalView && !aiApprovalView.webContents?.isDestroyed?.() && children.indexOf(aiApprovalView) < vIdx) {
+        try { cv.addChildView(aiApprovalView); } catch {}
+      }
     }
     if (url) {
       const revision = (bwNavigationRevision.get(v) || 0) + 1;
@@ -816,18 +833,20 @@ ipcMain.handle('browser:view-bounds', (_e, rect) => {
 ipcMain.handle('browser:view-hide', async (event, options) => {
   if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) return { ok: false };
   const wantSnapshot = !!options?.snapshot;
+  const deferDetach = wantSnapshot && !!options?.deferDetach;
   const revision = ++bwVisibilityRevision;
   bwHideDesired = true;
   if (!wantSnapshot) {
     bwView = null;
     detachBrowserExceptMiniDock();
-    return { ok: true, image: null };
+    if (options?.focus === true && !mainWindow?.webContents.isFocused()) mainWindow?.webContents.focus();
+    return { ok: true, image: null, detached: true };
   }
   const view = bwView || browserTabViews.active;
   let image = null, timer;
   bwActiveSnapshotRevision = revision;
   // 原生网页总在宿主HTML上方；弹窗期间单次极短（<=120ms）非阻塞快照，拿不到直接让位。
-  if (view && !view.webContents.isDestroyed() && !view.webContents.isLoading()) {
+  if (view && !view.webContents.isDestroyed()) {
     try {
       const captureOnce = async () => {
         if (view.webContents.isDestroyed() || !bwHideDesired || revision !== bwVisibilityRevision) return null;
@@ -844,13 +863,17 @@ ipcMain.handle('browser:view-hide', async (event, options) => {
     bwActiveSnapshotRevision = 0;
   }
   if (!bwHideDesired) return { ok: false, stale: true };
+  if (revision !== bwVisibilityRevision) return { ok: false, stale: true, image: null };
+  // 两阶段无闪烁摘除：拿到快照后先保留原生视图，等渲染层把快照解码绘制到背景后再由第二次 viewHide({snapshot:false}) 摘除
+  if (deferDetach && image) {
+    return { ok: true, image, detached: false };
+  }
   if (revision === bwVisibilityRevision || bwActiveSnapshotRevision <= revision) {
     bwView = null;
     detachBrowserExceptMiniDock();
   }
-  if (revision !== bwVisibilityRevision) return { ok: false, stale: true, image: null };
-  if (options.focus !== false && !mainWindow?.webContents.isFocused()) mainWindow?.webContents.focus();
-  return { ok: true, image };
+  if (options?.focus !== false && !mainWindow?.webContents.isFocused()) mainWindow?.webContents.focus();
+  return { ok: true, image, detached: true };
 });
 ipcMain.handle('browser:view-nav', (_e, cmd) => {
   if (!bwView) return;

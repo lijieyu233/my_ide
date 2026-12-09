@@ -511,6 +511,135 @@ async function testDom(name, fn, options) {
     assert.deepEqual(JSON.parse(JSON.stringify(calls.filter(c => c.op === 'bounds').at(-1)?.rect)), { x: 0, y: 72, width: 1200, height: 748 }, '页内全屏同步铺满');
   });
 
+  await testDom('非重叠局部浮层（左侧栏右键/右侧AI气泡/状态栏/顶部自动滑出栏）绝不摘除浏览器；移动进入视口立即摘除', async f => {
+    const { w, d, q, calls, setViewRect } = f;
+    w.BrowserPanel.show();
+    w.BrowserPanel.go('https://no-flash.test');
+    await tick();
+    setViewRect({ x: 380, y: 72, left: 380, top: 72, right: 1520, bottom: 840, width: 1140, height: 768 });
+
+    const mockRect = (el, r) => Object.defineProperty(el, 'getBoundingClientRect', { value: () => r, configurable: true });
+    const ctx = q('#ctx-menu');
+    mockRect(ctx, { left: 100, top: 180, right: 280, bottom: 360, width: 180, height: 180 });
+    const sb = q('#statusbar');
+    mockRect(sb, { left: 0, top: 850, right: 1920, bottom: 876, width: 1920, height: 26 });
+    const dshPop = q('#ai-dsh-popover');
+    if (dshPop) mockRect(dshPop, { left: 1560, top: 90, right: 1880, bottom: 260, width: 320, height: 170 });
+    const tb = q('#toolbar');
+    mockRect(tb, { left: 0, top: 0, right: 1920, bottom: 36, width: 1920, height: 36 });
+
+    calls.length = 0;
+    // 1. 左侧会话/项目栏右键菜单（与浏览器零重叠）
+    ctx.classList.remove('hidden');
+    await tick();
+    assert.equal(calls.filter(c => c.op === 'hide').length, 0, '左侧栏右键菜单不触发 viewHide');
+
+    // 2. 右键菜单从左侧栏直接挪到浏览器区域（不先隐藏只改 style.left）→ 立即摘除
+    mockRect(ctx, { left: 500, top: 180, right: 680, bottom: 360, width: 180, height: 180 });
+    ctx.style.left = '500px';
+    await tick();
+    assert(calls.some(c => c.op === 'hide'), '右键菜单移入网页区域后立即触发 viewHide');
+
+    // 挪回左侧栏或关闭 → 恢复挂载
+    calls.length = 0;
+    ctx.classList.add('hidden');
+    await tick();
+    assert.equal(calls.filter(c => c.op === 'open').length, 1, '关闭重叠右键菜单后恢复挂载');
+
+    // 3. 右侧 AI 浮层、状态栏字号、左侧 Git 浮层、顶栏自动滑出（均不重叠）→ 零 viewHide
+    calls.length = 0;
+    sb.classList.add('sb-fonts-open');
+    const aiPop = d.createElement('div');
+    aiPop.className = 'ai-reading-pop';
+    mockRect(aiPop, { left: 1560, top: 80, right: 1860, bottom: 280, width: 300, height: 200 });
+    q('#ai-panel').append(aiPop);
+    const gitMenu = d.createElement('div');
+    gitMenu.className = 'git-float-menu';
+    mockRect(gitMenu, { left: 40, top: 120, right: 260, bottom: 300, width: 220, height: 180 });
+    d.body.append(gitMenu);
+    if (dshPop) { dshPop.hidden = false; dshPop.style.display = 'block'; }
+    d.body.classList.add('chrome-autohide-top', 'chrome-peek-top');
+    w.BrowserPanel.syncOverlay();
+    await tick();
+    assert.equal(calls.filter(c => c.op === 'hide').length, 0, '所有非重叠局部浮层均不触发 viewHide');
+    sb.classList.remove('sb-fonts-open');
+    aiPop.remove();
+    gitMenu.remove();
+    if (dshPop) { dshPop.style.display = ''; dshPop.hidden = true; }
+    d.body.classList.remove('chrome-autohide-top', 'chrome-peek-top');
+  });
+
+  await testDom('两阶段无闪烁摘除（先贴快照再摘 view）、空闲态不闪进度条、重复 bounds 去重', async f => {
+    const { w, d, q, calls, setViewRect } = f;
+    w.BrowserPanel.show();
+    w.BrowserPanel.go('https://two-phase.test');
+    await tick();
+    setViewRect({ x: 300, y: 72, left: 300, top: 72, right: 1200, bottom: 800, width: 900, height: 728 });
+    const viewEl = q('#browser-view');
+
+    // 1. 重复 resize 且 rect 未变 → 仅发一次 viewBounds（去重）
+    calls.length = 0;
+    w.dispatchEvent(new w.Event('resize'));
+    w.dispatchEvent(new w.Event('resize'));
+    w.dispatchEvent(new w.Event('resize'));
+    await tick();
+    assert.equal(calls.filter(c => c.op === 'bounds').length, 1, '相同矩形连续 syncBounds 自动去重');
+
+    // 2. 空闲态收到 loading:false 回推不触发 100% 进度条闪烁
+    const prog = q('#bw-prog');
+    prog.style.width = '0';
+    w.BrowserPanel.onState({ tabId: w.BrowserPanel.activeTabId, url: 'https://two-phase.test', title: 'Test', loading: false, canBack: false, canFwd: false });
+    assert.equal(prog.style.width, '0px', '空闲态重挂回推不闪进度条');
+
+    // 3. 两阶段 deferDetach：阶段1返回 { detached: false, image } → 先挂载快照 img 再调阶段2 viewHide({ snapshot: false })
+    const hideCalls = [];
+    const origHide = w.myIDE.browser.viewHide;
+    w.myIDE.browser.viewHide = async (opts) => {
+      hideCalls.push({ opts, hasSnapshotInDom: !!viewEl.querySelector('.bw-overlay-snapshot') });
+      if (opts?.snapshot && opts?.deferDetach) {
+        return { ok: true, image: 'data:image/png;base64,iVBORw0KGgo=', detached: false };
+      }
+      return { ok: true, image: null, detached: true };
+    };
+    try {
+      const box = d.createElement('div');
+      w.Modal.show(box);
+      await tick();
+      await new Promise(r => setTimeout(r, 40));
+      assert.equal(hideCalls.length, 2, '两阶段摘除依次执行快照捕获与最终摘除');
+      assert.equal(hideCalls[0].opts.snapshot, true);
+      assert.equal(hideCalls[0].opts.deferDetach, true);
+      assert.equal(hideCalls[1].opts.snapshot, false);
+      assert.equal(hideCalls[1].hasSnapshotInDom, true, '阶段2摘除 WebContentsView 时快照已贴入 DOM 背景');
+      w.Modal.hide();
+      await tick();
+    } finally {
+      w.myIDE.browser.viewHide = origHide;
+    }
+  });
+
+  await testDom('主题菜单在右侧面板空间足够时自动向右避让浏览器视口，避免摘除网页', async f => {
+    const { w, d, q, setViewRect } = f;
+    w.eval(fs.readFileSync(path.join(__dirname, '../renderer/theme.js'), 'utf8'));
+    Object.defineProperty(w, 'innerWidth', { value: 1920, configurable: true });
+    w.BrowserPanel.show();
+    w.BrowserPanel.go('https://theme-dodge.test');
+    await tick();
+    setViewRect({ x: 380, y: 72, left: 380, top: 72, right: 1535, bottom: 900, width: 1155, height: 828 });
+    const trigger = q('#btn-theme');
+    Object.defineProperty(trigger, 'getBoundingClientRect', {
+      value: () => ({ left: 1595, top: 4, right: 1630, bottom: 32, width: 35, height: 28 }),
+      configurable: true,
+    });
+    w.Theme.initPicker(trigger);
+    trigger.click();
+    const menu = q('#theme-menu');
+    assert.equal(menu.hidden, false, '点击主题按钮打开菜单');
+    assert.equal(menu.style.right, 'auto', '避让模式下切换为左锚定');
+    assert(parseFloat(menu.style.left) >= 1539, '主题菜单完全落在浏览器视口右侧（零重叠）: left=' + menu.style.left);
+    trigger.click();
+  });
+
   console.log('浏览器遮挡与新标签页 DOM ' + passed + ' 通过 / 0 失败');
 })().catch(error => {
   console.error(error.stack || error);
