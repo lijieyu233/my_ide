@@ -318,7 +318,7 @@ window.ToolStrip = (() => {
   }
   const fixedAliases = {
     'btn-open': 'open-folder', 'btn-open2': 'open-folder',
-    'btn-settings': 'settings', 'btn-help': 'help',
+    'btn-settings': 'settings',
     'navigation-back': 'navigation-back', 'navigation-forward': 'navigation-forward',
     'ai-close': 'ai-toggle', 'gl-close': 'hide-log',
   };
@@ -460,8 +460,6 @@ window.ToolStrip = (() => {
   function isTopLocked() {
     const tb = document.getElementById('toolbar');
     if (hasKeyboardFocus(tb)) return true;
-    const more = document.getElementById('toolbar-more-pop');
-    if (more && !more.hidden) return true;
     const themeMenu = document.getElementById('theme-menu');
     if (themeMenu && !themeMenu.hidden && !themeMenu.classList.contains('hidden')) return true;
     const ctx = document.getElementById('ctx-menu');

@@ -627,7 +627,6 @@ async function loadApp(dom) {
   evalFile('session.js');
   evalFile('shortcuts.js');
   evalFile('settings.js');
-  evalFile('help.js');
   evalFile('browser-tabs.js');
   evalFile('browser.js');
   evalFile('db-panel.js');
@@ -3328,44 +3327,6 @@ function assert_(cond, msg) { if (!cond) throw new Error(msg || 'assertion faile
     await tick();
   });
 
-  await okAsync('帮助页：F1 打开 + 快捷键表 + 自定义反映', async () => {
-    key(dom, 'F1', {});
-    await tick();
-    assert_($(dom, '#help-box'), '帮助弹窗打开');
-    const tableText = $(dom, '.help-table').textContent;
-    assert_(tableText.includes('快速打开文件'), '表格含动作');
-    assert_(tableText.includes('ctrl + p'), '表格含默认快捷键');
-    // 自定义后表格反映（把快速打开改成 ctrl+q）
-    click($(dom, '#help-x'));
-    await tick();
-    key(dom, 'S', { ctrl: true, alt: true });
-    await tick();
-    click($allIn($(dom, '#set-box'), '.set-cat').find((x) => x.textContent.includes('快捷键')));
-    await tick();
-    const qoRow = $allIn($(dom, '#set-list'), '.set-row').find((r) => r.textContent.includes('快速打开文件'));
-    click(qoRow.querySelector('.set-combo'));
-    await tick();
-    key(dom, 'Q', { ctrl: true });
-    await tick();
-    click($(dom, '#set-x'));
-    await tick();
-    key(dom, 'F1', {});
-    await tick();
-    const tableText2 = $(dom, '.help-table').textContent;
-    assert_(tableText2.includes('ctrl + q'), '自定义后帮助页反映: ' + JSON.stringify(tableText2.slice(0, 120)));
-
-    // 恢复默认
-    click($(dom, '#help-x'));
-    await tick();
-    key(dom, 'S', { ctrl: true, alt: true });
-    await tick();
-    click($(dom, '#set-reset-all'));
-    await tick();
-    click($(dom, '.set-key-confirm .m-ok')); await tick();
-    click($(dom, '#set-x'));
-    await tick();
-  });
-
   await okAsync('文件编码：GBK 文件打开 + 状态栏 + 保存回写', async () => {
     await g(dom, 'Viewer.openFile("' + P + '/gbk-old.txt")');
     await tick(); await tick();
@@ -3695,15 +3656,6 @@ assert_(panel, 'CM6 搜索面板出现');
     await g(dom, 'Viewer.openFile("' + P + '/notes.txt")');
     await tick(); await tick();
     assert_(!$(dom, '#sb-info').textContent.includes('CRLF'), 'LF 文件无标记');
-  });
-
-  await okAsync('帮助页版本信息显示', async () => {
-    key(dom, 'F1', {});
-    await tick(); await tick();
-    const ver = $(dom, '#help-ver');
-    assert_(ver && ver.textContent.includes('0.2.0'), '版本显示: ' + (ver && ver.textContent));
-    click($(dom, '#help-x'));
-    await tick();
   });
 
   await okAsync('工具栏主题下拉直接选择内置和自定义主题', async () => {
@@ -4254,24 +4206,6 @@ assert_(panel, 'CM6 搜索面板出现');
     await tick();
     assert_($allIn($(dom, '#set-list'), '.set-row').length === total, '清空恢复全部');
     click($(dom, '#set-x'));
-    await tick();
-  });
-
-  await okAsync('帮助页快捷键过滤', async () => {
-    key(dom, 'F1', {});
-    await tick();
-    const filter = $(dom, '#help-filter');
-    assert_(filter, '过滤框存在');
-    const total = $allIn($(dom, '.help-table'), 'tr').length - 1; // 去掉表头
-    filter.value = '快速打开';
-    filter.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
-    await tick();
-    const visible = $allIn($(dom, '.help-table'), 'tr').filter((tr) => tr.style.display !== 'none').length - 1;
-    assert_(visible === 1, '过滤后 1 行可见: ' + visible);
-    filter.value = '';
-    filter.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
-    await tick();
-    click($(dom, '#help-x'));
     await tick();
   });
 
@@ -8518,14 +8452,15 @@ assert_(panel, 'CM6 搜索面板出现');
     qoKey(w,input,'s',{ctrlKey:true,altKey:true});await tick();await tick();assert.equal(writes,1);assert.equal(FAKE_FS[viewer.activeTab.path].content,'自定义保存键正文');assert(!viewer.activeTab.dirty);
     assert(w.Shortcuts.bindings().find(b=>b.id==='save').effectiveCombos.includes('ctrl+alt+s'));
   });
-  await saveCase('查找命令面板、搜索与任务模块已彻底移除',async(d)=>{
+  await saveCase('查找命令面板、搜索、任务与帮助页已彻底移除',async(d)=>{
     const w=d.window;
-    for(const id of ['btn-commands','btn-search','tool-search','panel-search','tool-tasks','panel-tasks','tasks-dag-panel'])assert.equal(w.document.getElementById(id),null,id+' 已移除');
+    for(const id of ['btn-commands','btn-search','btn-help','btn-toolbar-more','toolbar-more-pop','tool-search','panel-search','tool-tasks','panel-tasks','tasks-dag-panel'])assert.equal(w.document.getElementById(id),null,id+' 已移除');
     assert.equal(w.CommandPalette,undefined);
     assert.equal(w.Search,undefined);
     assert.equal(w.SearchModel,undefined);
     assert.equal(w.Tasks,undefined);
-    for(const action of ['command-palette','search','search-panel','tool-tasks','task-quick-new','task-redo'])assert(!w.Shortcuts.bindings().some(b=>b.id===action),action+' 已移除');
+    assert.equal(w.Help,undefined);
+    for(const action of ['command-palette','search','search-panel','tool-tasks','task-quick-new','task-redo','help'])assert(!w.Shortcuts.bindings().some(b=>b.id===action),action+' 已移除');
     qoKey(w,w.document.body,'P',{ctrlKey:true,shiftKey:true});await tick();
     assert.equal(w.document.querySelector('#command-box'),null);
   });

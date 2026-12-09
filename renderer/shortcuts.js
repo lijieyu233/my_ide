@@ -389,7 +389,6 @@ Shortcuts.register('ai-toggle', { desc: '收起 / 展开 AI 助手面板', keys:
 Shortcuts.register('refresh', { desc: '刷新项目', keys: ['ctrl+r'], run: () => App.refreshAll() });
 Shortcuts.register('theme', { desc: '切换主题（深色族 → 浅色族依次循环）', keys: ['ctrl+shift+t'], run: () => { Theme.toggle(); } });
 Shortcuts.register('settings', { desc: '打开设置', keys: ['ctrl+alt+s'], run: () => Settings.open() });
-Shortcuts.register('help', { desc: '帮助与快捷键速查', keys: ['f1'], run: () => Help.open() });
 Shortcuts.register('find', { desc: '编辑器查找', keys: ['ctrl+f'], run: () => Viewer.openFind(false) });
 Shortcuts.register('md-mode', { desc: 'Markdown 实时预览 / 源码切换', keys: ['ctrl+e'], category: 'Markdown', run: () => Viewer.toggleMdMode() });
 Shortcuts.register('font-inc', { desc: '字号增大（文档编辑区）', keys: ['ctrl+shift++', 'ctrl+shift+='], run: () => Viewer.zoomFont(1) });
@@ -439,7 +438,6 @@ const paletteActions = {
   'next-tab': { category: '文件', aliases: ['next tab'], requiresDocument: true, isEnabled: () => Viewer.openTabs.length > 1 || '至少打开两个标签' },
   settings: { category: '工作台', aliases: ['settings', 'keymap', '快捷键设置'] },
   theme: { category: '工作台', aliases: ['toggle theme', '深色', '浅色'] },
-  help: { category: '工作台', aliases: ['help', '帮助'] },
   'toggle-sidebar': { category: '工作台', aliases: ['sidebar', '侧栏'] },
   'toggle-sidebar-right': { category: '工作台', aliases: ['right sidebar'] },
   'chrome-autohide-top': { category: '工作台', aliases: ['toolbar', 'titlebar', '顶部', '自动收起'] },

@@ -46,7 +46,7 @@ try{
  });
  test('改键与解绑后默认键不复活，已有用户绑定优先',()=>{
   w.Shortcuts.setBinding('md-line-up','ctrl+alt+arrowup');reset('A\nB',2);key('ArrowUp');assert.equal(cm.getValue(),'A\nB');key('ArrowUp',{altKey:true,shiftKey:false});assert.equal(cm.getValue(),'B\nA');w.Shortcuts.setBinding('md-line-up',null);reset('A\nB',2);key('ArrowUp',{altKey:true,shiftKey:false});assert.equal(cm.getValue(),'A\nB');w.Shortcuts.reset('md-line-up');
-  w.Shortcuts.setBinding('help','ctrl+shift+arrowup');w.Shortcuts.load();reset('A\nB',2);key('ArrowUp');assert.equal(cm.getValue(),'A\nB');w.Shortcuts.reset('help');w.Shortcuts.reset('md-line-up');
+  w.Shortcuts.setBinding('settings','ctrl+shift+arrowup');w.Shortcuts.load();reset('A\nB',2);key('ArrowUp');assert.equal(cm.getValue(),'A\nB');w.Shortcuts.reset('settings');w.Shortcuts.reset('md-line-up');
  });
  test('输入法、其他输入框、弹窗、非Markdown和快捷键捕获不移动行',()=>{
   reset('A\nB',2);key('ArrowUp',{isComposing:true});key('ArrowUp',{keyCode:229});cm.view.contentDOM.dispatchEvent(new w.CompositionEvent('compositionstart',{bubbles:true}));key('ArrowUp');cm.view.contentDOM.dispatchEvent(new w.CompositionEvent('compositionend',{bubbles:true}));assert.equal(cm.getValue(),'A\nB');

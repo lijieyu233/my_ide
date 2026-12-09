@@ -152,7 +152,7 @@ body.theme-light-family {
 }
 #toolbar .tb-btn, #toolbar .proj-btn, #toolbar .proj-all, #toolbar .win-btns,
 #toolbar #project-bar, #toolbar #project-bar-wrap, #toolbar #tool-strip-right,
-#toolbar .toolbar-more-wrap, #toolbar input, #toolbar label { -webkit-app-region: no-drag; }
+#toolbar input, #toolbar label { -webkit-app-region: no-drag; }
 .sr-only {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0;
@@ -177,15 +177,12 @@ body.theme-light-family {
 .tb-btn.primary:hover { background: color-mix(in srgb, var(--accent) 88%, var(--text-bright)); color: var(--on-accent); }
 .tb-btn.big { padding: 8px 18px; font-size: 14px; margin-top: 14px; }
 /* 顶栏动作按钮：全面无框 ghost，hover/展开才浮柔底 */
-#toolbar > .tb-btn,
-#toolbar .toolbar-more-wrap > .tb-btn {
+#toolbar > .tb-btn {
   background: transparent; border-color: transparent; color: var(--text-dim);
   height: 26px; padding: 0 7px; border-radius: 6px;
 }
 #toolbar > .tb-btn:hover,
-#toolbar > .tb-btn[aria-expanded="true"]:not(#btn-editor-collapse),
-#toolbar .toolbar-more-wrap > .tb-btn:hover,
-#toolbar .toolbar-more-wrap > .tb-btn[aria-expanded="true"] {
+#toolbar > .tb-btn[aria-expanded="true"]:not(#btn-editor-collapse) {
   background: var(--bg-hover); color: var(--text-bright);
 }
 #toolbar > .tb-btn:disabled { opacity: .28; cursor: default; background: transparent; color: var(--text-dim); }
@@ -193,22 +190,6 @@ body.theme-light-family {
 .tb-btn.tb-ic { padding: 0; width: 26px; height: 26px; justify-content: center; }
 .tb-btn.tb-theme-picker { width: 26px; height: 26px; padding: 0; justify-content: center; }
 .tb-btn.tb-theme-picker .theme-picker-arrow { display: none; }
-.toolbar-more-wrap { position: relative; display: inline-flex; align-items: center; }
-#toolbar-more-pop:not([hidden]) {
-  position: absolute; top: calc(100% + 5px); right: 0; z-index: 160;
-  min-width: 152px; padding: 4px;
-  display: flex; flex-direction: column; gap: 1px;
-  background: var(--bg-panel); border: 1px solid var(--ui-line); border-radius: 8px;
-  box-shadow: 0 10px 28px rgba(0,0,0,.38);
-  -webkit-app-region: no-drag;
-}
-.tb-more-item {
-  display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 9px;
-  border: 0; border-radius: 5px; background: transparent; color: var(--text);
-  font: inherit; font-size: 12px; text-align: left; cursor: pointer; white-space: nowrap;
-}
-.tb-more-item:hover, .tb-more-item:focus-visible { background: var(--bg-hover); color: var(--text-bright); }
-.tb-more-item svg.ic { width: 14px; height: 14px; opacity: .8; flex-shrink: 0; }
 #theme-menu:not([hidden]) {
   position: fixed; z-index: 160; width: min(238px, calc(100vw - 16px));
   max-height: min(480px, calc(100vh - 54px)); overflow: auto; padding: 4px;
@@ -3995,27 +3976,6 @@ body.theme-light-family #set-box {
   .set-keys-card .set-row { flex-wrap: wrap; }
   .set-actions { opacity: 1; }
   .set-item { flex-wrap: wrap; }
-}
-
-/* ---------- 帮助页 ---------- */
-#help-box { width: 560px; max-width: 92vw; }
-.help-body { max-height: 60vh; overflow: auto; padding: 10px 14px; }
-#help-filter {
-  width: 100%; margin-bottom: 8px; padding: 5px 9px; font-size: 12px;
-  background: var(--bg-input); color: var(--text-bright);
-  border: 1px solid var(--btn-border); border-radius: 4px; outline: none;
-}
-#help-filter:focus { border-color: var(--accent); }
-.help-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-.help-table th {
-  text-align: left; padding: 5px 8px; color: var(--text-dim);
-  border-bottom: 1px solid var(--border); font-weight: 600;
-}
-.help-table td { padding: 5px 8px; border-bottom: 1px solid rgba(128,128,128,.07); color: var(--text); }
-.help-keys { font-family: var(--font-mono); color: var(--accent); white-space: nowrap; }
-.help-hint {
-  margin-top: 10px; padding: 8px 10px; font-size: 11.5px; color: var(--text-dim);
-  background: var(--bg-panel); border-radius: 4px; line-height: 1.6;
 }
 
 /* ---------- 外观：迷你 IDE 窗口主题预览卡 ---------- */
@@ -8909,14 +8869,14 @@ body.style-construct #toolbar::before {
   pointer-events: none;
   z-index: 3;
 }
-body.style-construct :is(.tb-btn, .vt-btn, .proj-btn, .tool-btn, .ctx-item, .tab, .sb-font-toggle, .ai-panel-header button, .file-actions .vt-btn, .ai-md :not(pre) > code, .md-view :not(pre) > code, .ai-card-ic, #theme-menu, #ctx-menu, #toolbar-more-pop, #ai-agy-remote, #ai-dsh-reconnect, #ai-send, .ai-tool, .ai-input-box button) {
+body.style-construct :is(.tb-btn, .vt-btn, .proj-btn, .tool-btn, .ctx-item, .tab, .sb-font-toggle, .ai-panel-header button, .file-actions .vt-btn, .ai-md :not(pre) > code, .md-view :not(pre) > code, .ai-card-ic, #theme-menu, #ctx-menu, #ai-agy-remote, #ai-dsh-reconnect, #ai-send, .ai-tool, .ai-input-box button) {
   border-radius: 0;
 }
-body.style-construct :is(#toolbar .proj-all, #toolbar .proj-all-n, #toolbar .proj-btn, #toolbar > .tb-btn, #toolbar .toolbar-more-wrap > .tb-btn, #toolbar .win-btns .tb-btn, #tool-strip-right .tool-btn) {
+body.style-construct :is(#toolbar .proj-all, #toolbar .proj-all-n, #toolbar .proj-btn, #toolbar > .tb-btn, #toolbar .win-btns .tb-btn, #tool-strip-right .tool-btn) {
   color: var(--construct-rail-dim);
   border-radius: 0;
 }
-body.style-construct :is(#toolbar .proj-all:hover, #toolbar .proj-btn:hover, #toolbar > .tb-btn:hover, #toolbar > .tb-btn[aria-expanded="true"]:not(#btn-editor-collapse), #toolbar .toolbar-more-wrap > .tb-btn:hover, #toolbar .toolbar-more-wrap > .tb-btn[aria-expanded="true"], #toolbar .win-btns .tb-btn:hover, #tool-strip-right .tool-btn:hover) {
+body.style-construct :is(#toolbar .proj-all:hover, #toolbar .proj-btn:hover, #toolbar > .tb-btn:hover, #toolbar > .tb-btn[aria-expanded="true"]:not(#btn-editor-collapse), #toolbar .win-btns .tb-btn:hover, #tool-strip-right .tool-btn:hover) {
   background: var(--construct-rail-hover);
   color: var(--construct-rail-fg);
 }

@@ -226,7 +226,6 @@ body.gl-resizing #git-log-panel {
 }
 
 #theme-menu:not([hidden]),
-#toolbar-more-pop:not([hidden]),
 #tree-hide-menu:not([hidden]) {
   transform-origin: top right;
   animation: mi-pop-in var(--dur-fast) var(--ease-out);

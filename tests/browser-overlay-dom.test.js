@@ -213,7 +213,7 @@ async function testDom(name, fn, options) {
     assert(calls.some(c => c.op === 'hide' && c.snapshot === false), '零尺寸时摘除已挂载视图');
   });
 
-  await testDom('Modal、<dialog open>、#toolbar-more-pop、#theme-menu、.resize-drag-overlay 等浮层均隐藏并阻止挂载穿透', async f => {
+  await testDom('Modal、<dialog open>、#theme-menu、.resize-drag-overlay 等浮层均隐藏并阻止挂载穿透', async f => {
     const { w, d, calls, q } = f;
     w.BrowserPanel.show();
     w.BrowserPanel.go('https://base.test');
@@ -238,11 +238,6 @@ async function testDom(name, fn, options) {
           this._el = dlg;
         },
         close() { this._el.remove(); },
-      },
-      {
-        name: '#toolbar-more-pop',
-        open() { q('#toolbar-more-pop').hidden = false; },
-        close() { q('#toolbar-more-pop').hidden = true; },
       },
       {
         name: '#theme-menu',
@@ -327,15 +322,17 @@ async function testDom(name, fn, options) {
     w.App.showTool('project');
     await tick();
 
-    // 在非浏览器页打开一个浮层（例如 #toolbar-more-pop 和 <dialog open> 依次测试）
+    // 在非浏览器页打开一个浮层（例如 #theme-menu 和 <dialog open> 依次测试）
     calls.length = 0;
-    q('#toolbar-more-pop').hidden = false;
+    let menu = q('#theme-menu');
+    if (!menu) { menu = d.createElement('div'); menu.id = 'theme-menu'; menu.hidden = true; d.body.append(menu); }
+    menu.hidden = false;
     w.App.showTool('browser');
     await tick();
     assert.equal(calls.filter(c => c.op === 'open').length, 0, '带浮层切入浏览器时不立即挂载');
 
     // 关闭浮层 → 必须恢复挂载，不能因为 presentTab 漏置 overlayHid 而黑屏
-    q('#toolbar-more-pop').hidden = true;
+    menu.hidden = true;
     await tick();
     assert.equal(calls.filter(c => c.op === 'open').length, 1, '关闭浮层后恢复显示（不黑屏）');
 

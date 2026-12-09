@@ -142,7 +142,6 @@ function createFixture(saved = {}, opts = {}) {
   evalFile('session.js');
   evalFile('shortcuts.js');
   evalFile('settings.js');
-  evalFile('help.js');
   evalFile('tool-strip.js');
   evalFile('ai-panel.js');
   evalFile('app.js');

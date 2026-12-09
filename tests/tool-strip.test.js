@@ -249,12 +249,13 @@ async function test(name,fn){const f=fixture();try{await fn(f);passed++;console.
   assert(d.body.classList.contains('chrome-peek-top'),'悬停顶缘呼出顶部栏');
   await new Promise(r=>setTimeout(r,240));
   assert(d.body.classList.contains('chrome-peek-top'),'鼠标悬停在顶缘呼出后不提前收起');
-  const morePop=q('#toolbar-more-pop');
-  morePop.hidden=false;
+  let themeMenu=q('#theme-menu');
+  if(!themeMenu){themeMenu=d.createElement('div');themeMenu.id='theme-menu';themeMenu.hidden=true;d.body.append(themeMenu);}
+  themeMenu.hidden=false;
   d.dispatchEvent(new w.MouseEvent('mousemove',{bubbles:true,clientX:200,clientY:120}));
   await new Promise(r=>setTimeout(r,240));
   assert(d.body.classList.contains('chrome-peek-top'),'顶部菜单打开时保活不误收');
-  morePop.hidden=true;
+  themeMenu.hidden=true;
   // 连续在外部移动鼠标不续命，180ms 稳定收起
   d.dispatchEvent(new w.MouseEvent('mousemove',{bubbles:true,clientX:200,clientY:120}));
   await new Promise(r=>setTimeout(r,90));

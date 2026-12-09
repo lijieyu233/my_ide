@@ -1743,7 +1743,7 @@ const App = (() => {
       }));
     });
     const actionButtons = { 'btn-open': 'open-folder', 'btn-open2': 'open-folder',
-      'btn-settings': 'settings', 'btn-help': 'help' };
+      'btn-settings': 'settings' };
     const syncActionButtons = () => {
       const bindings = new Map(Shortcuts.bindings().map(binding => [binding.id, binding]));
       for (const [buttonId, actionId] of Object.entries(actionButtons)) {
@@ -1752,38 +1752,8 @@ const App = (() => {
       }
     };
     for (const [buttonId, actionId] of Object.entries(actionButtons)) document.getElementById(buttonId).onclick = () => {
-      const morePop = document.getElementById('toolbar-more-pop');
-      const moreBtn = document.getElementById('btn-toolbar-more');
-      if (morePop && !morePop.hidden) {
-        morePop.hidden = true;
-        moreBtn?.setAttribute('aria-expanded', 'false');
-      }
       Shortcuts.execute(actionId).then(result => { if (result.disabled) MI.toast(result.error, 'err'); });
     };
-    const moreBtn = document.getElementById('btn-toolbar-more');
-    const morePop = document.getElementById('toolbar-more-pop');
-    if (moreBtn && morePop) {
-      const setMoreOpen = (open) => {
-        morePop.hidden = !open;
-        moreBtn.setAttribute('aria-expanded', String(open));
-        window.BrowserPanel?.syncOverlay?.();
-      };
-      moreBtn.onclick = (e) => {
-        e.stopPropagation();
-        setMoreOpen(morePop.hidden);
-        if (!morePop.hidden) morePop.querySelector('button')?.focus({ preventScroll: true });
-      };
-      document.addEventListener('pointerdown', (e) => {
-        if (!morePop.hidden && !moreBtn.contains(e.target) && !morePop.contains(e.target)) setMoreOpen(false);
-      });
-      morePop.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          setMoreOpen(false);
-          moreBtn.focus({ preventScroll: true });
-        }
-      });
-    }
     Shortcuts.onChanged(syncActionButtons); syncActionButtons();
     Theme.initPicker(document.getElementById('btn-theme'));
     // 状态栏字号控件：− / + 调整文档区字号

@@ -1506,7 +1506,6 @@ const BrowserPanel = (() => {
     '#bw-dd:not(.hidden)',
     '#bw-proxy-settings:not([hidden])',
     '#theme-menu:not([hidden])',
-    '#toolbar-more-pop:not([hidden])',
     'dialog[open]',
     '.resize-drag-overlay',
     '.git-float-menu',
@@ -1527,7 +1526,6 @@ const BrowserPanel = (() => {
     '#bw-dd:not(.hidden)',
     '#bw-proxy-settings:not([hidden])',
     '#theme-menu:not([hidden])',
-    '#toolbar-more-pop:not([hidden])',
     '.git-float-menu',
     '.diagram-context-menu',
     '.ai-reading-pop:not([hidden]):not(.hidden)',
@@ -2931,7 +2929,6 @@ const BrowserPanel = (() => {
     observeOverlayAttr(ddEl, ['class', 'hidden']);
     observeOverlayAttr(document.getElementById('bw-proxy-settings'), ['hidden', 'class']);
     observeOverlayAttr(document.getElementById('theme-menu'), ['hidden', 'class', 'style']);
-    observeOverlayAttr(document.getElementById('toolbar-more-pop'), ['hidden', 'class', 'style']);
     observeOverlayAttr(document.getElementById('statusbar'), ['class']);
     observeOverlayAttr(document.getElementById('ai-dsh-popover'), ['hidden', 'class']);
     for (const dlg of document.querySelectorAll('dialog')) {

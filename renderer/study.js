@@ -61,7 +61,6 @@ const StudyPanel = (() => {
     '#bw-dd:not(.hidden)',
     '#bw-proxy-settings:not([hidden])',
     '#theme-menu:not([hidden])',
-    '#toolbar-more-pop:not([hidden])',
     '.git-float-menu',
     '.diagram-context-menu',
     '.ai-reading-pop:not([hidden]):not(.hidden)',
@@ -2950,7 +2949,7 @@ const StudyPanel = (() => {
         if ((visible || centerStageMode) && state.mode === 'bilibili') scheduleDockSync();
       });
       mo.observe(document.body, { attributes: true, attributeFilter: ['class', 'data-workbench-layout'] });
-      for (const id of ['modal-mask', 'ctx-menu', 'ctx-submenu', 'toolbar-more-pop', 'theme-menu', 'statusbar', 'browser-panel', 'db-panel', 'remote-main', 'clipboard-main', 'launch-main']) {
+      for (const id of ['modal-mask', 'ctx-menu', 'ctx-submenu', 'theme-menu', 'statusbar', 'browser-panel', 'db-panel', 'remote-main', 'clipboard-main', 'launch-main']) {
         const el = document.getElementById(id);
         if (el) mo.observe(el, { attributes: true, attributeFilter: ['class', 'hidden', 'open'] });
       }
