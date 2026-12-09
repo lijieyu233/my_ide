@@ -1334,7 +1334,7 @@ function assert_(cond, msg) { if (!cond) throw new Error(msg || 'assertion faile
       let fileDeletes = 0;
       const deletePrepare = w.myIDE.fs.deletePrepare, confirm = w.Modal.confirm;
       w.myIDE.fs.deletePrepare = async () => { fileDeletes++; return { error: '模拟阻止文件删除' }; };
-      w.Modal.confirm = async () => false;
+      w.Modal.confirm = async () => { fileDeletes++; return false; };
       localKey('Delete');
       assert.equal(w.DrawioCanvas.read(local.content).items.length, 2);
       localKey('Delete');
@@ -9619,30 +9619,51 @@ assert_(panel, 'CM6 搜索面板出现');
     // 浮层永不拦截点击（只是反馈）—— 必须用 window.getComputedStyle：Node 侧没有这个全局
     assert_(dom.window.getComputedStyle(box).pointerEvents==='none','不拦截点击');
   });
-  await okAsync('删除确认弹窗：单文件语义文案、危险主按钮与弹出前自动收起进度胶囊', async () => {
+  await okAsync('删除确认弹窗：零等待即时弹出、确认瞬间标忙并亮进度条、取消零磁盘备份', async () => {
     const f = makeDom();
     try {
       await loadApp(f);
       await g(f, 'App.setRoot(' + JSON.stringify(P) + ')');
       const box = $(f, '#sb-progress');
+      let prepareCalls = 0;
+      const prepareGate = deferred();
       f.window.myIDE.fs.deletePrepare = async (_root, paths) => {
-        f.window.PathProgress.show({ label: '删除', phase: 'backup', done: 1, total: 1 });
+        prepareCalls++;
+        await prepareGate.promise;
         return { ok: true, operationId: 'op-ui-check', targets: paths };
       };
+      f.window.myIDE.fs.deleteCommit = async (_root, _id) => ({ ok: true, published: 1, changedPaths: [P + '/notes.txt'] });
       f.window.myIDE.fs.copyClear = async () => ({ ok: true });
+      // 模拟此前残留的进度条：弹窗弹出前必须立即收起，且不得等待 deletePrepare
+      f.window.PathProgress.show({ label: '删除', phase: 'backup', done: 1, total: 1 });
       const pending = f.window.Tree.removeItems([P + '/notes.txt']);
-      await tick(); await tick();
+      await tick();
       const dlg = $(f, '.modal-panel.modal-confirm');
       assert_(!!dlg, '渲染新版确认弹窗');
-      assert_(box.classList.contains('hidden'), '弹窗出现前立即收起准备阶段进度条，不残留 1 / 1');
+      assert_(prepareCalls === 0, '确认弹窗应在 deletePrepare 之前零等待弹出');
+      assert_(box.classList.contains('hidden'), '弹窗出现前立即收起进度条，不残留 1 / 1');
       assert_($(f, '.nm-title').textContent === '删除此文件？', '单文件标题不使用「等 1 项」');
       assert_(!dlg.textContent.includes('等 1 项') && !dlg.textContent.includes('原字节'), '去掉机械复数与工程黑话');
       assert_($(f, '.nm-target-name').textContent === 'notes.txt', '目标文件以胶囊 chip 展示');
       assert_(!!dlg.querySelector('.nm-hint kbd'), '可撤回提示高亮 Ctrl+Z 快捷键');
       const okBtn = $(f, '#cf-yes');
       assert_(okBtn.textContent === '删除' && okBtn.classList.contains('m-danger'), '确认按钮带明确危险动词与红色样式');
+      // 取消：完全不触发 deletePrepare
       click($(f, '#cf-no'));
       await pending;
+      assert_(prepareCalls === 0, '取消确认时零磁盘扫描/备份开销');
+      // 再次删除并点确认：在 deletePrepare 尚未返回时就立即标忙 + 亮出进度胶囊
+      const pending2 = f.window.Tree.removeItems([P + '/notes.txt']);
+      await tick();
+      click($(f, '#cf-yes'));
+      await tick();
+      const row = $$(f, '.tree-row[data-path]').find(r => r.dataset.path === P + '/notes.txt');
+      assert_(row && row.classList.contains('busy') && row.getAttribute('aria-busy') === 'true', '确认后瞬间把目标行标忙防连点');
+      assert_(!box.classList.contains('hidden'), '确认后瞬间亮出进度浮层，不等主进程 Worker 启动');
+      assert_(prepareCalls === 1, '确认后才开始调用 deletePrepare');
+      prepareGate.resolve();
+      await pending2;
+      assert_(box.classList.contains('hidden'), '删除完成后自动收起进度浮层');
       // 兼容旧 2 参数调用：危险标题自动推导红色语义
       const p2 = f.window.Modal.confirm('清空历史', '确定清空全部记录？');
       await tick();

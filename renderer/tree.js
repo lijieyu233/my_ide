@@ -1694,15 +1694,73 @@ const Tree = (() => {
   async function removeItems(paths,systemTrash=false,approved=false) {
     if(!rootPath||!paths.length)return;
     const operationRoot=rootPath;
-    const perform=async(dirty=[])=>{
-      const stillHere=()=>rootPath===operationRoot;
+    const stillHere=()=>rootPath===operationRoot;
+    const uniquePaths=[...new Map(paths.map(p=>[norm(p),p])).values()];
+    const displayTargets=uniquePaths.filter((p,_i,all)=>!all.some(other=>other!==p&&DocumentPaths.contains(other,p)));
+    const isDirPath=(p)=>{
+      const np=norm(p);
+      const row=visibleRows.find((r)=>norm(r.item.path)===np);
+      if(row)return row.item.type==='dir';
+      const parent=p.replace(/[\\/][^\\/]+$/,'');
+      const list=nodeCache[parent];
+      if(Array.isArray(list)){
+        const hit=list.find((it)=>norm(it.path)===np);
+        if(hit)return hit.type==='dir';
+      }
+      return false;
+    };
+    const total=displayTargets.length;
+    const targetChips=displayTargets.slice(0,5).map((p)=>{
+      const base=p.split(/[\\/]/).pop();
+      const isDir=isDirPath(p);
+      return {name:isDir?base+'/':base,title:p,isDir};
+    });
+    const singleDir=total===1&&targetChips[0]?.isDir;
+    const hasDirty=!!window.Viewer?.openTabs?.some(t=>t.dirty&&displayTargets.some(p=>DocumentPaths.contains(p,t.path)));
+    const confirmTitle=systemTrash
+      ?(total===1?'移到系统回收站？':`将 ${total} 个项目移到回收站？`)
+      :(total===1?(singleDir?'删除此目录？':'删除此文件？'):`删除 ${total} 个项目？`);
+    const confirmSub=systemTrash
+      ?'跳过应用内备份，直接移入系统回收站'
+      :(total===1?(singleDir?'目录及其内容将从项目移除':'文件将从项目目录移除'):'以下文件与目录将从工作区移除');
+    const warnParts=[];
+    if(hasDirty)warnParts.push('所选文件在编辑器中仍有未保存的修改；删除仅移除磁盘文件，当前编辑内容会留在标签页，建议先另存副本。');
+    if(systemTrash)warnParts.push('移入系统回收站后无法通过本应用 Ctrl+Z 撤销，需前往系统回收站手动还原。');
+    const confirmHint=systemTrash
+      ?''
+      :(hasDirty?'删除前自动备份磁盘原文件，可按 Ctrl+Z 撤回':'删除前自动备份，可按 Ctrl+Z 或在「恢复文件操作」中撤回');
+    const okText=systemTrash
+      ?'移到回收站'
+      :(hasDirty?'仍然删除':(total===1?'删除':`删除 ${total} 项`));
+    // 先即时弹出确认框（0ms 无等待），确认后再进入备份/删除，避免点完「删除」干等目录扫描和整份备份才见到弹窗。
+    if(!approved){
+      window.PathProgress?.hide?.(0);
+      if(!await Modal.confirm(confirmTitle,'',{
+        tone:systemTrash?'warn':'danger',
+        icon:'trash',
+        subtitle:confirmSub,
+        targets:targetChips,
+        moreCount:Math.max(0,total-targetChips.length),
+        warn:warnParts.join(' '),
+        hint:confirmHint,
+        okText,
+        danger:true,
+      }))return {cancelled:true};
+    }
+    if(!stillHere())return {error:'项目已切换，删除未执行',errorCode:'PROJECT_CHANGED'};
+    const setTargetsBusy=busy=>{for(const p of displayTargets)markBusy(p,busy);};
+    setTargetsBusy(true);
+    // 确认后立即反馈进度胶囊，不等 Worker 启动或首个主进程 IPC 才出现反馈。
+    window.PathProgress?.show?.({label:systemTrash?'移到回收站':'删除',phase:systemTrash?'trash':'scanning',done:0,total:0});
+    const perform=async()=>{
       if(!stillHere())return {error:'项目已切换，删除未执行',errorCode:'PROJECT_CHANGED'};
       let prepared;
       // 目标在磁盘上已经不存在（例如对同一条路径重复删除）：删除是幂等操作，
-      // 主进程会直接回 ok + changedPaths。这里立刻当作已完成返回，不进确认框、
+      // 主进程会直接回 ok + changedPaths。这里立刻当作已完成返回，
       // 不建恢复记录、也不去 commit 一个不存在的 operationId（2026-11-05 实测的报错来源）。
       const settled=result=>result?.ok&&!result.targets?.length;
-      if(!systemTrash){prepared=await window.myIDE.fs.deletePrepare(operationRoot,paths);
+      if(!systemTrash){
+        prepared=await window.myIDE.fs.deletePrepare(operationRoot,paths);
         if(!stillHere())return {error:'项目已切换，删除未执行；恢复记录已保留',errorCode:'PROJECT_CHANGED'};
         if(settled(prepared))return {...prepared,kind:'delete',targets:[],changedPaths:prepared.changedPaths||paths};
         if(!prepared?.ok){
@@ -1716,6 +1774,7 @@ const Tree = (() => {
             danger:true,
           }))return prepared;
           systemTrash=true;
+          window.PathProgress?.show?.({label:'移到回收站',phase:'scanning',done:0,total:0});
         }
       }
       if(!stillHere())return {error:'项目已切换，删除未执行',errorCode:'PROJECT_CHANGED'};
@@ -1723,67 +1782,15 @@ const Tree = (() => {
       if(settled(prepared))return {...prepared,kind:systemTrash?'trash':'delete',targets:[],changedPaths:prepared.changedPaths||paths};
       if(!prepared?.ok)return prepared;
       if(!stillHere())return {error:'项目已切换，删除未执行',errorCode:'PROJECT_CHANGED'};
-      const isDirPath=(p)=>{
-        const np=norm(p);
-        const row=visibleRows.find((r)=>norm(r.item.path)===np);
-        if(row)return row.item.type==='dir';
-        const parent=p.replace(/[\\/][^\\/]+$/,'');
-        const list=nodeCache[parent];
-        if(Array.isArray(list)){
-          const hit=list.find((it)=>norm(it.path)===np);
-          if(hit)return hit.type==='dir';
-        }
-        return false;
-      };
-      const total=prepared.targets.length;
-      const targetChips=prepared.targets.slice(0,5).map((p)=>{
-        const base=p.split(/[\\/]/).pop();
-        const isDir=isDirPath(p);
-        return {name:isDir?base+'/':base,title:p,isDir};
-      });
-      const singleDir=total===1&&targetChips[0]?.isDir;
-      const hasDirty=dirty.length||window.Viewer?.openTabs?.some(t=>t.dirty&&paths.some(p=>DocumentPaths.contains(p,t.path)));
-      const confirmTitle=systemTrash
-        ?(total===1?'移到系统回收站？':`将 ${total} 个项目移到回收站？`)
-        :(total===1?(singleDir?'删除此目录？':'删除此文件？'):`删除 ${total} 个项目？`);
-      const confirmSub=systemTrash
-        ?'跳过应用内备份，直接移入系统回收站'
-        :(total===1?(singleDir?'目录及其内容将从项目移除':'文件将从项目目录移除'):'以下文件与目录将从工作区移除');
-      const warnParts=[];
-      if(hasDirty)warnParts.push('所选文件在编辑器中仍有未保存的修改；删除仅移除磁盘文件，当前编辑内容会留在标签页，建议先另存副本。');
-      if(systemTrash)warnParts.push('移入系统回收站后无法通过本应用 Ctrl+Z 撤销，需前往系统回收站手动还原。');
-      const confirmHint=systemTrash
-        ?''
-        :(hasDirty?'磁盘原文件已自动备份，可按 Ctrl+Z 撤回':'已自动备份，可按 Ctrl+Z 或在「恢复文件操作」中撤回');
-      const okText=systemTrash
-        ?'移到回收站'
-        :(hasDirty?'仍然删除':(total===1?'删除':`删除 ${total} 项`));
-      if(!approved){
-        window.PathProgress?.hide?.(0);
-        if(!await Modal.confirm(confirmTitle,'',{
-          tone:systemTrash?'warn':'danger',
-          icon:'trash',
-          subtitle:confirmSub,
-          targets:targetChips,
-          moreCount:Math.max(0,total-targetChips.length),
-          warn:warnParts.join(' '),
-          hint:confirmHint,
-          okText,
-          danger:true,
-        })){
-          // 取消删除确认时清掉未执行的 prepared 备份，避免白占恢复预算
-          if(!systemTrash&&stillHere()&&prepared?.operationId)await window.myIDE.fs.copyClear?.(operationRoot,prepared.operationId).catch(()=>{});
-          return {cancelled:true};
-        }
-      }
-      if(!stillHere())return {error:'项目已切换，删除未执行',errorCode:'PROJECT_CHANGED'};
       const result=systemTrash?await window.myIDE.fs.trashCommit(operationRoot,prepared):await window.myIDE.fs.deleteCommit(operationRoot,prepared.operationId);
       return {...result,kind:systemTrash?'trash':'delete',operationId:systemTrash?undefined:prepared.operationId,targets:prepared.targets};
     };
-    // 大目录删除要十几分钟（备份 + 逐项删），进度浮层由主进程 fs:path-progress 驱动；
-    // 这里只负责「操作结束一定收起」，否则失败/取消时浮层会永久挂在右下角。
+    // 大目录删除要持续备份与逐项删，进度浮层由主进程 fs:path-progress 驱动；
+    // 这里只负责「操作结束一定收起并解除忙碌态」，否则失败/取消时浮层会永久挂在右下角。
     const runOperation=()=>window.Viewer?.withCopyChange?Viewer.withCopyChange([],paths,perform,'删除'):perform();
-    const r=await (window.PathProgress?PathProgress.track(runOperation):runOperation());
+    let r;
+    try{r=await (window.PathProgress?PathProgress.track(runOperation):runOperation());}
+    finally{setTargetsBusy(false);}
     if(r?.operationId&&r.published)pushUndo({type:'delete',kind:'delete',operationId:r.operationId,targets:r.targets,projectRoot:operationRoot,label:'删除 '+r.targets.length+' 项'});
     if(r?.changedPaths?.length&&rootPath===operationRoot){invalidateAll();render();App.refreshGit();}
     if(r?.cancelled)return r;

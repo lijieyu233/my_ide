@@ -13,6 +13,7 @@ const PathProgress = (() => {
   const PHASES = {
     scanning: '统计目录项',
     backup: '准备恢复备份',
+    verifying: '核对文件',
     delete: '删除',
     trash: '移到回收站',
     copy: '复制',
@@ -75,6 +76,7 @@ const PathProgress = (() => {
     // 提示只在真正开始处理时用一句短语说明原因，避免大段工程术语与高频重排
     hintEl.textContent = info.phase === 'backup' ? '正在备份，完成后可按 Ctrl+Z 撤回'
       : info.phase === 'scanning' ? '正在统计目录项与体积'
+      : info.phase === 'verifying' ? '正在核对文件完整性'
       : info.phase === 'moving' ? '正在核对目录项'
       : '';
   }

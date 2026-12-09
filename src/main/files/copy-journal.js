@@ -253,6 +253,7 @@ function createService(root,native=Native,options={}){
       progress('scanning',items.length,0);
       if(children)for(const child of children)walk(path.join(source,child));
     }
+    progress('scanning',0,0,true);
     selected.forEach(walk);
     const m={schema:1,kind:'delete',id:randomUUID(),project,projectVersion,parents,destDir:project,targets:selected,sources:selected,createdAt:Date.now(),reservedBytes,items,phase:'preparing'};begin(m);
     try{
@@ -277,9 +278,10 @@ function createService(root,native=Native,options={}){
     const targets=[...new Map(present.map(p=>{const s=real(p);return [key(s),s];})).values()].filter((s,_i,a)=>!a.some(other=>other!==s&&inside(other,s)));
     if(targets.some(p=>!inside(project,p)||key(project)===key(p)||inside(p,root)||inside(root,p)))throw fail('OUTSIDE_PROJECT','只能移走项目子项，不能移走项目根或恢复存储');
     const identity=p=>{const st=fs.lstatSync(p,{bigint:true});return [st.dev.toString(),st.ino.toString()];};
+    progress('scanning',0,0,true);
     const versions=targets.map(source=>{validateName(path.basename(source));const hash=createHash('sha256');let count=0;
       function walk(p,rel){if(++count>1000000)throw fail('COPY_LIMIT','系统回收站版本检查超过百万项，未执行');const s=fs.lstatSync(p,{bigint:true});if(s.isSymbolicLink()||!s.isFile()&&!s.isDirectory())throw fail('LINK_PATH','链接和特殊对象尚未验证回收站范围，未执行');
-        hash.update(JSON.stringify([rel,s.dev.toString(),s.ino.toString(),s.mode.toString(),s.size.toString(),s.mtimeNs.toString(),s.ctimeNs.toString(),s.nlink.toString()]));if(s.isDirectory())for(const name of fs.readdirSync(p).sort())walk(path.join(p,name),rel+'/'+name);
+        hash.update(JSON.stringify([rel,s.dev.toString(),s.ino.toString(),s.mode.toString(),s.size.toString(),s.mtimeNs.toString(),s.ctimeNs.toString(),s.nlink.toString()]));progress('scanning',count,0);if(s.isDirectory())for(const name of fs.readdirSync(p).sort())walk(path.join(p,name),rel+'/'+name);
       }walk(source,'');return {path:source,hash:hash.digest('hex'),count};
     });
     return {ok:true,projectRoot:project,targets,projectIdentity:identity(project),versions};
@@ -287,9 +289,9 @@ function createService(root,native=Native,options={}){
   function validateTrash(project,plan){if(!plan||key(project)!==key(plan.projectRoot)||!Array.isArray(plan.versions))throw fail('PROJECT_CHANGED','回收站操作归属无效');const now=trashPlan(project,plan.targets);
     if(JSON.stringify(now.projectIdentity)!==JSON.stringify(plan.projectIdentity)||JSON.stringify(now.versions)!==JSON.stringify(plan.versions))throw fail('STALE_OPERATION','确认等待中删除对象已变化，未移到回收站');return now;
   }
-  function parentGuard(m,r){
+  function parentGuard(m,r,itemMap){
     for(let parent=path.dirname(r.target);key(parent)!==key(m.project);parent=path.dirname(parent)){
-      real(parent,true);const item=m.items.find(it=>key(it.target)===key(parent));
+      real(parent,true);const pk=key(parent),item=itemMap?itemMap.get(pk):m.items.find(it=>key(it.target)===pk);
       if(item){if(!['ready','deleting','restored'].includes(item.state))throw fail('DEST_CONFLICT','原父目录尚未恢复，未写入同名新目录');check(parent,item.state==='restored'?item.after:item.before,true);}
       else{if(!m.parents[parent])throw fail('RECOVERY_CORRUPT','父目录归属缺失');check(parent,m.parents[parent],true);}
     }
@@ -312,11 +314,13 @@ function createService(root,native=Native,options={}){
     }catch(e){m.uncertain.push(r.target+'：'+String(e.message||e));}
   }
   function commitDelete(project,id){const m=deletion(project,id);if(m.phase!=='prepared')throw fail('INVALID_OPERATION','此记录不能继续删除，请恢复已完成部分或导出');
-    for(const r of m.items){parentGuard(m,r);check(r.target,r.before,r.before.kind==='dir');if(r.children&&JSON.stringify(fs.readdirSync(r.target).sort())!==JSON.stringify(r.children))throw fail('STALE_OPERATION','确认等待中目录后代已变化，未删除');stored(id,r,'before');}
+    const itemMap=new Map(m.items.map(it=>[key(it.target),it]));
+    let verifyDone=0;progress('verifying',0,m.items.length,true);
+    for(const r of m.items){parentGuard(m,r,itemMap);check(r.target,r.before,r.before.kind==='dir');if(r.children&&JSON.stringify(fs.readdirSync(r.target).sort())!==JSON.stringify(r.children))throw fail('STALE_OPERATION','确认等待中目录后代已变化，未删除');stored(id,r,'before');progress('verifying',++verifyDone,m.items.length);}
     append(id,{phase:'deleting'});m.phase='deleting';let failure;
     const deleteTotal=m.items.filter(r=>['ready','deleting','deleted'].includes(r.state)).length;let deleteDone=0;
     progress('delete',0,deleteTotal,true);
-    for(const r of [...m.items].reverse())try{parentGuard(m,r);check(r.target,r.before,r.before.kind==='dir');if(r.before.kind==='dir'&&fs.readdirSync(r.target).length)throw fail('STALE_OPERATION','目录有后来内容，未删除');event(m,r,{state:'deleting'});removeVerified(r.target,r.before);event(m,r,{state:'deleted'});progress('delete',++deleteDone,deleteTotal);}catch(e){failure=e;
+    for(const r of [...m.items].reverse())try{parentGuard(m,r,itemMap);check(r.target,r.before,r.before.kind==='dir');if(r.before.kind==='dir'&&fs.readdirSync(r.target).length)throw fail('STALE_OPERATION','目录有后来内容，未删除');event(m,r,{state:'deleting'});removeVerified(r.target,r.before);event(m,r,{state:'deleted'});progress('delete',++deleteDone,deleteTotal);}catch(e){failure=e;
       // 回执失败不等于没有副作用；只有原对象仍为准备版本，才能把该项确认为未删除。
       if(r.state==='deleting')try{const now=observed(r.target);if(native.same(now,r.before,r.before.kind==='dir'))event(m,r,{state:'ready'});}catch{}
       break;
@@ -326,10 +330,11 @@ function createService(root,native=Native,options={}){
     return {...summary(m),ok:!failure,partial:!!failure,changedPaths:m.items.filter(r=>['deleted','deleting'].includes(r.state)).map(r=>r.target),error:failure&&String(failure.message||failure),errorCode:failure?.code};
   }
   function undoDelete(project,id){const m=deletion(project,id);recoverDelete(m);const errors=m.uncertain.map(p=>'结果无法核对，已保留：'+p),changedPaths=[];
+    const itemMap=new Map(m.items.map(it=>[key(it.target),it]));
     {const restoreTotal=m.items.filter(r=>!['ready','restored'].includes(r.state)).length;let restoreDone=0;progress('restore',0,restoreTotal,true);
     for(const r of m.items){if(['ready','restored'].includes(r.state))continue;if(r.state!=='deleted'){errors.push(r.target);continue;}
       const tmp=path.join(path.dirname(r.target),'.myide-copy-'+id+'-'+r.index+'-restore.tmp');
-      try{parentGuard(m,r);check(r.target,null);const backup=stored(id,r,'before');native.clone(backup.file,tmp,backup.version,r.before);native.setMetadata(tmp,r.before);const pending=native.snapshot(tmp);check(r.target,null);event(m,r,{state:'restoring',pending});native.publish(tmp,r.target,false);
+      try{parentGuard(m,r,itemMap);check(r.target,null);const backup=stored(id,r,'before');native.clone(backup.file,tmp,backup.version,r.before);native.setMetadata(tmp,r.before);const pending=native.snapshot(tmp);check(r.target,null);event(m,r,{state:'restoring',pending});native.publish(tmp,r.target,false);
         const after=native.snapshot(r.target);if(!native.contentSame(after,r.before)||after.security!==r.before.security||after.attributes!==r.before.attributes)throw fail('RECOVERY_UNCERTAIN','原内容已恢复但元数据无法核对');event(m,r,{state:'restored',after});changedPaths.push(r.target);
       }catch(e){if(r.state==='restoring')changedPaths.push(r.target);errors.push(path.basename(r.target)+'：'+String(e.message||e));}
       progress('restore',++restoreDone,restoreTotal);
