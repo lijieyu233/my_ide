@@ -8205,15 +8205,16 @@ body[class*="style-"] #ai-send {
   border-bottom-color: var(--scroll-line);
   box-shadow: var(--scroll-shadow);
 }
-.ai-head { padding: 0; border: 0; height: 24px; min-height: 24px; color: var(--ai-process-text); }
-.ai-head { gap: 7px; }
-.ai-head .ai-title { flex: 1; min-width: 0; letter-spacing: 0; color: var(--ai-strong-text); gap: 6px; }
+.ai-head { padding: 0; border: 0; height: 26px; min-height: 26px; gap: 8px; color: var(--ai-process-text); }
+.ai-head-identity { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 6px; overflow: hidden; }
+.ai-head .ai-title { flex: 0 1 auto; min-width: 0; max-width: 58%; letter-spacing: 0; color: var(--ai-strong-text); font-weight: 600; gap: 6px; }
 #ai-current-session { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #ai-current-session[role=button] { cursor: text; }
 #ai-session-name-input { width: 100%; min-width: 0; height: 22px; padding: 0 5px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--accent); border-radius: 4px; }
 .ai-head .panel-title-actions { margin-left: auto; flex: none; gap: 2px; }
+#ai-stop, #ai-undo { display: none !important; }
 .ai-head .ai-title svg.ic { color: var(--ai-process-text); }
-.ai-head .vt-btn { width: 23px; min-height: 23px; border: 0; border-radius: 5px; color: var(--ai-process-text); opacity: .55; transition: opacity .12s, background-color .12s, color .12s; }
+.ai-head .vt-btn { width: 23px; min-height: 23px; border: 0; border-radius: 5px; color: var(--ai-process-text); opacity: .62; transition: opacity .12s, background-color .12s, color .12s; }
 .ai-panel-header:hover .ai-head .vt-btn,
 .ai-head .vt-btn:hover,
 .ai-head .vt-btn:focus-visible { opacity: 1; }
@@ -8232,13 +8233,25 @@ body[class*="style-"] #ai-send {
 #ai-model:focus-visible, #ai-engine:focus-visible, #ai-dsh-reasoning:focus-visible { outline: none; border-color: var(--accent); }
 #ai-dsh-options { padding: 0; gap: 0; flex: none; font-size: .9em; }
 #ai-dsh-options select { max-width: 100px; height: 28px; padding: 4px 5px; border: 1px solid transparent; border-radius: 5px; color: var(--text); background: transparent; font: inherit; cursor: pointer; }
-.ai-session-controls { display: flex; align-items: center; flex-wrap: nowrap; gap: 6px; min-width: 0; min-height: 24px; flex-shrink: 0; padding: 0; border: 0; }
-.ai-session-controls .ai-engine-row { flex: 0 1 132px; min-width: 72px; max-width: 42%; }
+.ai-session-controls { display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: 6px; min-width: 0; min-height: 24px; flex-shrink: 0; padding: 0; border: 0; }
+.ai-session-controls .ai-engine-row { flex: 0 1 168px; min-width: 84px; max-width: 55%; }
 #ai-engine { height: 24px; min-height: 24px; color: var(--ai-header-text); padding: 1px 1px 1px 0; }
-.ai-panel-header .ai-session-origin { flex: 1 1 0; min-width: 0; overflow: hidden; flex-wrap: nowrap; justify-content: flex-start; gap: 5px; padding: 0; border: 0; color: var(--ai-process-text); font-size: .85em; line-height: 24px; }
-.ai-panel-header .ai-session-origin > svg.ic { width: 12px; height: 12px; flex: none; }
-.ai-panel-header .ai-session-origin b { font-weight: 400; color: inherit; }
-.ai-panel-header .ai-origin-scope { color: var(--ai-header-text); }
+.ai-panel-header .ai-session-origin {
+  flex: 0 1 auto; min-width: 0; max-width: 54%; overflow: hidden;
+  display: inline-flex; align-items: center; flex-wrap: nowrap; justify-content: flex-start;
+  gap: 4px; height: 20px; padding: 0 7px; border-radius: 99px;
+  border: 1px solid color-mix(in srgb, var(--text) 8%, transparent);
+  background: color-mix(in srgb, var(--text) 4.5%, transparent);
+  color: var(--ai-process-text); font-size: 11px; line-height: 1;
+}
+.ai-panel-header .ai-session-origin.is-detached {
+  border-color: color-mix(in srgb, var(--accent) 24%, transparent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+.ai-panel-header .ai-session-origin > svg.ic { width: 11px; height: 11px; flex: none; opacity: .82; }
+.ai-panel-header .ai-session-origin.is-detached > svg.ic { color: var(--accent); opacity: 1; }
+.ai-panel-header .ai-session-origin b { font-weight: 500; color: var(--ai-header-text); }
+.ai-panel-header .ai-origin-scope { color: var(--ai-process-text); }
 .ai-dsh-status { display: flex; align-items: center; gap: 5px; min-width: 0; flex: none; margin-left: auto; font-size: .85em; }
 .ai-dsh-status > .vt-btn:not(#ai-dsh-reconnect),
 .ai-codex-lifecycle .vt-btn {

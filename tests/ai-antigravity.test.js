@@ -937,6 +937,32 @@ async function test(name, fn) { await fn(); passed++; console.log('PASS ' + name
         assert.equal(listed.queue.items[0].state, 'completed', '已送达后被中断的待发项应标记 completed 而非误报 failed');
       } finally { await f.service.dispose(); }
     });
+    await test('orphaned unknown queue item does not block prioritize when session itself is clean', async () => {
+      const file = path.join(temp, 'queue-orphan-prioritize.json');
+      const f = fixture({ options: { storePath: file } });
+      try {
+        const ctx = f.context();
+        await f.send(ctx);
+        const a = await f.service.changeInput({}, ctx, { kind: 'enqueue', text: 'item a' });
+        const b = await f.service.changeInput({}, ctx, { kind: 'enqueue', text: 'item b' });
+        await f.service.dispose();
+        // 模拟一条遗留的孤立 unknown 队列项（会话本身 clean / unknown=false）
+        const raw = JSON.parse(await fs.readFile(file, 'utf8'));
+        const outboxKey = Object.keys(raw.outbox)[0];
+        raw.outbox[outboxKey].paused = true;
+        raw.outbox[outboxKey].items.unshift({ id: 'orphan-u', state: 'unknown', message: { role: 'user', content: 'old' } });
+        await fs.writeFile(file, JSON.stringify(raw));
+
+        const g = fixture({ options: { storePath: file } });
+        try {
+          await g.service.changeInput({}, g.context(), { kind: 'prioritize', itemId: b.itemId });
+          const listed = await g.service.changeInput({}, g.context(), { kind: 'list' });
+          assert.equal(listed.queue.paused, false);
+          const queuedIds = listed.queue.items.filter(i => i.state === 'queued').map(i => i.id);
+          assert.deepEqual(queuedIds, [b.itemId, a.itemId]);
+        } finally { await g.service.dispose(); }
+      } finally { await f.service.dispose(); }
+    });
     console.log(`Antigravity session service: ${passed} passed`);
   } finally { await fs.rm(temp, { recursive: true, force: true }); }
 })().catch(cause => { console.error(cause); process.exitCode = 1; });

@@ -539,10 +539,13 @@
     <div id="ai-resize" title="拖动调整宽度"></div>
     <div class="ai-panel-header">
     <div class="ai-head">
-      <span class="ai-title" aria-label="AI 助手当前会话"><span id="ai-current-session">新对话</span></span>
+      <div class="ai-head-identity">
+        <span class="ai-title" aria-label="AI 助手当前会话"><span id="ai-current-session">新对话</span></span>
+        <div id="ai-session-origin" class="ai-session-origin hidden" aria-live="polite"></div>
+      </div>
       <span class="panel-title-actions">
-        <button id="ai-stop" class="vt-btn hidden" title="停止本次任务" aria-label="停止本次任务"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1"/></svg></button>
-        <button id="ai-undo" class="vt-btn" title="撤销最近一次 AI 写入（可连点回滚多步）"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.4 7.7a4 4 0 1 1 1.2 2.6"/><path d="M4.2 4.4v3.3h3.3"/></svg></button>
+        <button id="ai-stop" class="vt-btn hidden" title="停止本次任务" aria-label="停止本次任务" aria-hidden="true" tabindex="-1"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1"/></svg></button>
+        <button id="ai-undo" class="vt-btn" title="撤销最近一次 AI 写入（可连点回滚多步）" aria-hidden="true" tabindex="-1"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.4 7.7a4 4 0 1 1 1.2 2.6"/><path d="M4.2 4.4v3.3h3.3"/></svg></button>
         <button id="ai-new" class="vt-btn" title="开始新对话（清空当前会话）"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.4v9.2M3.4 8h9.2"/></svg></button>
         <button id="ai-reading-settings" class="vt-btn" title="独立调整 AI 助手字号" aria-label="AI 助手字号" aria-expanded="false" aria-haspopup="dialog"><span aria-hidden="true">Aa</span></button>
         <button id="ai-cfg" class="vt-btn" title="AI 模型配置"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 2v1.4M8 12.6V14M2 8h1.4M12.6 8H14M3.8 3.8l1 1M11.2 11.2l1 1M12.2 3.8l-1 1M4.8 11.2l-1 1"/></svg></button>
@@ -551,7 +554,6 @@
     </div>
     <div class="ai-session-controls">
       <div class="ai-engine-row"><label for="ai-engine" class="ai-control-label">模式</label><select id="ai-engine" title="执行模式" aria-label="AI 执行模式"><option value="standard">普通助手</option><option value="dsh">DeepSeek Harness</option><option value="codex">Codex（原生连接）</option><option value="codex-cli">Codex（CLI）</option><option value="antigravity">Antigravity（CLI）</option><option value="antigravity-desktop">Antigravity（桌面端）</option></select></div>
-      <div id="ai-session-origin" class="ai-session-origin hidden" aria-live="polite"></div>
       <div class="ai-dsh-status hidden"><button id="ai-agy-remote" class="vt-btn hidden" title="在内置浏览器打开官方 Antigravity Remote Control 双向控制桌面端" aria-label="打开 Antigravity Remote Control">Remote Control</button><div id="ai-dsh-anchor" class="ai-dsh-anchor" data-tone="idle"><span id="ai-dsh-info" class="sr-only">DSH 未连接</span><button id="ai-dsh-reconnect" type="button" class="vt-btn" aria-label="重新连接 DSH" aria-describedby="ai-dsh-popover"><span class="ai-dsh-dot" aria-hidden="true"></span><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 7a5 5 0 1 0-1 4M13 3v4H9"/></svg></button><div id="ai-dsh-popover" class="ai-dsh-popover" role="tooltip"><div class="ai-dsh-pop-head"><span class="ai-dsh-pop-dot" aria-hidden="true"></span><span id="ai-dsh-pop-title">DSH 未连接</span></div><div id="ai-dsh-pop-detail" class="ai-dsh-pop-detail" hidden></div><div id="ai-dsh-pop-hint" class="ai-dsh-pop-hint">点击重连</div></div></div></div>
     </div>
     </div>

@@ -1442,7 +1442,9 @@ function createService(options = {}) {
         if (hasUnknownItem || hasStaleInFlight || hasUnreconciledSession) throw error('Antigravity 存在待核对提交，不能自动继续队列', 'AGY_SUBMISSION_UNKNOWN');
         queue.paused = false;
       } else if (action.kind === 'prioritize') {
-        if (hasUnknownItem || hasStaleInFlight || hasUnreconciledSession) throw error('Antigravity 存在待核对提交，请先核对后再发送', 'AGY_SUBMISSION_UNKNOWN');
+        // 用户显式选择某条待发项「立即发送 / 插队发送」时，仅在会话本身存在未核对提交时阻止；
+        // 历史遗留的孤立 unknown 项（会话本身已正常或当前正在运行）不应卡死插队发送。
+        if (hasStaleInFlight || hasUnreconciledSession) throw error('Antigravity 存在待核对提交，请先核对后再发送', 'AGY_SUBMISSION_UNKNOWN');
         const idx = queue.items.findIndex(item => item.id === action.itemId && item.state === 'queued');
         if (idx < 0) throw error('只能立即发送尚未派发的 Antigravity 消息', 'AGY_QUEUE_STATE');
         const [targetItem] = queue.items.splice(idx, 1);

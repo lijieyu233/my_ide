@@ -135,7 +135,15 @@ async function test(name,fn){const f=fixture();fixtures.push(f);await fn(f);pass
   assert.match(f.w.document.getElementById('ai-dsh-info').title,/当前页面只读/);
   f.w.App.getPageContext=projectPage;
   f.executionAllowed=true;await f.w.AiPanel.setConfig({antigravityPath:'C:/official/agy.exe'});await f.root('C:/fixture/B');f.type('第一轮');f.enter();await until(()=>f.calls.length===1);
-  f.type('补充要求');f.enter({altKey:true});await tick();assert.equal(f.inputs.length,0);assert.equal(f.w.document.getElementById('ai-input').value,'补充要求');assert(f.notices.some(item=>item.text.includes('未开放插入')));
+  // 正常具备排队能力时，Alt+Enter / Ctrl+Enter /「插队发送」按钮可直接入队并中断当前轮立即插队发送
+  const cutBtn=f.w.document.getElementById('ai-steer-submit');
+  assert(cutBtn&&!cutBtn.classList.contains('hidden')&&cutBtn.textContent==='插队发送','运行中显示插队发送按钮');
+  f.type('插队补充要求');f.enter({altKey:true});await until(()=>f.aborts.length===1);
+  assert.equal(f.w.document.getElementById('ai-input').value,'','插队发送受理后清空草稿');
+  f.finish(0,{ok:false,aborted:true,complete:false,finishReason:'cancelled',status:'cancelled'});
+  await until(()=>f.calls.length===2);
+  assert.equal(f.calls[1].context.antigravityQueueItemId,'q-1','中断当前轮后自动派发插队消息');
+  f.finish(1);await until(()=>!f.w.AiPanel.aiState().busy);
  });
  await test('权限只呼出可信单次审批，普通问题回答与停止绑定原轮次',async f=>{
   await f.enable();f.type('开始');f.enter();await until(()=>f.calls.length===1);const context=f.calls[0].context;
@@ -746,11 +754,14 @@ async function test(name,fn){const f=fixture();fixtures.push(f);await fn(f);pass
   assert.equal(f3.w.AiPanel.dshView().rootId,'C:/fixture/A');
   assert.equal(f3.w.document.getElementById('ai-session-origin').textContent,'A');
  });
- await test('Antigravity 头部按钮防换行样式 + 待发失败项语义标记、回填与一键清空',async f=>{
+ await test('Antigravity 头部布局重构（去停止/撤销按钮、会话名与工程徽标同行、按钮防换行）+ 失败队列回填与清空',async f=>{
   const css=fs.readFileSync(path.join(__dirname,'../renderer/styles.css'),'utf8');
+  assert(/#ai-stop,\s*#ai-undo\s*\{\s*display:\s*none\s*!important;?\s*\}/.test(css),'头部移除停止与撤销两个按钮');
   assert(/\.ai-dsh-status\s*>\s*\.vt-btn:not\(#ai-dsh-reconnect\)[\s\S]*?white-space:\s*nowrap/.test(css),'账号等头部状态按钮禁止换行');
   assert(/\.ai-dsh-status\s*\{[^}]*flex:\s*none/.test(css),'右侧状态栏按钮组不因窄宽度被挤扁');
-  assert(/\.ai-panel-header\s+\.ai-session-origin\s*\{[^}]*flex:\s*1\s+1\s+0/.test(css),'工程来源优先省略截断而非挤压右侧按钮');
+  assert(/\.ai-head-identity\s*\{[^}]*flex:\s*1\s+1\s+0/.test(css),'首行会话名与工程名容器优先省略截断');
+  const headEl=f.w.document.querySelector('.ai-panel-header .ai-head');
+  assert(headEl.contains(f.w.document.getElementById('ai-current-session'))&&headEl.contains(f.w.document.getElementById('ai-session-origin')),'会话名与工程名同排展示在首行');
 
   f.items=[{sessionId:'native-fail-ui',cwd:'C:/fixture/A',rootDir:'C:/fixture/A',title:'失败队列UI',updatedAt:1796283000000,running:false,readOnly:false}];
   f.onHistory=()=>({ok:true,rootDir:'C:/fixture/A',nativeSessionId:'native-fail-ui',readOnly:false,unknown:false,messages:[{role:'user',content:'hi'},{role:'assistant',content:'ok'}]});
