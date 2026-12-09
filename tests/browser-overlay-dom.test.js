@@ -154,15 +154,18 @@ async function testDom(name, fn, options) {
     assert.equal(removed.length, before);
   });
 
-  await test('tool-shortcuts 白名单包含 tool-ai 与 ai-toggle', () => {
+  await test('tool-shortcuts 白名单包含 tool-ai 与 ai-toggle 且支持物理键位回退', () => {
     const service = createToolShortcuts();
     const res = service.set([
       { id: 'tool-ai', combos: ['ctrl+alt+a'] },
-      { id: 'ai-toggle', combos: ['alt+1'] },
+      { id: 'ai-toggle', combos: ['alt+1', 'ctrl+shift+a'] },
     ]);
     assert.equal(res.ok, true);
     assert.equal(service.match({ type: 'keyDown', key: 'a', control: true, alt: true }), 'tool-ai');
     assert.equal(service.match({ type: 'keyDown', key: '1', alt: true }), 'ai-toggle');
+    assert.equal(service.match({ type: 'keyDown', key: 'Process', code: 'Digit1', alt: true }), 'ai-toggle');
+    assert.equal(service.match({ type: 'keyDown', key: 'Process', code: 'KeyA', control: true, shift: true }), 'ai-toggle');
+    assert.equal(service.match({ type: 'keyDown', key: 'Process', code: 'KeyA', control: true, alt: true }), 'tool-ai');
   });
 
   await testDom('切走工具、切回编辑器、零尺寸与折叠状态均摘除视图并阻止 go()/presentTab() 挂载', async f => {

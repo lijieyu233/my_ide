@@ -275,7 +275,12 @@ window.ToolStrip = (() => {
     browserKeySync = request;
     try {
       const result = await browser.setToolKeys(entries);
-      if (!result?.ok) throw Error('原生进程未接受快捷键');
+      if (!result?.ok) {
+        // 兼容未重启主进程的旧白名单：剔除新增动作再同步一次，避免连带丢掉全部浏览器快捷键
+        const fallback = entries.filter(item => item.id !== 'tool-ai' && item.id !== 'ai-toggle');
+        const retry = fallback.length !== entries.length ? await browser.setToolKeys(fallback) : null;
+        if (!retry?.ok) throw Error('原生进程未接受快捷键');
+      }
     } catch (error) {
       if (browserKeySync !== request) return;
       browserKeySync = null;

@@ -5946,16 +5946,15 @@ assert_(panel, 'CM6 搜索面板出现');
     const list = $(dom, '#bw-sb-list');
     const favState = () => JSON.parse(dom.window.localStorage.getItem('myide-browser-favs'));
     const itemOf = (nm) => $allIn(list, '.bw-sb-item').find((it) => it.querySelector('.bw-sb-nm').textContent === nm);
-    // ① 缩进：组内容区 margin-left + padding-left + 引导线（CSS 落地，jsdom 不算布局所以直接查规则）
+    // ① 缩进：组内容区仅留纯净缩进，去掉左侧竖向引导线，且条目单行显示（不渲染网址副行，完整地址放悬浮提示）
     const css = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'styles.css'), 'utf8');
     const gbodyRule = (css.match(/\.bw-sb-gbody\s*\{[^}]*\}/) || [''])[0];
-    const px = (re) => { const m = gbodyRule.match(re); return m ? parseFloat(m[1]) : NaN; };
-    // 子项文字落点 = margin-left + 1(引导线) + padding-left + 4(条目 margin) + 10(条目 padding)。
-    // 必须明显越过文件夹「名字」那一列（实测：图标 10~21px、名字 26px 起），否则看着根本不像缩进
-    // —— 第一版 12+1+6+14 = 33px 就踩过这个坑，真窗口截图里子项和文件夹名几乎齐平。
-    const textX = px(/margin-left:\s*([\d.]+)px/) + 1 + px(/padding-left:\s*([\d.]+)px/) + 14;
-    assert_(textX >= 36 && /border-left/.test(gbodyRule),
-      '组内容缩进 + 引导线规则落地（子项文字 x≈' + textX + '）: ' + gbodyRule.replace(/\s+/g, ' '));
+    const px = (re) => { const m = gbodyRule.match(re); return m ? parseFloat(m[1]) : 0; };
+    const indentPx = px(/margin-left:\s*([\d.]+)px/) + px(/padding-left:\s*([\d.]+)px/);
+    assert_(indentPx >= 12 && !/border-left/.test(gbodyRule),
+      '组内容保留缩进且已去除左侧竖线（indent=' + indentPx + 'px）: ' + gbodyRule.replace(/\s+/g, ' '));
+    assert_(!itemOf('C').querySelector('.bw-sb-host'), '收藏条目不再显示网址副行');
+    assert_(itemOf('C').title.includes('https://c.example'), '收藏条目悬浮提示仍保留完整网址');
     // 标题四段式：三角 / 图标 / 名称 / 计数（计数走弱色 + 「N 个收藏」，不是全角括号）
     const gt = () => $allIn(list, '.bw-sb-gtitle')[0];
     assert_(gt().querySelector('.bw-sb-gcaret') && gt().querySelector('.bw-sb-gicon') && gt().querySelector('.bw-sb-gname') && gt().querySelector('.bw-sb-gcnt'),

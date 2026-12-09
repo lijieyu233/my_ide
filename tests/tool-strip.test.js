@@ -295,10 +295,23 @@ async function test(name,fn){const f=fixture();try{await fn(f);passed++;console.
   assert(key('8',{ctrlKey:true},input).defaultPrevented);
   assert.equal(aiOpen,false,'再次按 Ctrl+8 可收起 AI 面板');
   assert.equal(w.matchBrowserKey({type:'keyDown',key:'1',alt:true}),'tool-ai');
+  assert.equal(w.matchBrowserKey({type:'keyDown',key:'Process',code:'Digit1',alt:true}),'tool-ai','浏览器内中文输入法上报 Process 时按物理键位仍命中 tool-ai');
   w.nativeAction('tool-ai');await tick();
   assert.equal(aiOpen,true,'原生浏览器转发 tool-ai 可展开');
   w.nativeAction('tool-ai');await tick();
   assert.equal(aiOpen,false,'原生浏览器再次转发 tool-ai 可收起');
+  // Windows 中文输入法非组合态下回报 key='Process' + keyCode=229 时，Alt+1 / Ctrl+8 仍应按物理键位生效
+  assert(key('Process',{altKey:true,code:'Digit1',keyCode:229},input).defaultPrevented);
+  assert.equal(aiOpen,true,'中文输入法非组合态 Alt+1 (Process/229) 可展开 AI 面板');
+  assert(key('Process',{ctrlKey:true,code:'Digit8',keyCode:229},input).defaultPrevented);
+  assert.equal(aiOpen,false,'中文输入法非组合态 Ctrl+8 (Process/229) 可收起 AI 面板');
+  // 真实组合输入期间仍保护，compositioncancel 后立即恢复快捷键
+  input.dispatchEvent(new w.CompositionEvent('compositionstart',{bubbles:true}));
+  assert(!key('1',{altKey:true,code:'Digit1'},input).defaultPrevented,'真实组合输入期间不抢键');
+  assert.equal(aiOpen,false);
+  input.dispatchEvent(new w.CompositionEvent('compositioncancel',{bubbles:true}));
+  assert(key('1',{altKey:true,code:'Digit1'},input).defaultPrevented,'compositioncancel 后立即恢复 AI 快捷键');
+  assert.equal(aiOpen,true);
  });
  await test('构成/印象等风格主题下顶栏与左侧工具条自动隐藏保持脱离文档流',async f=>{
   const {w,d,q}=f;

@@ -2335,11 +2335,10 @@ const BrowserPanel = (() => {
       const nm = document.createElement('span');
       nm.className = 'bw-sb-nm';
       nm.textContent = f.title || f.url;
-      nm.title = (f.title || f.url) + '\n' + f.url;
-      const h = document.createElement('span');
-      h.className = 'bw-sb-host';
-      h.textContent = host;
-      info.append(nm, h);
+      const tip = (f.title || f.url) + '\n' + f.url;
+      nm.title = tip;
+      it.title = tip;
+      info.append(nm);
       const more = document.createElement('button');
       more.type = 'button';
       more.className = 'bw-sb-more';

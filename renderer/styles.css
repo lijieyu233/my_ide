@@ -5835,8 +5835,8 @@ body:is(.style-construct, .style-pixel) .browser-url { border-radius: var(--ui-r
 }
 .bw-sb-reset-filter:hover { border-color: var(--accent); color: var(--accent); background: var(--bg-hover); }
 .bw-sb-item {
-  display: flex; align-items: center; gap: 8px;
-  padding: 5px 8px; cursor: pointer; border-radius: 6px; margin: 1px 6px;
+  display: flex; align-items: center; gap: 7px;
+  padding: 4px 8px; cursor: pointer; border-radius: 6px; margin: 1px 6px;
   user-select: none; /* 拖拽换位置时别连文字一起选中（拖动中选区会跟着手跑） */
   transition: background-color .1s;
 }
@@ -5850,9 +5850,9 @@ body:is(.style-construct, .style-pixel) .browser-url { border-radius: var(--ui-r
 .bw-session-tab.drop-before { box-shadow: inset 0 2px 0 0 var(--accent); }
 .bw-session-tab.drop-after { box-shadow: inset 0 -2px 0 0 var(--accent); }
 .bw-sb-badge {
-  width: 24px; height: 24px; border-radius: 6px; flex-shrink: 0;
+  width: 20px; height: 20px; border-radius: 5px; flex-shrink: 0;
   display: inline-flex; align-items: center; justify-content: center;
-  font-size: 11px; font-weight: 600; letter-spacing: .01em;
+  font-size: 10.5px; font-weight: 600; letter-spacing: .01em;
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent);
 }
@@ -5862,13 +5862,12 @@ body:is(.style-construct, .style-pixel) .browser-url { border-radius: var(--ui-r
 .bw-sb-badge[data-tone="3"] { background: color-mix(in srgb, #a78bfa 16%, transparent); color: #a78bfa; }
 .bw-sb-badge[data-tone="4"] { background: color-mix(in srgb, #38bdf8 16%, transparent); color: #38bdf8; }
 .bw-sb-badge[data-tone="5"] { background: color-mix(in srgb, #fb7185 16%, transparent); color: #fb7185; }
-.bw-sb-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.bw-sb-info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .bw-sb-nm {
-  font-size: 12.5px; font-weight: 500; color: var(--text); line-height: 1.3;
+  font-size: 12.5px; font-weight: 500; color: var(--text); line-height: 1.35;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .bw-sb-item:hover .bw-sb-nm { color: var(--text-bright); }
-.bw-sb-host { font-size: 11px; color: var(--text-dim); line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bw-sb-more {
   width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; flex-shrink: 0;
   display: inline-flex; align-items: center; justify-content: center;
@@ -5920,8 +5919,8 @@ body:is(.style-construct, .style-pixel) .browser-url { border-radius: var(--ui-r
 }
 .bw-sb-gbody {
   display: flex; flex-direction: column;
-  margin-left: 16px; padding-left: 8px; border-left: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
-  margin-top: 2px;
+  padding-left: 16px;
+  margin-top: 1px;
 }
 /* 「收藏到 / 移动到」位置浮层与收藏右键菜单 */
 #ctx-menu.bw-fav-menu,

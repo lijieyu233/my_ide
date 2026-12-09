@@ -171,28 +171,45 @@ const Shortcuts = (() => {
   function describe(id, metadata) { if (registry[id]) { Object.assign(registry[id], metadata, { palette: true }); changed(); } }
   function invalidateContext() { projectEpoch++; window.CommandPalette?.invalidate(); changed(); }
 
+  function codeToKey(code) {
+    if (typeof code !== 'string' || !code) return '';
+    if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+    if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
+    if (/^F(?:[1-9]|1[0-2])$/.test(code)) return code.toLowerCase();
+    return ({ Backquote: '`', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\', Semicolon: ';', Quote: '\'', Comma: ',', Period: '.', Slash: '/' })[code] || '';
+  }
+
   let navigationComposing=null;
-  const composing=e=>e.isComposing||e.keyCode===229||navigationComposing?.isConnected&&navigationComposing.contains(e.target);
+  const inComposition=e=>!!(e.isComposing||navigationComposing?.isConnected&&navigationComposing.contains(e.target));
+  const composing=e=>inComposition(e)||e.keyCode===229;
   document.addEventListener('compositionstart',e=>{navigationComposing=e.target;},true);
   document.addEventListener('compositionend',()=>{navigationComposing=null;},true);
-  document.addEventListener('focusout',e=>{if(navigationComposing===e.target)navigationComposing=null;},true);
+  document.addEventListener('compositioncancel',()=>{navigationComposing=null;},true);
+  document.addEventListener('focusout',e=>{if(navigationComposing&&(navigationComposing===e.target||!navigationComposing.isConnected||!navigationComposing.contains(e.relatedTarget)))navigationComposing=null;},true);
   window.addEventListener('blur',()=>{navigationComposing=null;});
   // 工具跳转先于编辑器/终端处理，避免内部 stopPropagation 吞键；其余位置导航仍沿同一注册表判断。
   document.addEventListener('keydown',e=>{
-    if(composing(e)||captureCb||e.defaultPrevented||e.target.closest?.('.img-lightbox'))return;
-    const combo = comboOf(e);
-    let id = keyMap[combo];
+    if(inComposition(e)||captureCb||e.defaultPrevented||e.target.closest?.('.img-lightbox'))return;
+    const rawCombo = comboOf(e);
+    const hasModOrFn = e.ctrlKey || e.altKey || e.metaKey || /^F(?:[1-9]|1[0-2])$/.test(e.code || '');
+    const codeKey = hasModOrFn ? codeToKey(e.code) : '';
+    const codeCombo = codeKey ? comboOf(e, codeKey) : null;
+    const combo = rawCombo || codeCombo;
+    let id = (rawCombo && keyMap[rawCombo]) || (codeCombo && keyMap[codeCombo]) || undefined;
     if (!id && e.code === 'Backquote' && (e.ctrlKey || e.altKey || e.metaKey)) {
       const candidate = keyMap[comboOf(e, '`')];
       if (registry[candidate]?.panelToggle) id = candidate;
     }
     const action = registry[id];
+    // Windows 中文输入法常在非组合态下对 Ctrl/Alt 快捷键回报 key='Process' + keyCode=229；
+    // 工具跳转与面板开关带修饰键/功能键，只要当前未处于真实组合输入即可靠物理键位触发。
     if (action?.toolJump && (!action.panelToggle || jumpCombo(combo || comboOf(e, '`')))) {
       if (window.Modal?.stack.length || action.panelToggle && document.querySelector('dialog[open]')) return;
       e.preventDefault();e.stopImmediatePropagation();
       if (!action.panelToggle || !e.repeat) execute(id);
       return;
     }
+    if(e.keyCode===229)return;
     if(e.target.closest?.('#remote-terminal-panes'))return;
     if (['md-task', 'md-table', 'md-line-up', 'md-line-down'].includes(id)) {
       if (id.startsWith('md-line-') && e.target.closest?.('.cm-md-cell-editor')) return;
