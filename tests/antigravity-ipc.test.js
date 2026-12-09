@@ -31,6 +31,7 @@ async function fixture(t) {
     }),
     permissionResult: (_scope, id, option) => { calls.push(['permissionResult', id, option]); return { ok: true }; },
     questionResult: (_scope, id, answers) => { calls.push(['questionResult', id, answers]); return { ok: true }; },
+    changeInput: (_cfg, _context, action) => { calls.push(['changeInput', action]); return { ok: true, queue: { available: true, items: [] } }; },
   };
   const scope = { ...view, workspaceRoot: root, requestId: 'request-a', generation: 1, round: 0 };
   createIpc({
@@ -152,4 +153,12 @@ test('runtimeState 反映当前权限档位，CLI 规则升权需确认、取消
   assert.equal(narrowed.ok, true);
   assert.equal(reviews, 2);
   assert.deepEqual(narrowed.permissions.deny, ['command(rm -rf)']);
+});
+
+test('input 通道放行 prioritize 以支持待发队列立即发送', async t => {
+  const f = await fixture(t);
+  const res = await f.invoke('input', f.cfg, f.view, { kind: 'prioritize', itemId: 'q-1' });
+  assert.equal(res.ok, true);
+  assert.equal(f.calls.at(-1)[0], 'changeInput');
+  assert.equal(f.calls.at(-1)[1].kind, 'prioritize');
 });

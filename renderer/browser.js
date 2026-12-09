@@ -18,6 +18,7 @@ const BrowserPanel = (() => {
   let defaultOpening=false;
   const foldedFolders = new Set(); // 文件夹折叠状态（会话内记忆，renderSidebar 重建后恢复）
   let dragFavUrl = null; // 拖拽源（dragover 里 dataTransfer.getData 恒为空，只能靠它判断，见 renderSidebar）
+  let dragFolderName = null; // 文件夹拖拽源（支持拖动调整收藏文件夹上下顺序）
   let draggingSessionTab = null; // 「当前打开」列表的拖拽源（同上，靠它判断来源）
   let draggingGroup = null;      // 正在拖动的标签组 id（拖组头 = 整组挪位置）
 
@@ -84,27 +85,64 @@ const BrowserPanel = (() => {
 
   function favs() { return loadJSON(FAV_KEY, []); }
   function isFav(url) { return favs().some((f) => f.url === url); }
-  // 收藏文件夹列表 = 显式创建的空文件夹 ∪ 收藏数据里的文件夹（避免双存储不一致），按名称排序
+  // 收藏文件夹列表 = 显式存储的顺序 ∪ 收藏数据里的文件夹（保持用户拖动后的自定义顺序）
   function folders() {
     const s = new Set(loadJSON(FOLDER_KEY, []));
     favs().forEach((f) => { if (f.folder) s.add(f.folder); });
-    return [...s].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+    return [...s];
   }
   // 新建空文件夹（显式落盘：否则没收藏时不显示，"+"就是假功能）
   function addFolder(name) {
     name = String(name || '').trim().slice(0, 30);
     if (!name) return false;
-    const s = new Set(loadJSON(FOLDER_KEY, []));
-    if (s.has(name)) return false;
-    s.add(name);
-    saveJSON(FOLDER_KEY, [...s]);
+    const list = folders();
+    if (list.includes(name)) return false;
+    list.push(name);
+    saveJSON(FOLDER_KEY, list);
+    return true;
+  }
+  // 调整文件夹顺序：targetName=null 表示移到末尾；after=true 放到目标之后
+  function moveFolder(srcName, targetName, after) {
+    const list = folders();
+    const from = list.indexOf(srcName);
+    if (from < 0) return false;
+    if (targetName && srcName === targetName) return false;
+    const next = list.filter((x) => x !== srcName);
+    let at = next.length;
+    if (targetName) {
+      const idx = next.indexOf(targetName);
+      if (idx < 0) return false;
+      at = idx + (after ? 1 : 0);
+    }
+    next.splice(at, 0, srcName);
+    if (next.length === list.length && next.every((v, i) => v === list[i])) return false;
+    saveJSON(FOLDER_KEY, next);
+    return true;
+  }
+  // 重命名文件夹（原地保留顺序，并同步更新组内收藏与折叠态）
+  function renameFolder(oldName, newName) {
+    const nextName = String(newName || '').trim().slice(0, 30);
+    if (!nextName || nextName === oldName) return false;
+    const allFolders = folders();
+    if (!allFolders.includes(oldName) || allFolders.includes(nextName)) return false;
+    const nextFolders = allFolders.map((x) => (x === oldName ? nextName : x));
+    const list = favs();
+    for (const f of list) if (f.folder === oldName) f.folder = nextName;
+    saveJSON(FAV_KEY, list);
+    saveJSON(FOLDER_KEY, nextFolders);
+    if (foldedFolders.has(oldName)) {
+      foldedFolders.delete(oldName);
+      foldedFolders.add(nextName);
+    }
     return true;
   }
   function addFav(url, title, folder) {
     if (!url) return false;
     const list = favs();
     if (list.some((f) => f.url === url)) return false;
-    list.unshift({ url, title: String(title || '').trim() || url, ts: Date.now(), folder: folder || '' });
+    const dest = folder || '';
+    if (dest) addFolder(dest);
+    list.unshift({ url, title: String(title || '').trim() || url, ts: Date.now(), folder: dest });
     saveJSON(FAV_KEY, list);
     return true;
   }
@@ -2245,14 +2283,17 @@ const BrowserPanel = (() => {
     const rootItems = list.filter((f) => !f.folder && matchFav(f));
     rootItems.forEach((f) => bodyHost.appendChild(mkItem(f)));
     let matchedCount = rootItems.length;
-    folders().forEach((name) => {
+    const allFolders = folders();
+    allFolders.forEach((name, folderIdx) => {
       const items = list.filter((f) => f.folder === name && matchFav(f));
       if (qText && !items.length && !name.toLowerCase().includes(qText)) return;
       matchedCount += items.length;
       const g = document.createElement('div');
       g.className = 'bw-sb-group';
+      g.dataset.folder = name;
       const gTitle = document.createElement('div');
       gTitle.className = 'bw-sb-gtitle';
+      gTitle.draggable = !qText;
       const gCaret = document.createElement('span');
       gCaret.className = 'bw-sb-gcaret';
       gCaret.innerHTML = IC_CARET_DOWN;
@@ -2276,7 +2317,7 @@ const BrowserPanel = (() => {
         gTitle.classList.toggle('empty', !items.length);
       };
       paintTitle();
-      gTitle.title = '点击收起 / 展开 · 右键删除文件夹 · 可把收藏拖进来';
+      gTitle.title = '点击收起 / 展开 · 拖动调整文件夹顺序 · 右键重命名或删除';
       if (isFolded()) gBody.style.display = 'none';
       items.forEach((f) => gBody.appendChild(mkItem(f)));
       gTitle.onclick = () => {
@@ -2285,6 +2326,21 @@ const BrowserPanel = (() => {
         gBody.style.display = fold ? 'none' : '';
         paintTitle();
       };
+      gTitle.addEventListener('dragstart', (e) => {
+        if (qText) { e.preventDefault(); return; }
+        dragFolderName = name;
+        dragFavUrl = null;
+        try {
+          e.dataTransfer.setData('application/x-myide-fav-folder', name);
+          e.dataTransfer.effectAllowed = 'move';
+        } catch {}
+        g.classList.add('dragging-src');
+      });
+      gTitle.addEventListener('dragend', () => {
+        dragFolderName = null;
+        g.classList.remove('dragging-src');
+        clearDropMarks();
+      });
       gTitle.oncontextmenu = (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -2292,23 +2348,56 @@ const BrowserPanel = (() => {
         window.App?.resetCtxMenu?.('bw-fav-ctx');
         if (!window.App?.resetCtxMenu) m.className = 'bw-fav-ctx';
         m.innerHTML = '';
-        const d = document.createElement('div');
-        d.className = 'ctx-item bw-fav-opt danger';
-        d.innerHTML = '<span class="bw-fav-opt-ic" aria-hidden="true">' + IC_TRASH + '</span><span class="bw-fav-opt-nm"></span>';
-        d.querySelector('.bw-fav-opt-nm').textContent = '删除文件夹「' + name + '」';
-        d.title = '文件夹内收藏移回根目录（收藏本身不删除）';
-        d.onclick = () => {
-          m.classList.add('hidden');
+        const addCtx = (icon, label, fn, opts = {}) => {
+          const d = document.createElement('div');
+          d.className = 'ctx-item bw-fav-opt' + (opts.danger ? ' danger' : '');
+          if (opts.title) d.title = opts.title;
+          d.innerHTML = '<span class="bw-fav-opt-ic" aria-hidden="true">' + icon + '</span><span class="bw-fav-opt-nm"></span>';
+          d.querySelector('.bw-fav-opt-nm').textContent = label;
+          d.onclick = () => { m.classList.add('hidden'); fn(); };
+          m.appendChild(d);
+        };
+        addCtx(IC_EDIT, '重命名文件夹', async () => {
+          const next = await Modal.prompt('重命名收藏文件夹', '文件夹名称', name);
+          if (!next || !next.trim()) return;
+          if (!renameFolder(name, next)) { MI.toast('文件夹名称未变化或已存在', 'err'); return; }
+          renderSidebar();
+          renderEmpty();
+        });
+        if (folderIdx > 0) {
+          addCtx(IC_CARET_DOWN.replace('<svg', '<svg style="transform:rotate(180deg)"'), '上移文件夹', () => {
+            if (moveFolder(name, allFolders[folderIdx - 1], false)) renderSidebar();
+          });
+        }
+        if (folderIdx < allFolders.length - 1) {
+          addCtx(IC_CARET_DOWN, '下移文件夹', () => {
+            if (moveFolder(name, allFolders[folderIdx + 1], true)) renderSidebar();
+          });
+        }
+        const sep = document.createElement('div');
+        sep.className = 'ctx-sep';
+        m.appendChild(sep);
+        addCtx(IC_TRASH, '删除文件夹「' + name + '」', () => {
           removeFolder(name);
           foldedFolders.delete(name);
           renderSidebar();
           renderEmpty();
-        };
-        m.appendChild(d);
+        }, { danger: true, title: '文件夹内收藏移回根目录（收藏本身不删除）' });
         placeMenu(m, e.clientX, e.clientY);
       };
-      const asFolderTarget = (el) => {
+      const asFolderTarget = (el, isBody) => {
         el.addEventListener('dragover', (e) => {
+          if (dragFolderName) {
+            if (dragFolderName === name) return;
+            e.preventDefault();
+            e.stopPropagation();
+            e.dataTransfer.dropEffect = 'move';
+            const r = gTitle.getBoundingClientRect();
+            const after = isBody || (!!r.height && e.clientY - r.top > r.height / 2);
+            clearDropMarks();
+            g.classList.add(after ? 'drop-after' : 'drop-before');
+            return;
+          }
           if (!dragFavUrl) return;
           e.preventDefault();
           e.stopPropagation();
@@ -2319,8 +2408,23 @@ const BrowserPanel = (() => {
         el.addEventListener('dragleave', (e) => {
           if (el.contains(e.relatedTarget)) return;
           gTitle.classList.remove('drop-target');
+          g.classList.remove('drop-before', 'drop-after');
         });
         el.addEventListener('drop', (e) => {
+          if (dragFolderName) {
+            e.preventDefault();
+            e.stopPropagation();
+            const srcFolder = dragFolderName;
+            dragFolderName = null;
+            const r = gTitle.getBoundingClientRect();
+            const after = isBody || (!!r.height && e.clientY - r.top > r.height / 2);
+            clearDropMarks();
+            if (!srcFolder || srcFolder === name) return;
+            if (!moveFolder(srcFolder, name, after)) return;
+            renderSidebar();
+            renderEmpty();
+            return;
+          }
           e.preventDefault();
           e.stopPropagation();
           const src = dragFavUrl;
@@ -2336,8 +2440,8 @@ const BrowserPanel = (() => {
           renderEmpty();
         });
       };
-      asFolderTarget(gTitle);
-      asFolderTarget(gBody);
+      asFolderTarget(gTitle, false);
+      asFolderTarget(gBody, true);
       g.append(gTitle, gBody);
       bodyHost.appendChild(g);
     });
@@ -2480,19 +2584,41 @@ const BrowserPanel = (() => {
       if (event.target === vtabsEl && event.propertyName === 'width') { cancelVtabsSync(); syncBounds(); }
     });
     window.addEventListener('beforeunload',saveTabs);
-    // 列表空白处 = 根目录落点（分组外的区域本来就是「根」；子元素都 stopPropagation，不会误判）
+    // 列表空白处：拖收藏 = 移回根目录；拖文件夹 = 移到文件夹列表末尾
     if (sbListEl) {
       sbListEl.addEventListener('dragover', (e) => {
+        if (dragFolderName) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          clearDropMarks();
+          const groups = sbListEl.querySelectorAll('.bw-sb-group');
+          const last = groups[groups.length - 1];
+          if (last && last.dataset.folder !== dragFolderName) last.classList.add('drop-after');
+          return;
+        }
         if (!dragFavUrl) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = 'move';
         sbListEl.classList.add('drop-root');
       });
       sbListEl.addEventListener('dragleave', (e) => {
-        if (!sbListEl.contains(e.relatedTarget)) sbListEl.classList.remove('drop-root');
+        if (!sbListEl.contains(e.relatedTarget)) {
+          sbListEl.classList.remove('drop-root');
+          clearDropMarks();
+        }
       });
       sbListEl.addEventListener('drop', (e) => {
         sbListEl.classList.remove('drop-root');
+        if (dragFolderName) {
+          const srcFolder = dragFolderName;
+          dragFolderName = null;
+          clearDropMarks();
+          e.preventDefault();
+          if (!moveFolder(srcFolder, null, true)) return;
+          renderSidebar();
+          renderEmpty();
+          return;
+        }
         const src = dragFavUrl;
         dragFavUrl = null;
         clearDropMarks();

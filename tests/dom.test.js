@@ -6025,6 +6025,37 @@ assert_(panel, 'CM6 搜索面板出现');
     dragEv(itemOf('B'), 'drop');
     await tick();
     assert_(JSON.stringify(favState()) === before, '拖到自己身上不动数据');
+    // ⑥ 文件夹自身支持拖动调整顺序并按自定义顺序持久化（不再被强行按字母重排）
+    dom.window.localStorage.setItem('myide-browser-folders', JSON.stringify(['文档', 'AI', '面板']));
+    g(dom, 'BrowserPanel.switchSidebar("favorites")');
+    await tick();
+    const folderOrder = () => $allIn(list, '.bw-sb-gname').map((n) => n.textContent);
+    const gtitleBy = (name) => $allIn(list, '.bw-sb-gtitle').find((t) => t.querySelector('.bw-sb-gname').textContent === name);
+    assert_(folderOrder().join(',') === '文档,AI,面板', '初始保持自定义文件夹顺序, got ' + folderOrder().join(','));
+    dragEv(gtitleBy('面板'), 'dragstart');
+    await tick();
+    dragEv(gtitleBy('文档'), 'dragover');
+    await tick();
+    assert_(gtitleBy('文档').parentElement.classList.contains('drop-before'), '拖文件夹悬停目标上方显示 drop-before');
+    dragEv(gtitleBy('文档'), 'drop');
+    await tick();
+    assert_(folderOrder().join(',') === '面板,文档,AI', '拖动文件夹可调到目标之前, got ' + folderOrder().join(','));
+    assert_(JSON.parse(dom.window.localStorage.getItem('myide-browser-folders')).join(',') === '面板,文档,AI', '调整后的文件夹顺序持久化落盘');
+    // 拖到空白底部区域 → 移到末尾
+    dragEv(gtitleBy('面板'), 'dragstart');
+    await tick();
+    dragEv(list, 'dragover');
+    dragEv(list, 'drop');
+    await tick();
+    assert_(folderOrder().join(',') === '文档,AI,面板', '拖文件夹到列表空白处移至末尾, got ' + folderOrder().join(','));
+    // 右键「上移文件夹」同样支持调整顺序
+    gtitleBy('面板').dispatchEvent(new dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    await tick();
+    const upItem = [...dom.window.document.querySelectorAll('#ctx-menu .ctx-item')].find((d) => d.textContent.includes('上移文件夹'));
+    assert_(!!upItem, '文件夹右键菜单含「上移文件夹」');
+    click(upItem);
+    await tick();
+    assert_(folderOrder().join(',') === '文档,面板,AI', '右键上移文件夹生效, got ' + folderOrder().join(','));
     // 清理现场（下一组用例复用默认收藏）
     dom.window.localStorage.removeItem('myide-browser-favs');
     dom.window.localStorage.setItem('myide-browser-folders', '[]');

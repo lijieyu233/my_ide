@@ -5874,9 +5874,12 @@ body:is(.style-construct, .style-pixel) .browser-url { border-radius: var(--ui-r
 .bw-sb-item:focus-within .bw-sb-more { opacity: 1; }
 .bw-sb-more:hover { background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text-bright); }
 .bw-sb-more svg.ic { width: 13px; height: 13px; }
-/* 文件夹：柔和组间距 + 圆角悬停条；组内收藏缩进 + 发丝引导线（与文件树同一套缩进语言） */
-.bw-sb-group { margin-top: 6px; }
+/* 文件夹：柔和组间距 + 圆角悬停条；支持拖动重排 + 组内收藏缩进与发丝引导线 */
+.bw-sb-group { margin-top: 6px; border-radius: 6px; }
 .bw-sb-group:first-child { margin-top: 2px; }
+.bw-sb-group.dragging-src { opacity: .4; }
+.bw-sb-group.drop-before { box-shadow: inset 0 2px 0 0 var(--accent); }
+.bw-sb-group.drop-after { box-shadow: inset 0 -2px 0 0 var(--accent); }
 .bw-sb-gtitle {
   display: flex; align-items: center; gap: 5px;
   padding: 5px 8px; margin: 0 6px; border-radius: 6px;
