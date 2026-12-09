@@ -140,6 +140,11 @@ const fixture=()=>{const root=fs.mkdtempSync(path.join(temp,'case-'));return {ro
     assert.throws(()=>require('../src/main/files/file-create-win').removeEmpty(r.path,()=>{if(++checks===2)fs.writeFileSync(r.path+':late','新增数据流');}),{code:'STALE_OPERATION'});
     assert.equal(fs.readFileSync(r.path+':late','utf8'),'新增数据流');
   });
+  await check('绿盾临时缓存流 :TsdCacheEx:$DATA 不阻止撤销新建空目录',()=>{
+    const {root,service}=fixture(),r=service.create(root,root,'new-tsd','dir');let checks=0;
+    assert(require('../src/main/files/file-create-win').removeEmpty(r.path,()=>{if(++checks===2)fs.writeFileSync(r.path+':TsdCacheEx','driver-cache');}).ok);
+    assert(!fs.existsSync(r.path));
+  });
   await check('临时同步失败不会公开半成品并清理自己的空临时文件',()=>{
     const {root}=fixture(),io=Object.assign(Object.create(fs),{fsyncSync(){throw Object.assign(Error('fixture-fsync'),{code:'EIO'});}});
     assert.throws(()=>createService(io).create(root,root,'new','file'),{code:'EIO'});assert.deepEqual(fs.readdirSync(root),[]);

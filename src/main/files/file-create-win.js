@@ -1,5 +1,6 @@
 const fs = require('fs'), path = require('path');
 const fail = (code, message, win32Code) => Object.assign(Error(message), { code, win32Code });
+const isTransientDriverStream = name => /^:TsdCache[^:]*:\$DATA$/i.test(name);
 let native;
 function getNative() {
   if (!native) {
@@ -32,7 +33,7 @@ function noExtraStreams(api, name) {
   try {
     do {
       const stream = data.toString('utf16le', 8).split('\0')[0];
-      if (stream !== '::$DATA') throw fail('STALE_OPERATION', '新建项已有额外数据流，未删除');
+      if (stream !== '::$DATA' && !isTransientDriverStream(stream)) throw fail('STALE_OPERATION', '新建项已有额外数据流，未删除');
     } while (api.nextStream(search, data));
     if (api.lastError() !== 38) throw winError(api, '文件数据流检查失败，未撤销');
   } finally { api.closeSearch(search); }

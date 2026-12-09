@@ -1,5 +1,9 @@
 const fs=require('fs'),path=require('path'),{createHash}=require('crypto');
 const fail=(code,message)=>Object.assign(Error(message),{code});
+const EMPTY_HASH=createHash('sha256').digest('hex');
+// 绿盾（TSD）内核驱动会在目录上动态挂删 :TsdCacheEx:$DATA 等临时扫描缓存流；
+// 它不是用户数据，删子文件时驱动会立即清掉它，不能纳入版本校验或复制。
+const isTransientDriverStream=name=>/^:TsdCache[^:]*:\$DATA$/i.test(name);
 let native;
 function api(){
   if(process.platform!=='win32')throw fail('UNSUPPORTED_COPY','此平台尚未验证可恢复复制');
@@ -38,7 +42,7 @@ function applySecurity(file,sddl,protect){const a=api(),descriptor=[null],owner=
 }finally{if(descriptor[0])a.free(descriptor[0]);}}
 function streams(file){const a=api(),data=Buffer.alloc(600),h=a.first(path.toNamespacedPath(file),0,data,0),out=[];
   if(!valid(h)){if(a.error()===38)return out;throw error('无法核对数据流');}
-  try{do{const name=data.toString('utf16le',8).split('\0')[0];if(name!=='::$DATA')out.push(name);}while(a.next(h,data));if(a.error()!==38)throw error('数据流枚举失败');}finally{a.findClose(h);}return out.sort();
+  try{do{const name=data.toString('utf16le',8).split('\0')[0];if(name!=='::$DATA'&&!isTransientDriverStream(name))out.push(name);}while(a.next(h,data));if(a.error()!==38)throw error('数据流枚举失败');}finally{a.findClose(h);}return out.sort();
 }
 const stamp=s=>[s.dev,s.ino,s.size,s.mode,s.nlink,s.mtimeMs,s.ctimeMs].join(':');
 function snapshot(file,limit=1024*1024*1024){
@@ -54,7 +58,8 @@ function snapshot(file,limit=1024*1024*1024){
   if(stamp(fs.lstatSync(file))!==stamp(st)||JSON.stringify(streams(file))!==JSON.stringify(named)||security(file)!==sddl||a.attrs(path.toNamespacedPath(file))!==attributes)throw fail('STALE_OPERATION','读取期间复制对象已变化');
   return {kind,identity:[st.dev,st.ino].join(':'),stamp:stamp(st),hash:hash.digest('hex'),bytes,streams:named,attributes,security:sddl,birth:st.birthtimeMs,atime:st.atimeMs,mtime:st.mtimeMs};
 }
-const same=(a,b,dir=false)=>!!a&&!!b&&a.kind===b.kind&&a.identity===b.identity&&a.hash===b.hash&&a.attributes===b.attributes&&a.security===b.security&&(dir||a.stamp===b.stamp);
+const legacyTransientDirOnly=(legacy,clean)=>clean.hash===EMPTY_HASH&&(!clean.streams||!clean.streams.length)&&Array.isArray(legacy.streams)&&legacy.streams.length>0&&legacy.streams.every(isTransientDriverStream);
+const same=(a,b,dir=false)=>!!a&&!!b&&a.kind===b.kind&&a.identity===b.identity&&(a.hash===b.hash||dir&&(legacyTransientDirOnly(a,b)||legacyTransientDirOnly(b,a)))&&a.attributes===b.attributes&&a.security===b.security&&(dir||a.stamp===b.stamp);
 const contentSame=(a,b)=>a.kind===b.kind&&a.hash===b.hash&&a.bytes===b.bytes;
 function setMetadata(file,meta,protect){const a=api();applySecurity(file,meta.security,protect);if(!a.setAttrs(path.toNamespacedPath(file),meta.attributes))throw error('属性恢复失败');
   const h=a.open(path.toNamespacedPath(file),0x100,7,null,3,0x02000000,null);if(!valid(h))throw error('无法恢复时间');
@@ -89,4 +94,4 @@ function remove(file,verify){const a=api(),h=a.open(path.toNamespacedPath(file),
   }finally{if(cleared){const b=Buffer.alloc(40);b.writeUInt32LE(attrs,32);a.dispose(h,0,b,40);}a.close(h);}
   try{fs.lstatSync(file);}catch(e){if(e.code==='ENOENT')return;throw e;}throw fail('REMOVE_PENDING','删除已提交，仍有占用句柄，请释放后重试');
 }
-module.exports={snapshot,same,contentSame,clone,publish,remove,setMetadata};
+module.exports={snapshot,same,contentSame,clone,publish,remove,setMetadata,isTransientDriverStream};

@@ -46,7 +46,7 @@ try{
   const f=fixture(),dir=path.join(f.project,'dir'),file=write(path.join(dir,'child'),'原'),p=f.service.trashPlan(f.project,[dir,file,dir]);assert.equal(p.targets.length,1);assert.equal(p.versions[0].count,2);assert(f.service.validateTrash(f.project,p).ok);write(file,'改');assert.throws(()=>f.service.validateTrash(f.project,p),{code:'STALE_OPERATION'});assert(!fs.existsSync(f.cache));
  });
  check('只读正文及数据流删除后恢复原属性',()=>{
-  const f=fixture(),file=write(path.join(f.project,'readonly'),'原');write(file+':private','流');const {execFileSync}=require('child_process');execFileSync('attrib',['+R',file],{windowsHide:true});const before=Native.snapshot(file);const p=f.service.prepareDelete(f.project,[file]);assert(p.ok);assert(f.service.commitDelete(f.project,p.operationId).ok);assert(f.service.undoDelete(f.project,p.operationId).ok);assert.equal(Native.snapshot(file).attributes,before.attributes);assert.equal(fs.readFileSync(file+':private','utf8'),'流');execFileSync('attrib',['-R',file],{windowsHide:true});
+  const f=fixture(),file=write(path.join(f.project,'readonly'),'原');write(file+':private','流');const {execFileSync}=require('child_process');execFileSync('attrib',['+R',file],{windowsHide:true});const before=Native.snapshot(file);const p=f.service.prepareDelete(f.project,[file]);assert(p.ok);assert(f.service.commitDelete(f.project,p.operationId).ok);assert(f.service.undoDelete(f.project,p.operationId).ok);assert.equal(Native.snapshot(file).attributes,before.attributes);assert.equal(fs.readFileSync(file+':private','utf8'),'流');execFileSync('attrib',['-R',file],{windowsHide:true});execFileSync('attrib',['-R',path.join(f.cache,p.operationId,'0.before')],{windowsHide:true});
  });
  check('真实Windows占用拒绝删除，原文件和恢复副本保留',()=>{
   const f=fixture(),file=write(path.join(f.project,'locked'),'原'),p=f.service.prepareDelete(f.project,[file]),dll=require('koffi').load('kernel32.dll');const open=dll.func('__stdcall','CreateFileW','void *',['str16','uint32','uint32','void *','uint32','uint32','void *']),close=dll.func('__stdcall','CloseHandle','int',['void *']);const handle=open(file,0x80000000,1,null,3,0,null);assert(handle&&handle!==-1n);try{assert(!f.service.commitDelete(f.project,p.operationId).ok);assert.equal(fs.readFileSync(file,'utf8'),'原');}finally{close(handle);}assert(createService(f.cache).undoDelete(f.project,p.operationId).ok);assert.equal(fs.readFileSync(path.join(f.cache,p.operationId,'0.before'),'utf8'),'原');
@@ -82,6 +82,24 @@ try{
     for(const file of files)assert(fs.existsSync(file),'数据本身仍完整恢复');
     // 节流：上报次数不超过项数级，不会把每个里程碑都刷成一条 IPC
     assert(events.length<=p.items+2,'上报次数不超过项数级');
+  });
+  check('绿盾目录临时缓存流 :TsdCacheEx:$DATA 在删除途中消失或变化不触发 STALE_OPERATION',()=>{
+    const f=fixture(),dir=path.join(f.project,'tsd-dir'),a=write(path.join(dir,'a.txt'),'A'),b=write(path.join(dir,'b.txt'),'B');
+    fs.writeFileSync(dir+':TsdCacheEx','cached-scan-state');
+    const p=f.service.prepareDelete(f.project,[dir]);assert(p.ok);
+    // 模拟绿盾驱动在删除子文件时清除目录的 :TsdCacheEx:$DATA 缓存流
+    fs.unlinkSync(dir+':TsdCacheEx');
+    const c=f.service.commitDelete(f.project,p.operationId);assert(c.ok,'删除不应因驱动缓存流变化中断：'+c.error);
+    assert(!fs.existsSync(dir));
+    // 撤销恢复也正常且不依赖缓存流
+    assert(f.service.undoDelete(f.project,p.operationId).ok);
+    assert.equal(fs.readFileSync(a,'utf8'),'A');assert.equal(fs.readFileSync(b,'utf8'),'B');
+    // 旧清单兼容：历史记录里仅含 :TsdCacheEx:$DATA 的目录快照与当前干净目录兼容
+    const cleanSnap=Native.snapshot(dir);
+    const legacySnap={...cleanSnap,hash:'d7b713c77dc2aeb64031841390c22c2e529d0970f4fa95d427bbc6798c873f8f',streams:[':TsdCacheEx:$DATA']};
+    assert(Native.same(cleanSnap,legacySnap,true),'旧清单仅含 TsdCacheEx 的目录快照应兼容');
+    const userAdsSnap={...cleanSnap,hash:'1111',streams:[':note:$DATA']};
+    assert(!Native.same(cleanSnap,userAdsSnap,true),'用户自定义 ADS 仍严格比对');
   });
  console.log('结果: '+passed+' 通过, 0 失败');
 }finally{if(path.dirname(path.resolve(temp))!==path.resolve(os.tmpdir())||!path.basename(temp).startsWith('myide-delete-test-'))throw Error('Unsafe cleanup');fs.rmSync(temp,{recursive:true,force:true});}
