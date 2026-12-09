@@ -5609,10 +5609,28 @@ assert_(panel, 'CM6 搜索面板出现');
     const chips = $allIn($(dom, '#be-favs'), '.be-chip');
     assert_(chips.length === 5, '默认收藏 5 个, got ' + chips.length);
     assert_(chips.some((c) => (c.querySelector('.be-chip-title') || c).textContent === 'GitHub'), '默认收藏含 GitHub');
-    // 切回项目工具：主区浏览器面板收起
+    // 浏览器打开时点击纯侧栏工具（大纲 / 项目）：只切换或收起/展开左侧边栏，不挤掉主编辑区的浏览器
+    click($(dom, '#tool-outline'));
+    await tick();
+    assert_(!$(dom, '#browser-panel').classList.contains('hidden'), '点击大纲不挤掉浏览器');
+    assert_(!$(dom, '#panel-outline').classList.contains('hidden'), '左侧边栏切换到大纲面板');
+    assert_($(dom, '#tool-browser').classList.contains('active') && $(dom, '#tool-outline').classList.contains('active'), '浏览器与大纲双高亮不冲突');
     click($(dom, '#tool-project'));
     await tick();
-    assert_($(dom, '#browser-panel').classList.contains('hidden'), '浏览器面板收起');
+    assert_(!$(dom, '#browser-panel').classList.contains('hidden'), '点击项目不挤掉浏览器');
+    assert_(!$(dom, '#panel-project').classList.contains('hidden'), '左侧边栏切回项目面板');
+    click($(dom, '#tool-project'));
+    await tick();
+    assert_(!$(dom, '#browser-panel').classList.contains('hidden'), '再次点击项目只收起侧栏，不挤掉浏览器');
+    assert_($(dom, '#panel-project').classList.contains('hidden'), '项目侧栏已收起');
+    click($(dom, '#tool-project'));
+    await tick();
+    assert_(!$(dom, '#browser-panel').classList.contains('hidden') && !$(dom, '#panel-project').classList.contains('hidden'), '再次点击项目重新弹出侧栏且保留浏览器');
+    // 只有点击具体文件时才把浏览器挤掉切回编辑区
+    await g(dom, 'Viewer.openFile("' + P + '/notes.txt")');
+    await tick(); await tick();
+    assert_($(dom, '#browser-panel').classList.contains('hidden'), '点击打开文件后浏览器让位给编辑区');
+    assert_(!$(dom, '#tool-browser').classList.contains('active') && $(dom, '#tool-project').classList.contains('active'), '浏览器取消高亮且项目侧栏保持高亮');
     click($(dom, '#tool-browser'));
     await tick();
     assert_(!$(dom, '#browser-panel').classList.contains('hidden'), '再开浏览器恢复面板');
@@ -5651,7 +5669,7 @@ assert_(panel, 'CM6 搜索面板出现');
     assert_($(dom, '#browser-panel').classList.contains('hidden'), '点击图标关闭');
   });
   await okAsync('内置浏览器：打开和聚焦不展开建议，输入才展开，清空与Esc收起',async()=>{
-    g(dom,'App.showTool("browser")');await tick();const input=$(dom,'#bw-url'),dropdown=$(dom,'#bw-dd');input.blur();input.focus();await tick();assert_(dropdown.classList.contains('hidden'),'单纯聚焦不展开');input.value='github';input.dispatchEvent(new dom.window.Event('input',{bubbles:true}));assert_(!dropdown.classList.contains('hidden'),'主动输入匹配项时展开');input.dispatchEvent(new dom.window.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await tick();assert_(dropdown.classList.contains('hidden'),'Esc关闭建议');input.focus();input.value='';input.dispatchEvent(new dom.window.Event('input',{bubbles:true}));assert_(dropdown.classList.contains('hidden'),'空输入不显示整份历史');g(dom,'App.showTool("project")');
+    g(dom,'App.showTool("browser")');await tick();const input=$(dom,'#bw-url'),dropdown=$(dom,'#bw-dd');input.blur();input.focus();await tick();assert_(dropdown.classList.contains('hidden'),'单纯聚焦不展开');input.value='github';input.dispatchEvent(new dom.window.Event('input',{bubbles:true}));assert_(!dropdown.classList.contains('hidden'),'主动输入匹配项时展开');input.dispatchEvent(new dom.window.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await tick();assert_(dropdown.classList.contains('hidden'),'Esc关闭建议');input.focus();input.value='';input.dispatchEvent(new dom.window.Event('input',{bubbles:true}));assert_(dropdown.classList.contains('hidden'),'空输入不显示整份历史');g(dom,'App.closeBrowser();App.showTool("project")');
   });
   await okAsync('内置浏览器：页内全屏收起左右侧栏，退出按进入前状态恢复（2026-11-02）', async () => {
     // 用户要的是「看网页时别让侧栏占地方」，不是把整个窗口全屏（F11 那个会连工具栏一起吃掉）。
@@ -5689,24 +5707,23 @@ assert_(panel, 'CM6 搜索面板出现');
     assert_(state().imm, 'F10 进入页内全屏');
     key(dom, 'Escape'); await tick(); await tick();
     assert_(!state().imm, 'Esc 退出页内全屏');
-    // ⑥ 离开浏览器自动退出（否则用户切去写代码会以为侧栏自己消失了）
+    // ⑥ 呼出项目侧栏时自动退出页内全屏并恢复侧栏（主区浏览器保留，显式 closeBrowser 收尾）
     key(dom, 'F10'); await tick(); await tick();
     assert_(state().imm, '再次进入');
     g(dom, 'App.showTool("project")'); await tick(); await tick();
     s = state();
-    assert_(!s.imm && !s.left, '切页自动退出并恢复侧栏, got ' + JSON.stringify(s));
-    g(dom, 'App.showTool("browser")'); await tick();
-    click($(dom, '#tool-project')); await tick();
+    assert_(!s.imm && !s.left, '呼出侧栏自动退出页内全屏并恢复侧栏, got ' + JSON.stringify(s));
+    g(dom, 'App.closeBrowser();App.showTool("project")'); await tick();
   });
 
   await okAsync('内置浏览器：全屏按钮、F11、Esc与切页恢复，不改侧栏和AI开关',async()=>{
-    g(dom,'App.showTool("browser")');await tick();const before=g(dom,'JSON.stringify({ai:localStorage.getItem("myide-ai-open"),left:document.body.classList.contains("sidebar-collapsed"),right:document.body.classList.contains("rsb-collapsed")})'),btn=$(dom,'#bw-fullscreen');click(btn);await tick();assert_(dom.window.document.body.classList.contains('browser-fullscreen'),'按钮进入全屏');assert_(btn.getAttribute('aria-pressed')==='true','可读全屏状态');key(dom,'F11');await tick();assert_(!dom.window.document.body.classList.contains('browser-fullscreen'),'F11退出');key(dom,'F11');await tick();key(dom,'Escape');await tick();assert_(!dom.window.document.body.classList.contains('browser-fullscreen'),'Esc退出');click(btn);await tick();g(dom,'App.showTool("project")');await tick();assert_(!dom.window.document.body.classList.contains('browser-fullscreen'),'切页自动退出');assert_((calls.browserFullscreen||[]).at(-1)===false,'请求恢复窗口');assert_(g(dom,'JSON.stringify({ai:localStorage.getItem("myide-ai-open"),left:document.body.classList.contains("sidebar-collapsed"),right:document.body.classList.contains("rsb-collapsed")})')===before,'无额外持久布局改变');click($(dom,'#tool-project'));await tick();
+    g(dom,'App.showTool("browser")');await tick();const before=g(dom,'JSON.stringify({ai:localStorage.getItem("myide-ai-open"),left:document.body.classList.contains("sidebar-collapsed"),right:document.body.classList.contains("rsb-collapsed")})'),btn=$(dom,'#bw-fullscreen');click(btn);await tick();assert_(dom.window.document.body.classList.contains('browser-fullscreen'),'按钮进入全屏');assert_(btn.getAttribute('aria-pressed')==='true','可读全屏状态');key(dom,'F11');await tick();assert_(!dom.window.document.body.classList.contains('browser-fullscreen'),'F11退出');key(dom,'F11');await tick();key(dom,'Escape');await tick();assert_(!dom.window.document.body.classList.contains('browser-fullscreen'),'Esc退出');click(btn);await tick();g(dom,'App.showTool("project")');await tick();assert_(!dom.window.document.body.classList.contains('browser-fullscreen'),'切页自动退出');assert_((calls.browserFullscreen||[]).at(-1)===false,'请求恢复窗口');assert_(g(dom,'JSON.stringify({ai:localStorage.getItem("myide-ai-open"),left:document.body.classList.contains("sidebar-collapsed"),right:document.body.classList.contains("rsb-collapsed")})')===before,'无额外持久布局改变');g(dom,'App.closeBrowser()');await tick();
   });
 
   // 回归：打开浏览器不强占或强行展开左侧主侧栏（保留收起态与其他工具面板状态）
   await okAsync('内置浏览器：打开时不强行切换或展开左侧主侧栏 #sidebar', async () => {
     // 1. 先收起项目面板（sideCollapsed = true, activeTool = null）
-    click($(dom, '#tool-project'));
+    g(dom, 'App.showTool("project")');
     await tick();
     click($(dom, '#tool-project'));
     await tick();
@@ -5735,7 +5752,7 @@ assert_(panel, 'CM6 搜索面板出现');
   });
 
   await okAsync('内置浏览器：默认浏览器按钮随实际导航启用，不使用地址栏草稿',async()=>{
-    g(dom,'App.showTool("browser")');await tick();const oldHistory=dom.window.localStorage.getItem('myide-browser-history'),button=$(dom,'#bw-open-default');assert_(button.disabled,'未打开网页禁用');stateCb.browser({navigated:true,url:'https://actual.example/page'});await tick();assert_(!button.disabled,'实际网页导航后启用');const input=$(dom,'#bw-url');input.focus();input.value='还没有访问的草稿';const before=calls.browserOpenDefault||0;click(button);await tick();assert_((calls.browserOpenDefault||0)===before+1,'通过专用IPC打开实际页面');assert_(input.value==='还没有访问的草稿','不导航地址栏草稿');stateCb.browser({navigated:true,url:'file:///D:/demo/%E5%AF%BC%E5%87%BA.html'});await tick();assert_(!button.disabled,'本地 file:// HTML 页面也启用默认浏览器按钮');click(button);await tick();assert_((calls.browserOpenDefault||0)===before+2,'本地 file:// 页面点击可触发专用IPC');stateCb.browser({navigated:true,url:'about:blank'});await tick();assert_(button.disabled,'非网页地址禁用');if(oldHistory===null)dom.window.localStorage.removeItem('myide-browser-history');else dom.window.localStorage.setItem('myide-browser-history',oldHistory);g(dom,'App.showTool("project")');click($(dom,'#tool-project'));await tick();
+    g(dom,'App.showTool("browser")');await tick();const oldHistory=dom.window.localStorage.getItem('myide-browser-history'),button=$(dom,'#bw-open-default');assert_(button.disabled,'未打开网页禁用');stateCb.browser({navigated:true,url:'https://actual.example/page'});await tick();assert_(!button.disabled,'实际网页导航后启用');const input=$(dom,'#bw-url');input.focus();input.value='还没有访问的草稿';const before=calls.browserOpenDefault||0;click(button);await tick();assert_((calls.browserOpenDefault||0)===before+1,'通过专用IPC打开实际页面');assert_(input.value==='还没有访问的草稿','不导航地址栏草稿');stateCb.browser({navigated:true,url:'file:///D:/demo/%E5%AF%BC%E5%87%BA.html'});await tick();assert_(!button.disabled,'本地 file:// HTML 页面也启用默认浏览器按钮');click(button);await tick();assert_((calls.browserOpenDefault||0)===before+2,'本地 file:// 页面点击可触发专用IPC');stateCb.browser({navigated:true,url:'about:blank'});await tick();assert_(button.disabled,'非网页地址禁用');if(oldHistory===null)dom.window.localStorage.removeItem('myide-browser-history');else dom.window.localStorage.setItem('myide-browser-history',oldHistory);g(dom,'App.closeBrowser();App.showTool("project")');await tick();
   });
   await okAsync('内置浏览器：open 导航（WebContentsView IPC）+ 历史', async () => {
     await g(dom, 'BrowserPanel.open("baidu.com")');
@@ -6605,7 +6622,7 @@ assert_(panel, 'CM6 搜索面板出现');
       rightClick(directoryLink);
       click(action('打开链接'));
       for (let i = 0; i < 20 && w.Tree.selectedPath !== P + '/src'; i++) await tick();
-      assert.equal(w.App.getTool(), 'project');
+      assert(w.App.isSidePanelVisible('project') && !$(d, '#panel-project').classList.contains('hidden'));
       assert.equal(w.App.root, P);
       assert.equal(w.Tree.selectedPath, P + '/src');
       assert.equal(w.Tree.selectedType, 'dir');

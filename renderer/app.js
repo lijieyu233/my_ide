@@ -228,7 +228,9 @@ const App = (() => {
   // aiOpen：AI 右侧面板独立开关——不与左侧任何工具互斥（可边看项目树边对话）
   const ALL_TOOLS = ['project', 'sessions', 'outline', 'search', 'git', 'tasks', 'launch', 'db', 'remote', 'clipboard', 'browser', 'study', 'log', 'quick-launch', 'bookshelf'];
   const SIDE_TOOLS = ['project', 'sessions', 'outline', 'search', 'git', 'tasks', 'launch', 'study'];
-  // 只在主编辑区弹出、不占用左侧 #sidebar 的工具（与侧栏工具激活显示互不冲突）
+  // 纯侧边栏工具（只弹出左侧 #sidebar，不占用主编辑区；在主区开着浏览器/剪贴板/Git 日志等时点击它们不会挤掉主区工具）
+  const PURE_SIDE_TOOLS = ['project', 'sessions', 'outline', 'search', 'git', 'study'];
+  // 只在主编辑区弹出、不占用左侧 #sidebar 的工具（与侧栏工具激活显示及切换均互不冲突）
   const MAIN_ONLY_TOOLS = ['clipboard', 'browser', 'log', 'quick-launch', 'bookshelf'];
   const DUAL_TOOLS = ['tasks', 'launch', 'db', 'remote'];
   const SIDE_PANELS = ['project', 'sessions', 'outline', 'search', 'git', 'tasks', 'launch', 'study', 'db', 'remote'];
@@ -268,14 +270,68 @@ const App = (() => {
     saveToolState();
   }
 
+  function isMainToolActuallyOpen(t) {
+    if (t === 'browser') return !window.BrowserPanel || BrowserPanel.visible;
+    if (t === 'log') return !window.GitLog || GitLog.isOpen();
+    return true;
+  }
+  function isMainOnlyActive() {
+    return MAIN_ONLY_TOOLS.includes(activeTool) && isMainToolActuallyOpen(activeTool);
+  }
+  function exitBrowserOverlayModes() {
+    if (activeTool !== 'browser') return;
+    if (window.BrowserPanel?.fullscreen || document.body.classList.contains('browser-fullscreen')) {
+      window.BrowserPanel?.setFullscreen?.(false);
+    }
+    if (window.BrowserPanel?.immersive) {
+      window.BrowserPanel.setImmersive(false);
+    }
+  }
+  function syncBrowserReturnSidebar() {
+    if (activeTool !== 'browser' || !browserReturn) return;
+    browserReturn.sideTool = sideTool;
+    browserReturn.sideCollapsed = sideCollapsed;
+    browserReturn.tool = sideCollapsed ? null : sideTool;
+  }
+
   function switchTool(name) {
     if (!ALL_TOOLS.includes(name)) return;
+    const mainOnly = MAIN_ONLY_TOOLS.includes(name);
+    const pureSide = PURE_SIDE_TOOLS.includes(name);
+    const wasCollapsed = document.body.classList.contains('sidebar-collapsed');
+    // 若主区工具被模块直接 hide()，先清掉陈旧的 activeTool，避免状态脱节
+    if (MAIN_ONLY_TOOLS.includes(activeTool) && !isMainToolActuallyOpen(activeTool)) activeTool = null;
+    // 主编辑区开着仅占主区的工具（浏览器/剪贴板/Git 日志/书架/快速启动）时，
+    // 点击纯侧边栏工具（项目/会话/大纲/搜索/提交/学习）只控制左侧边栏弹出/切换/收起，
+    // 不挤掉主编辑区工具；等用户点击具体文件（backToEditor）时再把主编辑区切回编辑器。
+    if (pureSide && isMainOnlyActive()) {
+      exitBrowserOverlayModes();
+      const collapsedNow = document.body.classList.contains('sidebar-collapsed');
+      if (collapsedNow) toggleSidebar(false);
+      if (!collapsedNow && !sideCollapsed && sideTool === name) {
+        sideCollapsed = true;
+      } else {
+        sideTool = name;
+        sideCollapsed = false;
+      }
+      syncBrowserReturnSidebar();
+      renderToolStrip();
+      saveToolState();
+      if (name === 'outline' && !sideCollapsed) Outline.refresh(Viewer.activeTab);
+      return;
+    }
+    // 主区已回到编辑器（activeTool === null）且侧栏正显示该纯侧栏工具时，再点一次直接收起侧栏
+    if (pureSide && activeTool === null && !wasCollapsed && !sideCollapsed && sideTool === name) {
+      sideCollapsed = true;
+      renderToolStrip();
+      saveToolState();
+      return;
+    }
     // 侧栏整体收起（⏴）时点击占用侧栏的工具项：先展开侧栏，本次点击只做展开不做收起切换；
     // 只占主编辑区的工具独立运行，不强占或强行展开左侧主侧栏。
-    const mainOnly = MAIN_ONLY_TOOLS.includes(name);
-    const wasCollapsed = document.body.classList.contains('sidebar-collapsed');
+    const mainActuallyOpen = isMainToolActuallyOpen(name);
     if (wasCollapsed && !mainOnly) toggleSidebar(false);
-    if (activeTool === name && (!wasCollapsed || mainOnly)) { // 再点一次收起（PyCharm 行为）
+    if (activeTool === name && mainActuallyOpen && (!wasCollapsed || mainOnly)) { // 再点一次收起（PyCharm 行为）
       if (name === 'browser') { closeBrowser(); return; }
       if (SIDE_TOOLS.includes(name)) sideCollapsed = true;
       else sideCollapsed = false;
@@ -284,26 +340,48 @@ const App = (() => {
       renderToolStrip();
       saveToolState();
     } else {
+      const wasSame = activeTool === name;
       setToolState(name);
+      if (wasSame && !mainActuallyOpen) applyToolChange(null, name);
     }
   }
   function getSidePanelTool() {
     const sidebarTool = activeTool === 'browser' ? (browserReturn?.tool ?? sideTool) : activeTool;
     return ['db', 'remote'].includes(sidebarTool) ? sidebarTool : sideTool;
   }
+  function isSidePanelVisible(name) {
+    return !sideCollapsed && !document.body.classList.contains('sidebar-collapsed') && getSidePanelTool() === name;
+  }
   function isSessionsSidebarActive() {
-    return !sideCollapsed && !document.body.classList.contains('sidebar-collapsed') && getSidePanelTool() === 'sessions';
+    return isSidePanelVisible('sessions');
   }
   // 非切换语义：快捷键始终「显示」该工具窗口（PyCharm Alt+N 习惯，不因已激活而收起）
   function showTool(name, { preserveSidebar = false, auto = false } = {}) {
     if (!ALL_TOOLS.includes(name)) return;
     const keepSessions = auto && name !== 'sessions' && isSessionsSidebarActive();
     if (keepSessions && name !== 'browser') return;
+    if (MAIN_ONLY_TOOLS.includes(activeTool) && !isMainToolActuallyOpen(activeTool)) activeTool = null;
     const mainOnly = MAIN_ONLY_TOOLS.includes(name);
+    const pureSide = PURE_SIDE_TOOLS.includes(name);
+    if (pureSide && isMainOnlyActive()) {
+      exitBrowserOverlayModes();
+      if (!preserveSidebar && document.body.classList.contains('sidebar-collapsed')) toggleSidebar(false);
+      sideTool = name;
+      if (!preserveSidebar) sideCollapsed = false;
+      syncBrowserReturnSidebar();
+      renderToolStrip();
+      saveToolState();
+      if (name === 'outline' && !sideCollapsed) Outline.refresh(Viewer.activeTab);
+      return;
+    }
     preserveSidebar = name === 'browser' && (preserveSidebar || keepSessions);
     if (!preserveSidebar && !mainOnly && document.body.classList.contains('sidebar-collapsed')) toggleSidebar(false);
     if (activeTool !== name || (!preserveSidebar && !mainOnly && sideCollapsed)) setToolState(name, { preserveSidebar });
-    if (name === 'browser') setEditorCollapsed(false);
+    if (name === 'browser') {
+      if (window.BrowserPanel && !BrowserPanel.visible) BrowserPanel.show();
+      setEditorCollapsed(false);
+    }
+    if (name === 'log' && window.GitLog && !GitLog.isOpen()) GitLog.open();
   }
   function hideSideTool(name) {
     if(!SIDE_TOOLS.includes(name)||sideTool!==name)return;
@@ -1761,7 +1839,7 @@ const App = (() => {
     document.getElementById('tool-sessions').onclick = () => switchTool('sessions');
     document.getElementById('tool-project').onclick = () => switchTool('project');
     document.getElementById('tool-outline').onclick = () => switchTool('outline');
-    document.getElementById('tool-search').onclick = () => { switchTool('search'); if(getTool()==='search')Search.focusDock(); };
+    document.getElementById('tool-search').onclick = () => { switchTool('search'); if(isSidePanelVisible('search'))Search.focusDock(); };
     document.getElementById('tool-git').onclick = () => switchTool('git');
     document.getElementById('tool-bookshelf').onclick = () => switchTool('bookshelf');
     if (window.GitLog) document.getElementById('tool-log').onclick = () => switchTool('log');
@@ -1827,7 +1905,7 @@ const App = (() => {
 
   return {
     init, openFolder, createProject, setRoot, openProject, removeProject, refreshAll, refreshGit, refreshOutline,
-    switchTool, showTool, hideSideTool, closeBrowser, getTool, getPageContext, setTool, backToEditor, setEditorCollapsed, setEditorFullscreen, toggleEditorFullscreen, isEditorFullscreen, syncEditorFullscreenButtons, updateStatusbar, getProjects, knownProjects, toggleSidebar, toggleRightSidebar, showAi, toggleAi, setAiOpen, renderToolStrip, showProjMenu, resetCtxMenu, openProject, LAYOUT, WORKBENCH_LAYOUTS, getWorkbenchLayout, setWorkbenchLayout, resizeColumn, saveColumnWidths,
+    switchTool, showTool, hideSideTool, closeBrowser, getTool, isSidePanelVisible, getPageContext, setTool, backToEditor, setEditorCollapsed, setEditorFullscreen, toggleEditorFullscreen, isEditorFullscreen, syncEditorFullscreenButtons, updateStatusbar, getProjects, knownProjects, toggleSidebar, toggleRightSidebar, showAi, toggleAi, setAiOpen, renderToolStrip, showProjMenu, resetCtxMenu, openProject, LAYOUT, WORKBENCH_LAYOUTS, getWorkbenchLayout, setWorkbenchLayout, resizeColumn, saveColumnWidths,
     get root() { return root; },
     fitName, ftIcon, dirIcon,
     get gitRefreshDelay() { return gitRefreshDelay; },

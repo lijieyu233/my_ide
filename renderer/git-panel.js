@@ -1257,12 +1257,15 @@ const GitPanel = (() => {
 
   // 兼容旧调用：收起面板（再点工具条按钮同效）
   function closeDialog() {
-    if (App.getTool() === 'git') App.switchTool('git');
+    if (App.isSidePanelVisible?.('git') || App.getTool() === 'git') App.switchTool('git');
   }
 
   // ---------- 渲染（面板内容） ----------
   let renderedSignature=null;
   function isPanelHidden() {
+    if (window.App && typeof window.App.isSidePanelVisible === 'function') {
+      return !window.App.isSidePanelVisible('git');
+    }
     if (window.App && typeof window.App.getTool === 'function') {
       return window.App.getTool() !== 'git';
     }
@@ -4540,7 +4543,7 @@ const GitPanel = (() => {
     // 浏览器/依赖图占主区会盖住编辑区：diff 显示前先让位（log 底部停靠不挡，不动）
     if (window.App) {
       const tool = App.getTool();
-      if (tool === 'browser' || (tool === 'tasks' && window.Tasks && Tasks.view === 'dag')) App.backToEditor();
+      if (['browser', 'clipboard', 'quick-launch', 'bookshelf'].includes(tool) || (tool === 'tasks' && window.Tasks && Tasks.view === 'dag')) App.backToEditor();
     }
     const list = Array.isArray(rs) ? rs : [rs];
     const view = document.getElementById('viewer');
@@ -4921,8 +4924,9 @@ const GitPanel = (() => {
   }
   init();
 
-  // 提交工具窗口是否可见（App 处于 git 态；测试环境无 App 时回退查 DOM）
+  // 提交工具窗口是否可见（支持与浏览器/Git 日志等主编辑区工具同时可见；无 App 时回退查 DOM）
   function isOpen() {
+    if (window.App && typeof App.isSidePanelVisible === 'function') return App.isSidePanelVisible('git');
     if (window.App && App.getTool) return App.getTool() === 'git';
     const p = document.getElementById('panel-git');
     return !!p && !p.classList.contains('hidden');

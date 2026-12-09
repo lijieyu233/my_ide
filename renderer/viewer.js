@@ -525,7 +525,7 @@ const Viewer = (() => {
     // 以为编辑没打开（实测截图就是这个现象）。
     if (window.App) {
       const tool = App.getTool();
-      if (tool === 'browser' || tool === 'quick-launch' || tool === 'bookshelf' || tool === 'remote' || (tool === 'tasks' && window.Tasks && Tasks.view === 'dag')) App.backToEditor();
+      if (tool === 'browser' || tool === 'clipboard' || tool === 'quick-launch' || tool === 'bookshelf' || tool === 'remote' || (tool === 'tasks' && window.Tasks && Tasks.view === 'dag')) App.backToEditor();
     }
     recordRecent(path);
     const name = path.split(/[\\/]/).pop();
@@ -618,7 +618,7 @@ const Viewer = (() => {
         if(replace)tabs.splice(tabs.indexOf(old),1,candidate);else tabs.push(candidate);
         if(options.focusRequest)navigationFocus.set(candidate.id,options.focusRequest);
         prepared=null;stage?.remove();stage=null;previewFeedback='';
-        const tool=App.getTool();if(tool==='browser'||tool==='quick-launch'||tool==='bookshelf'||tool==='remote'||tool==='tasks'&&window.Tasks?.view==='dag')App.backToEditor();
+        const tool=App.getTool();if(tool==='browser'||tool==='clipboard'||tool==='quick-launch'||tool==='bookshelf'||tool==='remote'||tool==='tasks'&&window.Tasks?.view==='dag')App.backToEditor();
         activate(tabs.indexOf(candidate),{history:false});recordRecent(path);if(options.reveal!==false)window.Tree?.reveal(path);return {ok:true};
       }catch(e){return fail(String(e.message||e));}
       finally{request.settled=true;if(previewSequence===request.sequence&&!stable())note('预览已取消：'+path+'；当前文档或弹窗已变化，原标签已保留');if(prepared){for(const media of prepared.querySelectorAll('video,audio')){media.pause();media.removeAttribute('src');media.load();}prepared.previewDispose?.();}stage?.remove();if(pendingPreview===request)pendingPreview=null;}
@@ -684,7 +684,7 @@ const Viewer = (() => {
     const target = tabs[i];
     if (!target) return;
     if(target.reader&&paneLayout?.visible)collapsePanes(activePane,true);
-    if (['browser','quick-launch','bookshelf','remote'].includes(window.App?.getTool())) App.backToEditor();
+    if (['browser','clipboard','quick-launch','bookshelf','remote'].includes(window.App?.getTool())) App.backToEditor();
     previewSequence++;previewFeedback='';
     const otherDrawioPane = isDrawio(target.name) && paneLayout?.groups.find(group => group !== activePane && group.tabId === target.id);
     if (otherDrawioPane) {
@@ -789,7 +789,7 @@ const Viewer = (() => {
       previewSequence++;previewFeedback='';
       // 搜索已完成这次懒读取，激活时再读会覆盖选区并抢走搜索焦点。
       candidate.lazy=false;delete candidate.restoreLine;
-      if(window.App&&(['browser','quick-launch','bookshelf','remote'].includes(App.getTool())||App.getTool()==='tasks'&&window.Tasks?.view==='dag'))App.backToEditor();
+      if(window.App&&(['browser','clipboard','quick-launch','bookshelf','remote'].includes(App.getTool())||App.getTool()==='tasks'&&window.Tasks?.view==='dag'))App.backToEditor();
       recordRecent(candidate.path);navigationFocus.set(candidate.id,focusRequest);
       if(currentTab()!==candidate)activate(tabs.indexOf(candidate),{history:false});
       keepTab(candidate);if(window.Tree)Tree.reveal(candidate.path);
