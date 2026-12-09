@@ -612,7 +612,7 @@ function createBwView(tabId) {
     webPreferences: { partition: BROWSER_PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   const wc = view.webContents;
-  browserColorScheme.bind(wc);
+  browserColorScheme.bind(wc, view);
   browserInteractions.bind(wc);
   require('./src/main/browser/browser-context-menu').bind({webContents:wc,Menu,clipboard,getWindow:()=>mainWindow,
     translate:text=>{if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send('browser:translate',text);},
