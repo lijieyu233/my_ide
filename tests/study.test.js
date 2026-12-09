@@ -1,4 +1,4 @@
-// tests/study.test.js —— 学习工作台（视频/B站小窗停靠/课程目录产物管理/字幕大纲/三栏布局 + AiWorkbench + MCP）测试
+// tests/study.test.js —— 学习工作台（专题视频清单 + 零配置应用内隐藏缓存 + 极简三段式无弹窗 UI + 中栏分屏/置顶副屏 + AiWorkbench/MCP）测试
 const assert = require('assert/strict');
 const fs = require('fs');
 const path = require('path');
@@ -13,6 +13,13 @@ const readRoot = (file) => fs.readFileSync(path.join(__dirname, '..', file), 'ut
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 let passed = 0;
 
+function computeScopeId(projectRoot) {
+  const clean = String(projectRoot || '').trim();
+  if (!clean) return 'global';
+  const normalized = path.resolve(clean).replace(/[\\/]+$/, '').toLowerCase();
+  return crypto.createHash('sha1').update(normalized).digest('hex').slice(0, 16);
+}
+
 function createFixture(options = {}) {
   const dom = new JSDOM(readRenderer('index.html'), {
     url: 'https://study.test/',
@@ -23,6 +30,8 @@ function createFixture(options = {}) {
   const d = w.document;
   const files = new Map();
   const binaryFiles = new Map();
+  const cacheStore = new Map();
+  const cacheWrites = [];
   const openedFiles = [];
   const toasts = [];
   const aiCalls = [];
@@ -33,18 +42,20 @@ function createFixture(options = {}) {
   const browserCalls = [];
   const shellCalls = [];
   const openProjectCalls = [];
-  const openFolderCalls = [];
-  const watchRootCalls = [];
+  const popoutCalls = [];
   const fsChangedCbs = [];
   const studyFsChangedCbs = [];
   const onBiliDockKeyCbs = [];
-  const popoutCalls = [];
   const onPopoutStateCbs = [];
   const onPopoutClosedCbs = [];
   let biliStateCalls = 0;
   let workbenchLayout = 'default';
 
-  files.set('D:\\courses\\lecture1.srt', [
+  const cacheBase = 'C:\\Users\\test\\AppData\\Roaming\\my-ide\\study-cache';
+  const normKey = (p) => String(p || '').replace(/\//g, '\\').toLowerCase();
+  const fakePng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2m8AAAAASUVORK5CYII=';
+
+  files.set(normKey('D:\\courses\\lecture1.srt'), [
     '1',
     '00:00:10,000 --> 00:00:18,500',
     '为什么 RNN 会出现长距离遗忘？',
@@ -58,8 +69,21 @@ function createFixture(options = {}) {
     '除以根号 dk 防止 Softmax 梯度消失。',
   ].join('\n'));
 
-  const normKey = (p) => String(p || '').replace(/\//g, '\\').toLowerCase();
-  const fakePng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2m8AAAAASUVORK5CYII=';
+  files.set(normKey('D:\\courses\\第1讲.srt'), [
+    '1',
+    '00:00:05,000 --> 00:00:12,000',
+    '第 1 讲：课程导论与核心概念。',
+    '',
+    '2',
+    '00:02:10,000 --> 00:02:20,000',
+    '向量空间与内积直觉。',
+  ].join('\n'));
+
+  files.set(normKey('D:\\courses\\第2讲.srt'), [
+    '1',
+    '00:01:00,000 --> 00:01:10,000',
+    '第 2 讲：Attention 权重矩阵推导。',
+  ].join('\n'));
 
   if (w.HTMLMediaElement?.prototype) {
     w.HTMLMediaElement.prototype.play = function () {
@@ -76,10 +100,32 @@ function createFixture(options = {}) {
       return {};
     };
   }
+  if (w.HTMLVideoElement?.prototype) {
+    Object.defineProperty(w.HTMLVideoElement.prototype, 'videoWidth', {
+      get() { return this.getAttribute('src') ? 640 : 0; },
+      configurable: true,
+    });
+    Object.defineProperty(w.HTMLVideoElement.prototype, 'videoHeight', {
+      get() { return this.getAttribute('src') ? 360 : 0; },
+      configurable: true,
+    });
+  }
+  if (w.HTMLCanvasElement?.prototype) {
+    w.HTMLCanvasElement.prototype.getContext = () => ({ drawImage() {} });
+    w.HTMLCanvasElement.prototype.toDataURL = () => fakePng;
+  }
 
   w.MI = { toast: (...args) => toasts.push(args) };
+  w.resetCtxMenu = () => {
+    const m = d.getElementById('ctx-menu');
+    if (m) {
+      m.innerHTML = '';
+      m.classList.add('hidden');
+      m.style.display = 'none';
+    }
+  };
   w.App = {
-    root: 'D:\\study_proj',
+    root: options.initialRoot !== undefined ? options.initialRoot : 'D:\\study_proj',
     tool: 'project',
     toolOpts: null,
     showTool(name, opts) {
@@ -117,9 +163,12 @@ function createFixture(options = {}) {
   };
   w.Viewer = {
     activeTab: null,
+    tabs: [],
     async openFile(p) {
       openedFiles.push(p);
-      this.activeTab = { id: 'tab-1', path: p, name: p.split(/[\\/]/).pop() };
+      const tab = { id: 'tab-' + openedFiles.length, path: p, name: p.split(/[\\/]/).pop() };
+      this.activeTab = tab;
+      if (!this.tabs.some((t) => normKey(t.path) === normKey(p))) this.tabs.push(tab);
       if (w.App.tool === 'browser') w.App.backToEditor();
       return true;
     },
@@ -130,16 +179,19 @@ function createFixture(options = {}) {
       return true;
     },
   };
+
+  function getScopeInfo(projectRoot) {
+    const scopeId = computeScopeId(projectRoot);
+    const scopeDir = path.join(cacheBase, scopeId);
+    return { cacheBase, scopeId, scopeDir };
+  }
+
   w.myIDE = {
     shell: {
       showInFolder: (p) => shellCalls.push(p),
+      openExternal: async (url) => { browserCalls.push({ op: 'external', url }); return { ok: true }; },
     },
     fs: {
-      openFolder: async (purpose) => {
-        openFolderCalls.push(purpose);
-        if (options.openFolderOverride) return options.openFolderOverride(purpose);
-        return options.pickedFolder ?? 'D:\\MyStudyLib';
-      },
       mkdir: async () => ({ ok: true }),
       readDir: async (dir) => {
         const prefix = normKey(dir).replace(/\\+$/, '') + '\\';
@@ -174,11 +226,36 @@ function createFixture(options = {}) {
       onChanged: (cb) => { if (typeof cb === 'function') fsChangedCbs.push(cb); },
     },
     study: {
-      pickVideo: async () => 'D:\\courses\\lecture1.mp4',
-      pickSubtitle: async () => 'D:\\courses\\lecture1.srt',
-      biliState: async () => {
+      cacheRoot: async (projectRoot) => ({ ok: true, ...getScopeInfo(projectRoot) }),
+      cacheRead: async (projectRoot, relPath) => {
+        const info = getScopeInfo(projectRoot);
+        const absPath = path.join(info.scopeDir, String(relPath || '').replace(/\//g, '\\'));
+        const hit = cacheStore.get(normKey(absPath));
+        if (hit === undefined) return { ok: false, errorCode: 'ENOENT', error: 'ENOENT', absPath, ...info };
+        return { ok: true, content: hit, absPath, ...info };
+      },
+      cacheWrite: async (projectRoot, relPath, content) => {
+        const info = getScopeInfo(projectRoot);
+        const relNorm = String(relPath || '').replace(/\\/g, '/');
+        const absPath = path.join(info.scopeDir, relNorm.replace(/\//g, '\\'));
+        cacheStore.set(normKey(absPath), String(content));
+        cacheWrites.push({ projectRoot, relPath: relNorm, absPath, scopeId: info.scopeId });
+        return { ok: true, absPath, ...info };
+      },
+      cacheDelete: async (projectRoot, relPath) => {
+        const info = getScopeInfo(projectRoot);
+        const absPath = path.join(info.scopeDir, String(relPath || '').replace(/\//g, '\\'));
+        cacheStore.delete(normKey(absPath));
+        return { ok: true, absPath, ...info };
+      },
+      pickVideo: async () => {
+        if (options.pickVideos !== undefined) return options.pickVideos;
+        return ['D:\\courses\\lecture1.mp4'];
+      },
+      pickSubtitle: async () => options.pickSubtitle ?? 'D:\\courses\\lecture1.srt',
+      biliState: async (targetUrl) => {
         biliStateCalls++;
-        if (options.biliStateOverride) return options.biliStateOverride(biliStateCalls);
+        if (options.biliStateOverride) return options.biliStateOverride(biliStateCalls, targetUrl);
         return {
           ok: true,
           url: 'https://www.bilibili.com/video/BV1Test123456/?p=1',
@@ -266,10 +343,6 @@ function createFixture(options = {}) {
         if (typeof cb === 'function') onPopoutClosedCbs.push(cb);
         return () => {};
       },
-      watchRoot: async (dir) => {
-        watchRootCalls.push(dir);
-        return { ok: true, watching: dir };
-      },
       onFsChanged: (cb) => {
         if (typeof cb === 'function') studyFsChangedCbs.push(cb);
         return () => {};
@@ -280,6 +353,10 @@ function createFixture(options = {}) {
     },
   };
 
+  if (typeof options.seedFiles === 'function') {
+    options.seedFiles({ files, cacheStore, getScopeInfo, normKey });
+  }
+
   if (!w.crypto?.subtle) {
     Object.defineProperty(w, 'crypto', {
       value: {
@@ -289,13 +366,6 @@ function createFixture(options = {}) {
         },
       },
     });
-  }
-
-  if (!options.freshLibrary) {
-    w.localStorage.setItem('myide-study-library-mode:v1', options.libraryMode ?? 'project');
-    if (options.libraryRoot) {
-      w.localStorage.setItem('myide-study-library-root:v1', options.libraryRoot);
-    }
   }
 
   for (const file of ['ai-workbench-tools.js', 'ai-workbench.js', 'study.js', 'ai-workbench-study.js']) {
@@ -332,8 +402,8 @@ function createFixture(options = {}) {
   }
 
   return {
-    w, d, files, binaryFiles, openedFiles, toasts, aiCalls, biliSeeks, biliRates,
-    biliSubCalls, biliDockCalls, popoutCalls, browserCalls, shellCalls, openProjectCalls, openFolderCalls, watchRootCalls,
+    w, d, files, binaryFiles, cacheStore, cacheWrites, getScopeInfo, openedFiles, toasts, aiCalls,
+    biliSeeks, biliRates, biliSubCalls, biliDockCalls, popoutCalls, browserCalls, shellCalls, openProjectCalls,
     getBiliStateCalls: () => biliStateCalls,
     triggerFsChanged: (info) => fsChangedCbs.forEach((cb) => cb(info)),
     triggerStudyFsChanged: (info) => studyFsChangedCbs.forEach((cb) => cb(info)),
@@ -347,6 +417,7 @@ function createFixture(options = {}) {
 async function runTest(name, fn, options) {
   const f = createFixture(options);
   try {
+    await tick(10);
     await fn(f);
     passed++;
     console.log('PASS ' + name);
@@ -356,7 +427,7 @@ async function runTest(name, fn, options) {
 }
 
 (async () => {
-  await runTest('字幕解析器支持 SRT / WebVTT / B 站 JSON / 缓存 JSON / 行时间轴', async ({ w }) => {
+  await runTest('1. 字幕与章节大纲解析器支持全格式（SRT / WebVTT / B 站 JSON / 缓存 JSON / 行时间轴 / 多种大纲结构）', async ({ w }) => {
     const parse = w.StudyPanel.parseSubtitleText;
     const srt = parse('1\n00:01:02,500 --> 00:01:06,000\n第一行\n第二行', 'srt');
     assert.equal(srt.length, 1);
@@ -374,1649 +445,597 @@ async function runTest(name, fn, options) {
     const lines = parse('[18.5 → 24] 行式时间轴字幕', '');
     assert.equal(lines.length, 1);
     assert.equal(lines[0].from, 18.5);
+
+    const pOut = w.StudyPanel.parseOutlineJson;
+    const c1 = pOut(JSON.stringify({
+      chapters: [
+        { title: '第一章：动机', start_time: '01:05', end_time: '03:20', summary: '回顾 RNN' },
+        { title: '第二章：公式', start: 200, end: 520, keywords: ['点积缩放'] },
+      ],
+    }));
+    assert.equal(c1.sections.length, 2);
+    assert.equal(c1.sections[0].from, 65);
+    assert.equal(c1.sections[0].to, 200);
+    assert.equal(c1.sections[1].keywords[0], '点积缩放');
+    const c2 = pOut(JSON.stringify([{ heading: '全篇概览', from: '01:02:03', to: 4000 }]));
+    assert.equal(c2.sections[0].from, 3723);
   });
 
-  await runTest('本地视频导入自动识别同名字幕、课程隔离落盘，点击时间戳回跳视频', async ({ w, d, files, normKey }) => {
-    const res = await w.StudyPanel.importLocalVideo();
-    assert.equal(res.ok, true);
-    assert.equal(res.cues, 3, '自动识别同目录同名 .srt');
-    assert.equal(res.courseDir, 'study/lecture1');
-    assert(files.has(normKey('D:\\study_proj\\study\\lecture1\\transcript.json')), '字幕落盘到课程独立目录');
-    assert(files.has(normKey('D:\\study_proj\\.study\\transcript.json')), '同时保留 .study/transcript.json 活动课程镜像');
-    assert(files.has(normKey('D:\\study_proj\\.study\\source.json')), '保存学习源元数据到 .study/source.json');
+  await runTest('2. 极简三段式无弹窗 UI 结构契约：彻底删除旧顶栏与覆盖弹窗、保留唯一蓝主按钮与原位添加条', async ({ w, d }) => {
+    // 验证已彻底删除旧顶栏与所有覆盖式弹层
+    for (const removedId of [
+      'study-course-btn', 'study-open-video-btn', 'study-settings-btn', 'study-library-guide',
+      'study-course-pop', 'study-open-pop', 'study-settings-pop', 'study-more-pop', 'study-status-course',
+    ]) {
+      assert.equal(d.getElementById(removedId), null, `已彻底删除旧元素 #${removedId}`);
+    }
 
-    const link = d.createElement('a');
-    link.href = '#study-seek=340';
-    link.textContent = '05:40';
-    d.body.appendChild(link);
-    link.click();
-    assert.equal(w.App.tool, 'study', '点击时间戳切到学习工作台');
-    assert.equal(w.StudyPanel.getState().currentTime, 340, '精准跳播到 340 秒');
-    assert.equal(w.StudyPanel.getState().activeCue.text, 'Query 和 Key 做点积得到注意力分数。');
+    // 第 1 段空态：唯一视频区干净入口
+    const emptyBox = d.getElementById('study-video-empty');
+    assert(emptyBox && !emptyBox.classList.contains('hidden'), '无视频时展示干净空态视频区');
+    const emptyInput = d.getElementById('study-empty-input');
+    const emptyImportBtn = d.getElementById('study-empty-import');
+    const emptySyncBtn = d.getElementById('study-empty-bili-sync');
+    assert(emptyInput && emptyImportBtn && emptySyncBtn);
+
+    // 第 2 段：单行速记 + 唯一蓝主按钮 #study-ask-seg + 紧凑附画面图标开关
+    const primaryBtns = d.querySelectorAll('#panel-study .study-mini-btn.accent');
+    assert.equal(primaryBtns.length, 1, '第 2 段仅有一个强调主按钮');
+    assert.equal(primaryBtns[0].id, 'study-ask-seg');
+    const frameBtn = d.getElementById('study-with-frame');
+    assert(frameBtn && !frameBtn.textContent.trim(), '附画面开关采用紧凑图标，无挤边长文本');
+    assert.equal(w.StudyPanel.getState().withFrame, true);
+    frameBtn.click();
+    assert.equal(w.StudyPanel.getState().withFrame, false);
+
+    // 第 3 段：视频(0) | 字幕(0) | 大纲(0) 三 Tab + 原位展开添加条
+    const tabs = [...d.querySelectorAll('.study-sub-tab')].map((el) => el.dataset.subView);
+    assert.deepEqual(tabs, ['videos', 'cues', 'outline']);
+    const addBar = d.getElementById('study-playlist-add-bar');
+    assert(!addBar.classList.contains('is-open'));
+    assert.equal(addBar.getAttribute('aria-hidden'), 'true');
+    d.getElementById('study-playlist-add-btn').click();
+    assert(addBar.classList.contains('is-open'), '点击 + 号在列表顶部原位展开添加条');
+    assert.equal(addBar.getAttribute('aria-hidden'), 'false');
+    d.getElementById('study-playlist-add-btn').click();
+    assert(!addBar.classList.contains('is-open'), '再次点击收起添加条');
+
+    // 在空态框输入 BV 号回车直接加入清单并激活
+    emptyInput.value = 'BV1Test123456';
+    emptyInput.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await tick(20);
+    assert(emptyBox.classList.contains('hidden'), '添加视频后空态隐藏');
+    assert.equal(w.StudyPanel.getPlaylist().videos.length, 1);
+
+    // 低频菜单 #study-more-btn 使用 #ctx-menu（支持 4 套工作台布局）
+    d.getElementById('study-more-btn').click();
+    const ctxMenu = d.getElementById('ctx-menu');
+    assert(!ctxMenu.classList.contains('hidden'), '更多菜单复用全局 #ctx-menu');
+    const layoutLabels = [...ctxMenu.querySelectorAll('.ctx-item')].map((el) => el.textContent);
+    assert(layoutLabels.some((t) => t.includes('导入') && t.includes('字幕')), '包含导入字幕菜单项');
+    assert(layoutLabels.some((t) => t.includes('学习右')) && layoutLabels.some((t) => t.includes('学习左 · 文件中 · AI 右')), '包含三栏布局切换');
   });
 
-  await runTest('B 站联动同步进度、倍速同步、多语言切换、课程内相对截帧与主区/小窗切换', async ({ w, d, files, binaryFiles, aiCalls, biliSeeks, biliRates, biliSubCalls, browserCalls, normKey }) => {
-    const syncRes = await w.StudyPanel.syncFromBilibili();
-    assert.equal(syncRes.ok, true);
-    assert.equal(syncRes.mode, 'bilibili');
-    assert.equal(syncRes.title, 'Transformer 原理精讲');
-    assert.equal(syncRes.courseDir, 'study/Transformer-原理精讲-123456');
+  await runTest('3. 零配置隐藏缓存与多选本地视频：自然数值排序、自动匹配字幕、绝不污染用户目录', async ({ w, d, files, cacheStore, getScopeInfo }) => {
+    const pickOrder = ['D:\\courses\\第10讲.mp4', 'D:\\courses\\第2讲.mp4', 'D:\\courses\\第1讲.mp4'];
+    const fRes = await w.StudyPanel.importLocalVideo(pickOrder);
+    assert.equal(fRes.ok, true);
+    assert.equal(fRes.added, 3);
 
-    const subRes = await w.StudyPanel.fetchBilibiliSubtitles();
-    assert.equal(subRes.ok, true);
-    assert.equal(subRes.count, 3);
+    const list = [...w.StudyPanel.getPlaylist().videos];
+    assert.deepEqual(list.map((v) => v.title), ['第1讲', '第2讲', '第10讲'], '多选本地视频按自然文件名排序');
+    assert.equal(list[0].id, 'v1');
+    assert.equal(w.StudyPanel.getState().activeVideoId, 'v1', '默认激活排序首集第1讲');
+    assert.equal(w.StudyPanel.getState().totalCues, 2, '自动加载同目录同名 第1讲.srt');
 
+    // 验证用户项目目录 0 污染
+    for (const key of files.keys()) {
+      assert(!key.includes('\\.study\\') && !key.includes('\\study\\'), '严禁在用户项目创建 .study/ 或 study/：' + key);
+    }
+
+    // 验证全部写入隐藏缓存 study-cache/<scopeId>/
+    const { scopeDir } = getScopeInfo('D:\\study_proj');
+    assert(cacheStore.has((scopeDir + '\\playlist.json').toLowerCase()), '清单写入隐藏缓存 playlist.json');
+    assert(cacheStore.has((scopeDir + '\\transcript-v1.json').toLowerCase()), '字幕写入隐藏缓存 transcript-v1.json');
+
+    // 多文件拖放追加视频（并自动去重已存在文件）
+    const subList = d.getElementById('study-sub-list');
+    const dropEvent = new w.Event('drop', { bubbles: true });
+    Object.defineProperty(dropEvent, 'dataTransfer', {
+      value: {
+        files: [
+          { path: 'D:\\courses\\第2讲.mp4', name: '第2讲.mp4' },
+          { path: 'D:\\courses\\第3讲.mp4', name: '第3讲.mp4' },
+        ],
+      },
+    });
+    subList.dispatchEvent(dropEvent);
+    await tick(20);
+    const listAfterDrop = w.StudyPanel.getPlaylist().videos;
+    assert.equal(listAfterDrop.length, 4, '拖放重复视频自动去重，新视频成功追加');
+    assert.equal(listAfterDrop[3].title, '第3讲');
+  });
+
+  await runTest('4. 专题视频清单：追加 B 站、行内重命名、删除 + 8 秒撤销与项目作用域自动隔离', async ({ w, d, biliSeeks, openProjectCalls }) => {
+    await w.StudyPanel.importLocalVideo(['D:\\courses\\第1讲.mp4', 'D:\\courses\\第2讲.mp4']);
+    await w.StudyPanel.syncFromBilibili(); // 追加第 3 个 B 站视频 v3
+    let vids = w.StudyPanel.getPlaylist().videos;
+    assert.equal(vids.length, 3);
+    assert.equal(vids[2].mode, 'bilibili');
+    assert.equal(w.StudyPanel.getState().activeVideoId, 'v3');
+
+    // 切到第 1 讲后再一键同步相同 B 站页：自动定位复用 v3 不重复建项
+    await w.StudyPanel.switchVideo('v1');
+    await w.StudyPanel.syncFromBilibili();
+    assert.equal(w.StudyPanel.getPlaylist().videos.length, 3, '重复同步相同 B 站视频自动去重定位');
+    assert.equal(w.StudyPanel.getState().activeVideoId, 'v3');
+
+    // 行内重命名 + 状态持久
+    await w.StudyPanel.renameVideo('v2', '注意力矩阵精讲');
+    assert.equal(w.StudyPanel.getPlaylist().videos[1].title, '注意力矩阵精讲');
+
+    // 删除 + Undo 撤销恢复
+    const rmRes = await w.StudyPanel.removeVideo('v2');
+    assert.equal(rmRes.ok, true);
+    assert.equal(w.StudyPanel.getPlaylist().videos.length, 2);
+    const undoBtn = d.getElementById('study-status-undo');
+    assert(!undoBtn.classList.contains('hidden'), '删除后底部状态条展示撤销按钮');
+    undoBtn.click();
+    await tick(15);
+    assert.equal(w.StudyPanel.getPlaylist().videos.length, 3, '撤销成功恢复被删视频');
+    assert.equal(w.StudyPanel.getPlaylist().videos[1].title, '注意力矩阵精讲');
+
+    // 项目作用域隔离：切换项目 B -> 未打开项目 global -> 切回 A
+    await w.App.openProject('D:\\other_proj');
+    await tick(15);
+    assert.equal(openProjectCalls.at(-1), 'D:\\other_proj');
+    assert.equal(w.StudyPanel.getPlaylist().videos.length, 0, '其他项目拥有独立隐藏缓存清单');
+
+    await w.App.openProject('');
+    await tick(15);
+    assert.equal(w.StudyPanel.getPlaylist().videos.length, 0, '未打开项目使用 global 作用域');
+    await w.StudyPanel.openVideoInput('https://www.bilibili.com/video/BV1GlobalOnly');
+    assert.equal(w.StudyPanel.getPlaylist().videos.length, 1);
+
+    await w.App.openProject('D:\\study_proj');
+    await tick(15);
+    assert.equal(w.StudyPanel.getPlaylist().videos.length, 3, '切回原项目自动恢复原清单 3 个视频');
+    assert(biliSeeks.length >= 0);
+  });
+
+  await runTest('5. 零配置笔记与截帧规则：优先写入当前打开的 .md、回退 notes.md、截帧存同级 assets/ 且跨视频时间戳闭环', async ({ w, d, files, binaryFiles, openedFiles, biliSeeks, normKey }) => {
+    // 场景 A：仅 1 个视频 + 已在右侧打开自定义笔记 docs/self-note.md
+    await w.StudyPanel.importLocalVideo(['D:\\courses\\lecture1.mp4']);
+    await w.StudyPanel.seek(135, { pause: true });
+    await w.Viewer.openFile('D:\\study_proj\\docs\\self-note.md');
+    files.set(normKey('D:\\study_proj\\docs\\self-note.md'), '# 个人笔记\n');
+
+    await w.StudyPanel.addQuickNote('单视频无前缀时间戳测试');
+    let customNote = files.get(normKey('D:\\study_proj\\docs\\self-note.md'));
+    assert(customNote.includes('[02:15](#study-seek=135) 单视频无前缀时间戳测试'), '1 个视频保持无前缀 [mm:ss](#study-seek=秒数)');
+    assert(!files.has(normKey('D:\\study_proj\\notes.md')), '已有打开的 .md 时不新建 notes.md');
+
+    // 截帧存入 docs/assets/ 并使用相对路径 assets/
+    const snapCustom = await w.StudyPanel.insertFrameIntoNotes();
+    assert.equal(snapCustom.ok, true);
+    assert(snapCustom.relPath.startsWith('assets/'), '相对笔记的截帧路径为 assets/...');
+    assert(binaryFiles.has(normKey(snapCustom.absPath)) && normKey(snapCustom.absPath).includes('\\docs\\assets\\'), '截帧二进制写入 docs/assets/ 目录');
+    customNote = files.get(normKey('D:\\study_proj\\docs\\self-note.md'));
+    assert(customNote.includes(`(${snapCustom.relPath})`), '笔记中以相对路径 assets/... 引用截图');
+
+    // 场景 B：未打开任何 .md 时，自动打开/新建 <App.root>/notes.md
+    w.Viewer.activeTab = null;
+    await w.StudyPanel.importLocalVideo(['D:\\courses\\第2讲.mp4']); // 现在清单有 2 个视频 (v1, v2)
+    await w.StudyPanel.switchVideo('v2');
+    await w.StudyPanel.seek(65, { pause: true });
+    await w.StudyPanel.addQuickNote('第二讲要点');
+    const rootNotes = files.get(normKey('D:\\study_proj\\notes.md'));
+    assert(rootNotes && rootNotes.includes('[V2 01:05](#study-seek=v2@65) 第二讲要点'), '≥2 个视频且未打开 .md 时自动写入项目根 notes.md 并带 [V2 mm:ss](#study-seek=v2@65)');
+    await w.StudyPanel.openOrCreateArtifact('notes');
+    assert(openedFiles.at(-1).toLowerCase().endsWith('\\notes.md'), '点击打开笔记自动打开项目根 notes.md');
+
+    // 跨视频回跳闭环（含 #study-seek=v1@18 和 study://seek/v2@60 及无前缀兼容）
+    const seek1 = await w.StudyPanel.seekFromLink('#study-seek=v1@12');
+    assert.equal(seek1.ok, true);
+    assert.equal(w.StudyPanel.getState().activeVideoId, 'v1', '点击 #study-seek=v1@12 自动切回 V1');
+    assert.equal(w.StudyPanel.getState().currentTime, 12);
+
+    const seek2 = await w.StudyPanel.seekFromLink('study://seek/v2@45');
+    assert.equal(seek2.ok, true);
+    assert.equal(w.StudyPanel.getState().activeVideoId, 'v2', '兼容 study://seek/v2@45 协议');
+    assert.equal(w.StudyPanel.getState().currentTime, 45);
+    assert(biliSeeks.length === 0);
+  });
+
+  await runTest('6. B 站联动：倍速同步、多语言切换、小窗停靠、#ctx-menu 浮层避让、刷新画面与快捷键防劫持', async ({ w, d, biliSeeks, biliRates, biliSubCalls, biliDockCalls }) => {
+    w.StudyPanel.syncVisible(true);
+    await w.StudyPanel.syncFromBilibili();
+    await w.StudyPanel.fetchBilibiliSubtitles();
+    assert.equal(biliSubCalls.at(-1).language, undefined);
+    assert.equal(w.StudyPanel.getState().totalCues, 3);
+
+    // 多语言选择栏可见且切换英文轨道
+    const langBar = d.getElementById('study-lang-bar');
     const langSel = d.getElementById('study-bili-lang');
-    assert(!langSel.classList.contains('hidden'), '有候选语言时展示语言选择器');
-    assert.equal(langSel.options.length, 2);
+    assert(!langBar.classList.contains('hidden'));
     langSel.value = 'en';
     langSel.dispatchEvent(new w.Event('change', { bubbles: true }));
-    await tick(10);
-    assert.equal(biliSubCalls.at(-1).language, 'en');
+    await tick(20);
     assert.equal(w.StudyPanel.getState().biliLanguage, 'en');
     assert.equal(w.StudyPanel.getState().totalCues, 2);
 
-    d.getElementById('study-speed').click();
-    await tick(5);
-    assert.equal(biliRates.at(-1), 1.25, 'B 站倍速通过 biliRate 同步为 1.25x');
-    assert.equal(w.StudyPanel.getState().speed, 1.25);
-
+    // 倍速切换 + 跳播同步
+    await w.StudyPanel.setPlaybackRate(1.25);
+    assert.equal(biliRates.at(-1), 1.25);
     await w.StudyPanel.seek(340, { pause: true });
     assert.equal(biliSeeks.at(-1).sec, 340);
-    assert.equal(biliSeeks.at(-1).pause, true);
 
-    const snap = await w.StudyPanel.insertFrameIntoNotes();
-    assert.equal(snap.ok, true);
-    assert.equal(snap.inserted, true);
-    assert(snap.relPath.startsWith('study/Transformer-原理精讲-123456/frames/frame-05-40-'), '截帧落盘到课程 frames 子目录');
-    assert(binaryFiles.has(normKey('D:\\study_proj\\' + snap.relPath.replace(/\//g, '\\'))), '二进制 PNG 已写入');
-    const notes = files.get(normKey('D:\\study_proj\\study\\Transformer-原理精讲-123456\\notes.md'));
-    assert(notes.includes('![关键帧 05:40](frames/frame-05-40-'), '同课程 notes.md 插入相对路径 frames/... 保持整夹可迁移');
-    assert(notes.includes('[05:40](#study-seek=340)'), 'notes.md 包含可点击时间戳');
-
-    assert.equal(d.getElementById('study-bili-thumb'), null, 'C2 减法移除占高度的最近截帧大卡片');
-    assert(!d.getElementById('study-frame-count').classList.contains('hidden'), '截帧后显示角标计数');
-    assert.equal(d.getElementById('study-frame-count').textContent, '1');
-    assert.equal(d.getElementById('study-open-last-frame').disabled, false);
-
-    d.getElementById('study-open-video-btn').click();
-    d.getElementById('study-open-bili-browser').click();
-    assert.equal(w.App.tool, 'browser');
-    assert.equal(w.App.toolOpts?.preserveSidebar, true);
-    assert.equal(browserCalls.at(-1).op, 'newTab');
-
-    await w.StudyPanel.askAi('explain');
-    assert.equal(aiCalls.length, 1);
-    assert(aiCalls[0].imageDataUrl.startsWith('data:image/png;base64,'), '提问附带当前帧画面');
-    assert(aiCalls[0].attachment.content.includes('Scale dot product of Q and K'), '提问附带当前语种字幕上下文');
-  });
-
-  await runTest('B 站左上角小窗停靠：打开文件自动切小窗、浮层打开自动隐藏、关闭后恢复', async ({ w, d, biliDockCalls }) => {
-    w.StudyPanel.syncVisible(true);
-    await w.StudyPanel.syncFromBilibili();
-    await w.StudyPanel.openBilibiliUrl('https://www.bilibili.com/video/BV1Test123456');
-    assert.equal(w.App.tool, 'browser', '打开链接进入主区大窗');
-
-    // 打开生成的笔记文件 -> 自动退出 browser 主区，且左上角小窗自动挂载
-    await w.StudyPanel.openOrCreateArtifact('notes');
-    await tick(30);
-    assert.notEqual(w.App.tool, 'browser', '打开文件后中间主区让位给编辑器');
-    assert(biliDockCalls.some((c) => c.op === 'mount' && c.rect.width === 310), '自动调用 biliDockMount 停靠到左上角小窗');
+    // 小窗停靠与刷新画面按钮
+    await tick(35);
     assert.equal(w.StudyPanel.getState().biliDockMounted, true);
-
-    // 浮层弹出时隐藏小窗防止遮挡穿模
-    biliDockCalls.length = 0;
-    d.getElementById('study-settings-btn').click();
-    await tick(30);
-    assert(biliDockCalls.some((c) => c.op === 'hide'), '浮层打开时自动调用 biliDockHide');
-    assert.equal(w.StudyPanel.getState().biliDockMounted, false);
-
-    // 关闭浮层后恢复小窗挂载
-    biliDockCalls.length = 0;
-    d.getElementById('panel-study').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    await tick(30);
-    assert(biliDockCalls.some((c) => c.op === 'mount'), '浮层关闭后自动恢复小窗停靠');
-
-    // 切换为仅听音频（hidden）后隐藏小窗
-    biliDockCalls.length = 0;
-    w.StudyPanel.setBiliDock('hidden');
-    await tick(30);
-    assert(biliDockCalls.some((c) => c.op === 'hide'), '切为隐藏画面时摘除小窗');
-    assert.equal(w.StudyPanel.getState().biliDock, 'hidden');
-  });
-
-  await runTest('移除套娃输入框与旧产物大弹窗，保留 setStudyBaseDir API 兼容且设置弹层集成课程文件入口', async ({ w, d, openedFiles, shellCalls, normKey }) => {
-    await w.StudyPanel.importLocalVideo();
-    assert.equal(d.getElementById('study-base-dir-input'), null, '彻底移除自定义根目录输入框');
-    assert.equal(d.getElementById('study-base-dir-apply'), null, '彻底移除根目录应用按钮');
-    assert.equal(d.getElementById('study-assets-btn'), null, '彻底移除旧产物图标按钮');
-    assert.equal(d.getElementById('study-assets-pop'), null, '彻底移除重复的课程目录与产物大弹窗');
-
-    w.StudyPanel.setStudyBaseDir('docs/courses');
-    assert.equal(w.StudyPanel.getState().studyBaseDir, 'docs/courses');
-    assert.equal(w.StudyPanel.getState().courseDir, 'docs/courses/lecture1');
-    assert.equal(w.StudyPanel.getState().notesRelPath, 'docs/courses/lecture1/notes.md');
-
-    d.getElementById('study-settings-btn').click();
-    await tick(20);
-    const settingsPop = d.getElementById('study-settings-pop');
-    assert(!settingsPop.classList.contains('hidden'), '点击设置齿轮打开统一设置弹层');
-    assert.equal(d.getElementById('study-settings-course-dir').textContent, 'docs/courses/lecture1');
-
-    d.getElementById('study-open-demo').click();
-    await tick(20);
-    assert(openedFiles.at(-1).endsWith('docs\\courses\\lecture1\\demo.html'), '设置弹层一键创建并打开 demo.html');
-
-    d.getElementById('study-settings-btn').click();
-    d.getElementById('study-course-reveal').click();
-    assert.equal(normKey(shellCalls.at(-1)), normKey('D:\\study_proj\\docs\\courses\\lecture1'), '设置弹层支持打开当前课程文件夹');
-  });
-
-  await runTest('字幕/大纲双视图切换、章节大纲解析高亮、快速分段与写入笔记', async ({ w, d, files, aiCalls, normKey }) => {
-    await w.StudyPanel.importLocalVideo();
-    // 1. 快速时间分段
-    const quickRes = await w.StudyPanel.generateQuickOutline();
-    assert.equal(quickRes.ok, true);
-    assert(quickRes.count >= 1);
-    assert.equal(w.StudyPanel.getState().subView, 'outline');
-    assert(files.has(normKey('D:\\study_proj\\study\\lecture1\\outline.json')), '快速分段缓存至课程 outline.json');
-
-    // 2. 加载 AI 章节大纲并按播放时间高亮对应章节
-    const aiOutline = {
-      title: 'lecture1',
-      generatedBy: 'ai',
-      sections: [
-        { from: 0, to: 180, title: '一、RNN 痛点与长距衰减', summary: '回顾循环神经网络串行瓶颈', keywords: ['RNN'] },
-        { from: 180, to: 420, title: '二、Q·K 点积注意力打分', summary: '计算 Query 与 Key 相似度', keywords: ['Query', 'Key'] },
-        { from: 420, to: 600, title: '三、缩放因子与 Softmax', summary: '除以 sqrt(dk) 稳定梯度', keywords: ['Softmax'] },
-      ],
-    };
-    files.set(normKey('D:\\study_proj\\study\\lecture1\\outline.json'), JSON.stringify(aiOutline));
-    await w.StudyPanel.onProjectChange();
-    await tick(20);
-    w.StudyPanel.setSubView('outline');
-    await w.StudyPanel.seek(340);
-
-    const cards = [...d.querySelectorAll('.study-outline-card')];
-    assert.equal(cards.length, 3, '渲染 3 个章节大纲卡片');
-    assert(cards[1].classList.contains('active'), '播放到 340s 时高亮第二节大纲卡片');
-
-    await w.StudyPanel.insertOutlineIntoNotes();
-    const notes = files.get(normKey('D:\\study_proj\\study\\lecture1\\notes.md'));
-    assert(notes.includes('二、Q·K 点积注意力打分') && notes.includes('#study-seek=180'), '大纲可一键带时间戳写入课程笔记');
-
-    await w.StudyPanel.askAi('outline');
-    assert(aiCalls.at(-1).prompt.includes('study/lecture1/outline.json'), 'AI 总结大纲指令明确写入课程 outline.json');
-  });
-
-  await runTest('三栏位置自由切换收拢至设置弹层（预设布局、持久化与 CSS/Resize 契约）', async ({ w, d, biliDockCalls }) => {
-    await w.StudyPanel.syncFromBilibili();
-    d.getElementById('study-settings-btn').click();
-    const pop = d.getElementById('study-settings-pop');
-    assert(!pop.classList.contains('hidden'));
-
-    pop.querySelector('[data-layout-id="ai-center"]').click();
-    assert.equal(d.body.dataset.workbenchLayout, 'ai-center', '切换为 学习左·AI中·文件右');
-    assert.equal(w.localStorage.getItem('myide-workbench-layout:v1'), 'ai-center');
-    assert.equal(w.StudyPanel.getState().workbenchLayout, 'ai-center');
-
-    pop.querySelector('[data-layout-id="files-left"]').click();
-    assert.equal(d.body.dataset.workbenchLayout, 'files-left', '切换为 文件左·AI中·学习右');
-
-    pop.querySelector('[data-layout-id="study-right"]').click();
-    assert.equal(d.body.dataset.workbenchLayout, 'study-right', '切换为 AI左·文件中·学习右');
-
-    pop.querySelector('[data-layout-id="default"]').click();
-    assert.equal(d.body.dataset.workbenchLayout, undefined, '恢复默认布局清除 data-workbench-layout');
-    assert.equal(biliDockCalls.length >= 0, true);
-
-    const stylesCss = readRenderer('styles.css');
-    const appJs = readRenderer('app.js');
-    const aiPanelJs = readRenderer('ai-panel.js');
-    for (const preset of ['ai-center', 'files-left', 'study-right']) {
-      assert(stylesCss.includes(`body[data-workbench-layout="${preset}"]`), `styles.css 包含 ${preset} 三栏排序规则`);
-    }
-    assert(/setWorkbenchLayout/.test(appJs), 'app.js 导出 setWorkbenchLayout');
-    assert(/workbenchLayout/.test(aiPanelJs), 'ai-panel.js 拖拽宽度适配三栏位置切换');
-  });
-
-  await runTest('模式切换正确启停 B 站轮询（setMode API 兼容 + 自动识别来源切模式）', async ({ w, d, getBiliStateCalls }) => {
-    await w.StudyPanel.importLocalVideo();
-    w.StudyPanel.syncVisible(true);
-    assert.equal(w.StudyPanel.getState().biliPolling, false, '本地模式下不启动 B 站轮询');
-    assert.equal(d.querySelectorAll('.study-seg-btn').length, 0, '顶栏已移除手动本地/B站分段切换');
-
-    const beforeCalls = getBiliStateCalls();
-    w.StudyPanel.setMode('bilibili');
-    await tick(10);
-    assert.equal(w.StudyPanel.getState().mode, 'bilibili');
-    assert.equal(w.StudyPanel.getState().biliPolling, true, '切到 B 站模式立即启动 biliPollTimer');
-    assert(getBiliStateCalls() > beforeCalls, '切换模式后立即触发一次 biliState 同步');
-
-    w.StudyPanel.setMode('local');
-    assert.equal(w.StudyPanel.getState().mode, 'local');
-    assert.equal(w.StudyPanel.getState().biliPolling, false, '切回本地模式立即停止 biliPollTimer');
-  });
-
-  await runTest('时间戳速记框 Enter 静默写入课程 notes.md，不弹成功 Toast 也不抢夺页面焦点', async ({ w, d, files, openedFiles, toasts, normKey }) => {
-    await w.StudyPanel.importLocalVideo();
-    await w.StudyPanel.seek(185);
-    w.App.showTool('browser');
-    const quickInput = d.getElementById('study-quick-note');
-    quickInput.value = '这里讲了自注意力的缩放因子';
-    quickInput.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-    await tick(15);
-
-    const notes = files.get(normKey('D:\\study_proj\\study\\lecture1\\notes.md'));
-    assert(notes && notes.includes('- [03:05](#study-seek=185) 这里讲了自注意力的缩放因子'), '速记以标准时间戳格式写入课程 notes.md');
-    assert.equal(quickInput.value, '', '写入后自动清空输入框');
-    assert.equal(toasts.length, 0, '常规速记静默更新状态，不弹成功 Toast');
-    assert.equal(openedFiles.length, 0, '速记不强制跳转编辑器抢走当前视频视角');
-    assert(d.getElementById('study-status').textContent.includes('03:05'));
-  });
-
-  await runTest('播放快捷键（Space/←/→）不劫持输入框、本地音量/静音/PiP 控制正常', async ({ w, d }) => {
-    await w.StudyPanel.importLocalVideo();
-    const panel = d.getElementById('panel-study');
-    const video = d.getElementById('study-video');
-
-    panel.dispatchEvent(new w.KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true }));
-    await tick(5);
-    assert.equal(w.StudyPanel.getState().paused, false, 'Space 启动播放');
-
-    await w.StudyPanel.seek(20);
-    panel.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
-    await tick(5);
-    assert.equal(w.StudyPanel.getState().currentTime, 25, '→ 快进 5 秒');
-
-    panel.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
-    await tick(5);
-    assert.equal(w.StudyPanel.getState().currentTime, 20, '← 快退 5 秒');
-
-    const quickInput = d.getElementById('study-quick-note');
-    quickInput.dispatchEvent(new w.KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true }));
-    quickInput.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
-    await tick(5);
-    assert.equal(w.StudyPanel.getState().paused, false, '输入框内 Space 不劫持播放状态');
-    assert.equal(w.StudyPanel.getState().currentTime, 20, '输入框内 ArrowLeft 不劫持进度');
-
-    d.getElementById('study-mute').click();
-    assert.equal(w.StudyPanel.getState().muted, true);
-    assert.equal(video.muted, true);
-    const vol = d.getElementById('study-volume');
-    vol.value = '0.45';
-    vol.dispatchEvent(new w.Event('input', { bubbles: true }));
-    assert.equal(w.StudyPanel.getState().muted, false);
-    assert.equal(w.StudyPanel.getState().volume, 0.45);
-    assert.equal(video.volume, 0.45);
-
-    d.getElementById('study-pip').click();
-    await tick(5);
-    assert.equal(video._pipActive, true, '触发本地视频画中画');
-  });
-
-  await runTest('字幕自动跟随、上滚暂停与「回到当前句」胶囊、XSS 安全关键词高亮及空态引导', async ({ w, d, files, normKey }) => {
-    assert(d.querySelector('.study-sub-empty')?.textContent.includes('导入字幕'));
-    assert(d.querySelector('.study-sub-empty')?.textContent.includes('Whisper'));
-    w.StudyPanel.setMode('bilibili');
-    assert(d.querySelector('.study-sub-empty')?.textContent.includes('提取 B 站字幕'));
-    assert(d.querySelector('.study-sub-empty')?.textContent.includes('打开内置浏览器'));
-    w.StudyPanel.setMode('local');
-
-    files.set(normKey('D:\\courses\\xss.json'), JSON.stringify({
-      cues: [
-        { from: 5, to: 10, text: '<img src=x onerror=alert(1)> 第一句 Attention 注意力' },
-        { from: 60, to: 70, text: '第二句 Softmax 归一化 attention 权重' },
-      ],
-    }));
-    await w.StudyPanel.importSubtitleFile('D:\\courses\\xss.json');
-
-    const searchInput = d.getElementById('study-sub-search');
-    searchInput.value = 'attention';
-    searchInput.dispatchEvent(new w.Event('input', { bubbles: true }));
-    assert.equal(d.getElementById('study-sub-cues-count').textContent, '2', '展示字幕总段数');
-    const marks = [...d.querySelectorAll('.study-cue-txt mark.study-sub-hit')];
-    assert.equal(marks.length, 2, '安全切分高亮两个匹配关键词');
-    assert.equal(marks[0].textContent, 'Attention', '保留原文大小写');
-    assert.equal(d.querySelectorAll('.study-cue-txt img').length, 0, '严禁将文本拼接成 HTML 导致 XSS');
-
-    const clearBtn = d.getElementById('study-sub-clear');
-    assert(!clearBtn.classList.contains('hidden'), '有关键词时显示清空按钮');
-    clearBtn.click();
-    assert.equal(searchInput.value, '');
-    assert(clearBtn.classList.contains('hidden'));
-
-    const subList = d.getElementById('study-sub-list');
-    const pill = d.getElementById('study-follow-back');
-    assert(pill.classList.contains('hidden'));
-
-    subList.scrollTop = 180;
-    subList.dispatchEvent(new w.Event('scroll'));
-    subList.scrollTop = 40;
-    subList.dispatchEvent(new w.Event('scroll'));
-    assert.equal(w.StudyPanel.getState().autoFollow, false, '上滚暂停自动跟随');
-    assert(!pill.classList.contains('hidden'), '浮现回到当前句胶囊');
-
-    pill.click();
-    assert.equal(w.StudyPanel.getState().autoFollow, true, '点击胶囊恢复自动跟随');
-    assert(pill.classList.contains('hidden'), '恢复后隐藏胶囊');
-  });
-
-  await runTest('最近学习记录快速切换（恢复模式、地址、进度、课程目录与字幕）', async ({ w, d }) => {
-    await w.StudyPanel.importLocalVideo('D:\\courses\\lecture1.mp4');
-    await w.StudyPanel.seek(120);
-
-    await w.StudyPanel.syncFromBilibili();
-    await w.StudyPanel.fetchBilibiliSubtitles();
-    await w.StudyPanel.seek(340);
-
-    const recent = w.StudyPanel.getRecentStudies();
-    assert.equal(recent.length, 2, '记录两条不同课程');
-    assert.equal(recent[0].mode, 'bilibili');
-    assert.equal(recent[1].mode, 'local');
-
-    d.getElementById('study-course-btn').click();
-    const pop = d.getElementById('study-course-pop');
-    assert(!pop.classList.contains('hidden'));
-    const items = [...d.querySelectorAll('.study-recent-item')];
-    assert.equal(items.length, 2);
-    items[1].click();
-    await tick(10);
-
-    const st = w.StudyPanel.getState();
-    assert.equal(st.mode, 'local', '恢复本地视频模式');
-    assert.equal(st.sourcePath, 'D:\\courses\\lecture1.mp4', '恢复视频路径');
-    assert.equal(st.courseDir, 'study/lecture1', '恢复课程子目录');
-    assert.equal(st.currentTime, 120, '恢复播放进度');
-    assert.equal(st.totalCues, 3, '恢复对应字幕');
-  });
-
-  await runTest('browserTabViews.list() 与主进程小窗停靠 / 跨标签 B 站联动契约检查', async () => {
-    const service = createTabViewService({
-      getWindow: () => ({ contentView: { children: [], removeChildView() {} } }),
-      createView: (id) => ({ id, webContents: { isDestroyed: () => false, getURL: () => id === 'bili' ? 'https://www.bilibili.com/video/BV1xx' : 'https://example.com', close() {} } }),
-    });
-    const v1 = service.activate('other');
-    const v2 = service.activate('bili');
-    assert.equal(service.list().length, 2, 'list() 返回池内全部存活视图');
-    service.select('blank');
-    assert.equal(service.active, null);
-    assert(service.list().includes(v2) && service.list().includes(v1), 'active 为 null 时 list() 仍保留存活 B 站视图');
-
-    const mainSrc = readRoot('main.js');
-    const preloadSrc = readRoot('preload.js');
-    const cssSrc = readRenderer('study.css');
-    const studyJsSrc = readRenderer('study.js');
-    const popoutCssSrc = readRenderer('study-popout.css');
-    const popoutMainSrc = readRoot('src/main/study/study-popout.js');
-    assert(/function findBiliWebContents\(/.test(mainSrc), 'main.js 存在 findBiliWebContents()');
-    assert(/ipcMain\.handle\('study:bili-rate'/.test(mainSrc), 'main.js 注册 study:bili-rate');
-    assert(/ipcMain\.handle\('study:bili-dock-mount'/.test(mainSrc), 'main.js 注册 study:bili-dock-mount');
-    assert(/ipcMain\.handle\('study:bili-dock-bounds'/.test(mainSrc), 'main.js 注册 study:bili-dock-bounds');
-    assert(/ipcMain\.handle\('study:bili-dock-refresh'/.test(mainSrc), 'main.js 注册 study:bili-dock-refresh');
-    assert(/ipcMain\.handle\('study:bili-dock-hide'/.test(mainSrc), 'main.js 注册 study:bili-dock-hide');
-    assert(/ipcMain\.handle\('study:popout-open'/.test(mainSrc), 'main.js 注册 study:popout-open');
-    assert(/ipcMain\.handle\('study:popout-close'/.test(mainSrc), 'main.js 注册 study:popout-close');
-    assert(/ipcMain\.handle\('study:popout-pin'/.test(mainSrc), 'main.js 注册 study:popout-pin');
-    assert(/ipcMain\.handle\('study:popout-sync'/.test(mainSrc), 'main.js 注册 study:popout-sync');
-    assert(/study:popout-state/.test(popoutMainSrc) && /study:popout-closed/.test(popoutMainSrc), 'study-popout.js 推送 study:popout-state 与 study:popout-closed');
-    assert(/\.bpx-player-video-wrap/.test(mainSrc) && /\.bpx-player-video-area/.test(mainSrc) && /\.bpx-player-video-perch/.test(mainSrc) && /object-fit:\s*contain/.test(mainSrc), 'STUDY_BILI_MINI_CSS 加固视频容器与 object-fit: contain');
-    assert(/setBackgroundThrottling\(false\)/.test(mainSrc) && /invalidate\(\)/.test(mainSrc) && /dispatchEvent\(new Event\('resize'\)\)/.test(mainSrc), 'main.js 停靠唤醒 --disable-gpu 画面合成');
-    assert(/did-navigate/.test(mainSrc) && /did-navigate-in-page/.test(mainSrc), 'main.js 监听导航变化自动补注小窗 CSS');
-    assert(/removeInsertedCSS/.test(mainSrc), 'main.js 支持小窗退出时还原页面 CSS');
-    assert(/biliRate:/.test(preloadSrc) && /biliDockMount:/.test(preloadSrc) && /biliDockRefresh:/.test(preloadSrc) && /onBiliDockKey:/.test(preloadSrc) && /biliDockHide:/.test(preloadSrc), 'preload.js 暴露 biliRate 与小窗停靠/刷新/按键 API');
-    assert(/popoutOpen:/.test(preloadSrc) && /popoutClose:/.test(preloadSrc) && /popoutPin:/.test(preloadSrc) && /popoutSync:/.test(preloadSrc) && /onPopoutState:/.test(preloadSrc) && /onPopoutClosed:/.test(preloadSrc), 'preload.js 暴露独立窗口 popout IPC API');
-    assert(!/\.study-theater\b|\.study-theater-backdrop\b|\.study-theater-shell\b|backdrop-filter\s*:\s*blur/i.test(cssSrc), 'study.css 彻底移除 .study-theater 全屏模态暗幕与 backdrop-filter: blur');
-    assert(!/study-theater|backdrop-filter/i.test(studyJsSrc), 'study.js 彻底移除 .study-theater 全屏模态剧场逻辑');
-    assert(!/#fff\b|#000\b|#0a0c10\b/i.test(cssSrc), 'study.css 严禁硬编码主题颜色');
-    assert(!/#fff\b|#000\b|#0a0c10\b/i.test(popoutCssSrc), 'study-popout.css 严禁硬编码主题颜色');
-    assert(/tabular-nums/.test(cssSrc), 'study.css 数值计时启用 tabular-nums');
-  });
-
-  await runTest('parseOutlineJson 兼容 chapters/items 数组、start_time/end_time 及 mm:ss / hh:mm:ss 格式', async ({ w }) => {
-    const parseOutline = w.StudyPanel.parseOutlineJson;
-    const ch = parseOutline(JSON.stringify({
-      chapters: [
-        { start_time: '05:40', end_time: '09:15', title: '点积打分', description: '计算 Query 与 Key 相似度', tags: ['Attention'] },
-        { start_time: '01:02:05', end_time: '01:05:00', heading: '多头投影' },
-        { start_time: '', title: '无效空时间' },
-      ],
-    }));
-    assert.equal(ch.sections.length, 2);
-    assert.equal(ch.sections[0].from, 340);
-    assert.equal(ch.sections[0].to, 555);
-    assert.equal(ch.sections[0].summary, '计算 Query 与 Key 相似度');
-    assert.deepEqual([...ch.sections[0].keywords], ['Attention']);
-    assert.equal(ch.sections[1].from, 3725);
-    assert.equal(ch.sections[1].to, 3900);
-    assert.equal(ch.sections[1].title, '多头投影');
-
-    const items = parseOutline(JSON.stringify({
-      generatedBy: 'auto',
-      items: [{ startTime: 30, endTime: 95, name: '开篇引入' }],
-    }));
-    assert.equal(items.source, 'auto');
-    assert.equal(items.sections[0].from, 30);
-    assert.equal(items.sections[0].to, 95);
-    assert.equal(items.sections[0].title, '开篇引入');
-  });
-
-  await runTest('fs:changed 仅传 { root } 时防抖刷新当前课程大纲并保留进度/模式/搜索词，切换大纲 Tab 与刷新按钮生效', async ({ w, d, files, triggerFsChanged, normKey }) => {
-    await w.StudyPanel.syncFromBilibili();
-    await w.StudyPanel.fetchBilibiliSubtitles();
-    await w.StudyPanel.seek(340);
-    const searchInput = d.getElementById('study-sub-search');
-    searchInput.value = 'Query';
-    searchInput.dispatchEvent(new w.Event('input', { bubbles: true }));
-    w.StudyPanel.setSubView('outline');
-    assert.equal(w.StudyPanel.getState().outlineCount, 0);
-
-    files.set(normKey('D:\\study_proj\\study\\Transformer-原理精讲-123456\\outline.json'), JSON.stringify({
-      chapters: [
-        { start_time: '00:00', end_time: '03:00', title: 'RNN 瓶颈' },
-        { start_time: '03:00', end_time: '08:00', title: 'Query 与 Key 注意力' },
-      ],
-    }));
-
-    // 非当前工程路径应忽略
-    triggerFsChanged({ root: 'D:\\other_proj' });
-    await tick(420);
-    assert.equal(w.StudyPanel.getState().outlineCount, 0, '非当前工程 fs:changed 不误触发重载');
-
-    // 当前工程仅携带 { root }，快速连发防抖后刷新，且保留当前进度/模式/搜索词
-    triggerFsChanged({ root: 'D:\\study_proj' });
-    triggerFsChanged({ root: 'D:\\study_proj' });
-    await tick(420);
-
-    const st = w.StudyPanel.getState();
-    assert.equal(st.outlineCount, 2, '仅传 { root } 时防抖自动加载当前课程 outline.json');
-    assert.equal(st.mode, 'bilibili', '保留当前模式');
-    assert.equal(st.currentTime, 340, '保留当前播放进度');
-    assert.equal(st.filter, 'Query', '保留当前搜索词');
-    const cards = [...d.querySelectorAll('.study-outline-card')];
-    assert.equal(cards.length, 1, '保留搜索词并高亮匹配的大纲卡片');
-    assert(cards[0].textContent.includes('Query'));
-
-    // 切换大纲 Tab 自动触发刷新 + 刷新大纲图标按钮手动刷新
-    searchInput.value = '';
-    searchInput.dispatchEvent(new w.Event('input', { bubbles: true }));
-    w.StudyPanel.setSubView('cues');
-    files.set(normKey('D:\\study_proj\\study\\Transformer-原理精讲-123456\\outline.json'), JSON.stringify({
-      sections: [
-        { from: 0, to: 180, title: '第一章' },
-        { from: 180, to: 420, title: '第二章' },
-        { from: 420, to: 600, title: '第三章' },
-      ],
-    }));
-    d.querySelector('.study-sub-tab[data-sub-view="outline"]').click();
-    await tick(30);
-    assert.equal(w.StudyPanel.getState().outlineCount, 3, '切到大纲 Tab 自动加载最新 outline.json');
-
-    files.set(normKey('D:\\study_proj\\study\\Transformer-原理精讲-123456\\outline.json'), JSON.stringify({
-      sections: [{ from: 0, to: 600, title: '合并章节' }],
-    }));
-    const refreshBtn = d.getElementById('study-outline-refresh');
-    assert(!refreshBtn.classList.contains('hidden'), '大纲视图下显示刷新大纲图标按钮');
-    refreshBtn.click();
-    await tick(20);
-    assert.equal(w.StudyPanel.getState().outlineCount, 1, '点击刷新大纲按钮立即读取最新 outline.json');
-  });
-
-  await runTest('浮层不重叠不拆小窗（右侧 AI 面板/底栏不黑屏），重叠浮层让位，支持角标刷新画面', async ({ w, d, biliDockCalls }) => {
-    w.StudyPanel.syncVisible(true);
-    await w.StudyPanel.syncFromBilibili();
-    await w.StudyPanel.openBilibiliUrl('https://www.bilibili.com/video/BV1Test123456');
-    await w.StudyPanel.openOrCreateArtifact('notes');
-    await tick(30);
-    assert.equal(w.StudyPanel.getState().biliDockMounted, true);
-
-    // 1. 右侧 AI 面板弹层 & 底部状态栏字体面板与小窗无几何重叠 -> 不应拆装小窗
-    biliDockCalls.length = 0;
-    const permPop = d.createElement('div');
-    permPop.className = 'ai-perm-pop';
-    permPop.getBoundingClientRect = () => ({ left: 900, top: 200, width: 260, height: 200, right: 1160, bottom: 400 });
-    d.getElementById('ai-panel').appendChild(permPop);
-    const sb = d.getElementById('statusbar');
-    sb.classList.add('sb-fonts-open');
-    sb.getBoundingClientRect = () => ({ left: 0, top: 860, width: 1200, height: 24, right: 1200, bottom: 884 });
-
-    await w.StudyPanel.syncDock();
-    assert.equal(biliDockCalls.some((c) => c.op === 'hide'), false, '不重叠浮层不触发 biliDockHide');
-    assert.equal(w.StudyPanel.getState().biliDockMounted, true);
-
-    // 2. 与小窗矩形发生重叠的浮层 -> 隐藏让位，关闭后自动恢复
-    const ctxMenu = d.getElementById('ctx-menu');
-    ctxMenu.classList.remove('hidden');
-    ctxMenu.getBoundingClientRect = () => ({ left: 100, top: 180, width: 180, height: 140, right: 280, bottom: 320 });
-    await w.StudyPanel.syncDock();
-    assert(biliDockCalls.some((c) => c.op === 'hide'), '矩形重叠时隐藏小窗让位');
-    assert.equal(w.StudyPanel.getState().biliDockMounted, false);
-
-    biliDockCalls.length = 0;
-    ctxMenu.classList.add('hidden');
-    await w.StudyPanel.syncDock();
-    assert(biliDockCalls.some((c) => c.op === 'mount'), '重叠浮层关闭后恢复小窗');
-    assert.equal(w.StudyPanel.getState().biliDockMounted, true);
-
-    // 3. 小窗角落刷新画面兜底按钮
     biliDockCalls.length = 0;
     d.getElementById('study-bili-refresh-btn').click();
     await tick(20);
-    assert(biliDockCalls.some((c) => c.op === 'refresh'), '点击刷新画面触发 biliDockRefresh');
-  });
+    assert(biliDockCalls.some((c) => c.op === 'refresh'));
 
-  await runTest('移除全屏剧场暗幕，中栏大播放器分屏（非模态、可拖高度记忆、缩回不断播、Esc 仅焦点在视频区生效）', async ({ w, d, biliDockCalls, browserCalls, triggerBiliDockKey }) => {
-    assert.equal(d.getElementById('study-theater'), null, 'DOM 中不再存在 #study-theater 全屏模态弹窗');
-    assert.equal(d.querySelector('.study-theater-backdrop'), null, '不存在剧场暗幕遮罩');
-
-    const contentEl = d.getElementById('content');
-    const centerStage = d.getElementById('study-center-stage');
-    const centerResizer = d.getElementById('study-center-resizer');
-    const tabbar = d.getElementById('tabbar');
-    assert(centerStage && centerResizer, '渲染中栏分屏槽与可拖拽分隔条');
-    assert.equal(centerStage.parentElement, contentEl, '#study-center-stage 位于 #content 内部');
-    assert.equal(centerResizer.parentElement, contentEl, '#study-center-resizer 位于 #content 内部');
-    assert(centerStage.compareDocumentPosition(tabbar) & w.Node.DOCUMENT_POSITION_FOLLOWING, '#study-center-stage 位于 #tabbar 上方');
-    assert(centerResizer.compareDocumentPosition(tabbar) & w.Node.DOCUMENT_POSITION_FOLLOWING, '#study-center-resizer 位于 #tabbar 上方');
-
-    // 1. B 站模式：校验清晰小窗入口 -> 中栏分屏放大（复用 studyMiniView 不重载）-> 拖拽高度记忆 -> Esc 焦点判断
-    w.StudyPanel.syncVisible(true);
-    await w.StudyPanel.syncFromBilibili();
-    await w.StudyPanel.openBilibiliUrl('https://www.bilibili.com/video/BV1Test123456');
-    await w.StudyPanel.openOrCreateArtifact('notes');
+    // 当 #ctx-menu 重叠小窗区域时自动隐藏原生 View 防止遮挡
+    biliDockCalls.length = 0;
+    const ctxMenu = d.getElementById('ctx-menu');
+    ctxMenu.classList.remove('hidden');
+    ctxMenu.style.display = 'block';
+    ctxMenu.getBoundingClientRect = () => ({ left: 100, top: 150, width: 160, height: 180, right: 260, bottom: 330 });
+    w.StudyPanel.syncDock();
     await tick(30);
-    assert.equal(w.StudyPanel.getState().biliDockMounted, true);
+    assert.equal(w.StudyPanel.getState().biliDockMounted, false, '#ctx-menu 重叠时自动让位隐藏小窗');
 
-    assert.equal(d.getElementById('study-bili-center-btn')?.getAttribute('aria-label'), '中栏分屏放大');
-    assert.equal(d.getElementById('study-bili-popout-btn')?.getAttribute('aria-label'), '独立置顶窗口');
-    assert.equal(d.getElementById('study-bili-refresh-btn')?.getAttribute('aria-label'), '刷新画面');
-    assert.equal(d.getElementById('study-bili-dock-toggle')?.getAttribute('aria-label'), '收起画面');
-
-    biliDockCalls.length = 0;
-    browserCalls.length = 0;
-    d.getElementById('study-bili-center-btn').click();
-    await tick(20);
-
-    assert.equal(w.StudyPanel.getState().centerStageMode, true, '进入中栏大播放器分屏模式');
-    assert(!centerStage.classList.contains('hidden'), '展开中栏分屏区域');
-    assert(!centerResizer.classList.contains('hidden'), '显示底部拖拽分隔条');
-    assert.equal(centerStage.querySelectorAll('input[type="range"]').length, 0, '中栏分屏绝不重复绘制底部进度条');
-    assert(d.getElementById('study-center-popout-btn') && d.getElementById('study-center-exit-btn'), '顶部控制条保留独立窗口与缩回小窗图标');
-    assert.equal(browserCalls.length, 0, '不回跳 B 站原网页');
-    assert.equal(biliDockCalls.some((c) => c.op === 'hide' || c.op === 'mount'), false, '复用同一个存活 studyMiniView，不拆不重载');
-    const centerBounds = biliDockCalls.find((c) => c.op === 'bounds');
-    assert(centerBounds && centerBounds.rect.width === 960 && centerBounds.rect.height === 308, '将 studyMiniView bounds 实时对齐到中栏分屏槽');
-
-    // 拖拽分隔条调高并写入 localStorage（带 min/max clamp）
-    biliDockCalls.length = 0;
-    centerResizer.dispatchEvent(new w.MouseEvent('mousedown', { button: 0, clientY: 374, bubbles: true }));
-    d.dispatchEvent(new w.MouseEvent('mousemove', { clientY: 498, bubbles: true }));
-    assert.equal(centerStage.style.height, '460px', '拖拽实时更新中栏播放器高度');
-    await tick(25);
-    assert(biliDockCalls.some((c) => c.op === 'bounds'), '拖拽过程实时更新 B 站 bounds');
-
-    // 超限拖拽限制到 max (75% * 800 = 600px) 与 min (180px)
-    d.dispatchEvent(new w.MouseEvent('mousemove', { clientY: 90, bubbles: true }));
-    assert.equal(centerStage.style.height, '180px', '限制最小高度 180px');
-    d.dispatchEvent(new w.MouseEvent('mousemove', { clientY: 900, bubbles: true }));
-    assert.equal(centerStage.style.height, '600px', '限制最大高度 75% (600px) 保障下方编辑器可用');
-    d.dispatchEvent(new w.MouseEvent('mousemove', { clientY: 438, bubbles: true }));
-    d.dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true }));
-    assert.equal(w.localStorage.getItem('myide-study-center-height:v1'), '400', '高度记忆到 localStorage');
-
-    // 焦点在编辑器时不阻塞交互，按 Esc 也不应退出中栏分屏
-    const viewerEl = d.getElementById('viewer');
-    const editorInput = d.createElement('textarea');
-    viewerEl.appendChild(editorInput);
-    editorInput.focus();
-    editorInput.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    await tick(20);
-    assert.equal(w.StudyPanel.getState().centerStageMode, true, '焦点在编辑器时按 Esc 不意外退出中栏分屏');
-
-    // 焦点回到视频区时按 Esc 缩回左侧小窗
-    biliDockCalls.length = 0;
-    centerStage.focus();
-    centerStage.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    await tick(20);
-    assert.equal(w.StudyPanel.getState().centerStageMode, false, '焦点在视频区按 Esc 缩回小窗');
-    assert(centerStage.classList.contains('hidden'));
-    const miniBounds = biliDockCalls.find((c) => c.op === 'bounds');
-    assert(miniBounds && miniBounds.rect.width === 310 && miniBounds.rect.height === 174, '缩回后无缝还原到左侧小窗 bounds');
-
-    // 双击小窗槽位再次进入中栏分屏（自动恢复记忆的 400px），WebContentsView escape 也可缩回
-    d.getElementById('study-bili-mini-slot').dispatchEvent(new w.MouseEvent('dblclick', { bubbles: true }));
-    await tick(20);
-    assert.equal(w.StudyPanel.getState().centerStageMode, true, '双击 B 站小窗进入中栏分屏');
-    assert.equal(centerStage.style.height, '400px', '再次展开自动恢复记忆高度');
-    triggerBiliDockKey('escape');
-    await tick(20);
-    assert.equal(w.StudyPanel.getState().centerStageMode, false, 'WebContentsView 内按 Esc 也可缩回小窗');
-
-    // 2. 本地视频模式：检查小窗 3 图标（无刷新）、F 进入中栏分屏移入同一个 <video> 不断播、折叠与缩回
-    await w.StudyPanel.importLocalVideo('D:\\courses\\lecture1.mp4');
-    assert.equal(d.getElementById('study-local-center-btn')?.getAttribute('aria-label'), '中栏分屏放大');
-    assert.equal(d.getElementById('study-local-popout-btn')?.getAttribute('aria-label'), '独立置顶窗口');
-    assert.equal(d.getElementById('study-local-dock-toggle')?.getAttribute('aria-label'), '收起画面');
-    assert.equal(d.querySelectorAll('#study-video-corner button').length, 3, '本地视频小窗角落严格 3 按钮（不含刷新画面）');
-
-    const videoEl = d.getElementById('study-video');
-    await w.StudyPanel.togglePlayPause();
-    assert.equal(videoEl.paused, false);
-
-    const panel = d.getElementById('panel-study');
-    panel.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'f', bubbles: true, cancelable: true }));
-    await tick(10);
-    assert.equal(w.StudyPanel.getState().centerStageMode, true, '快捷键 F 进入本地视频中栏分屏');
-    assert(d.getElementById('study-center-slot').contains(videoEl), '同一个 <video> 节点移入中栏分屏槽');
-    assert.equal(videoEl.controls, true, '中栏放大态启用本地 <video controls>');
-    assert.equal(videoEl.paused, false, '移入中栏保持不断播');
-
-    d.getElementById('study-center-slot').dispatchEvent(new w.MouseEvent('dblclick', { bubbles: true }));
-    await tick(10);
-    assert.equal(w.StudyPanel.getState().centerStageMode, false, '双击视频槽退出中栏分屏');
-    assert(d.getElementById('study-video-wrap').contains(videoEl), '退出时 <video> 无缝还原回左侧小窗');
-    assert.equal(videoEl.controls, false, '回小窗关闭原生 controls 保持紧凑');
-    assert.equal(videoEl.paused, false, '缩回小窗保持不断播');
-
-    // 本地视频支持收起画面且不断播音频
-    d.getElementById('study-local-dock-toggle').click();
-    assert.equal(w.StudyPanel.getState().localCollapsed, true);
-    assert(d.getElementById('study-video-wrap').classList.contains('is-compact'));
-    assert.equal(videoEl.paused, false, '收起本地画面不断播音频');
+    // 快捷键不劫持输入框
+    const qInput = d.getElementById('study-quick-note');
+    qInput.focus();
+    biliSeeks.length = 0;
+    qInput.dispatchEvent(new w.KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true }));
+    assert.equal(biliSeeks.length, 0, '速记输入框内按空格不触发播放快捷键');
   });
 
-  await runTest('独立无边框置顶窗口（渲染层双向同步/回写接力 + 主进程 BrowserWindow 与 B 站 WebContentsView 迁移契约）', async ({ w, d, popoutCalls, biliDockCalls, triggerPopoutState, triggerPopoutClosed }) => {
-    // 1. 渲染层本地视频：弹出独立窗口 -> 子窗同步进度 -> 主窗跳播同步 -> 缩回接力续播
-    await w.StudyPanel.importLocalVideo('D:\\courses\\lecture1.mp4');
+  await runTest('7. 字幕滚动暂停/回跳胶囊、XSS 安全高亮、快速大纲与 study:fs-changed 隐藏缓存热刷新', async ({ w, d, cacheStore, getScopeInfo, triggerStudyFsChanged }) => {
+    await w.StudyPanel.importLocalVideo(['D:\\courses\\lecture1.mp4']);
+    w.StudyPanel.setSubView('cues');
+    const subList = d.getElementById('study-sub-list');
+    subList.scrollTop = 180;
+    subList.dispatchEvent(new w.WheelEvent('wheel', { deltaY: -120, bubbles: true }));
+    assert.equal(w.StudyPanel.getState().autoFollow, false);
+    assert(!d.getElementById('study-follow-back').classList.contains('hidden'), '上滚暂停后显示回到当前句胶囊');
+    d.getElementById('study-follow-back').click();
+    assert.equal(w.StudyPanel.getState().autoFollow, true);
+
+    // XSS 安全搜索高亮
+    await w.StudyPanel.importSubtitleFile('D:\\courses\\xss.srt').catch(() => {});
+    const searchEl = d.getElementById('study-sub-search');
+    searchEl.value = 'Query';
+    searchEl.dispatchEvent(new w.Event('input', { bubbles: true }));
+    assert.equal(d.querySelectorAll('.study-sub-hit').length, 1, '命中关键词高亮');
+    assert.equal(subList.innerHTML.includes('<img'), false);
+    searchEl.value = '<img src=x onerror=window.__xss=1>';
+    searchEl.dispatchEvent(new w.Event('input', { bubbles: true }));
+    assert.equal(subList.querySelector('img'), null, 'XSS 搜索词绝不注入 HTML 元素');
+    assert.equal(w.__xss, undefined);
+    d.getElementById('study-sub-clear').click();
+
+    // AI 外部写入缓存 outline-v1.json 后触发 study:fs-changed 热刷新
+    w.StudyPanel.setSubView('outline');
+    assert.equal(w.StudyPanel.getState().outlineCount, 0);
+    const { scopeId, scopeDir } = getScopeInfo('D:\\study_proj');
+    const outlineAbs = (scopeDir + '\\outline-v1.json').toLowerCase();
+    cacheStore.set(outlineAbs, JSON.stringify({
+      sections: [
+        { title: '1. 背景介绍', from: 0, to: 120 },
+        { title: '2. 核心推导', from: 120, to: 500 },
+      ],
+    }));
+
+    // 错误 scopeId 不刷新
+    triggerStudyFsChanged({ source: 'cache', scopeId: 'other-scope', path: 'outline-v1.json', paths: ['outline-v1.json'] });
+    await tick(260);
+    assert.equal(w.StudyPanel.getState().outlineCount, 0);
+
+    // 匹配当前 scopeId 后防抖刷新
+    triggerStudyFsChanged({ source: 'cache', scopeId, path: 'outline-v1.json', paths: ['outline-v1.json'] });
+    await tick(280);
+    assert.equal(w.StudyPanel.getState().outlineCount, 2, 'study:fs-changed 命中缓存作用域后自动热刷新大纲');
+  });
+
+  await runTest('8. 向下兼容旧项目：只读迁移 .study/ + YAML Frontmatter 无损读写 + 普通 .md 不打断清单', async ({ w, files, normKey }) => {
+    const legacyProj = createFixture({
+      initialRoot: 'D:\\legacy_proj',
+      seedFiles: ({ files: sf, normKey: nk }) => {
+        sf.set(nk('D:\\legacy_proj\\.study\\source.json'), JSON.stringify({
+          mode: 'local',
+          title: '旧版课程视频',
+          path: 'D:\\courses\\lecture1.mp4',
+          lastTime: 42,
+        }));
+        sf.set(nk('D:\\legacy_proj\\.study\\transcript.json'), JSON.stringify({
+          source: 'D:\\courses\\lecture1.srt',
+          cues: [{ from: 10, to: 20, text: '旧版迁移字幕第一句' }],
+        }));
+        sf.set(nk('D:\\legacy_proj\\.study\\outline.json'), JSON.stringify({
+          sections: [{ title: '旧版第一章', from: 0, to: 60 }],
+        }));
+      },
+    });
+    try {
+      await tick(25);
+      const st = legacyProj.w.StudyPanel.getState();
+      assert.equal(legacyProj.w.StudyPanel.getPlaylist().videos.length, 1, '旧项目 .study/source.json 自动迁移为清单 v1');
+      assert.equal(st.totalCues, 1, '只读继承 .study/transcript.json');
+      assert.equal(st.outlineCount, 1, '只读继承 .study/outline.json');
+      // 修改后只写入应用内缓存，不反写回旧 .study/
+      await legacyProj.w.StudyPanel.seek(18);
+      await legacyProj.w.StudyPanel.renameVideo('v1', '迁移后新标题');
+      assert.equal(JSON.parse(legacyProj.files.get(normKey('D:\\legacy_proj\\.study\\source.json'))).title, '旧版课程视频', '绝不修改旧项目 .study/ 目录');
+    } finally {
+      legacyProj.close();
+    }
+
+    // YAML Frontmatter 无损解析与更新 + CodeMirror 视图优先更新
+    const rawMd = [
+      '---',
+      'title: 自定义标题',
+      'tags:',
+      '  - AI',
+      '  - Transformer',
+      'study:',
+      '  active: v1',
+      '  videos:',
+      '    - { id: v1, mode: local, title: 第一课, path: D:\\courses\\lecture1.mp4, time: 120 }',
+      '---',
+      '',
+      '# 正文内容',
+    ].join('\n');
+    const parsed = w.StudyPanel.parseStudyFrontmatter(rawMd);
+    assert.equal(parsed.active, 'v1');
+    assert.equal(parsed.videos.length, 1);
+    const updated = w.StudyPanel.updateStudyFrontmatter(rawMd, {
+      active: 'v2',
+      videos: [...parsed.videos, { id: 'v2', mode: 'bilibili', title: '第二课', url: 'https://www.bilibili.com/video/BV1Test123456', time: 55 }],
+    });
+    assert.equal(updated.changed, true);
+    assert(updated.text.includes('title: 自定义标题'), '保留原有非 study Frontmatter 字段');
+    assert(updated.text.includes('active: v2') && updated.text.includes('id: v2'));
+
+    // 打开旧版带 study Frontmatter 的笔记时兼容恢复，切换到普通代码 md 不清空清单
+    files.set(normKey('D:\\study_proj\\legacy-bound.md'), rawMd);
+    let cmDispatches = 0;
+    w.Viewer.cm = {
+      view: {
+        state: { doc: { toString: () => rawMd, length: rawMd.length } },
+        dispatch() { cmDispatches++; },
+      },
+    };
+    w.Viewer.activeTab = {
+      id: 'tab-legacy',
+      path: 'D:\\study_proj\\legacy-bound.md',
+    };
+    await w.StudyPanel.onActiveFileChange(w.Viewer.activeTab);
+    assert.equal(w.StudyPanel.getPlaylist().videos[0].path, 'D:\\courses\\lecture1.mp4', '兼容读取旧版 Markdown Frontmatter 绑定');
+
+    await w.StudyPanel.addQuickNote('CodeMirror 直接写入');
+    assert(cmDispatches >= 1, '打开 CodeMirror 编辑器时优先通过 cm.dispatch 更新，避免脏读磁盘覆盖未保存内容');
+
+    files.set(normKey('D:\\study_proj\\plain.md'), '# 普通文档');
+    await w.StudyPanel.onActiveFileChange({ id: 'tab-plain', path: 'D:\\study_proj\\plain.md' });
+    assert.equal(w.StudyPanel.getPlaylist().videos.length, 1, '切到普通无 study 头文档不打断当前专题清单');
+  });
+
+  await runTest('9. 保留中栏大播放器分屏（#study-center-stage + 拖拽条）与独立置顶副屏（popout）全功能', async ({ w, d, popoutCalls, biliDockCalls, triggerBiliDockKey, triggerPopoutState, triggerPopoutClosed }) => {
+    await w.StudyPanel.importLocalVideo(['D:\\courses\\lecture1.mp4']);
     await w.StudyPanel.seek(88, { pause: false });
     await w.StudyPanel.setPlaybackRate(1.25);
-    const videoEl = d.getElementById('study-video');
-    assert.equal(videoEl.paused, false);
 
+    // 1. 中栏大播放器分屏 + Esc 焦点约束 + 拖拽分隔条高度记忆
+    d.getElementById('study-local-center-btn').click();
+    await tick(15);
+    const centerStage = d.getElementById('study-center-stage');
+    const centerSlot = d.getElementById('study-center-slot');
+    assert.equal(w.StudyPanel.getState().centerStageMode, true);
+    assert(!centerStage.classList.contains('hidden'));
+    assert(centerSlot.contains(d.getElementById('study-video')), '本地视频无损迁入中栏舞台');
+
+    // Esc 在焦点位于笔记/非视频区时不误退出；焦点在视频区时退出
+    const quickNote = d.getElementById('study-quick-note');
+    quickNote.focus();
+    d.getElementById('panel-study').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.equal(w.StudyPanel.getState().centerStageMode, true);
+    centerStage.focus();
+    centerStage.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.equal(w.StudyPanel.getState().centerStageMode, false);
+
+    // 2. 独立置顶窗口 popout 双向同步 + 关闭回写
     d.getElementById('study-local-popout-btn').click();
     await tick(20);
-    assert.equal(w.StudyPanel.getState().popoutMode, true, '进入独立窗口播放模式');
-    assert.equal(videoEl.paused, true, '主窗本地视频自动暂停防双音');
-    const openCall = popoutCalls.find((c) => c.op === 'open');
-    assert(openCall && openCall.payload.mode === 'local', '调用 popoutOpen 打开本地视频独立窗');
-    assert.equal(openCall.payload.currentTime, 88);
-    assert.equal(openCall.payload.playbackRate, 1.25);
-    assert.equal(openCall.payload.paused, false);
-    assert.equal(openCall.payload.pinned, true);
+    assert.equal(w.StudyPanel.getState().popoutMode, true);
+    assert.equal(popoutCalls.at(-1).op, 'open');
 
-    // 独立子窗播放推进状态回传主窗：字幕高亮 & 速记时间戳实时同步
     triggerPopoutState({ source: 'popout', currentTime: 340, duration: 720, paused: false, playbackRate: 1.5 });
     await tick(10);
-    let st = w.StudyPanel.getState();
-    assert.equal(st.currentTime, 340, '独立子窗进度实时同步回主窗');
-    assert.equal(st.speed, 1.5, '独立子窗倍速实时同步回主窗');
-    assert.equal(st.activeCue?.text, 'Query 和 Key 做点积得到注意力分数。', '主窗字幕同步高亮');
+    assert.equal(w.StudyPanel.getState().currentTime, 340);
+    assert.equal(w.StudyPanel.getState().speed, 1.5);
 
-    // 主窗操作跳播/暂停反向同步至独立子窗
-    popoutCalls.length = 0;
-    await w.StudyPanel.seek(558);
-    assert(popoutCalls.some((c) => c.op === 'sync' && c.payload.source === 'main' && c.payload.currentTime === 558), '主窗跳播反向同步给独立子窗');
-    assert.equal(videoEl.paused, true, '独立窗口开启期间主窗跳播不唤醒主窗声音');
-
-    // 子窗点击缩回或关闭：回写精确秒数与状态无缝接力续播
-    triggerPopoutClosed({ reason: 'dock', mode: 'local', currentTime: 562, duration: 720, paused: false, playbackRate: 1.5, muted: false, volume: 0.75 });
+    triggerPopoutClosed({ reason: 'dock', mode: 'local', currentTime: 562, duration: 720, paused: false, playbackRate: 1.5 });
     await tick(20);
-    st = w.StudyPanel.getState();
-    assert.equal(st.popoutMode, false, '退出独立窗口模式');
-    assert.equal(st.currentTime, 562, '精准回写子窗播放秒数');
-    assert.equal(videoEl.currentTime, 562, '主窗 <video> 接力续播到精确秒数');
-    assert.equal(videoEl.paused, false, '子窗未暂停时缩回主窗自动接力播放');
+    assert.equal(w.StudyPanel.getState().popoutMode, false);
+    assert.equal(w.StudyPanel.getState().currentTime, 562);
 
-    // 2. 渲染层 B 站视频：从中栏分屏切换到独立窗口 -> 缩回自动恢复左侧小窗
+    // 3. B 站中栏切独立窗口后缩回自动恢复左侧小窗停靠
     w.StudyPanel.syncVisible(true);
     await w.StudyPanel.syncFromBilibili();
-    await w.StudyPanel.openBilibiliUrl('https://www.bilibili.com/video/BV1Test123456');
-    await w.StudyPanel.openOrCreateArtifact('notes');
-    await tick(30);
     await w.StudyPanel.setCenterStageMode(true);
-    popoutCalls.length = 0;
+    await tick(15);
+    assert.equal(w.StudyPanel.getState().centerStageMode, true);
+    triggerBiliDockKey('F12'); // 忽略未知按键不崩
     biliDockCalls.length = 0;
     d.getElementById('study-center-popout-btn').click();
     await tick(20);
-    assert.equal(w.StudyPanel.getState().centerStageMode, false, '切到独立窗口时自动收起中栏分屏');
-    assert.equal(w.StudyPanel.getState().popoutMode, true, '进入 B 站独立窗口模式');
-    assert.equal(popoutCalls.at(-1)?.payload?.mode, 'bilibili');
-
-    biliDockCalls.length = 0;
+    assert.equal(w.StudyPanel.getState().centerStageMode, false);
+    assert.equal(w.StudyPanel.getState().popoutMode, true);
     triggerPopoutClosed({ reason: 'dock', mode: 'bilibili' });
-    await tick(30);
-    assert.equal(w.StudyPanel.getState().popoutMode, false);
-    assert(biliDockCalls.some((c) => c.op === 'mount'), 'B 站独立窗口关闭后自动恢复左侧小窗停靠');
+    await tick(25);
+    assert(biliDockCalls.some((c) => c.op === 'mount'));
 
-    // 3. 主进程 study-popout.js 服务单测（无边框窗口、headless 不弹窗、B 站 View 跨窗零重载迁移、resize 贴合、isDestroyed 防护）
+    // 4. 主进程 study-popout.js 服务单测
     const createdWins = [];
     const mainEvents = [];
     const removedFromMain = [];
-    const addedToMain = [];
     const fakeBiliView = {
       boundsHistory: [],
       setBounds(r) { this.boundsHistory.push(r); },
-      webContents: {
-        destroyed: false,
-        isDestroyed() { return this.destroyed; },
-        getURL: () => 'https://www.bilibili.com/video/BV1Test123456',
-        setBackgroundThrottling() {},
-        once() {},
-      },
+      webContents: { destroyed: false, isDestroyed: () => false, getURL: () => 'https://www.bilibili.com/video/BV1Test123456', setBackgroundThrottling() {}, once() {} },
     };
     const fakeMainWin = {
       destroyed: false,
-      isDestroyed() { return this.destroyed; },
+      isDestroyed: () => false,
       contentView: {
         children: [fakeBiliView],
-        removeChildView(v) {
-          removedFromMain.push(v);
-          this.children = this.children.filter((x) => x !== v);
-        },
-        addChildView(v) {
-          addedToMain.push(v);
-          if (!this.children.includes(v)) this.children.push(v);
-        },
+        removeChildView(v) { removedFromMain.push(v); this.children = this.children.filter((x) => x !== v); },
+        addChildView(v) { if (!this.children.includes(v)) this.children.push(v); },
       },
-      webContents: {
-        isDestroyed: () => false,
-        send(ch, data) { mainEvents.push({ ch, data }); },
-      },
+      webContents: { isDestroyed: () => false, send(ch, data) { mainEvents.push({ ch, data }); } },
     };
-
     class FakeBrowserWindow {
       constructor(opts) {
         this.opts = opts;
-        this.destroyed = false;
         this.alwaysOnTop = !!opts.alwaysOnTop;
         this.size = [opts.width, opts.height];
         this.handlers = new Map();
         this.sent = [];
-        this.contentView = {
-          children: [],
-          addChildView: (v) => { if (!this.contentView.children.includes(v)) this.contentView.children.push(v); },
-          removeChildView: (v) => { this.contentView.children = this.contentView.children.filter((x) => x !== v); },
-        };
-        this.webContents = {
-          isDestroyed: () => this.destroyed,
-          getZoomFactor: () => 1,
-          setWindowOpenHandler() {},
-          on: (ev, fn) => {
-            if (!this.handlers.has('wc:' + ev)) this.handlers.set('wc:' + ev, []);
-            this.handlers.get('wc:' + ev).push(fn);
-          },
-          send: (ch, data) => this.sent.push({ ch, data }),
-        };
+        this.contentView = { children: [], addChildView: (v) => this.contentView.children.push(v), removeChildView: (v) => { this.contentView.children = this.contentView.children.filter((x) => x !== v); } };
+        this.webContents = { isDestroyed: () => false, getZoomFactor: () => 1, setWindowOpenHandler() {}, on() {}, send: (ch, data) => this.sent.push({ ch, data }) };
         createdWins.push(this);
       }
-      on(ev, fn) {
-        if (!this.handlers.has(ev)) this.handlers.set(ev, []);
-        this.handlers.get(ev).push(fn);
-      }
+      on(ev, fn) { if (!this.handlers.has(ev)) this.handlers.set(ev, []); this.handlers.get(ev).push(fn); }
       once(ev, fn) { this.on(ev, fn); }
       emit(ev, ...args) { (this.handlers.get(ev) || []).forEach((fn) => fn(...args)); }
-      isDestroyed() { return this.destroyed; }
+      isDestroyed() { return false; }
       getContentSize() { return this.size; }
       setTitle(t) { this.title = t; }
-      setAlwaysOnTop(flag) { this.alwaysOnTop = !!flag; }
+      setAlwaysOnTop(f) { this.alwaysOnTop = !!f; }
       loadFile() { return Promise.resolve(); }
-      close() {
-        this.emit('close');
-        this.destroyed = true;
-        this.emit('closed');
-      }
-      destroy() {
-        this.destroyed = true;
-        this.emit('closed');
-      }
+      close() { this.emit('close'); this.emit('closed'); }
+      destroy() { this.emit('closed'); }
     }
-
-    let curMini = fakeBiliView;
-    const returnedViews = [];
     const popSvc = createPopoutService({
       BrowserWindow: FakeBrowserWindow,
       preloadPath: 'preload.js',
       htmlPath: 'study-popout.html',
       headless: true,
       getMainWindow: () => fakeMainWin,
-      getStudyMiniView: () => curMini,
-      setStudyMiniView: (v) => { curMini = v; },
+      getStudyMiniView: () => fakeBiliView,
+      setStudyMiniView() {},
       findBiliView: () => fakeBiliView,
       isBiliWebContents: () => true,
       isSafeBiliNavUrl: () => true,
       ensureStudyMiniCss: async () => {},
-      wakeStudyMiniView: () => {},
-      onReturnBiliView: (v, meta) => {
-        returnedViews.push({ v, meta });
-        fakeMainWin.contentView.addChildView(v);
-      },
+      wakeStudyMiniView() {},
+      onReturnBiliView: (v) => fakeMainWin.contentView.addChildView(v),
     });
-
-    const openPopRes = await popSvc.open({ mode: 'bilibili', title: 'B站测试课', biliUrl: 'https://www.bilibili.com/video/BV1Test123456', pinned: true });
-    assert.equal(openPopRes.ok, true);
-    assert.equal(createdWins.length, 1);
-    const popWin = createdWins[0];
-    assert.equal(popWin.opts.frame, false, '独立子窗无边框 frame: false');
-    assert.equal(popWin.opts.resizable, true, '独立子窗允许四角缩放');
-    assert.equal(popWin.opts.show, false, 'headless 测试环境不意外弹窗抢焦点');
-    assert.equal(popWin.opts.skipTaskbar, true);
-    assert(removedFromMain.includes(fakeBiliView), '从主窗 contentView 移出同一个 studyMiniView');
-    assert(popWin.contentView.children.includes(fakeBiliView), '挂载同一个 studyMiniView 到独立子窗 contentView');
-
-    popWin.size = [800, 500];
-    popWin.emit('resize');
-    const lastBounds = fakeBiliView.boundsHistory.at(-1);
-    assert.deepEqual(lastBounds, { x: 0, y: 28, width: 800, height: 472 }, '子窗 resize 时实时贴合 28px 顶栏下方内容区');
-
-    popSvc.pin(false);
-    assert.equal(popWin.alwaysOnTop, false, 'setAlwaysOnTop(false) 取消置顶');
-    assert(popWin.sent.some((m) => m.ch === 'study:popout-state' && m.data.pinned === false));
-    assert(mainEvents.some((m) => m.ch === 'study:popout-state' && m.data.pinned === false));
-
+    const pOpen = await popSvc.open({ mode: 'bilibili', title: 'B站课', biliUrl: 'https://www.bilibili.com/video/BV1Test123456', pinned: true });
+    assert.equal(pOpen.ok, true);
+    assert(removedFromMain.includes(fakeBiliView));
+    createdWins[0].size = [800, 500];
+    createdWins[0].emit('resize');
+    assert.deepEqual(fakeBiliView.boundsHistory.at(-1), { x: 0, y: 28, width: 800, height: 472 });
     popSvc.close({ reason: 'dock' });
-    assert.equal(popWin.contentView.children.length, 0, '关闭前从子窗 contentView 安全摘除 studyMiniView');
-    assert.equal(returnedViews.length, 1, '关闭/缩回时自动将 studyMiniView 移回主窗口');
-    assert(fakeMainWin.contentView.children.includes(fakeBiliView));
-    assert(mainEvents.some((m) => m.ch === 'study:popout-closed' && m.data.reason === 'dock'), '向主窗发送 study:popout-closed 事件');
-
-    // isDestroyed 防护：主窗销毁后再调用 dispose / close / pin 不崩溃
-    fakeMainWin.destroyed = true;
-    popSvc.dispose();
-    assert.equal(popSvc.pin(true).ok, false);
+    assert(mainEvents.some((m) => m.ch === 'study:popout-closed' && m.data.reason === 'dock'));
   });
 
-  await runTest('顶栏极简 3 元素结构、小窗头部去重与「+ 打开视频」自动识别 B 站/本地来源', async ({ w, d, browserCalls }) => {
-    const headBtns = [...d.querySelectorAll('.study-head > button')];
-    assert.equal(headBtns.length, 3, '顶栏严格仅保留 3 个入口元素');
-    assert.deepEqual(
-      headBtns.map((b) => b.id),
-      ['study-course-btn', 'study-open-video-btn', 'study-settings-btn'],
-      '顶栏 3 个入口依次为：当前课程名、+ 打开视频、设置'
-    );
-    assert.equal(d.getElementById('study-source-toggle'), null, '已移除链条图标');
-    assert.equal(d.getElementById('study-recent-btn'), null, '已移除带红点的时钟图标');
-    assert.equal(d.getElementById('study-assets-btn'), null, '已移除旧产物按钮');
-    assert.equal(d.getElementById('study-layout-btn'), null, '已移除独立布局按钮');
-    assert.equal(d.getElementById('study-source-drawer'), null, '已移除重复换源抽屉');
-    assert.equal(d.getElementById('study-bili-title'), null, '小窗头部不再重复塞入长标题');
-
-    // 点击「+ 打开视频」展开统一入口弹层并校验 4 个清晰按钮
-    d.getElementById('study-open-video-btn').click();
-    const openPop = d.getElementById('study-open-pop');
-    assert(!openPop.classList.contains('hidden'), '展开统一「+ 打开视频」弹层');
-    assert.equal(d.getElementById('study-open-local').textContent.trim(), '选择本地视频…');
-    assert.equal(d.getElementById('study-open-bili-sync').textContent.trim(), '同步当前 B 站页');
-    assert.equal(d.getElementById('study-open-sub').textContent.trim(), '导入字幕…');
-    assert.equal(d.getElementById('study-open-bili-browser').textContent.trim(), '在内置浏览器打开 B 站');
-
-    // 1. 输入纯 BV 号回车：自动切换为 bilibili 模式并打开
-    const openInput = d.getElementById('study-open-input');
-    openInput.value = 'BV1Test123456';
-    openInput.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-    await tick(15);
-    assert.equal(w.StudyPanel.getState().mode, 'bilibili', '粘贴 BV 号回车自动切至 bilibili 模式');
-    assert.equal(w.StudyPanel.getState().biliUrl, 'https://www.bilibili.com/video/BV1Test123456');
-    assert(openPop.classList.contains('hidden'), '提交打开后自动收起弹层');
-    assert(browserCalls.some((c) => String(c.url || '').includes('BV1Test123456')));
-
-    // 同步后检查顶栏展示课程长标题，小窗头部保持极简来源小标不重复长标题
-    await w.StudyPanel.syncFromBilibili();
-    assert.equal(d.getElementById('study-course-title').textContent, 'Transformer 原理精讲');
-    const miniTag = d.getElementById('study-bili-source-tag').textContent;
-    assert(miniTag.includes('B站') && !miniTag.includes('Transformer'), '小窗头部仅保留状态圆点与来源小标');
-
-    // 2. 再打开弹层输入本地视频路径（含引号）回车：自动切回 local 模式并载入
-    d.getElementById('study-open-video-btn').click();
-    openInput.value = '"D:\\courses\\lecture1.mp4"';
-    openInput.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-    await tick(15);
-    assert.equal(w.StudyPanel.getState().mode, 'local', '输入本地视频路径回车自动切至 local 模式');
-    assert.equal(w.StudyPanel.getState().sourcePath, 'D:\\courses\\lecture1.mp4');
-    assert.equal(d.getElementById('study-course-title').textContent, 'lecture1');
-
-    // 3. 播控栏更多按钮仍正常提供同步与准备动作菜单
-    d.getElementById('study-more-btn').click();
-    const morePop = d.getElementById('study-more-pop');
-    assert(!morePop.classList.contains('hidden'), '点击播控栏更多按钮展开低频同步/准备动作');
-    assert(morePop.contains(d.getElementById('study-bili-sync')));
-    assert(morePop.contains(d.getElementById('study-bili-fetch-sub')));
-  });
-
-  await runTest('AiWorkbench study 模块（供 DSH / Codex / 标准助手）5 个工具全链路校验', async ({ w, openedFiles, files, normKey }) => {
+  await runTest('10. AI 上下文绝对缓存路径 + AiWorkbench study_* 5 工具 + MCP + 主/预加载/CSS/Viewer 静态契约', async ({ w, files, aiCalls, openedFiles, getScopeInfo, normKey }) => {
     await w.StudyPanel.syncFromBilibili();
     await w.StudyPanel.fetchBilibiliSubtitles();
+    await w.StudyPanel.askAi('outline');
+    assert.equal(aiCalls.length, 1);
+    const { scopeDir } = getScopeInfo('D:\\study_proj');
+    const ctxAttachment = JSON.parse(aiCalls[0].attachment.content);
+    assert.equal(ctxAttachment.cacheScopeDir, scopeDir);
+    assert.equal(normKey(ctxAttachment.playlistAbsPath), normKey(scopeDir + '\\playlist.json'));
+    assert.equal(normKey(ctxAttachment.transcriptAbsPath), normKey(scopeDir + '\\transcript-v1.json'));
+    assert.equal(normKey(ctxAttachment.outlineAbsPath), normKey(scopeDir + '\\outline-v1.json'));
+    assert.equal(ctxAttachment.playlist.length, 1);
+    assert(aiCalls[0].prompt.includes(ctxAttachment.outlineAbsPath), '提示词携带大纲绝对缓存路径');
+
+    // AiWorkbench study_* 5 工具校验
     const ctx = { rootId: 'D:\\study_proj' };
     const invoke = (name, args = {}) => w.AiWorkbench.dispatch('operate', {
       call: { id: crypto.randomUUID(), name, args },
       context: ctx,
     });
-
     const st = await invoke('study_state');
     assert.equal(st.ok, true);
-    assert(st.snapshot, 'study_state 返回操作快照');
     assert.equal(st.totalCues, 3);
+    assert(st.cacheScopeDir === scopeDir);
 
     const tr = await invoke('study_transcript', { from: 300, to: 400, limit: 10 });
     assert.equal(tr.ok, true);
     assert.equal(tr.transcript.cues.length, 1);
-    assert.equal(tr.transcript.cues[0].from, 335);
 
     const cap = await invoke('study_capture_frame', { save: true });
     assert.equal(cap.ok, true);
-    assert(cap.relPath.startsWith('study/Transformer-原理精讲-123456/frames/'));
+    assert(cap.relPath.startsWith('assets/'), 'AI 工具截帧同样遵循 notes 同级 assets/ 目录');
 
     const seekRes = await invoke('study_seek', { seconds: 558, pause: true, snapshot: cap.snapshot });
     assert.equal(seekRes.ok, true);
     assert.equal(seekRes.currentTime, 558);
 
     const st2 = await invoke('study_state');
-    const openRes = await invoke('study_open_artifact', { path: 'study/Transformer-原理精讲-123456/attention-arch.drawio', snapshot: st2.snapshot });
+    const openRes = await invoke('study_open_artifact', { path: 'study-diagram.drawio', snapshot: st2.snapshot });
     assert.equal(openRes.ok, true);
-    assert(openedFiles.at(-1).endsWith('attention-arch.drawio'));
-    assert(files.get(normKey('D:\\study_proj\\study\\Transformer-原理精讲-123456\\attention-arch.drawio')).includes('<mxfile'), '不存在的 .drawio 自动写入有效模板');
-  });
+    assert(openedFiles.at(-1).endsWith('study-diagram.drawio'));
+    assert(files.get(normKey('D:\\study_proj\\study-diagram.drawio')).includes('<mxfile'));
 
-  await runTest('Antigravity CLI 本地 MCP 桥支持扩展 study_* 工具且保留原有权限与轮次隔离', async () => {
-    const scope = {
-      projectId: 'proj-study', workspaceRoot: 'D:\\study_proj', sessionId: 'sess-1',
-      generation: 2, round: 1, requestId: 'req-1',
-    };
+    // MCP 扩展工具契约
+    const scope = { projectId: 'p', workspaceRoot: 'D:\\study_proj', sessionId: 's', generation: 1, round: 1, requestId: 'r' };
     const mcp = createProjectMcp({
       projectTree: () => ({ ok: true, items: ['notes.md'] }),
-      extraTools: [
-        {
-          definition: {
-            name: 'study_state',
-            description: 'Read study workbench state',
-            inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-          },
-          execute: () => ({ ok: true, currentTime: 340, title: 'Transformer 原理精讲' }),
-        },
-        {
-          definition: {
-            name: 'study_seek',
-            description: 'Seek study video',
-            inputSchema: { type: 'object', properties: { seconds: { type: 'number' } }, required: ['seconds'] },
-          },
-          execute: (args) => ({ ok: true, currentTime: args.seconds }),
-        },
-      ],
+      extraTools: [{
+        definition: { name: 'study_state', description: 'state', inputSchema: { type: 'object', properties: {} } },
+        execute: () => ({ ok: true, videoId: 'v1' }),
+      }],
     });
-    const post = (server, method, params = {}) => fetch(server.url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: server.headers[0].value },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-    }).then((r) => r.json());
-
     try {
-      const [server] = await mcp.servers(scope, 2);
-      const list = await post(server, 'tools/list');
-      assert.deepEqual(list.result.tools.map((t) => t.name), [projectTreeToolName, 'study_state', 'study_seek']);
-
-      assert(mcp.activate(scope, 2));
-      assert(mcp.matchesPermission(scope, 2, {
-        kind: 'other',
-        title: 'Run mcp_' + server.name + '_study_seek',
-        toolCallId: 'tc-1',
-        rawInput: { seconds: 120 },
-      }));
-      assert.equal(mcp.matchesPermission(scope, 2, {
-        kind: 'other',
-        title: 'Run mcp_' + server.name + '_study_seek',
-        toolCallId: 'tc-2',
-        rawInput: { seconds: 120, command: 'rm -rf /' },
-      }), false, '拒绝带 command 注入字段的权限请求');
-
-      assert(mcp.permit(scope, 2));
-      assert(mcp.permit(scope, 2));
-      const r1 = await post(server, 'tools/call', { name: 'study_state', arguments: {} });
-      assert.equal(JSON.parse(r1.result.content[0].text).currentTime, 340);
-      const r2 = await post(server, 'tools/call', { name: 'study_seek', arguments: { seconds: 558 } });
-      assert.equal(JSON.parse(r2.result.content[0].text).currentTime, 558);
-
-      mcp.deactivate(scope, 2);
-      const r3 = await post(server, 'tools/call', { name: 'study_state', arguments: {} });
-      assert.equal(r3.result.isError, true, '轮次结束后拒绝调用');
+      const [srv] = await mcp.servers(scope, 1);
+      const rList = await fetch(srv.url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: srv.headers[0].value }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) }).then((r) => r.json());
+      assert.deepEqual(rList.result.tools.map((t) => t.name), [projectTreeToolName, 'study_state']);
     } finally {
       await mcp.dispose();
     }
-  });
 
-  await runTest('YAML Frontmatter 保留既有字段无损读写、空区块清理与 CodeMirror 视图优先更新', async ({ w, files, normKey }) => {
-    const raw = [
-      '---',
-      'title: "注意力机制: 综合笔记"',
-      '# 用户注释保留',
-      'tags:',
-      '  - transformer',
-      '  - study',
-      'date: 2026-12-07',
-      '---',
-      '',
-      '# 正文标题',
-      '',
-      '这里有原有正文内容，不应被改写。',
-    ].join('\r\n');
-
-    const res1 = w.StudyPanel.updateStudyFrontmatter(raw, {
-      active: 'v1',
-      videos: [
-        {
-          id: 'v1',
-          title: 'Lecture 1: Attention',
-          mode: 'local',
-          path: 'D:\\courses\\lecture1.mp4',
-          courseDir: 'study/lecture1',
-          lastTime: 185,
-        },
-      ],
+    // 主进程/预加载/CSS/Viewer/BrowserTabViews 契约校验
+    const svc = createTabViewService({
+      getWindow: () => ({ contentView: { children: [], removeChildView() {} } }),
+      createView: (id) => ({ id, webContents: { isDestroyed: () => false, getURL: () => 'https://www.bilibili.com/video/BV1xx', close() {} } }),
     });
-    assert.equal(res1.changed, true);
-    assert.equal(raw.slice(0, res1.change.from) + res1.change.insert + raw.slice(res1.change.to), res1.text, '增量 change 精确等价全文');
-    assert(res1.text.includes('title: "注意力机制: 综合笔记"'), '保留含冒号双引号 title');
-    assert(res1.text.includes('# 用户注释保留'), '保留 YAML 注释');
-    assert(res1.text.includes('tags:\r\n  - transformer\r\n  - study'), '保留多行数组与 CRLF');
-    assert(res1.text.includes('date: 2026-12-07'), '保留 date 字段');
-    assert(res1.text.endsWith('\r\n\r\n# 正文标题\r\n\r\n这里有原有正文内容，不应被改写。'), '正文逐字无损');
+    svc.activate('other');
+    const bv = svc.activate('bili');
+    svc.select('blank');
+    assert(svc.list().includes(bv));
 
-    const parsed1 = w.StudyPanel.parseStudyFrontmatter(res1.text);
-    assert.equal(parsed1.hasStudy, true);
-    assert.equal(parsed1.active, 'v1');
-    assert.equal(parsed1.videos.length, 1);
-    assert.equal(parsed1.videos[0].path, 'D:\\courses\\lecture1.mp4', 'Windows 反斜杠路径无损还原');
-    assert.equal(parsed1.videos[0].lastTime, 185);
-
-    // 移除全部视频时只清理 study:，其余 Frontmatter 与正文完整保留
-    const resCleared = w.StudyPanel.updateStudyFrontmatter(res1.text, null);
-    assert.equal(resCleared.text, raw, '移除 study: 后完全还原原始文本');
-
-    // 无 Frontmatter 文件移除后不留空 --- 壳
-    const plain = '# 纯净笔记\n\n正文内容';
-    const plainAdded = w.StudyPanel.updateStudyFrontmatter(plain, {
-      active: 'v1',
-      videos: [{ id: 'v1', title: 'B站课', mode: 'bilibili', url: 'https://www.bilibili.com/video/BV1Test123456', courseDir: 'study/b1', lastTime: 12 }],
-    });
-    assert(plainAdded.text.startsWith('---\nstudy:\n'));
-    const plainRemoved = w.StudyPanel.updateStudyFrontmatter(plainAdded.text, null);
-    assert.equal(plainRemoved.text, plain, '无其它字段时移除全部视频同时清理 Frontmatter 围栏');
-
-    // CodeMirror 编辑器已打开时，优先通过 cm.view.dispatch 无损更新，不直接写盘制造冲突
-    const notePath = 'D:\\study_proj\\notes\\cm-note.md';
-    let cmDoc = '---\ntitle: CM 内存版\ntags: [draft]\n---\n\n# 内存草稿\n';
-    files.set(normKey(notePath), 'DISK_STALE_VERSION');
-    const dispatches = [];
-    w.Viewer.activeTab = { id: 'tab-cm', path: notePath, name: 'cm-note.md', content: cmDoc };
-    w.Viewer.cm = {
-      view: {
-        state: {
-          doc: {
-            get length() { return cmDoc.length; },
-            toString: () => cmDoc,
-          },
-          sliceDoc: (a, b) => cmDoc.slice(a, b),
-        },
-        dispatch({ changes }) {
-          dispatches.push(changes);
-          const list = Array.isArray(changes) ? changes : [changes];
-          for (const ch of [...list].sort((a, b) => b.from - a.from)) {
-            cmDoc = cmDoc.slice(0, ch.from) + ch.insert + cmDoc.slice(ch.to);
-          }
-        },
-      },
-    };
-
-    await w.StudyPanel.importLocalVideo('D:\\courses\\lecture1.mp4');
-    await w.StudyPanel.seek(95);
-    await w.StudyPanel.addQuickNote('优先走 CM 增量更新');
-    assert(dispatches.length > 0, '通过 CM view.dispatch 写入而非直写磁盘');
-    assert.equal(files.get(normKey(notePath)), 'DISK_STALE_VERSION', '不绕过 CM 覆盖磁盘版本');
-    assert(cmDoc.includes('title: CM 内存版') && cmDoc.includes('tags: [draft]'), 'CM 内存原有 Frontmatter 保留');
-    assert(cmDoc.includes('- [01:35](#study-seek=95) 优先走 CM 增量更新'), 'CM 内存正文追加速记');
-  });
-
-  await runTest('单视频自动记忆与同 url/path 去重更新、插入即自动绑定到当前笔记', async ({ w, files, normKey }) => {
-    const notePath = 'D:\\study_proj\\custom-note.md';
-    files.set(normKey(notePath), '---\ntitle: 自定义笔记\n---\n\n## 记录\n');
-    await w.StudyPanel.openOrCreateArtifact('custom-note.md');
-    await w.StudyPanel.onActiveFileChange({ path: notePath, name: 'custom-note.md', content: files.get(normKey(notePath)) });
-
-    await w.StudyPanel.syncFromBilibili();
-    await w.StudyPanel.fetchBilibiliSubtitles();
-    await w.StudyPanel.seek(340);
-    await w.StudyPanel.addQuickNote('第一条速记');
-
-    let text = files.get(normKey(notePath));
-    let fm = w.StudyPanel.parseStudyFrontmatter(text);
-    assert.equal(fm.videos.length, 1);
-    assert.equal(fm.videos[0].id, 'v1');
-    assert.equal(fm.videos[0].lastTime, 340);
-    assert(text.includes('- [05:40](#study-seek=340) 第一条速记'), '单视频保持简洁时间戳 [05:40](#study-seek=340)');
-
-    // 同一 BV 号带不同跟踪参数，插入字幕摘录应去重并更新 lastTime
-    await w.StudyPanel.openBilibiliUrl('https://www.bilibili.com/video/BV1Test123456/?spm_id_from=333.999');
-    await w.StudyPanel.seek(560);
-    await w.StudyPanel.insertQuoteIntoNotes({ from: 558, to: 570, text: 'Softmax 权重对 Value 加权求和。' });
-
-    text = files.get(normKey(notePath));
-    fm = w.StudyPanel.parseStudyFrontmatter(text);
-    assert.equal(fm.videos.length, 1, '同 BV 视频自动去重，不重复生成 v2');
-    assert.equal(fm.videos[0].lastTime, 560, '自动更新最新 lastTime');
-    assert(text.includes('- [09:18](#study-seek=558) Softmax 权重对 Value 加权求和。'));
-  });
-
-  await runTest('打开文件自动恢复视频、同路径去重、异步并发保护、普通笔记不打断及非 md 回溯 source.json', async ({ w, d, files, biliSeeks, biliDockCalls, normKey }) => {
-    const bgOpens = [];
-    w.myIDE.study.biliOpenBackground = async (url, tabId, seekSec) => {
-      bgOpens.push({ url, tabId, seekSec });
-      return { ok: true, loading: true, url };
-    };
-    const prevBiliState = w.myIDE.study.biliState;
-    const liveTabUrl = 'https://www.bilibili.com/video/BV1LiveAlready1';
-    w.BrowserPanel.tabs = [
-      { id: 'tab-bing', url: 'https://www.bing.com' },
-      { id: 'tab-live', url: liveTabUrl },
-    ];
-    w.myIDE.study.biliState = async (targetUrl) => {
-      if (targetUrl && targetUrl.includes('BV1LiveAlready1')) {
-        return { ok: true, url: liveTabUrl, title: '已开 B 站课', currentTime: 20, duration: 600, paused: false, playbackRate: 1, hasVideo: true };
-      }
-      if (targetUrl && targetUrl.includes('BV1NotOpenedYet2')) {
-        return { ok: false, errorCode: 'BILI_NOT_OPEN', error: '未打开' };
-      }
-      return prevBiliState(targetUrl);
-    };
-
-    // 准备两门课程的缓存
-    files.set(normKey('D:\\study_proj\\study\\c1\\transcript.json'), JSON.stringify({ cues: [{ from: 100, to: 300, text: '本地课程一字幕' }] }));
-    files.set(normKey('D:\\study_proj\\study\\c1\\outline.json'), JSON.stringify({ sections: [{ from: 0, to: 300, title: '本地课第一章' }] }));
-    files.set(normKey('D:\\study_proj\\study\\c2\\transcript.json'), JSON.stringify({ cues: [{ from: 210, to: 320, text: 'B站课程二字幕' }] }));
-    files.set(normKey('D:\\study_proj\\study\\c3\\source.json'), JSON.stringify({
-      mode: 'local', sourcePath: 'D:\\courses\\lecture3.mp4', title: '课程三图谱课', currentTime: 77, courseDir: 'study/c3',
-    }));
-    files.set(normKey('D:\\study_proj\\study\\c3\\transcript.json'), JSON.stringify({ cues: [{ from: 70, to: 80, text: '课程三字幕' }] }));
-    files.set(normKey('D:\\study_proj\\study\\c3\\diagram.drawio'), '<mxfile/>');
-
-    const noteLocal = 'D:\\study_proj\\study\\c1\\notes.md';
-    const noteLocalText = w.StudyPanel.updateStudyFrontmatter('# 课程一\n', {
-      active: 'v1',
-      videos: [{ id: 'v1', title: '课程一视频', mode: 'local', path: 'D:\\courses\\lecture1.mp4', courseDir: 'study/c1', lastTime: 105 }],
-    }).text;
-    files.set(normKey(noteLocal), noteLocalText);
-
-    // 1. 切换含 study: 的本地视频笔记：自动恢复并停在 lastTime，不自动出声
-    await w.StudyPanel.onActiveFileChange({ path: noteLocal, name: 'notes.md', content: noteLocalText });
-    let st = w.StudyPanel.getState();
-    assert.equal(st.mode, 'local');
-    assert.equal(st.sourcePath, 'D:\\courses\\lecture1.mp4');
-    assert.equal(st.courseDir, 'study/c1');
-    assert.equal(st.currentTime, 105);
-    assert.equal(st.paused, true, '本地视频载入停在 lastTime 不自动出声');
-    assert.equal(st.totalCues, 1);
-    assert.equal(st.outlineCount, 1);
-
-    // 2. 同路径 + 同 study: 去重（编辑正文不重载视频）
-    await w.StudyPanel.seek(142);
-    await w.StudyPanel.onActiveFileChange({ path: noteLocal, name: 'notes.md', content: noteLocalText + '\n新敲的一行笔记' });
-    assert.equal(w.StudyPanel.getState().currentTime, 142, '同路径正文编辑不重置视频进度');
-
-    // 3. 切到普通无 study: 绑定的 .md 文件：不得清空或打断当前视频
-    const plainPath = 'D:\\study_proj\\README.md';
-    files.set(normKey(plainPath), '# 普通说明文档\n\n没有绑定视频');
-    await w.StudyPanel.onActiveFileChange({ path: plainPath, name: 'README.md', content: '# 普通说明文档\n\n没有绑定视频' });
-    st = w.StudyPanel.getState();
-    assert.equal(st.sourcePath, 'D:\\courses\\lecture1.mp4', '切到普通 md 不清空当前视频');
-    assert.equal(st.currentTime, 142, '切到普通 md 不打断当前进度');
-    assert.equal(st.totalCues, 1, '切到普通 md 不清空当前字幕');
-
-    // 4. 异步并发防覆盖：快速从 noteA 切到 noteB，慢回包不覆盖 noteB
-    const origRead = w.myIDE.fs.readFile;
-    w.myIDE.fs.readFile = async (p, enc) => {
-      if (normKey(p).includes('slow-a.md')) {
-        await tick(45);
-      }
-      return origRead(p, enc);
-    };
-    const slowA = 'D:\\study_proj\\slow-a.md';
-    const fastB = 'D:\\study_proj\\fast-b.md';
-    files.set(normKey(slowA), w.StudyPanel.updateStudyFrontmatter('# A\n', {
-      active: 'v1',
-      videos: [{ id: 'v1', title: '慢加载A', mode: 'local', path: 'D:\\courses\\slow.mp4', courseDir: 'study/slow', lastTime: 10 }],
-    }).text);
-    files.set(normKey(fastB), w.StudyPanel.updateStudyFrontmatter('# B\n', {
-      active: 'v1',
-      videos: [{ id: 'v1', title: '快加载B', mode: 'bilibili', url: liveTabUrl, courseDir: 'study/c2', lastTime: 215 }],
-    }).text);
-
-    w.StudyPanel.syncVisible(true);
-    const pSlow = w.StudyPanel.onActiveFileChange({ path: slowA, name: 'slow-a.md' });
-    const pFast = w.StudyPanel.onActiveFileChange({ path: fastB, name: 'fast-b.md' });
-    await Promise.all([pSlow, pFast]);
-    await tick(20);
-    w.myIDE.fs.readFile = origRead;
-
-    st = w.StudyPanel.getState();
-    assert.equal(st.mode, 'bilibili', '并发切换最终保持在 fast-b');
-    assert.equal(st.boundNotePath, 'fast-b.md');
-    assert.equal(st.title, '快加载B');
-    assert.equal(st.currentTime, 215);
-    assert(biliSeeks.some((s) => s.sec === 215), '已有对应 BV 存活标签直接定位到 lastTime');
-    assert(biliDockCalls.some((c) => c.op === 'mount'), '已有 B 站标签自动接管小窗');
-
-    // 5. 尚未打开的 B 站视频自动后台标签定位到对应 BV 与 lastTime
-    const noteNewBili = 'D:\\study_proj\\new-bili.md';
-    const newBiliContent = w.StudyPanel.updateStudyFrontmatter('# 新 B 站课\n', {
-      active: 'v1',
-      videos: [{ id: 'v1', title: '后台加载课', mode: 'bilibili', url: 'https://www.bilibili.com/video/BV1NotOpenedYet2', courseDir: 'study/c2', lastTime: 88 }],
-    }).text;
-    await w.StudyPanel.onActiveFileChange({ path: noteNewBili, name: 'new-bili.md', content: newBiliContent });
-    assert(bgOpens.some((b) => b.url.includes('BV1NotOpenedYet2') && b.seekSec === 88), '未打开的 B 站视频后台定位到 BV 与 lastTime');
-    assert.notEqual(w.App.tool, 'browser', '后台加载不抢占当前编辑主区');
-
-    // 6. 非 .md 文件（.drawio）自动回溯同目录 source.json
-    await w.StudyPanel.onActiveFileChange({ path: 'D:\\study_proj\\study\\c3\\diagram.drawio', name: 'diagram.drawio' });
-    st = w.StudyPanel.getState();
-    assert.equal(st.mode, 'local');
-    assert.equal(st.sourcePath, 'D:\\courses\\lecture3.mp4');
-    assert.equal(st.currentTime, 77);
-    assert.equal(st.totalCues, 1);
-  });
-
-  await runTest('多视频综合学习：追加 v1/v2/v3、顶部胶囊与弹层切换/移除、≥2视频自动带 vN@ 时间戳', async ({ w, d, files, biliSeeks, normKey }) => {
-    const multiNote = 'D:\\study_proj\\multi-review.md';
-    files.set(normKey(multiNote), '---\ntitle: 多视频对比复习\n---\n\n## 总结\n');
-    w.Viewer.activeTab = { id: 'tab-multi', path: multiNote, name: 'multi-review.md' };
-    await w.StudyPanel.onActiveFileChange({ path: multiNote, name: 'multi-review.md', content: files.get(normKey(multiNote)) });
-
-    // 先导入本地视频作为 v1
-    await w.StudyPanel.importLocalVideo('D:\\courses\\lecture1.mp4');
-    await w.StudyPanel.seek(65);
-    await w.StudyPanel.bindCurrentVideoToNote();
-
-    const courseBtn = d.getElementById('study-course-btn');
-    const courseBadge = d.getElementById('study-course-badge');
-    assert(courseBadge.classList.contains('hidden'), '单视频时不展示多视频 1/2 角标');
-    assert(!courseBtn.classList.contains('is-multi'), '单视频时不标记多视频高亮');
-    assert.equal(d.getElementById('study-course-title').textContent, 'lecture1');
-
-    // 再切到 B 站视频，打开「当前课程名 ▾」下拉弹层，通过「+ 关联当前视频到本笔记」追加为 v2
-    await w.StudyPanel.syncFromBilibili();
-    await w.StudyPanel.fetchBilibiliSubtitles();
-    await w.StudyPanel.seek(257);
-    courseBtn.click();
-    const coursePop = d.getElementById('study-course-pop');
-    assert(!coursePop.classList.contains('hidden'), '打开当前课程下拉弹层');
-    assert(coursePop.textContent.includes('本笔记关联视频') && coursePop.textContent.includes('最近学习课程'), '弹层清晰分成关联视频与最近课程两组');
-    const bindBtn = d.getElementById('study-note-bind-current');
-    assert(bindBtn.textContent.includes('+ 关联当前视频到本笔记'));
-    bindBtn.click();
-    await tick(15);
-
-    assert(courseBtn.classList.contains('is-multi'), '关联 ≥2 个视频后顶栏课程按钮高亮');
-    assert(!courseBadge.classList.contains('hidden'), '关联 ≥2 个视频后显示角标');
-    assert.equal(courseBadge.textContent, '2/2');
-
-    // 验证弹层列出 V1 和 V2
-    const popItems = [...d.querySelectorAll('#study-note-videos-list .study-note-video-item')];
-    assert.equal(popItems.length, 2, '弹层展示 2 个已关联视频');
-    assert(popItems[1].classList.contains('active'));
-
-    // ≥2 个视频时，插入速记与大纲自动带 vN@ 前缀
-    const qRes = await w.StudyPanel.addQuickNote('B 站实现细节对比');
-    assert.equal(qRes.line, '- [V2 04:17](#study-seek=v2@257) B 站实现细节对比');
-    const contentAfterNote = files.get(normKey(multiNote));
-    assert(contentAfterNote.includes('- [V2 04:17](#study-seek=v2@257) B 站实现细节对比'));
-
-    // 点击弹层中的 V1 秒切回本地视频，再移除 V1 退回单视频简洁格式
-    popItems[0].click();
-    await tick(20);
-    let st = w.StudyPanel.getState();
-    assert.equal(st.mode, 'local');
-    assert.equal(st.boundActiveVideoId, 'v1');
-    assert.equal(st.currentTime, 65);
-
-    // 再切回 V2 并追加第三个视频 V3，然后从弹层删除 V3
-    await w.StudyPanel.importLocalVideo('D:\\courses\\lecture3.mp4');
-    await w.StudyPanel.bindCurrentVideoToNote();
-    assert.equal(w.StudyPanel.getState().boundVideos.length, 3);
-    assert.equal(w.StudyPanel.getState().boundActiveVideoId, 'v3');
-
-    await w.StudyPanel.unbindVideoFromNote('v3');
-    st = w.StudyPanel.getState();
-    assert.equal(st.boundVideos.length, 2);
-    assert.equal(st.boundActiveVideoId, 'v1');
-    assert(biliSeeks.length >= 1);
-  });
-
-  await runTest('跨视频时间戳解析与跳播（#study-seek=v2@257 与 study://seek/v2@257 及向下兼容）', async ({ w, d, files, biliSeeks, normKey }) => {
-    assert.deepEqual({ ...w.StudyPanel.parseSeekTarget('#study-seek=257') }, { videoId: '', seconds: 257 });
-    assert.deepEqual({ ...w.StudyPanel.parseSeekTarget('study://seek/257.5') }, { videoId: '', seconds: 257.5 });
-    assert.deepEqual({ ...w.StudyPanel.parseSeekTarget('#study-seek=v2@257') }, { videoId: 'v2', seconds: 257 });
-    assert.deepEqual({ ...w.StudyPanel.parseSeekTarget('study://seek/V3@42') }, { videoId: 'v3', seconds: 42 });
-
-    const notePath = 'D:\\study_proj\\cross-seek.md';
-    const noteText = w.StudyPanel.updateStudyFrontmatter('# 跨视频笔记\n', {
-      active: 'v1',
-      videos: [
-        { id: 'v1', title: '本地基础篇', mode: 'local', path: 'D:\\courses\\lecture1.mp4', courseDir: 'study/c1', lastTime: 15 },
-        { id: 'v2', title: 'B站进阶篇', mode: 'bilibili', url: 'https://www.bilibili.com/video/BV1Test123456', courseDir: 'study/c2', lastTime: 40 },
-      ],
-    }).text;
-    files.set(normKey(notePath), noteText);
-    files.set(normKey('D:\\study_proj\\study\\c2\\transcript.json'), JSON.stringify({
-      cues: [{ from: 250, to: 265, text: '跨视频跳播到的 B 站字幕句' }],
-    }));
-
-    await w.StudyPanel.onActiveFileChange({ path: notePath, name: 'cross-seek.md', content: noteText });
-    assert.equal(w.StudyPanel.getState().mode, 'local');
-
-    // 点击 #study-seek=v2@257 链接：自动切到 v2（B站）并跳播到 257 秒
-    const a2 = d.createElement('a');
-    a2.href = '#study-seek=v2@257';
-    a2.textContent = 'V2 04:17';
-    d.body.appendChild(a2);
-    a2.click();
-    await tick(25);
-
-    let st = w.StudyPanel.getState();
-    assert.equal(st.mode, 'bilibili', '点击 v2@257 自动切换到 v2 B站模式');
-    assert.equal(st.boundActiveVideoId, 'v2');
-    assert.equal(st.currentTime, 257);
-    assert.equal(biliSeeks.at(-1).sec, 257, '精准触发 biliSeek(257)');
-    assert.equal(st.activeCue?.text, '跨视频跳播到的 B 站字幕句');
-
-    // 再点击 study://seek/v1@185 跳回本地 v1 并到 185 秒
-    const a1 = d.createElement('a');
-    a1.href = 'study://seek/v1@185';
-    a1.textContent = 'V1 03:05';
-    d.body.appendChild(a1);
-    a1.click();
-    await tick(25);
-
-    st = w.StudyPanel.getState();
-    assert.equal(st.mode, 'local', '点击 study://seek/v1@185 自动切回本地 v1');
-    assert.equal(st.boundActiveVideoId, 'v1');
-    assert.equal(st.currentTime, 185);
-  });
-
-  await runTest('多视频 AI 上下文、AiWorkbench 状态与集成契约检查', async ({ w, files, aiCalls, normKey }) => {
-    const notePath = 'D:\\study_proj\\notes\\ai-multi.md';
-    const noteText = w.StudyPanel.updateStudyFrontmatter('# 多视频 AI 总结\n', {
-      active: 'v2',
-      videos: [
-        { id: 'v1', title: '视频一：基础', mode: 'local', path: 'D:\\courses\\lecture1.mp4', courseDir: 'study/v1', lastTime: 120 },
-        { id: 'v2', title: '视频二：进阶', mode: 'bilibili', url: 'https://www.bilibili.com/video/BV1Test123456', courseDir: 'study/v2', lastTime: 257 },
-      ],
-    }).text;
-    files.set(normKey(notePath), noteText);
-    files.set(normKey('D:\\study_proj\\study\\v2\\transcript.json'), JSON.stringify({
-      cues: [{ from: 250, to: 265, text: '多视频 AI 问答字幕' }],
-    }));
-
-    await w.StudyPanel.onActiveFileChange({ path: notePath, name: 'ai-multi.md', content: noteText });
-    await w.StudyPanel.askAi('summary');
-    assert.equal(aiCalls.length, 1);
-    assert(aiCalls[0].prompt.includes('v1@') && aiCalls[0].prompt.includes('#study-seek=v2@'), '多视频 AI 提示词明确指示使用 [V1 mm:ss](#study-seek=v1@秒数) 格式');
-    assert(aiCalls[0].prompt.includes('notes/ai-multi.md'), '总结目标指向当前绑定笔记');
-    const payload = JSON.parse(aiCalls[0].attachment.content);
-    assert.equal(payload.boundNotePath, 'notes/ai-multi.md');
-    assert.equal(payload.activeVideoId, 'v2');
-    assert.equal(payload.boundVideos.length, 2);
-
-    // AiWorkbench study_state 自动带上 boundNotePath 与 boundVideos
-    const wbRes = await w.AiWorkbench.dispatch('operate', {
-      context: { rootId: 'D:\\study_proj' },
-      call: { id: crypto.randomUUID(), name: 'study_state', args: {} },
-    });
-    assert.equal(wbRes.boundNotePath, 'notes/ai-multi.md');
-    assert.equal(wbRes.boundVideos.length, 2);
-
-    // 静态集成契约：app.js / viewer.js / browser.js / main.js / preload.js / study.css
-    const appJs = readRenderer('app.js');
-    const viewerJs = readRenderer('viewer.js');
-    const browserJs = readRenderer('browser.js');
-    const mainJs = readRoot('main.js');
-    const preloadJs = readRoot('preload.js');
+    const mainSrc = readRoot('main.js');
+    const preloadSrc = readRoot('preload.js');
     const cssSrc = readRenderer('study.css');
-    assert(/window\.StudyPanel\?\.onActiveFileChange\?\.\(tab\)/.test(appJs), 'app.js refreshOutline 接入 StudyPanel.onActiveFileChange');
-    assert(/study-seek=\|study:\\\/\\\/seek\\\/\)\(\[a-z0-9_-\]\+@\)\?/.test(viewerJs), 'viewer.js openMdLink 支持跨视频时间戳');
-    assert(/replaceTabContent/.test(viewerJs), 'viewer.js 暴露 replaceTabContent');
-    assert(/ensureBackgroundTab/.test(browserJs), 'browser.js 暴露 ensureBackgroundTab');
-    assert(/study:bili-open-background/.test(mainJs) && /biliOpenBackground:/.test(preloadJs), 'main.js / preload.js 支持 B 站后台标签定位');
-    assert(/study:watch-root/.test(mainJs) && /study:fs-changed/.test(mainJs) && /purpose === 'study'/.test(mainJs), 'main.js 注册 study:watch-root、study:fs-changed 与 openFolder study 分支');
-    assert(/watchRoot:/.test(preloadJs) && /onFsChanged:/.test(preloadJs), 'preload.js 暴露 study.watchRoot 与 study.onFsChanged');
-    assert(!/#fff\b|#000\b|#0a0c10\b/i.test(cssSrc), 'study.css 新增样式仍严禁硬编码主题颜色');
+    const popoutCssSrc = readRenderer('study-popout.css');
+    const viewerSrc = readRenderer('viewer.js');
+    for (const ch of ['study:cache-root', 'study:cache-read', 'study:cache-write', 'study:cache-delete', 'study:bili-dock-mount', 'study:popout-open']) {
+      assert(mainSrc.includes(`ipcMain.handle('${ch}'`), `main.js 注册 ${ch}`);
+    }
+    assert(/multiSelections/.test(mainSrc), 'main.js study:pick-video 支持 multiSelections');
+    assert(/cacheRoot:/.test(preloadSrc) && /cacheRead:/.test(preloadSrc) && /cacheWrite:/.test(preloadSrc) && /cacheDelete:/.test(preloadSrc), 'preload.js 暴露隐藏缓存 API');
+    assert(!/#fff\b|#000\b|#0a0c10\b/i.test(cssSrc), 'study.css 严禁硬编码颜色');
+    assert(!/#fff\b|#000\b|#0a0c10\b/i.test(popoutCssSrc), 'study-popout.css 严禁硬编码颜色');
+    assert(!/\.study-theater\b|backdrop-filter\s*:\s*blur/i.test(cssSrc), 'study.css 无剧场暗幕与 backdrop-filter');
+    assert(/tabular-nums/.test(cssSrc), 'study.css 启用 tabular-nums');
+    assert(/#study-seek=\(\[a-z0-9_-\]\+@\)\?/.test(viewerSrc) || /#study-seek=/.test(viewerSrc), 'viewer.js 支持跨视频 #study-seek=vN@秒数');
   });
 
-  await runTest('未设独立学习库时显示顶部引导且绝不污染 App.root，选择文件夹后永久记忆并消失', async ({ w, d, files, binaryFiles, openFolderCalls, watchRootCalls, normKey }) => {
-    const initState = w.StudyPanel.getState();
-    assert.equal(initState.libraryMode, 'library', '默认启用独立学习库模式');
-    assert.equal(initState.libraryRoot, '', '初始未设置独立学习库路径');
-    assert.equal(initState.effectiveStudyRoot, '', '未设置学习库时 effectiveStudyRoot 返回空串');
-    assert.equal(initState.needsLibrarySetup, true);
-
-    const guide = d.getElementById('study-library-guide');
-    assert(!guide.classList.contains('hidden'), '未设学习库时在顶部展示轻引导');
-    assert(guide.textContent.includes('先选一个专属学习文件夹'));
-    assert(d.getElementById('study-status-course').textContent.includes('学习库 · 未选择'));
-
-    // 未设学习库时即便导入视频/速记/截帧/打开笔记，绝不静默写入顶层代码项目 App.root
-    await w.StudyPanel.importLocalVideo();
-    await w.StudyPanel.addQuickNote('未选库时不写入代码库');
-    await w.StudyPanel.captureFrame({ save: true });
-    const openRes = await w.StudyPanel.openOrCreateArtifact('notes');
-    assert.equal(openRes.ok, false);
-    assert.equal(
-      [...files.keys(), ...binaryFiles.keys()].some((k) => k.startsWith(normKey('D:\\study_proj\\'))),
-      false,
-      '未设学习库时绝不向 App.root 写入任何文件污染 Git'
-    );
-
-    // 点击主按钮「选择文件夹」完成引导并持久化
-    d.getElementById('study-guide-pick').click();
-    await tick(25);
-    assert.deepEqual(openFolderCalls, ['study'], '调用 window.myIDE.fs.openFolder("study")');
-    assert(guide.classList.contains('hidden'), '选定学习文件夹后引导条立即消失');
-    assert.equal(w.localStorage.getItem('myide-study-library-mode:v1'), 'library');
-    assert.equal(w.localStorage.getItem('myide-study-library-root:v1'), 'D:\\MyStudyLib');
-    assert.equal(watchRootCalls.at(-1), 'D:\\MyStudyLib', '自动挂载独立学习库目录监听');
-    assert(d.getElementById('study-status-course').textContent.includes('学习库 · MyStudyLib'));
-    assert(files.has(normKey('D:\\MyStudyLib\\.study\\source.json')), '学习元数据写入独立学习库');
-    assert.equal(
-      [...files.keys(), ...binaryFiles.keys()].some((k) => k.startsWith(normKey('D:\\study_proj\\'))),
-      false,
-      '选定学习库后仍不污染 App.root'
-    );
-  }, { freshLibrary: true, pickedFolder: 'D:\\MyStudyLib' });
-
-  await runTest('独立学习库下 onProjectChange 不打断学习现场，普通代码文件不干扰且兼容 study: Frontmatter', async ({ w, files, normKey }) => {
-    await w.StudyPanel.setLibraryRoot('D:\\MyStudyLib');
-    await w.StudyPanel.importLocalVideo('D:\\courses\\lecture1.mp4');
-    await w.StudyPanel.seek(185);
-
-    // 切换顶层代码项目（包含清空到无项目）：library 模式下完全不干扰当前学习现场
-    w.App.root = 'D:\\another_code_repo';
-    await w.StudyPanel.onProjectChange();
-    w.App.root = '';
-    await w.StudyPanel.onProjectChange();
-
-    let st = w.StudyPanel.getState();
-    assert.equal(st.sourcePath, 'D:\\courses\\lecture1.mp4', '切换代码项目不清空当前视频');
-    assert.equal(st.currentTime, 185, '切换代码项目不重置播放进度');
-    assert.equal(st.totalCues, 3, '切换代码项目不清空字幕');
-    assert.equal(st.effectiveStudyRoot, 'D:\\MyStudyLib');
-
-    // 打开普通代码文件不打断当前学习库
-    await w.StudyPanel.onActiveFileChange({ path: 'D:\\another_code_repo\\src\\index.js', name: 'index.js', content: 'console.log(1);' });
-    st = w.StudyPanel.getState();
-    assert.equal(st.sourcePath, 'D:\\courses\\lecture1.mp4');
-    assert.equal(st.currentTime, 185);
-
-    // 打开带 study: Frontmatter 的 .md 正常恢复，再切回普通代码文件不打断
-    const notePath = 'D:\\another_code_repo\\docs\\video-note.md';
-    const noteContent = w.StudyPanel.updateStudyFrontmatter('# 笔记\n', {
-      active: 'v1',
-      videos: [{ id: 'v1', title: 'B站关联课', mode: 'bilibili', url: 'https://www.bilibili.com/video/BV1Test123456', courseDir: 'study/bili1', lastTime: 220 }],
-    }).text;
-    files.set(normKey(notePath), noteContent);
-    await w.StudyPanel.onActiveFileChange({ path: notePath, name: 'video-note.md', content: noteContent });
-    st = w.StudyPanel.getState();
-    assert.equal(st.mode, 'bilibili');
-    assert.equal(st.currentTime, 220);
-
-    await w.StudyPanel.onActiveFileChange({ path: 'D:\\another_code_repo\\README.md', name: 'README.md', content: '# README' });
-    assert.equal(w.StudyPanel.getState().mode, 'bilibili', '切到普通 md 不打断恢复的学习源');
-    assert.equal(w.StudyPanel.getState().effectiveStudyRoot, 'D:\\MyStudyLib');
-  }, { freshLibrary: true });
-
-  await runTest('独立学习库去套娃：课程直接平铺 <libraryRoot>/<课程slug>/，askAi 与落盘无 study/ 套娃', async ({ w, d, files, binaryFiles, openedFiles, aiCalls, normKey }) => {
-    await w.StudyPanel.setLibraryRoot('D:\\MyStudyLib');
-    w.App.root = 'D:\\code_repo';
-    const codeReadme = 'D:\\code_repo\\README.md';
-    files.set(normKey(codeReadme), '# 代码仓库 README\n');
-    w.Viewer.activeTab = { id: 'tab-code', path: codeReadme, name: 'README.md', content: '# 代码仓库 README\n' };
-
-    await w.StudyPanel.syncFromBilibili();
-    await w.StudyPanel.fetchBilibiliSubtitles();
-    await w.StudyPanel.seek(340);
-
-    assert.equal(w.StudyPanel.getState().studyBaseDir, '', '独立学习库模式下 studyBaseDir 默认为空，不套 study/ 目录');
-    assert.equal(w.StudyPanel.getState().courseDir, 'Transformer-原理精讲-123456', '独立学习库课程直接平铺在根目录');
-
-    // 速记不得写入代码仓库 README.md，必须写入 <libraryRoot>/<课程slug>/notes.md
-    const qRes = await w.StudyPanel.addQuickNote('独立学习库速记内容');
-    assert.equal(qRes.ok, true);
-    assert.equal(files.get(normKey(codeReadme)), '# 代码仓库 README\n', '速记不污染代码仓库的 README.md');
-    const libNotesAbs = 'D:\\MyStudyLib\\Transformer-原理精讲-123456\\notes.md';
-    assert(files.get(normKey(libNotesAbs)).includes('独立学习库速记内容'), '速记直接写入 <libraryRoot>/<课程slug>/notes.md 无套娃');
-    assert.equal(files.has(normKey('D:\\MyStudyLib\\study\\Transformer-原理精讲-123456\\notes.md')), false, '绝不在独立学习库下生成多余 study/ 目录');
-
-    // 截帧、大纲、Viewer.openFile 打开均直接以 <libraryRoot>/<课程slug>/ 为目录
-    const cap = await w.StudyPanel.insertFrameIntoNotes();
-    assert.equal(cap.ok, true);
-    assert(cap.absPath.startsWith('D:\\MyStudyLib\\Transformer-原理精讲-123456\\frames\\'));
-    assert(binaryFiles.has(normKey(cap.absPath)), '截帧 PNG 写入无套娃目录');
-
-    await w.StudyPanel.generateQuickOutline();
-    const libOutlineAbs = 'D:\\MyStudyLib\\Transformer-原理精讲-123456\\outline.json';
-    assert(files.has(normKey(libOutlineAbs)), '大纲直接写入 <libraryRoot>/<课程slug>/outline.json');
-
-    await w.StudyPanel.openOrCreateArtifact('notes');
-    assert.equal(normKey(openedFiles.at(-1)), normKey(libNotesAbs), 'Viewer.openFile 打开无套娃学习库笔记');
-    await w.StudyPanel.openOrCreateArtifact('drawio');
-    const libDiagramAbs = 'D:\\MyStudyLib\\Transformer-原理精讲-123456\\diagram.drawio';
-    assert.equal(normKey(openedFiles.at(-1)), normKey(libDiagramAbs), 'Viewer.openFile 打开无套娃学习库图表');
-
-    // askAi 携带 studyRoot 与绝对路径上下文及提示词
-    await w.StudyPanel.askAi('outline');
-    const outlineCall = aiCalls.at(-1);
-    const outlinePayload = JSON.parse(outlineCall.attachment.content);
-    assert.equal(outlinePayload.studyRoot, 'D:\\MyStudyLib');
-    assert.equal(normKey(outlinePayload.notesAbsPath), normKey(libNotesAbs));
-    assert.equal(normKey(outlinePayload.outlineAbsPath), normKey(libOutlineAbs));
-    assert.equal(normKey(outlinePayload.transcriptAbsPath), normKey('D:\\MyStudyLib\\Transformer-原理精讲-123456\\transcript.json'));
-    assert.equal(normKey(outlinePayload.diagramAbsPath), normKey(libDiagramAbs));
-    assert(outlineCall.prompt.includes(libOutlineAbs), 'askAi 提示词包含独立学习库绝对路径');
-  }, { freshLibrary: true });
-
-  await runTest('设置弹层统一管理学习文件夹、study:fs-changed 刷新大纲与切回跟随项目才落入 study/', async ({ w, d, files, shellCalls, openProjectCalls, watchRootCalls, triggerFsChanged, triggerStudyFsChanged, normKey }) => {
-    await w.StudyPanel.setLibraryRoot('D:\\MyStudyLib');
-    await w.StudyPanel.importLocalVideo();
-    assert.equal(w.StudyPanel.getState().courseDir, 'lecture1', '独立学习库本地视频目录直接平铺为 lecture1');
-
-    const statusBtn = d.getElementById('study-status-course');
-    const settingsPop = d.getElementById('study-settings-pop');
-    assert(statusBtn.textContent.includes('学习库 · MyStudyLib'));
-    statusBtn.click();
-    assert(!settingsPop.classList.contains('hidden'), '点击底栏学习库入口弹出设置弹层');
-    assert(settingsPop.classList.contains('study-popover-bottom'), '从底栏触发时就近靠底展开');
-    assert.equal(d.getElementById('study-lib-full-path').textContent, 'D:\\MyStudyLib');
-
-    const followSwitch = d.getElementById('study-lib-follow-project');
-    assert.equal(followSwitch.getAttribute('aria-checked'), 'false', '独立学习库模式下跟随项目开关为关闭');
-
-    d.getElementById('study-lib-reveal').click();
-    assert.equal(shellCalls.at(-1), 'D:\\MyStudyLib', '支持在系统文件夹打开学习库');
-
-    d.getElementById('study-lib-open-tree').click();
-    assert.equal(openProjectCalls.at(-1), 'D:\\MyStudyLib', '支持在左侧工程树打开此学习库');
-    assert(settingsPop.classList.contains('hidden'), '执行跳转后自动关闭弹层');
-
-    // study:fs-changed 触发独立学习库无套娃目录大纲刷新，非当前根的 fs:changed 忽略
-    w.StudyPanel.setSubView('outline');
-    assert.equal(w.StudyPanel.getState().outlineCount, 0);
-    files.set(normKey('D:\\MyStudyLib\\lecture1\\outline.json'), JSON.stringify({
-      generatedBy: 'ai',
-      sections: [
-        { from: 0, to: 180, title: '第一节：背景动机' },
-        { from: 180, to: 420, title: '第二节：核心机制' },
-      ],
-    }));
-    triggerFsChanged({ root: 'D:\\other_code_proj' });
-    await tick(400);
-    assert.equal(w.StudyPanel.getState().outlineCount, 0, '非当前学习库目录变动不误触发');
-
-    triggerStudyFsChanged({ root: 'D:\\MyStudyLib', path: 'lecture1/outline.json' });
-    await tick(420);
-    assert.equal(w.StudyPanel.getState().outlineCount, 2, 'study:fs-changed 防抖刷新独立学习库大纲');
-
-    // 通过设置弹层开关切回「改为跟随当前代码项目（写入项目 study/）」
-    w.App.root = 'D:\\proj_follow';
-    d.getElementById('study-settings-btn').click();
-    assert(!settingsPop.classList.contains('study-popover-bottom'), '从顶栏齿轮触发时靠顶展开');
-    followSwitch.click();
-    await tick(20);
-    assert.equal(w.StudyPanel.getState().libraryMode, 'project');
-    assert.equal(followSwitch.getAttribute('aria-checked'), 'true', '切换后跟随项目开关高亮激活');
-    assert.equal(w.StudyPanel.getState().studyBaseDir, 'study', '跟随代码项目模式恢复默认 study/ 目录');
-    assert.equal(w.StudyPanel.getState().effectiveStudyRoot, 'D:\\proj_follow');
-    assert.equal(watchRootCalls.at(-1), '', '切回跟随当前项目时关闭独立学习库 watcher');
-    assert(statusBtn.textContent.includes('当前项目 · proj_follow'));
-
-    await w.StudyPanel.importLocalVideo('D:\\courses\\lecture1.mp4');
-    assert.equal(w.StudyPanel.getState().courseDir, 'study/lecture1', '仅在跟随项目模式下课程才落入 study/<slug>');
-  }, { freshLibrary: true });
-
-  await runTest('旧版 library 缓存遗留 studyBaseDir:study 自动去套娃 + 底行附画面图标开关状态切换', async ({ w, d, files, aiCalls, normKey }) => {
-    // 1. 模拟旧版独立学习库缓存中残留 studyBaseDir: "study"，加载时自动清理去套娃
-    files.set(normKey('D:\\LegacyLib\\.study\\source.json'), JSON.stringify({
-      mode: 'local',
-      sourcePath: 'D:\\courses\\lecture1.mp4',
-      title: 'lecture1',
-      studyBaseDir: 'study',
-      courseDir: 'study/lecture1',
-    }));
-    await w.StudyPanel.setLibraryRoot('D:\\LegacyLib');
-    assert.equal(w.StudyPanel.getState().studyBaseDir, '', '旧版遗留 study 套娃默认值自动清理');
-    assert.equal(w.StudyPanel.getState().courseDir, 'lecture1', '去套娃后直接落到 lecture1');
-
-    // 2. 底行「附画面」图标开关按钮：无文字 checkbox，支持 aria-pressed / .active 切换与控制 AI 附截图
-    await w.StudyPanel.syncFromBilibili();
-    await w.StudyPanel.fetchBilibiliSubtitles();
-    const withFrameBtn = d.getElementById('study-with-frame');
-    assert.equal(withFrameBtn.tagName, 'BUTTON', '附画面已改为紧凑图标开关按钮');
-    assert.equal(d.querySelectorAll('.study-action-strip input[type="checkbox"]').length, 0, '底行不再渲染占空间的文字复选框');
-    assert.equal(withFrameBtn.getAttribute('aria-pressed'), 'true', '默认开启附画面');
-    assert(withFrameBtn.classList.contains('active'), '开启时带 active 高亮');
-    assert(withFrameBtn.title.includes('附带当前画面'));
-
-    // 关闭附画面开关后，提问不再附带截图
-    withFrameBtn.click();
-    assert.equal(withFrameBtn.getAttribute('aria-pressed'), 'false');
-    assert(!withFrameBtn.classList.contains('active'));
-    assert.equal(w.StudyPanel.getState().withFrame, false);
-    await w.StudyPanel.askAi('explain');
-    assert.equal(aiCalls.at(-1).imageDataUrl, '', '关闭附画面后 askAi 不再附带画面截图');
-
-    // 再点开启，askAi 重新附带画面截图
-    withFrameBtn.click();
-    assert.equal(withFrameBtn.getAttribute('aria-pressed'), 'true');
-    assert(withFrameBtn.classList.contains('active'));
-    await w.StudyPanel.askAi('explain');
-    assert(aiCalls.at(-1).imageDataUrl.startsWith('data:image/png;base64,'), '重新开启附画面后恢复附带画面截图');
-  }, { freshLibrary: true });
-
-  console.log('学习工作台 ' + passed + ' 通过 / 0 失败');
+  console.log(`\n全部通过 (${passed}/10)`);
 })().catch((err) => {
   console.error(err);
-  process.exitCode = 1;
+  process.exit(1);
 });

@@ -581,7 +581,7 @@ ipcMain.handle('browser:translation-keys',(event,keys)=>{
 const browserInteractions=require('./src/main/browser/browser-interactions').createService({directory:()=>path.join(app.getPath('userData'),'ai-browser-artifacts')});
 const browserFavicon=require('./src/main/browser/browser-favicon').createService();
 const browserColorScheme=require('./src/main/browser/browser-color-scheme').createService({nativeTheme,onError:error=>mainWindow?.webContents.send('browser:state',{colorSchemeError:String(error.message||error)})});
-app.on('will-quit',()=>{browserColorScheme.dispose();stopStudyRootWatch();studyPopout.dispose();});
+app.on('will-quit',()=>{browserColorScheme.dispose();stopStudyRootWatch();stopStudyCacheWatch();studyPopout.dispose();});
 const browserFullscreen=require('./src/main/browser/browser-fullscreen').createService({getWindow:()=>mainWindow,headless:HIDDEN_WINDOW});
 ipcMain.handle('browser:fullscreen', (e,enabled)=>{
   try{if(!mainWindow||e.sender!==mainWindow.webContents)throw Error('只能由MyIDE窗口操作浏览器全屏');return browserFullscreen.set(enabled);}catch(error){return {error:error.message};}
@@ -1404,12 +1404,12 @@ ipcMain.handle('study:bili-open-background', async (event, url, tabId, seekSec) 
 });
 ipcMain.handle('study:pick-video', async () => {
   const r = await dialog.showOpenDialog(mainWindow, {
-    title: '选择学习视频',
-    filters: [{ name: '视频文件', extensions: ['mp4', 'webm', 'mkv', 'mov', 'm4v'] }],
-    properties: ['openFile'],
+    title: '选择学习视频（支持多选）',
+    filters: [{ name: '视频文件', extensions: ['mp4', 'webm', 'mkv', 'mov', 'm4v', 'avi', 'flv', 'ts', 'ogg'] }],
+    properties: ['openFile', 'multiSelections'],
   });
-  if (r.canceled || !r.filePaths.length) return null;
-  return r.filePaths[0];
+  if (r.canceled || !r.filePaths.length) return [];
+  return r.filePaths;
 });
 ipcMain.handle('study:pick-subtitle', async () => {
   const r = await dialog.showOpenDialog(mainWindow, {
@@ -1545,6 +1545,156 @@ ipcMain.handle('study:watch-root', (event, rootPath) => {
   } catch (e) {
     stopStudyRootWatch();
     return { ok: false, watching: '', error: e?.message || '监听学习库失败' };
+  }
+});
+
+// 零配置应用内隐藏学习缓存：按项目路径哈希隔离专题作用域，不向用户项目乱建目录
+const STUDY_CACHE_DIR = 'study-cache';
+function getStudyCacheInfo(projectRoot) {
+  const cacheBase = path.join(app.getPath('userData'), STUDY_CACHE_DIR);
+  const raw = typeof projectRoot === 'string' ? projectRoot.trim() : '';
+  let scopeId = 'global';
+  if (raw) {
+    const resolved = path.resolve(raw).replace(/[\\/]+$/, '');
+    const norm = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    scopeId = require('crypto').createHash('sha256').update(norm).digest('hex').slice(0, 16);
+  }
+  return { cacheBase, scopeId, scopeDir: path.join(cacheBase, scopeId), projectRoot: raw };
+}
+function resolveStudyCacheFile(projectRoot, relPath) {
+  const info = getStudyCacheInfo(projectRoot);
+  const cleanRel = String(relPath || '').replace(/\\/g, '/').replace(/^\/+/, '').trim();
+  if (!cleanRel || cleanRel.includes('\0') || path.isAbsolute(cleanRel)) {
+    throw Error('无效的缓存相对路径');
+  }
+  const segs = cleanRel.split('/');
+  if (segs.some((s) => !s || s === '.' || s === '..')) {
+    throw Error('缓存路径不允许越界');
+  }
+  const absPath = path.resolve(info.scopeDir, ...segs);
+  const basePrefix = info.scopeDir.endsWith(path.sep) ? info.scopeDir : info.scopeDir + path.sep;
+  const cmpAbs = process.platform === 'win32' ? absPath.toLowerCase() : absPath;
+  const cmpBase = process.platform === 'win32' ? basePrefix.toLowerCase() : basePrefix;
+  if (!cmpAbs.startsWith(cmpBase)) {
+    throw Error('缓存路径超出作用域目录');
+  }
+  return { ...info, relPath: cleanRel, absPath };
+}
+let studyCacheWatcher = null;
+let studyCacheWatchTimer = null;
+let studyCacheWatchedBase = '';
+const studyCachePendingScopes = new Map();
+function stopStudyCacheWatch() {
+  if (studyCacheWatchTimer) {
+    clearTimeout(studyCacheWatchTimer);
+    studyCacheWatchTimer = null;
+  }
+  studyCachePendingScopes.clear();
+  if (studyCacheWatcher) {
+    try { studyCacheWatcher.close(); } catch {}
+    studyCacheWatcher = null;
+  }
+  studyCacheWatchedBase = '';
+}
+function ensureStudyCacheWatch() {
+  const cacheBase = path.join(app.getPath('userData'), STUDY_CACHE_DIR);
+  if (studyCacheWatcher && studyCacheWatchedBase === cacheBase) return { ok: true, watching: cacheBase };
+  stopStudyCacheWatch();
+  try {
+    fs.mkdirSync(cacheBase, { recursive: true });
+    studyCacheWatchedBase = cacheBase;
+    studyCacheWatcher = fs.watch(cacheBase, { recursive: true }, (_evt, filename) => {
+      const rel = String(filename || '').replace(/\\/g, '/').replace(/^\/+/, '');
+      if (!rel || /\.myide-write-.*\.tmp$/i.test(rel)) return;
+      const segs = rel.split('/');
+      const scopeId = segs[0] || '';
+      const subPath = segs.slice(1).join('/');
+      if (!scopeId) return;
+      let set = studyCachePendingScopes.get(scopeId);
+      if (!set) {
+        set = new Set();
+        studyCachePendingScopes.set(scopeId, set);
+      }
+      if (subPath) set.add(subPath);
+      clearTimeout(studyCacheWatchTimer);
+      studyCacheWatchTimer = setTimeout(() => {
+        studyCacheWatchTimer = null;
+        if (studyCacheWatchedBase !== cacheBase) return;
+        const entries = [...studyCachePendingScopes.entries()];
+        studyCachePendingScopes.clear();
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        for (const [sid, pathsSet] of entries) {
+          const list = [...pathsSet];
+          const first = list[0] || '';
+          const scopeDir = path.join(cacheBase, sid);
+          mainWindow.webContents.send('study:fs-changed', {
+            source: 'cache',
+            root: cacheBase,
+            scopeId: sid,
+            scopeDir,
+            path: first,
+            paths: list,
+            absPath: first ? path.join(scopeDir, first) : '',
+          });
+        }
+      }, 220);
+    });
+    studyCacheWatcher.on('error', () => {});
+    return { ok: true, watching: cacheBase };
+  } catch (e) {
+    stopStudyCacheWatch();
+    return { ok: false, watching: '', error: e?.message || '监听学习缓存失败' };
+  }
+}
+ipcMain.handle('study:cache-root', (event, projectRoot) => {
+  if (mainWindow && event.sender !== mainWindow.webContents) {
+    return { ok: false, error: '窗口不可用' };
+  }
+  const info = getStudyCacheInfo(projectRoot);
+  ensureStudyCacheWatch();
+  return { ok: true, cacheBase: info.cacheBase, scopeId: info.scopeId, scopeDir: info.scopeDir };
+});
+ipcMain.handle('study:cache-read', async (event, projectRoot, relPath) => {
+  if (mainWindow && event.sender !== mainWindow.webContents) {
+    return { ok: false, error: '窗口不可用' };
+  }
+  try {
+    const target = resolveStudyCacheFile(projectRoot, relPath);
+    const snapshot = await FileRead.readSnapshot(target.absPath, undefined, 16 * 1024 * 1024);
+    if (snapshot.absent) {
+      return { ok: false, errorCode: 'ENOENT', absPath: target.absPath, scopeId: target.scopeId, scopeDir: target.scopeDir };
+    }
+    if (snapshot.tooLarge) return { ok: false, error: '缓存文件过大', absPath: target.absPath };
+    return { ok: true, ...TextFormat.decodeText(snapshot.bytes, 'utf8'), absPath: target.absPath, scopeId: target.scopeId, scopeDir: target.scopeDir };
+  } catch (e) {
+    return { ok: false, error: e?.message || '读取缓存失败', errorCode: e?.code || 'CACHE_READ_FAILED' };
+  }
+});
+ipcMain.handle('study:cache-write', (event, projectRoot, relPath, content) => {
+  if (mainWindow && event.sender !== mainWindow.webContents) {
+    return { ok: false, error: '窗口不可用' };
+  }
+  try {
+    const target = resolveStudyCacheFile(projectRoot, relPath);
+    ensureStudyCacheWatch();
+    fs.mkdirSync(path.dirname(target.absPath), { recursive: true });
+    const res = FileWrite.atomicWrite(target.absPath, Buffer.from(String(content ?? ''), 'utf8'));
+    if (res && res.error) return { ok: false, error: res.error, errorCode: res.errorCode };
+    return { ok: true, absPath: target.absPath, scopeId: target.scopeId, scopeDir: target.scopeDir };
+  } catch (e) {
+    return { ok: false, error: e?.message || '写入缓存失败', errorCode: e?.code || 'CACHE_WRITE_FAILED' };
+  }
+});
+ipcMain.handle('study:cache-delete', (event, projectRoot, relPath) => {
+  if (mainWindow && event.sender !== mainWindow.webContents) {
+    return { ok: false, error: '窗口不可用' };
+  }
+  try {
+    const target = resolveStudyCacheFile(projectRoot, relPath);
+    if (fs.existsSync(target.absPath)) fs.unlinkSync(target.absPath);
+    return { ok: true, absPath: target.absPath };
+  } catch (e) {
+    return { ok: false, error: e?.message || '删除缓存失败', errorCode: e?.code || 'CACHE_DELETE_FAILED' };
   }
 });
 
@@ -3129,6 +3279,7 @@ app.whenReady().then(async () => {
   writeUsage(`===== 启动 version=${JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')).version || '?'} electron=${process.versions.electron} node=${process.versions.node} =====\n`);
   watchPlugins();
   startGitWorker();
+  ensureStudyCacheWatch();
   // 自定义应用菜单：默认菜单的 Zoom In/Out 角色自带 Ctrl+± 加速键，会在渲染进程
   // 之前触发（表现为「Ctrl+- 永远整窗缩放、编辑器内代码折叠无效」）。移除这两个
   // 加速键，保留 Edit 菜单（复制/粘贴等编辑加速键）、resetZoom（Ctrl+0）与

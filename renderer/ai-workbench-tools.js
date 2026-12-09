@@ -28,7 +28,7 @@
   tool('reader_control','reader','使用reader_state快照翻页、跳转章节、重新读取磁盘书籍、设置阅读外观或增删书签；不会改写书籍。',{'operation!':choice('goto','next','previous','reload','preferences','bookmark_add','bookmark_remove'),index:integer(0,9999),bookmark:id,fontSize:integer(12,36),lineHeight:{type:'number',minimum:1.2,maximum:2.6},width:integer(320,1400),theme:choice('paper','dark','system'),fontFamily:choice('serif','sans','song','kai','fang'),direction:choice('ltr','rtl')},'write');
   tool('study_state','study','读取学习工作台当前视频来源、标题、播放秒数、总时长、当前字幕句、笔记与字幕缓存路径；返回study模块快照。');
   tool('study_transcript','study','按时间区间(from/to 秒)或关键词分页读取学习工作台的同步字幕流；支持只读切片避免塞爆上下文。',{from:{type:'number',minimum:0,maximum:86400},to:{type:'number',minimum:0,maximum:86400},query:str(200),offset:integer(),limit:integer(1,120)});
-  tool('study_capture_frame','study','截取学习工作台当前视频画面并保存到项目 .study/frames/ 目录，返回相对路径与当前时间戳。',{save:bool});
+  tool('study_capture_frame','study','截取学习工作台当前视频画面并保存到当前笔记同级 assets/ 目录，返回相对路径与当前时间戳。',{save:bool});
   tool('study_seek','study','使用study_state快照将学习工作台视频跳转到指定秒数，可选是否暂停。',{'seconds!':{type:'number',minimum:0,maximum:86400},pause:bool},'write');
   tool('study_open_artifact','study','使用study_state快照在编辑区打开或新建项目内学习产物（如 notes.md、*.drawio、*.html）。',{'path!':str(1024)},'write',true);
   tool('translation_state','translation','读取独立翻译配置、厂商预设、语言与任务；只返回Key是否已配置。',{job:id});

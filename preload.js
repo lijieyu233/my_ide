@@ -25,6 +25,10 @@ contextBridge.exposeInMainWorld('myIDE', {
     onPopoutClosed: (cb) => { const fn = (_e, info) => cb(info); ipcRenderer.on('study:popout-closed', fn); return () => ipcRenderer.removeListener('study:popout-closed', fn); },
     watchRoot: (dir) => ipcRenderer.invoke('study:watch-root', dir),
     onFsChanged: (cb) => { const fn = (_e, info) => cb(info); ipcRenderer.on('study:fs-changed', fn); return () => ipcRenderer.removeListener('study:fs-changed', fn); },
+    cacheRoot: (projectRoot) => ipcRenderer.invoke('study:cache-root', projectRoot),
+    cacheRead: (projectRoot, relPath) => ipcRenderer.invoke('study:cache-read', projectRoot, relPath),
+    cacheWrite: (projectRoot, relPath, content) => ipcRenderer.invoke('study:cache-write', projectRoot, relPath, content),
+    cacheDelete: (projectRoot, relPath) => ipcRenderer.invoke('study:cache-delete', projectRoot, relPath),
   },
   htmlPreview: {
     open: request => ipcRenderer.invoke('html-preview:open',request),
