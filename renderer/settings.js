@@ -1367,6 +1367,13 @@ const Settings = (() => {
           <div class="set-eng-pills" role="radiogroup" aria-label="AI 执行模式">
             ${AI_ENGINES.map(e => `<button type="button" class="set-eng-pill ${initEngine === e.id ? 'active' : ''}" data-eng="${e.id}" aria-pressed="${initEngine === e.id}">${esc(e.name)}</button>`).join('')}
           </div>
+          <details class="set-eng-vis-fold" id="ai-cfg-visible-fold">
+            <summary>${CHEV_SVG} <span>顶部快捷栏显示</span><span class="set-fold-meta" id="ai-cfg-visible-meta"></span></summary>
+            <div class="set-eng-vis-body">
+              <div class="set-eng-vis-chips" id="ai-cfg-visible-chips" role="group" aria-label="顶部快捷栏显示的执行模式"></div>
+              <div class="set-eng-vis-note">勾选 2–3 个时，AI 面板顶部自动切换为一键分段按钮；勾选 4 个及以上显示为下拉列表。</div>
+            </div>
+          </details>
         </div>
       </div>
 
@@ -1596,6 +1603,35 @@ const Settings = (() => {
         engineSel.dispatchEvent(new Event('change'));
       };
     });
+    const renderVisibleConfig = () => {
+      const chipsEl = document.getElementById('ai-cfg-visible-chips');
+      const metaEl = document.getElementById('ai-cfg-visible-meta');
+      if (!chipsEl || !metaEl) return;
+      const visibleIds = window.AiPanel?.getVisibleEngines?.() || AI_ENGINES.map(e => e.id);
+      const modeText = visibleIds.length <= 1 ? '精简单项' : (visibleIds.length <= 3 ? '快捷分段切换' : '下拉列表');
+      metaEl.textContent = `已显示 ${visibleIds.length}/${AI_ENGINES.length} · ${modeText}`;
+      chipsEl.innerHTML = AI_ENGINES.map(e => {
+        const on = visibleIds.includes(e.id);
+        const locked = on && visibleIds.length <= 1;
+        return `<button type="button" class="set-eng-vis-chip${on ? ' is-on' : ''}${locked ? ' is-locked' : ''}" role="checkbox" aria-checked="${on}" ${locked ? 'aria-disabled="true"' : ''} data-vis-eng="${e.id}" title="${locked ? '至少保留 1 个执行模式' : esc(e.desc)}"><span class="set-eng-vis-chk" aria-hidden="true">${on ? CHECK_SVG : ''}</span><span>${esc(e.name)}</span></button>`;
+      }).join('');
+      chipsEl.querySelectorAll('.set-eng-vis-chip').forEach(btn => {
+        btn.onclick = () => {
+          const id = btn.dataset.visEng;
+          const curVis = window.AiPanel?.getVisibleEngines?.() || AI_ENGINES.map(e => e.id);
+          let next;
+          if (curVis.includes(id)) {
+            if (curVis.length <= 1) return;
+            next = curVis.filter(x => x !== id);
+          } else {
+            next = [...curVis, id];
+          }
+          window.AiPanel?.setVisibleEngines?.(next, { switchIfHidden: false });
+          renderVisibleConfig();
+        };
+      });
+    };
+    renderVisibleConfig();
     syncEngine();
 
     const antigravityConfig = () => ({ ...AiPanel.getConfig(), engine: 'antigravity', antigravityProjectMcpEnabled: document.getElementById('ai-cfg-antigravity-project-mcp').checked, antigravityPath: document.getElementById('ai-cfg-antigravity').value.trim(), antigravityProxy: document.getElementById('ai-cfg-antigravity-proxy').value.trim() });

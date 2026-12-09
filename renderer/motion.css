@@ -238,6 +238,11 @@ body.gl-resizing #git-log-panel {
   animation: mi-pop-up var(--dur-fast) var(--ease-out);
 }
 
+.ai-engine-pop:not(.hidden) {
+  transform-origin: top left;
+  animation: mi-pop-in var(--dur-fast) var(--ease-out);
+}
+
 .reader-setting-popover:not([hidden]),
 .reader-more-menu:not([hidden]),
 .reader-context-menu:not([hidden]),

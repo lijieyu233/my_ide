@@ -1515,6 +1515,7 @@ const BrowserPanel = (() => {
     '.md-table-fullscreen',
     '.ai-reading-pop:not([hidden]):not(.hidden)',
     '.ai-perm-pop:not([hidden]):not(.hidden)',
+    '.ai-engine-pop:not([hidden]):not(.hidden)',
     '#statusbar.sb-fonts-open',
     'body.chrome-autohide-top.chrome-peek-top #toolbar',
     'body.chrome-autohide-left.chrome-peek-left #tool-strip',
@@ -1530,6 +1531,7 @@ const BrowserPanel = (() => {
     '.diagram-context-menu',
     '.ai-reading-pop:not([hidden]):not(.hidden)',
     '.ai-perm-pop:not([hidden]):not(.hidden)',
+    '.ai-engine-pop:not([hidden]):not(.hidden)',
     '#statusbar.sb-fonts-open',
     'body.chrome-autohide-top.chrome-peek-top #toolbar',
     'body.chrome-autohide-left.chrome-peek-left #tool-strip',
@@ -2913,7 +2915,7 @@ const BrowserPanel = (() => {
         for (const node of m.addedNodes) {
           if (node.nodeType !== 1) continue;
           if (node.tagName === 'DIALOG' || node.id === 'ctx-submenu' || node.id === 'theme-menu' ||
-            node.matches?.('.ai-reading-pop, .ai-perm-pop')) {
+            node.matches?.('.ai-reading-pop, .ai-perm-pop, .ai-engine-pop')) {
             overlayMo.observe(node, { attributes: true, attributeFilter: ['open', 'class', 'hidden', 'style'] });
           }
         }

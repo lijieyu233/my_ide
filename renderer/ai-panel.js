@@ -30,6 +30,7 @@ const AiPanel = (() => {
   function toggleReadingSettings(event) {
     event?.stopPropagation();
     if(readingPop){closeReadingSettings();return;}
+    closeEnginePop();
     const box=document.createElement('div');box.className='ai-reading-pop';box.setAttribute('role','dialog');box.setAttribute('aria-label','AI 助手字号');
     box.innerHTML='<div class="ai-reading-head"><strong>AI 助手字号</strong><button id="ai-font-reset" type="button" title="恢复默认字号 (13 px)">恢复默认</button></div><div class="ai-font-controls"><button id="ai-font-dec" type="button" aria-label="减小 AI 助手字号"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9"/></svg></button><output id="ai-font-value" aria-live="polite"></output><button id="ai-font-inc" type="button" aria-label="增大 AI 助手字号"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg></button></div><p>仅调整对话与输入区文字大小，不影响侧栏与编辑器。</p>';
     panel.appendChild(box);readingPop=box;applyAiFont(aiFontSize);
@@ -42,6 +43,303 @@ const AiPanel = (() => {
     box.querySelector(aiFontSize===AI_FONT_MAX?'#ai-font-dec':'#ai-font-inc').focus();
     readingOutside=click=>{if(!box.contains(click.target)&&!click.target.closest('#ai-reading-settings'))closeReadingSettings();};
     document.addEventListener('pointerdown',readingOutside);
+  }
+
+  // ---------- 执行模式自适应切换器（多选下拉 / 2–3 个快捷分段 / 单选精简 + 可配置显示项） ----------
+  const LS_VISIBLE_ENGINES = 'myide-ai-visible-engines';
+  const ENGINE_META = [
+    { id: 'standard', name: '普通助手', badge: 'API', desc: '自定义服务商与 API Key 对话' },
+    { id: 'dsh', name: 'DeepSeek Harness', badge: '原生', desc: '连接本机 Harness 原生会话与 MCP' },
+    { id: 'codex', name: 'Codex（原生连接）', badge: '桌面联动', desc: '复用本机 Codex 登录态与权限' },
+    { id: 'codex-cli', name: 'Codex（CLI）', badge: 'CLI', desc: '后台常驻 Codex CLI 运行任务' },
+    { id: 'antigravity', name: 'Antigravity（CLI）', badge: 'CLI', desc: '连接本机 Antigravity CLI 双向会话' },
+    { id: 'antigravity-desktop', name: 'Antigravity（桌面端）', badge: '跟看', desc: '实时跟看本地桌面端会话与产物' },
+  ];
+  const ENGINE_IDS = ENGINE_META.map(e => e.id);
+  const ENGINE_BY_ID = Object.fromEntries(ENGINE_META.map(e => [e.id, e]));
+  let enginePop = null, enginePopMode = 'pick', engineOutside = null;
+
+  function activeEngineId(cfg = getConfig()) {
+    return nativeEngine(cfg?.engine) ? cfg.engine : 'standard';
+  }
+  function normalizeVisibleEngines(ids) {
+    if (!Array.isArray(ids)) return null;
+    const set = new Set(ids.filter(id => Object.hasOwn(ENGINE_BY_ID, id)));
+    const ordered = ENGINE_IDS.filter(id => set.has(id));
+    return ordered.length ? ordered : null;
+  }
+  function getVisibleEngines() {
+    try {
+      const raw = localStorage.getItem(LS_VISIBLE_ENGINES);
+      if (raw) {
+        const parsed = normalizeVisibleEngines(JSON.parse(raw));
+        if (parsed) return parsed;
+      }
+    } catch {}
+    return [...ENGINE_IDS];
+  }
+  function setVisibleEngines(ids, { switchIfHidden = true } = {}) {
+    const next = normalizeVisibleEngines(ids);
+    if (!next) return false;
+    try { localStorage.setItem(LS_VISIBLE_ENGINES, JSON.stringify(next)); } catch {}
+    const cur = activeEngineId();
+    renderEngineSwitcher();
+    if (switchIfHidden && !next.includes(cur)) {
+      const sel = document.getElementById('ai-engine');
+      if (sel) sel.value = next[0];
+      void setConfig({ engine: next[0] });
+    }
+    return true;
+  }
+  function engineDisplayIds(activeId, visibleIds) {
+    if (visibleIds.includes(activeId)) return visibleIds;
+    return ENGINE_IDS.filter(id => visibleIds.includes(id) || id === activeId);
+  }
+  function engineQuickLabel(id, displayIds) {
+    const bothCodex = displayIds.includes('codex') && displayIds.includes('codex-cli');
+    const bothAgy = displayIds.includes('antigravity') && displayIds.includes('antigravity-desktop');
+    const compact = displayIds.length >= 3;
+    if (id === 'standard') return compact ? '普通' : '普通助手';
+    if (id === 'dsh') return 'DSH';
+    if (id === 'codex') return bothCodex ? 'Codex 原生' : 'Codex';
+    if (id === 'codex-cli') return 'Codex CLI';
+    if (id === 'antigravity') return bothAgy ? 'AGY CLI' : (compact ? 'AGY' : 'Antigravity');
+    if (id === 'antigravity-desktop') return 'AGY 桌面';
+    return ENGINE_BY_ID[id]?.name || id;
+  }
+  function engineModeSummary(count) {
+    if (count <= 1) return '精简单项显示';
+    if (count <= 3) return '顶部快捷分段（一键切换）';
+    return '下拉菜单切换';
+  }
+  function syncEnginePopExpanded() {
+    const trigger = document.getElementById('ai-engine-trigger');
+    const cfgBtn = document.getElementById('ai-engine-cfg-btn');
+    const open = !!(enginePop && enginePop.isConnected);
+    trigger?.setAttribute('aria-expanded', String(open && (enginePopMode === 'pick' || trigger.classList.contains('ai-engine-single'))));
+    trigger?.classList.toggle('is-open', open && enginePopMode === 'pick');
+    cfgBtn?.setAttribute('aria-expanded', String(open && enginePopMode === 'config'));
+    cfgBtn?.classList.toggle('is-open', open && enginePopMode === 'config');
+  }
+  function closeEnginePop(focus = false) {
+    const prevMode = enginePopMode;
+    enginePop?.remove();
+    enginePop = null;
+    if (engineOutside) {
+      document.removeEventListener('pointerdown', engineOutside);
+      engineOutside = null;
+    }
+    syncEnginePopExpanded();
+    window.BrowserPanel?.syncOverlay?.();
+    if (focus) {
+      const target = prevMode === 'config'
+        ? (document.getElementById('ai-engine-cfg-btn') || document.getElementById('ai-engine-trigger'))
+        : (document.getElementById('ai-engine-trigger') || document.querySelector('#ai-engine-switcher .ai-engine-seg-btn.is-active'));
+      target?.focus();
+    }
+  }
+  async function selectEngineFromUI(id) {
+    if (!Object.hasOwn(ENGINE_BY_ID, id)) return;
+    const cur = activeEngineId();
+    closeEnginePop();
+    if (id === cur) return;
+    const sel = document.getElementById('ai-engine');
+    if (sel) sel.value = id;
+    await setConfig({ engine: id });
+  }
+  function positionEnginePop(box) {
+    if (!panel || !box) return;
+    const controls = panel.querySelector('.ai-session-controls');
+    const pr = panel.getBoundingClientRect();
+    const cr = controls?.getBoundingClientRect();
+    const top = (cr && pr && cr.height > 0 && pr.height > 0) ? Math.max(40, Math.round(cr.bottom - pr.top + 4)) : 60;
+    box.style.top = top + 'px';
+  }
+  function renderEnginePopContent(box) {
+    const cur = activeEngineId();
+    const visibleIds = getVisibleEngines();
+    const displayIds = engineDisplayIds(cur, visibleIds);
+    const checkSvg = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8.2 6.5 11.5 12.8 4.8"/></svg>';
+    const tuneSvg = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="5.5" cy="4.5" r="1.4" fill="var(--bg-panel)"/><circle cx="10.5" cy="8" r="1.4" fill="var(--bg-panel)"/><circle cx="6.5" cy="11.5" r="1.4" fill="var(--bg-panel)"/></svg>';
+    const backSvg = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.8 5.8 8 10 12.2"/></svg>';
+
+    box.dataset.view = enginePopMode;
+    if (enginePopMode === 'pick') {
+      box.setAttribute('aria-label', '选择 AI 执行模式');
+      box.innerHTML =
+        `<div class="ai-engine-pop-head"><strong>切换执行模式</strong><span class="ai-engine-pop-meta">${visibleIds.length}/${ENGINE_META.length}</span></div>` +
+        `<div class="ai-engine-opt-list" role="listbox" aria-label="AI 执行模式">` +
+        displayIds.map(id => {
+          const m = ENGINE_BY_ID[id];
+          const active = id === cur;
+          const temp = !visibleIds.includes(id);
+          return `<button type="button" class="ai-engine-opt${active ? ' is-active' : ''}${temp ? ' is-temp' : ''}" role="option" aria-selected="${active}" data-engine="${id}">` +
+            `<span class="ai-engine-opt-main"><span class="ai-engine-opt-top"><span class="ai-engine-opt-name">${esc(m.name)}</span><span class="ai-engine-opt-badge">${esc(m.badge)}</span>${temp ? '<span class="ai-engine-opt-temp">临时</span>' : ''}</span><span class="ai-engine-opt-desc">${esc(m.desc)}</span></span>` +
+            `<span class="ai-engine-opt-check" aria-hidden="true">${active ? checkSvg : ''}</span>` +
+          `</button>`;
+        }).join('') +
+        `</div>` +
+        `<div class="ai-engine-pop-foot"><button type="button" id="ai-engine-to-cfg" class="ai-engine-pop-action">${tuneSvg}<span>配置显示模式…</span><span class="ai-engine-pop-hint">≤3 个快捷切换</span></button></div>`;
+      box.querySelectorAll('.ai-engine-opt').forEach(btn => {
+        btn.onclick = () => { void selectEngineFromUI(btn.dataset.engine); };
+      });
+      const toCfg = box.querySelector('#ai-engine-to-cfg');
+      if (toCfg) toCfg.onclick = () => {
+        enginePopMode = 'config';
+        renderEnginePopContent(box);
+        syncEnginePopExpanded();
+        box.querySelector('.ai-engine-cfg-item')?.focus();
+      };
+    } else {
+      box.setAttribute('aria-label', '配置显示的 AI 执行模式');
+      const allSelected = visibleIds.length === ENGINE_META.length;
+      const canBack = displayIds.length >= 4;
+      const isFast = visibleIds.length >= 2 && visibleIds.length <= 3;
+      box.innerHTML =
+        `<div class="ai-engine-pop-head">` +
+          `<div class="ai-engine-pop-title">${canBack ? `<button type="button" id="ai-engine-to-pick" class="ai-engine-back" title="返回选择列表" aria-label="返回选择列表">${backSvg}</button>` : ''}<strong>显示哪些模式</strong></div>` +
+          `<button type="button" id="ai-engine-select-all" class="ai-engine-head-btn${allSelected ? ' is-muted' : ''}" ${allSelected ? 'disabled' : ''}>全选</button>` +
+        `</div>` +
+        `<div class="ai-engine-cfg-list" role="group" aria-label="勾选要显示的 AI 执行模式">` +
+        ENGINE_META.map(m => {
+          const checked = visibleIds.includes(m.id);
+          const locked = checked && visibleIds.length <= 1;
+          const active = m.id === cur;
+          return `<button type="button" class="ai-engine-cfg-item${checked ? ' is-checked' : ''}${locked ? ' is-locked' : ''}${active ? ' is-current' : ''}" role="checkbox" aria-checked="${checked}" ${locked ? 'aria-disabled="true"' : ''} data-toggle-engine="${m.id}" title="${locked ? '至少保留 1 个执行模式' : esc(m.name)}">` +
+            `<span class="ai-engine-chk" aria-hidden="true">${checked ? checkSvg : ''}</span>` +
+            `<span class="ai-engine-opt-main"><span class="ai-engine-opt-top"><span class="ai-engine-opt-name">${esc(m.name)}</span><span class="ai-engine-opt-badge">${esc(m.badge)}</span></span><span class="ai-engine-opt-desc">${esc(m.desc)}</span></span>` +
+          `</button>`;
+        }).join('') +
+        `</div>` +
+        `<div class="ai-engine-mode-hint" data-tone="${isFast ? 'fast' : 'normal'}">` +
+          `<span class="ai-engine-mode-dot" aria-hidden="true"></span>` +
+          `<span>已选 ${visibleIds.length}/${ENGINE_META.length} · ${engineModeSummary(visibleIds.length)}</span>` +
+        `</div>`;
+      const backBtn = box.querySelector('#ai-engine-to-pick');
+      if (backBtn) backBtn.onclick = () => {
+        enginePopMode = 'pick';
+        renderEnginePopContent(box);
+        syncEnginePopExpanded();
+        box.querySelector('.ai-engine-opt.is-active, .ai-engine-opt')?.focus();
+      };
+      const allBtn = box.querySelector('#ai-engine-select-all');
+      if (allBtn) allBtn.onclick = () => {
+        setVisibleEngines(ENGINE_IDS);
+      };
+      box.querySelectorAll('.ai-engine-cfg-item').forEach(btn => {
+        btn.onclick = () => {
+          const id = btn.dataset.toggleEngine;
+          const list = getVisibleEngines();
+          if (list.includes(id)) {
+            if (list.length <= 1) return;
+            setVisibleEngines(list.filter(x => x !== id));
+          } else {
+            setVisibleEngines([...list, id]);
+          }
+          box.querySelector(`.ai-engine-cfg-item[data-toggle-engine="${id}"]`)?.focus();
+        };
+      });
+    }
+    syncEnginePopExpanded();
+  }
+  function openEnginePop(mode = 'pick', event = null) {
+    event?.stopPropagation();
+    if (!panel) return;
+    if (enginePop && enginePop.isConnected && enginePopMode === mode) {
+      closeEnginePop();
+      return;
+    }
+    closeReadingSettings();
+    enginePopMode = mode;
+    if (enginePop && enginePop.isConnected) {
+      positionEnginePop(enginePop);
+      renderEnginePopContent(enginePop);
+      window.BrowserPanel?.syncOverlay?.();
+      return;
+    }
+    const box = document.createElement('div');
+    box.className = 'ai-engine-pop';
+    box.setAttribute('role', 'dialog');
+    panel.appendChild(box);
+    enginePop = box;
+    positionEnginePop(box);
+    renderEnginePopContent(box);
+    window.BrowserPanel?.syncOverlay?.();
+    box.addEventListener('keydown', key => {
+      if (key.key === 'Escape') {
+        key.preventDefault();
+        key.stopPropagation();
+        closeEnginePop(true);
+        return;
+      }
+      if (key.key === 'ArrowDown' || key.key === 'ArrowUp') {
+        const items = [...box.querySelectorAll(enginePopMode === 'pick' ? '.ai-engine-opt' : '.ai-engine-cfg-item')];
+        if (!items.length) return;
+        key.preventDefault();
+        const idx = items.indexOf(document.activeElement);
+        const step = key.key === 'ArrowDown' ? 1 : -1;
+        const next = items[(idx < 0 ? (step > 0 ? 0 : items.length - 1) : (idx + step + items.length) % items.length)];
+        next?.focus();
+      }
+    });
+    const firstFocus = enginePopMode === 'pick'
+      ? (box.querySelector('.ai-engine-opt.is-active') || box.querySelector('.ai-engine-opt'))
+      : box.querySelector('.ai-engine-cfg-item');
+    firstFocus?.focus();
+    engineOutside = click => {
+      if (!box.contains(click.target) && !click.target.closest('#ai-engine-switcher')) closeEnginePop();
+    };
+    document.addEventListener('pointerdown', engineOutside);
+  }
+  function renderEngineSwitcher() {
+    const host = document.getElementById('ai-engine-switcher');
+    if (!host) return;
+    const cur = activeEngineId();
+    const visibleIds = getVisibleEngines();
+    const displayIds = engineDisplayIds(cur, visibleIds);
+    const mode = displayIds.length <= 1 ? 'single' : (displayIds.length <= 3 ? 'segmented' : 'dropdown');
+    const curMeta = ENGINE_BY_ID[cur] || ENGINE_META[0];
+    const tuneSvg = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="5.5" cy="4.5" r="1.4" fill="var(--bg-panel)"/><circle cx="10.5" cy="8" r="1.4" fill="var(--bg-panel)"/><circle cx="6.5" cy="11.5" r="1.4" fill="var(--bg-panel)"/></svg>';
+    const chevSvg = '<svg class="ic ai-engine-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.2 8 9.8l3.5-3.6"/></svg>';
+    const cfgTitle = `配置显示的执行模式（已选 ${visibleIds.length}/${ENGINE_META.length}）`;
+    const cfgBtnHtml = `<button type="button" id="ai-engine-cfg-btn" class="ai-engine-cfg-btn" title="${cfgTitle}" aria-label="配置显示的执行模式" aria-haspopup="dialog" aria-expanded="false">${tuneSvg}</button>`;
+
+    host.dataset.mode = mode;
+    host.dataset.count = String(displayIds.length);
+    if (mode === 'segmented') {
+      host.innerHTML =
+        `<div class="ai-engine-seg" role="radiogroup" aria-label="快速切换 AI 执行模式">` +
+        displayIds.map(id => {
+          const m = ENGINE_BY_ID[id];
+          const active = id === cur;
+          const temp = !visibleIds.includes(id);
+          return `<button type="button" class="ai-engine-seg-btn${active ? ' is-active' : ''}${temp ? ' is-temp' : ''}" role="radio" aria-checked="${active}" data-engine="${id}" title="${esc(m.name)} · ${esc(m.desc)}"><span class="ai-engine-seg-label">${esc(engineQuickLabel(id, displayIds))}</span></button>`;
+        }).join('') +
+        `</div>` + cfgBtnHtml;
+      host.querySelectorAll('.ai-engine-seg-btn').forEach(btn => {
+        btn.onclick = () => { void selectEngineFromUI(btn.dataset.engine); };
+      });
+    } else if (mode === 'single') {
+      host.innerHTML =
+        `<button type="button" id="ai-engine-trigger" class="ai-engine-single" data-engine="${curMeta.id}" title="${esc(curMeta.name)}（仅显示 1 个模式，点击配置显示项）" aria-haspopup="dialog" aria-expanded="false"><span class="ai-engine-dot" aria-hidden="true"></span><span class="ai-engine-trigger-label">${esc(curMeta.name)}</span></button>` +
+        cfgBtnHtml;
+      const singleBtn = host.querySelector('#ai-engine-trigger');
+      if (singleBtn) singleBtn.onclick = e => openEnginePop('config', e);
+    } else {
+      host.innerHTML =
+        `<button type="button" id="ai-engine-trigger" class="ai-engine-trigger" data-engine="${curMeta.id}" title="${esc(curMeta.name)} · ${esc(curMeta.desc)}" aria-haspopup="listbox" aria-expanded="false"><span class="ai-engine-trigger-label">${esc(curMeta.name)}</span>${chevSvg}</button>` +
+        cfgBtnHtml;
+      const trig = host.querySelector('#ai-engine-trigger');
+      if (trig) trig.onclick = e => openEnginePop('pick', e);
+    }
+    const cfgBtn = host.querySelector('#ai-engine-cfg-btn');
+    if (cfgBtn) cfgBtn.onclick = e => openEnginePop('config', e);
+    if (enginePop && enginePop.isConnected) {
+      if (enginePopMode === 'pick' && mode !== 'dropdown') closeEnginePop();
+      else renderEnginePopContent(enginePop);
+    } else {
+      syncEnginePopExpanded();
+    }
   }
   // 沿用用户已保存的宽度；不再拒绝旧范围之外的值或把 0px 当成缺失。
   const LS_W = 'myide-ai-width:v2';
@@ -3003,6 +3301,7 @@ const AiPanel = (() => {
     if (!sel) return;
     const cfg = getConfig();
     const engine=document.getElementById('ai-engine');if(engine)engine.value=nativeEngine(cfg.engine)?cfg.engine:'standard';
+    renderEngineSwitcher();
     document.getElementById('ai-dsh-options')?.classList.toggle('hidden',!nativeEngine(cfg.engine)||isAgyDesktop(cfg.engine));
     document.querySelector('.ai-dsh-status')?.classList.toggle('hidden',!nativeEngine(cfg.engine));
     document.getElementById('ai-agy-remote')?.classList.toggle('hidden',!isAgyDesktop(cfg.engine));
@@ -3054,6 +3353,7 @@ const AiPanel = (() => {
     // 2026-11-01 用户明确「只有点停止按钮才中断」，这里的 stopRun 回退一并去掉。
     if (!v) {
       closeReadingSettings();
+      closeEnginePop();
       if (aiContextMenu?.kind === 'reply') aiContextMenu.close();
       resetDshWatch();
       releaseSessionPermissions(detachRun());
@@ -9718,6 +10018,10 @@ const AiPanel = (() => {
     if (engine) engine.onchange = async () => {
       await setConfig({ engine: engine.value });
     };
+    document.getElementById('ai-engine-switcher')?.addEventListener('contextmenu', event => {
+      event.preventDefault();
+      openEnginePop('config', event);
+    });
     document.getElementById('ai-dsh-reasoning')?.addEventListener('change', event => { void changeNativeEffort(event.target.value); });
     document.getElementById('ai-agy-remote')?.addEventListener('click',()=>{openAntigravityRemoteControl();});
     window.myIDE.ai.onAntigravityDesktopEvent?.(handleAntigravityDesktopEvent);
@@ -10059,6 +10363,6 @@ const AiPanel = (() => {
   };
   const __testParked = () => ({ backgroundRuns: backgroundRuns.size, currentRun: currentRun ? currentRun.status : null });
 
-  return {aiAfterResult,aiState,aiInspect,aiControl,dshView,syncSessionSidebar,onProjectsChange:refreshHistInPlace, init, syncVisible, getConfig, setConfig, PROVIDERS, providerOf, ask, askWithStudyContext, followActive, unfollowActive, pathsMoved, loadPerms, savePerms, sessionPerm, fromEditor, loadProjectRules, showCtxBreakdown, runNeedsConfirm, writeNeedsConfirm, dangerousCmd, pathAllowed, permWrite, permRun, syncPermBtn, beforeProjectChange, onEditorProjectChange, onProjectChange, onPageChange, __testBeginRun, __testRun, __testFinish, __testInjectDshRun, __testParked };
+  return {aiAfterResult,aiState,aiInspect,aiControl,dshView,syncSessionSidebar,onProjectsChange:refreshHistInPlace, init, syncVisible, getConfig, setConfig, ENGINE_META, getVisibleEngines, setVisibleEngines, renderEngineSwitcher, PROVIDERS, providerOf, ask, askWithStudyContext, followActive, unfollowActive, pathsMoved, loadPerms, savePerms, sessionPerm, fromEditor, loadProjectRules, showCtxBreakdown, runNeedsConfirm, writeNeedsConfirm, dangerousCmd, pathAllowed, permWrite, permRun, syncPermBtn, beforeProjectChange, onEditorProjectChange, onProjectChange, onPageChange, __testBeginRun, __testRun, __testFinish, __testInjectDshRun, __testParked };
 })();
 window.AiPanel = AiPanel;
