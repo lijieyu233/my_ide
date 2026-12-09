@@ -9,11 +9,14 @@ function createService({nativeTheme,onError=()=>{}}){
   const contents=new Set();
   const views=new Map();
   const isDark=(source=mode)=>source==='dark'||(source==='system'&&!!nativeTheme.shouldUseDarkColors);
+  const isAlive = wc => {
+    try { return !!(wc && !wc.isDestroyed()); } catch { return false; }
+  };
   const syncSurface=(target,dark)=>{
     const bg=dark?DARK_BG_HEX:LIGHT_BG_HEX;
     const targets=target?[target]:[...contents];
     for(const wc of targets){
-      if(wc.isDestroyed())continue;
+      if(!isAlive(wc))continue;
       const view=views.get(wc);
       if(view&&typeof view.setBackgroundColor==='function'){
         try{view.setBackgroundColor(bg);}catch{}
@@ -27,11 +30,19 @@ function createService({nativeTheme,onError=()=>{}}){
       syncSurface(target,dark);
       const targets=target?[target]:[...contents];let applied=0;
       for(const wc of targets){
-        if(wc.isDestroyed())continue;
-        if(!wc.debugger.isAttached())wc.debugger.attach('1.3');
-        await wc.debugger.sendCommand('Emulation.setDefaultBackgroundColorOverride',dark?{color:DARK_BG_RGBA}:{});
-        await wc.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:source==='system'?'':source}]});
-        await wc.debugger.sendCommand('Emulation.setAutoDarkModeOverride',{enabled:!!dark});applied++;
+        if(!isAlive(wc))continue;
+        try{
+          if(!wc.debugger.isAttached())wc.debugger.attach('1.3');
+          if(!isAlive(wc))continue;
+          await wc.debugger.sendCommand('Emulation.setDefaultBackgroundColorOverride',dark?{color:DARK_BG_RGBA}:{});
+          if(!isAlive(wc))continue;
+          await wc.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:source==='system'?'':source}]});
+          if(!isAlive(wc))continue;
+          await wc.debugger.sendCommand('Emulation.setAutoDarkModeOverride',{enabled:!!dark});applied++;
+        }catch(error){
+          if(!isAlive(wc))continue;
+          throw error;
+        }
       }
       return {ok:true,source,dark:!!dark,...(!applied?{pending:true}:{})};
     });queue=next;return next;

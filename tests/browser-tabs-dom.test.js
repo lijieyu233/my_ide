@@ -6,7 +6,7 @@ function fixture(saved) {
   let push, cmd, spawn;
   w.MI = { toast: t => notices.push(t) }; w.Theme = { current: () => 'crimson' }; w.App = { root: null, showTool() { w.BrowserPanel.show(); }, switchTool() {}, closeBrowser() {}, setEditorCollapsed() {} };
   w.Modal = { stack: [], show(box) { w.document.getElementById('modal-mask').classList.remove('hidden'); w.document.getElementById('modal-mask').append(box); this.stack.push(box); }, hide() { this.stack.pop()?.remove(); if (!this.stack.length) w.document.getElementById('modal-mask').classList.add('hidden'); }, prompt: async () => '名称', confirm: async () => true };
-  w.myIDE = { browser: { viewOpen: async (url, id) => { calls.push({ op: 'open', url, id }); return { ok: true }; }, viewHide: async () => ({ ok: true }), viewBounds() {}, viewNav: async command => calls.push({ op: command }), closeTabs: async ids => calls.push({ op: 'close', ids }), selectTab: async id => calls.push({ op: 'select', id }), setColorScheme: async () => ({ ok: true }), onState: cb => push = cb, onCmd: cb => cmd = cb, onNewTab: cb => spawn = cb } };
+  w.myIDE = { browser: { viewOpen: async (url, id) => { calls.push({ op: 'open', url, id }); return { ok: true }; }, viewHide: async () => ({ ok: true }), viewBounds() {}, viewNav: async command => calls.push({ op: command }), closeTabs: async ids => calls.push({ op: 'close', ids }), selectTab: async id => calls.push({ op: 'select', id }), tabMute: async (id, muted) => { calls.push({ op: 'mute', id, muted }); return { ok: true, tabId: id, muted: !!muted }; }, setColorScheme: async () => ({ ok: true }), onState: cb => push = cb, onCmd: cb => cmd = cb, onNewTab: cb => spawn = cb } };
   w.eval(fs.readFileSync(path.join(__dirname, '../renderer/browser-tabs.js'), 'utf8')); w.eval(fs.readFileSync(path.join(__dirname, '../renderer/browser.js'), 'utf8')); w.BrowserPanel.init();
   // 新建组现在是贴边浮层（.bw-new-group-menu：输入框 + 颜色点 + 创建按钮），
   // 不是居中模态框。测试统一走这个 helper，别再依赖 #bw-group-name。
@@ -681,6 +681,90 @@ async function test(name, run) { const f = fixture(); try { await run(f); passed
     assert.equal(q('#bw-side-favorites').getAttribute('aria-selected'), 'true', '并直接切到收藏视图');
     assert(!q('#bw-sb-list').classList.contains('hidden'), '收藏列表可见');
     assert(q('#bw-groups-list').classList.contains('hidden'), '标签组列表隐藏');
+  });
+  await test('正在播放声音的标签在展开态与 40px 收起态均显示喇叭图标，点击静音不切标签且导航保留静音态', async ({ w, calls, q, push }) => {
+    w.BrowserPanel.show();
+    w.BrowserPanel.go('https://a.test'); const a = w.BrowserPanel.activeTabId;
+    w.BrowserPanel.newTab('https://b.test'); const b = w.BrowserPanel.activeTabId;
+    assert.equal(w.BrowserPanel.activeTabId, b);
+
+    // 初始无音频按钮
+    assert.equal(q('#bw-rail-tabs [data-tab-id="' + a + '"] .bw-rail-audio'), null, '静音/出声前收起态不渲染喇叭角标');
+    assert.equal(q('#bw-groups-list [data-tab-id="' + a + '"] .bw-session-audio'), null, '静音/出声前展开态不渲染喇叭按钮');
+
+    // 后台标签 a 开始出声
+    push({ tabId: a, audible: true, muted: false });
+    await tick();
+    assert.equal(w.BrowserPanel.activeTabId, b, '后台标签出声不抢占活动标签');
+
+    const railBtn = () => q('#bw-rail-tabs [data-tab-id="' + a + '"] .bw-rail-audio');
+    const rowBtn = () => q('#bw-groups-list [data-tab-id="' + a + '"] .bw-session-audio');
+    assert(railBtn(), '收起态 40px 图标条出现迷你喇叭角标');
+    assert(railBtn().classList.contains('is-audible') && !railBtn().classList.contains('is-muted'), '出声态带 is-audible 类');
+    assert(railBtn().querySelector('svg.ic'), '收起态角标含线性 SVG');
+    assert.equal(railBtn().title, '静音此标签页');
+
+    // 验证展开态位于标题右侧、关闭按钮左侧
+    q('#bw-vtabs-toggle').click();
+    assert(rowBtn(), '展开态列表出现喇叭按钮');
+    assert(rowBtn().classList.contains('is-audible') && !rowBtn().classList.contains('is-muted'));
+    assert(rowBtn().querySelector('svg.ic'), '展开态按钮含线性 SVG');
+    assert.equal(rowBtn().title, '静音此标签页');
+    const rowChildren = [...q('#bw-groups-list [data-tab-id="' + a + '"]').children];
+    assert(rowChildren.indexOf(rowBtn()) > rowChildren.findIndex(el => el.classList.contains('bw-session-name')), '喇叭位于标题右侧');
+    assert(rowChildren.indexOf(rowBtn()) < rowChildren.findIndex(el => el.classList.contains('bw-session-close')), '喇叭位于关闭按钮左侧');
+
+    // 切回收起态，直接点击迷你喇叭静音 a —— 绝不切换当前激活标签
+    q('#bw-vtabs-toggle').click();
+    calls.length = 0;
+    railBtn().click();
+    await tick();
+    assert.equal(w.BrowserPanel.activeTabId, b, '点击收起态喇叭静音不切换当前激活标签');
+    assert.deepEqual(calls.find(c => c.op === 'mute'), { op: 'mute', id: a, muted: true });
+    assert(railBtn().classList.contains('is-muted'), '静音后切为带斜线静音态');
+    assert.equal(railBtn().title, '取消静音此标签页');
+
+    // 展开后点击展开态喇叭取消静音，同样不切换激活标签
+    q('#bw-vtabs-toggle').click();
+    calls.length = 0;
+    rowBtn().click();
+    await tick();
+    assert.equal(w.BrowserPanel.activeTabId, b, '点击展开态喇叭取消静音不切换当前激活标签');
+    assert.deepEqual(calls.find(c => c.op === 'mute'), { op: 'mute', id: a, muted: false });
+    assert(!rowBtn().classList.contains('is-muted') && rowBtn().classList.contains('is-audible'));
+
+    // 右键菜单包含「静音此标签页 / 取消静音此标签页」，保持四组结构与无 emoji
+    q('#bw-groups-list [data-tab-id="' + a + '"]').dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    await tick();
+    const menu = q('#ctx-menu');
+    assert.equal(menu.querySelectorAll('.ctx-sep').length, 3, '保持三条分隔线四组结构');
+    const muteMenuItem = [...menu.querySelectorAll('.ctx-item')].find(el => el.textContent.trim() === '静音此标签页');
+    assert(muteMenuItem && muteMenuItem.querySelector('.ctx-item-ic svg.ic'), '右键菜单含静音此标签页与线性 SVG 图标');
+    muteMenuItem.click();
+    await tick();
+    assert(rowBtn().classList.contains('is-muted'), '点击右键静音项生效');
+
+    // 切到 a 并刷新/导航新 URL：muted 状态绝不丢失
+    w.BrowserPanel.activateTab(a);
+    w.BrowserPanel.go('https://a.test/next-page');
+    await tick();
+    assert(rowBtn() && rowBtn().classList.contains('is-muted'), '刷新或导航新 URL 后静音态持久保留');
+
+    // 重新打开右键菜单应显示「取消静音此标签页」并恢复；当声音停止且未静音时喇叭消失
+    q('#bw-groups-list [data-tab-id="' + a + '"]').dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    const unmuteMenuItem = [...q('#ctx-menu').querySelectorAll('.ctx-item')].find(el => el.textContent.trim() === '取消静音此标签页');
+    assert(unmuteMenuItem, '静音后右键菜单文案切换为取消静音此标签页');
+    unmuteMenuItem.click();
+    await tick();
+    push({ tabId: a, audible: false, muted: false });
+    await tick();
+    assert.equal(rowBtn(), null, '无声且未静音时展开态喇叭消失');
+    assert.equal(railBtn(), null, '无声且未静音时收起态喇叭消失');
+
+    // CSS 变量着色检查
+    const css = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'styles.css'), 'utf8');
+    assert(/\.bw-session-audio\.is-audible:not\(\.is-muted\)\s*\{[^}]*color:\s*var\(--accent\)/.test(css), '展开态出声喇叭使用 --accent');
+    assert(/\.bw-rail-audio\.is-audible:not\(\.is-muted\)\s*\{[^}]*color:\s*var\(--accent\)/.test(css), '收起态出声角标使用 --accent');
   });
   console.log('浏览器标签交互 ' + passed + ' 通过 / 0 失败');
 })().catch(error => { console.error(error.stack); process.exitCode = 1; });

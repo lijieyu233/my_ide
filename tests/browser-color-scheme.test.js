@@ -24,6 +24,13 @@ const assert=require('assert/strict'),{EventEmitter}=require('events'),{createSe
  attached=false;wc.emit('dom-ready');await service.set('dark');assert(attached);assert.equal(commands.at(-1).args.enabled,true);
  await Promise.all([service.set('dark'),service.set('light'),service.set('dark'),service.set('light')]);assert.equal(commands.at(-1).args.enabled,false);
  wc.debugger.sendCommand=async()=>{throw Error('protocol failed');};wc.emit('did-finish-load');await new Promise(r=>setImmediate(r));assert.equal(errors.length,1);
+ let destroyedDuringCmd=false;
+ wc.isDestroyed=()=>destroyedDuringCmd;
+ wc.debugger.sendCommand=async()=>{destroyedDuringCmd=true;throw new TypeError('Object has been destroyed');};
+ await service.set('dark');
+ assert.equal(errors.length,1,'页面销毁期间不触发错误提示');
+ wc.isDestroyed=()=>false;
+ wc.debugger.sendCommand=async()=>{throw Error('protocol failed');};
  await assert.rejects(service.set('dark'),/protocol failed/);service.dispose();assert.equal(theme.listenerCount('updated'),0);
  console.log('网页深色：三态、独立视图、防白屏底色、跨源导航、快速切换和错误反馈通过');
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -32,6 +32,7 @@ function bind({webContents:wc,Menu,clipboard,getWindow,translate,openExternal}) 
 module.exports={bind};
 function bindTranslationShortcut(wc,{getKeys,translate}){
   wc.on('before-input-event',(event,input)=>{
+    if(wc.isDestroyed())return;
     if(input.type!=='keyDown'||input.isAutoRepeat||input.isComposing)return;
     const key=String(input.key||'').toLowerCase(),combo=[...(input.control||input.meta?['ctrl']:[]),...(input.alt?['alt']:[]),...(input.shift?['shift']:[]),key===' '?'space':key].join('+');
     if(!getKeys().includes(combo))return;

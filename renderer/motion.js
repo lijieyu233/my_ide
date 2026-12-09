@@ -278,12 +278,20 @@ const Motion = (() => {
   // 若对根文档跑 startViewTransition，截图层与原生视图交错会导致网页闪烁，此时直切主题。
   function isNativeBrowserViewVisible() {
     const panel = document.getElementById('browser-panel');
-    if (!panel || panel.classList.contains('hidden')) return false;
-    const view = document.getElementById('browser-view');
-    if (!view || view.classList.contains('hidden')) return false;
-    const empty = document.getElementById('browser-empty');
-    if (empty && !empty.classList.contains('hidden') && !empty.hidden) return false;
-    return true;
+    if (panel && !panel.classList.contains('hidden')) {
+      const view = document.getElementById('browser-view');
+      const empty = document.getElementById('browser-empty');
+      if (view && !view.classList.contains('hidden') && (!empty || empty.classList.contains('hidden') || empty.hidden)) {
+        return true;
+      }
+    }
+    try {
+      const studyState = window.StudyPanel?.getState?.();
+      if (studyState?.biliDockMounted) return true;
+    } catch {}
+    const biliMini = document.getElementById('study-bili-mini-slot');
+    if (biliMini && !biliMini.classList.contains('hidden')) return true;
+    return false;
   }
 
   function wrapThemeSet() {

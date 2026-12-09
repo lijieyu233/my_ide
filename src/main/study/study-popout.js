@@ -303,7 +303,7 @@ function createService({
       syncViewBounds();
       addChildSafe(win.contentView, targetView);
       syncViewBounds();
-      try { await ensureStudyMiniCss?.(targetView); } catch {}
+      try { await ensureStudyMiniCss?.(targetView, { isValid: () => isWinAlive(win) && hostedBiliView === targetView && isViewAlive(targetView) }); } catch {}
       if (!isWinAlive(win) || hostedBiliView !== targetView || !isViewAlive(targetView)) {
         return { ok: false, stale: true };
       }

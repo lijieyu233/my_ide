@@ -3,7 +3,18 @@ const fail = (code, message) => Object.assign(Error(message), { code });
 const safe = url => { try { const u = new URL(url); return ['http:', 'https:'].includes(u.protocol) && !u.username && !u.password; } catch { return false; } };
 function createService({ timeoutMs = 5000, pageOperation }) {
   const records = new Map();
+  const isAlive = wc => {
+    try { return !!(wc && (typeof wc.isDestroyed !== 'function' || !wc.isDestroyed())); } catch { return false; }
+  };
+  const watchDestroy = wc => {
+    if (!wc || wc.__myideFrameDestroyWatched || typeof wc.once !== 'function') return;
+    wc.__myideFrameDestroyWatched = true;
+    wc.once('destroyed', () => {
+      for (const [id, rec] of [...records.entries()]) if (rec.wc === wc) records.delete(id);
+    });
+  };
   async function command(wc, name, args) {
+    if (!isAlive(wc)) throw fail('BROWSER_PAGE_CLOSED', '原网页已关闭');
     if (!wc.debugger.isAttached()) wc.debugger.attach('1.3');
     let timer;
     try { return await Promise.race([wc.debugger.sendCommand(name, args), new Promise((_, reject) => { timer = setTimeout(() => reject(fail('BROWSER_TIMEOUT', '网页框架响应超时')), timeoutMs); })]); }
@@ -11,10 +22,11 @@ function createService({ timeoutMs = 5000, pageOperation }) {
   }
   const flatten = root => { const list = [], stack = [{ node: root, parents: [] }]; while (stack.length && list.length < 101) { const { node, parents } = stack.shift(); list.push({ ...node.frame, parents }); for (const child of node.childFrames || []) stack.push({ node: child, parents: [...parents, node.frame.id] }); } return list; };
   async function list(wc, verify) {
-    verify(); const tree = await command(wc, 'Page.getFrameTree', {}); verify();
+    verify(); watchDestroy(wc); const tree = await command(wc, 'Page.getFrameTree', {}); verify();
+    const mainURL = isAlive(wc) ? wc.getURL() : '';
     const entries = flatten(tree.frameTree).slice(1), frames = entries.slice(0, 100).map(frame => {
       const id = 'bf-' + randomUUID(), supported = safe(frame.url);
-      records.set(id, { id, wc, frameId: frame.id, url: frame.url, mainURL: wc.getURL(), parents: frame.parents });
+      records.set(id, { id, wc, frameId: frame.id, url: frame.url, mainURL, parents: frame.parents });
       return { id, url: supported ? frame.url.slice(0, 4096) : '', name: supported ? String(frame.name || '').slice(0, 200) : '不支持的框架', supported };
     });
     while (records.size > 200) records.delete(records.keys().next().value);
@@ -22,7 +34,7 @@ function createService({ timeoutMs = 5000, pageOperation }) {
   }
   function get(id, wc) {
     const record = records.get(id);
-    if (!record || record.wc !== wc || record.mainURL !== wc.getURL()) throw fail('BROWSER_FRAME_CHANGED', '框架ID已失效，请重新读取browser_frames');
+    if (!record || record.wc !== wc || !isAlive(wc) || record.mainURL !== wc.getURL()) throw fail('BROWSER_FRAME_CHANGED', '框架ID已失效，请重新读取browser_frames');
     if (!safe(record.url)) throw fail('BROWSER_FRAME_UNSUPPORTED', '不读取本地或含凭据的框架');
     return record;
   }

@@ -116,12 +116,12 @@ const Theme = (() => {
   }
   function applyBase(b) {
     const resolved = ORDER.includes(b) ? b : DEFAULT;
-    for (const c of [...document.body.classList]) {
-      if (c.startsWith('theme-') || c.startsWith('style-')) document.body.classList.remove(c);
-    }
-    if (CLS[resolved]) document.body.classList.add(CLS[resolved]);
-    if (STYLE_CLS[resolved]) document.body.classList.add(STYLE_CLS[resolved]);
-    document.body.classList.toggle('theme-light-family', isLightBase(resolved));
+    const kept = [...document.body.classList].filter(c => !c.startsWith('theme-') && !c.startsWith('style-'));
+    if (CLS[resolved]) kept.push(CLS[resolved]);
+    if (STYLE_CLS[resolved]) kept.push(STYLE_CLS[resolved]);
+    if (isLightBase(resolved)) kept.push('theme-light-family');
+    const nextClass = kept.join(' ');
+    if (document.body.className !== nextClass) document.body.className = nextClass;
   }
 
   // ---------- 覆盖层（当前生效的自定义颜色） ----------
@@ -175,6 +175,8 @@ const Theme = (() => {
   // ---------- 主题切换 ----------
   // set：内置主题 → 恢复其默认配色（清空覆盖层）；用户主题 → 载入其配色快照
   function set(t) {
+    const prevLight = isLight();
+    let nextId;
     if (isUserId(t)) {
       const ut = findUser(t.slice(5));
       if (ut) {
@@ -183,17 +185,25 @@ const Theme = (() => {
         saveCustom(ut.colors || {});
         try { localStorage.setItem(KEY, activeId); } catch {}
         applyCustom();
-        return activeId;
+        nextId = activeId;
+      } else {
+        t = DEFAULT; // 主题已被删除 → 回退默认主题
       }
-      t = DEFAULT; // 主题已被删除 → 回退默认主题
     }
-    const b = ORDER.includes(t) ? t : DEFAULT;
-    activeId = b;
-    applyBase(b);
-    saveCustom({});
-    try { localStorage.setItem(KEY, b); } catch {}
-    applyCustom();
-    return b;
+    if (!nextId) {
+      const b = ORDER.includes(t) ? t : DEFAULT;
+      activeId = b;
+      applyBase(b);
+      saveCustom({});
+      try { localStorage.setItem(KEY, b); } catch {}
+      applyCustom();
+      nextId = b;
+    }
+    const nextLight = isLight();
+    if (prevLight !== nextLight) {
+      try { window.BrowserPanel?.syncThemeColorScheme?.({ prevLight, nextLight }); } catch {}
+    }
+    return nextId;
   }
   function current() { return activeId; }
   // 当前主题是否为浅色族。mermaid 图主题、原生控件配色都按这个分支走 ——
@@ -274,10 +284,17 @@ const Theme = (() => {
         label.className = 'theme-menu-name'; label.textContent = choice.name; item.title = choice.name;
         item.append(makeSwatch(choice), label);
         item.onclick = () => {
-          if (choice.id !== current()) {
-            set(choice.id);
+          const changed = choice.id !== current();
+          const applyChoice = () => {
+            close(false);
+            if (changed) set(choice.id);
+            if (trigger.isConnected) trigger.focus({ preventScroll: true });
+          };
+          if (typeof window.BrowserPanel?.batchUiUpdate === 'function') {
+            window.BrowserPanel.batchUiUpdate(applyChoice);
+          } else {
+            applyChoice();
           }
-          close(true);
         };
         buttons.push(item);
         return item;
@@ -294,10 +311,13 @@ const Theme = (() => {
         addGroup(grp.label, grp.ids.map(id => byId.get(id)).filter(Boolean));
       }
       addGroup('自定义主题', all.filter(c => !!c.userId));
+      // 先完成内容与几何定位，再一次性解除 hidden 显示，避免菜单先在旧位置闪现再跳位
+      menu.hidden = true;
       menu.replaceChildren(...nodes);
       const bounds = trigger.getBoundingClientRect();
-      menu.style.top = (bounds.bottom + 6) + 'px';
       const menuW = Math.min(238, Math.max(160, window.innerWidth - 16));
+      const maxH = Math.min(480, Math.max(180, window.innerHeight - 54));
+      menu.style.top = Math.max(8, Math.min(bounds.bottom + 6, Math.max(8, window.innerHeight - maxH - 8))) + 'px';
       const defaultRight = Math.max(8, window.innerWidth - bounds.right);
       const defaultLeft = window.innerWidth - defaultRight - menuW;
       const bv = document.getElementById('browser-view');
@@ -317,7 +337,7 @@ const Theme = (() => {
       }
       menu.hidden = false;
       trigger.setAttribute('aria-expanded','true');
-      (buttons.find(item => item.dataset.theme === current()) || buttons[0])?.focus();
+      (buttons.find(item => item.dataset.theme === current()) || buttons[0])?.focus({ preventScroll: true });
     };
     trigger.onclick = () => { if (menu.hidden) open(); else close(true); };
     trigger.addEventListener('keydown', event => {

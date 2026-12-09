@@ -57,5 +57,18 @@ function item(url){const value=new EventEmitter();Object.assign(value,{url,recei
   const source=require('../src/main/browser/browser-upload').prepare(root,'file.txt');fs.writeFileSync(file,'later edit');assert.throws(()=>source.verify(),e=>e.code==='AI_SCOPE_CHANGED');
   f.wc.emit('destroyed');
  });
+ await test('真实 Electron 销毁时 wc.debugger getter 抛 Object has been destroyed 不会导致未捕获异常',()=>{
+  const session=new EventEmitter(),wc=new EventEmitter(),debug=new EventEmitter();
+  let destroyed=false;
+  debug.isAttached=()=>true;debug.sendCommand=async()=>({});
+  Object.defineProperty(wc,'debugger',{get(){if(destroyed)throw new TypeError('Object has been destroyed');return debug;}});
+  wc.isDestroyed=()=>destroyed;wc.session=session;wc.downloadURL=()=>{};
+  const service=createService({directory:()=>temp,downloadStartMs:100,downloadLifetimeMs:100});
+  service.bind(wc);
+  const start=service.start(wc,'https://site.test/destroyed-dl',{rootId:'A'},()=>{});
+  destroyed=true;
+  assert.doesNotThrow(()=>wc.emit('destroyed'));
+  assert.equal(service.downloads({rootId:'A'}).jobs.find(j=>j.id===start.job.id).errorCode,'BROWSER_PAGE_CLOSED');
+ });
  console.log('AI网页弹窗与传输 '+passed+' 通过 / 0 失败');
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>fs.rmSync(temp,{recursive:true,force:true}));

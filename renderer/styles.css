@@ -5368,7 +5368,7 @@ body.browser-immersive #bw-vtabs { display: none; }
 .bw-rail-tab[data-group-color="orange"] { --group-tint: #d08a4a; }
 .bw-rail-tab[data-group-color="grey"]   { --group-tint: #8a8a8a; }
 .bw-rail-tab svg.ic { width: 15px; height: 15px; flex-shrink: 0; }
-.bw-rail-tab.loading svg.ic { color: var(--accent); }
+.bw-rail-tab.loading > svg.ic { color: var(--accent); }
 .bw-rail-tab .bw-tab-favicon {
   display: none;
   width: 16px;
@@ -5379,6 +5379,45 @@ body.browser-immersive #bw-vtabs { display: none; }
 }
 .bw-rail-tab.has-favicon .bw-tab-favicon { display: block; }
 .bw-rail-tab.has-favicon > svg.ic { display: none; }
+/* 收起态 40px 图标条音频角标（Edge 风格：出声态带声波 + --accent 着色，静音态斜线 + 弱化色，点击直接静音） */
+.bw-rail-audio {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border: 1px solid var(--border-pane);
+  border-radius: 999px;
+  background: var(--bg-panel);
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: background-color .12s, color .12s, border-color .12s;
+}
+.bw-rail-audio svg.ic {
+  width: 10px;
+  height: 10px;
+  color: currentColor;
+}
+.bw-rail-audio.is-audible:not(.is-muted) {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--border-pane));
+}
+.bw-rail-audio.is-muted {
+  color: var(--text-dim);
+}
+.bw-rail-audio:hover {
+  background: var(--bg-hover);
+  color: var(--text-bright);
+}
+.bw-rail-audio:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
 body:not(.theme-light-family) .bw-tab-favicon.is-dark-mono { filter: invert(1) brightness(1.08); }
 body.theme-light-family .bw-tab-favicon.is-light-mono { filter: invert(1) brightness(.85); }
 .bw-rail-tab.dragging { opacity: .4; }
@@ -5516,6 +5555,18 @@ body.theme-light-family .bw-tab-favicon.is-light-mono { filter: invert(1) bright
 /* 名称单独占一列并允许省略；关闭按钮是行内最后一个 flex 项，不再被 span 的
    「撑满 + 省略」规则吃掉（老规则 .bw-session-tab span 会把按钮也当 span 处理）。 */
 .bw-session-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bw-session-audio {
+  flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; padding: 0; border: 0; border-radius: 4px;
+  background: transparent; color: var(--text-dim); cursor: pointer;
+  transition: background-color .12s, color .12s, opacity .12s;
+}
+.bw-session-audio svg,
+.bw-session-audio svg.ic { width: 13px; height: 13px; color: currentColor; }
+.bw-session-audio.is-audible:not(.is-muted) { color: var(--accent); }
+.bw-session-audio.is-muted { color: var(--text-dim); opacity: .78; }
+.bw-session-audio:hover { background: var(--bg-selected); color: var(--text-bright); opacity: 1; }
+.bw-session-audio:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 /* 关闭按钮常驻占位、靠 visibility 而非 opacity 显隐：
    用 opacity 时按钮虽然透明却已经占宽，一旦改成「悬停才插入」或过渡期间宽度变化，
    长标题会先撑满再回缩（实测截图里出现过标题不带省略号、把按钮挤出行的瞬间）。

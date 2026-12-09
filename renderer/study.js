@@ -48,11 +48,17 @@ const StudyPanel = (() => {
     '#bw-dd:not(.hidden)',
     '#bw-proxy-settings:not([hidden])',
     '#theme-menu:not([hidden])',
+    '#toolbar-more-pop:not([hidden]):not(.hidden)',
     '.git-float-menu',
     '.diagram-context-menu',
     '.ai-reading-pop:not([hidden]):not(.hidden)',
     '.ai-perm-pop:not([hidden]):not(.hidden)',
+    '.ai-engine-pop:not([hidden]):not(.hidden)',
+    '.ai-ctx-pop:not([hidden]):not(.hidden)',
+    '.ai-at-pop:not([hidden]):not(.hidden)',
     '#statusbar.sb-fonts-open',
+    'body:not(.browser-fullscreen):not(.editor-fullscreen).chrome-autohide-top.chrome-peek-top #toolbar',
+    'body:not(.browser-fullscreen):not(.editor-fullscreen).chrome-autohide-left.chrome-peek-left #tool-strip',
   ];
 
   const IC = (d) => `<svg class="ic" viewBox="0 0 16 16" aria-hidden="true">${d}</svg>`;
@@ -2773,8 +2779,12 @@ const StudyPanel = (() => {
       syncDockBounds();
     });
     window.myIDE?.win?.onZoom?.(() => {
-      setTimeout(syncDockBounds, 30);
-      setTimeout(syncDockBounds, 180);
+      const resync = () => {
+        lastDockRectKey = '';
+        syncDockBounds();
+      };
+      setTimeout(resync, 30);
+      setTimeout(resync, 180);
     });
   }
 

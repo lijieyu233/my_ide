@@ -387,6 +387,7 @@ contextBridge.exposeInMainWorld('myIDE', {
     viewOpen: (url, tabId, bounds) => ipcRenderer.invoke('browser:view-open', url, tabId, bounds),
     closeTabs: ids => ipcRenderer.invoke('browser:tab-close', ids),
     selectTab: id => ipcRenderer.invoke('browser:tab-select', id),
+    tabMute: (tabId, muted) => ipcRenderer.invoke('browser:tab-mute', tabId, muted),
     onNewTab: cb => ipcRenderer.on('browser:new-tab', (_e, info) => cb(info)),
     viewBounds: (rect) => ipcRenderer.invoke('browser:view-bounds', rect),
     viewHide: (options) => ipcRenderer.invoke('browser:view-hide', options),

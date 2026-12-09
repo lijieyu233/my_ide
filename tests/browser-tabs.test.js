@@ -81,4 +81,38 @@ test('原生标签视图独立复用，切换不销毁，关闭只释放指定�
   const a = service.activate('a'); service.activate('b'); assert.deepEqual(removed, ['a']); assert.equal(service.activate('a'), a); assert.deepEqual(made, ['a', 'b']); assert.equal(closed.length, 0);
   service.select('blank'); assert.equal(service.active, null); assert.equal(made.length, 2); service.activate('blank'); service.close(['b']); assert.equal(service.activeId, 'blank'); assert.deepEqual(closed, ['b']); assert.throws(() => service.activate('../bad')); service.dispose(); assert.equal(service.active, null);
 });
+test('原生视图销毁竞态：窗口已销毁访问 contentView 抛错或 webContents 已销毁时绝不炸裂且自动清理重建', () => {
+  let winDestroyed = false;
+  const deadWc = { isDestroyed: () => true, close() { throw Error('should not close destroyed'); } };
+  let rebuilt = 0;
+  const win = {
+    isDestroyed: () => winDestroyed,
+    get contentView() {
+      if (winDestroyed) throw new TypeError('Object has been destroyed');
+      return { children: [], removeChildView() {} };
+    },
+  };
+  const service = createService({
+    getWindow: () => win,
+    createView: id => {
+      rebuilt++;
+      return rebuilt === 1
+        ? { id, webContents: deadWc }
+        : { id, webContents: { isDestroyed: () => false, close() {} } };
+    },
+  });
+  const first = service.ensure('t1');
+  assert.equal(first.webContents, deadWc);
+  // 已销毁的视图会被 get/select/activate 自动剔除或重建
+  assert.equal(service.get('t1'), null);
+  const second = service.activate('t1');
+  assert.notEqual(second, first);
+  assert.equal(second.webContents.isDestroyed(), false);
+
+  // 窗口已销毁（getWindow().contentView 抛 Object has been destroyed）时 detachAll/dispose 绝不抛错
+  winDestroyed = true;
+  assert.doesNotThrow(() => service.detachAll());
+  assert.doesNotThrow(() => service.dispose());
+  assert.equal(service.active, null);
+});
 console.log('浏览器标签模型 ' + passed + ' 通过 / 0 失败');

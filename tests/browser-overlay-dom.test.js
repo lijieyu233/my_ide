@@ -71,8 +71,8 @@ function fixture(options = {}) {
       viewNav: async command => calls.push({ op: 'nav', command }),
       closeTabs: async ids => calls.push({ op: 'close', ids }),
       selectTab: async id => calls.push({ op: 'select', id }),
-      setColorScheme: async () => ({ ok: true }),
-      onState() {},
+      setColorScheme: async mode => { calls.push({ op: 'colorScheme', mode }); return { ok: true }; },
+      onState(cb) { w.__browserState = cb; },
       onCmd: cb => { w.__browserCmd = cb; },
       onNewTab() {},
     },
@@ -635,6 +635,146 @@ async function testDom(name, fn, options) {
     assert.equal(menu.style.right, 'auto', '避让模式下切换为左锚定');
     assert(parseFloat(menu.style.left) >= 1539, '主题菜单完全落在浏览器视口右侧（零重叠）: left=' + menu.style.left);
     trigger.click();
+  });
+
+  await testDom('主题切换同一帧合并防连环闪：同色系互切不刷 color-scheme，浅深切换只下发一次，重叠关闭双帧后撤快照', async f => {
+    const { w, d, q, calls, setViewRect } = f;
+    w.eval(fs.readFileSync(path.join(__dirname, '../renderer/theme.js'), 'utf8'));
+    w.eval(fs.readFileSync(path.join(__dirname, '../renderer/motion.js'), 'utf8'));
+    let vtCalls = 0;
+    d.startViewTransition = cb => { vtCalls++; cb(); return { ready: Promise.resolve() }; };
+    d.documentElement.animate = () => ({});
+
+    w.BrowserPanel.show();
+    w.BrowserPanel.go('https://theme-flash-fix.test');
+    await tick();
+    const viewEl = q('#browser-view');
+    setViewRect({ x: 240, y: 72, left: 240, top: 72, right: 1200, bottom: 820, width: 960, height: 748 });
+
+    // 让主题菜单与浏览器视口重叠，触发截图保护流程
+    Object.defineProperty(w, 'innerWidth', { value: 1220, configurable: true });
+    const trigger = q('#btn-theme');
+    Object.defineProperty(trigger, 'getBoundingClientRect', {
+      value: () => ({ left: 1020, top: 4, right: 1046, bottom: 30, width: 26, height: 26 }),
+      configurable: true,
+    });
+    w.Theme.initPicker(trigger);
+
+    let resolveOpen;
+    const origHide = w.myIDE.browser.viewHide;
+    const origOpen = w.myIDE.browser.viewOpen;
+    w.myIDE.browser.viewHide = async opts => {
+      calls.push({ op: 'hide', snapshot: !!opts?.snapshot, deferDetach: !!opts?.deferDetach });
+      return { ok: true, image: opts?.snapshot ? 'data:image/png;base64,iVBORw0KGgo=' : null, detached: !opts?.deferDetach };
+    };
+    w.myIDE.browser.viewOpen = (url, tabId, bounds) => {
+      calls.push({ op: 'open', url, tabId, bounds });
+      return new Promise(r => { resolveOpen = () => r({ ok: true }); });
+    };
+
+    try {
+      // 1. 打开主题菜单：先定位再显示，贴快照遮挡原生视图
+      trigger.click();
+      const menu = q('#theme-menu');
+      assert.equal(menu.hidden, false, '主题菜单已打开');
+      await tick(); await tick();
+      assert(viewEl.querySelector('.bw-overlay-snapshot'), '菜单与浏览器重叠期间贴上网页快照');
+
+      // 2. 从深色 codex 切换到同为深色的 cyber-nightcity（带风格切换 style-cyber）：
+      //    - 同为深色绝不发 browser:color-scheme
+      //    - 同一帧合并 close + body.className，只触发 1 次 viewOpen
+      //    - 原生浏览器可见期间不触发根文档 startViewTransition
+      calls.length = 0;
+      menu.querySelector('[data-theme="cyber-nightcity"]').click();
+      assert.equal(menu.hidden, true, '点击主题项后菜单立即关闭');
+      assert.equal(w.Theme.current(), 'cyber-nightcity');
+      assert.equal(vtCalls, 0, '内置浏览器可见时禁止根文档 startViewTransition');
+      assert.equal(calls.filter(c => c.op === 'colorScheme').length, 0, '同为深色主题互切绝不下发 color-scheme');
+      await tick();
+      assert.equal(calls.filter(c => c.op === 'open').length, 1, '同帧合并仅触发 1 次 viewOpen');
+      assert(viewEl.querySelector('.bw-overlay-snapshot'), 'viewOpen 未完成前保留桥接快照');
+      resolveOpen();
+      await tick(); await new Promise(r => setTimeout(r, 40));
+      assert(!viewEl.querySelector('.bw-overlay-snapshot'), 'viewOpen 落地后撤除桥接快照');
+
+      // 3. 切到浅色主题 jelly-light（仅在深浅确实变化时下发 1 次 colorScheme）
+      w.localStorage.removeItem('myide-browser-darkmode');
+      calls.length = 0;
+      trigger.click();
+      await tick(); await tick();
+      menu.querySelector('[data-theme="jelly-light"]').click();
+      assert.equal(calls.filter(c => c.op === 'colorScheme').length, 1, '深色切浅色仅下发 1 次 color-scheme');
+      assert.equal(calls.filter(c => c.op === 'colorScheme')[0].mode, 'light');
+      await tick();
+      resolveOpen();
+      await tick(); await new Promise(r => setTimeout(r, 40));
+
+      // 4. 同为浅色主题互切（jelly-light -> pop-warhol）：不再重复下发 color-scheme
+      calls.length = 0;
+      trigger.click();
+      await tick(); await tick();
+      menu.querySelector('[data-theme="pop-warhol"]').click();
+      assert.equal(calls.filter(c => c.op === 'colorScheme').length, 0, '同为浅色主题互切绝不下发 color-scheme');
+      await tick();
+      resolveOpen();
+      await tick(); await new Promise(r => setTimeout(r, 40));
+    } finally {
+      w.myIDE.browser.viewHide = origHide;
+      w.myIDE.browser.viewOpen = origOpen;
+    }
+  });
+
+  await testDom('新增漏网弹层(#toolbar-more-pop/.ai-ctx-pop/.ai-at-pop/#tree-hide-menu)按几何精确让位，全屏 chrome-peek 不误拆及崩溃恢复闭环', async f => {
+    const { w, d, q, calls, setViewRect } = f;
+    w.BrowserPanel.show();
+    w.BrowserPanel.go('https://hardened.test');
+    await tick();
+    setViewRect({ x: 300, y: 72, left: 300, top: 72, right: 1200, bottom: 820, width: 900, height: 748 });
+    const mockRect = (el, r) => Object.defineProperty(el, 'getBoundingClientRect', { value: () => r, configurable: true });
+
+    // 1. 非重叠区的 #toolbar-more-pop / .ai-ctx-pop / .ai-at-pop / #tree-hide-menu 绝不触发 viewHide
+    const hideMenu = q('#tree-hide-menu');
+    mockRect(hideMenu, { left: 60, top: 100, right: 260, bottom: 240, width: 200, height: 140 });
+    const morePop = d.createElement('div');
+    morePop.id = 'toolbar-more-pop';
+    morePop.hidden = true;
+    d.body.append(morePop);
+    mockRect(morePop, { left: 1250, top: 40, right: 1450, bottom: 200, width: 200, height: 160 });
+    const aiCtxPop = d.createElement('div');
+    aiCtxPop.className = 'ai-ctx-pop';
+    mockRect(aiCtxPop, { left: 1260, top: 300, right: 1520, bottom: 500, width: 260, height: 200 });
+
+    calls.length = 0;
+    hideMenu.hidden = false;
+    morePop.hidden = false;
+    q('#ai-panel').append(aiCtxPop);
+    d.body.classList.add('browser-fullscreen', 'chrome-autohide-top', 'chrome-peek-top');
+    await tick();
+    assert.equal(calls.filter(c => c.op === 'hide').length, 0, '非重叠区浮层与全屏 chrome-peek 绝不误拆浏览器');
+
+    // 2. 当 #toolbar-more-pop 移入浏览器区域时立即摘除，关闭后恢复挂载
+    d.body.classList.remove('browser-fullscreen', 'chrome-autohide-top', 'chrome-peek-top');
+    hideMenu.hidden = true;
+    aiCtxPop.remove();
+    mockRect(morePop, { left: 500, top: 120, right: 700, bottom: 300, width: 200, height: 180 });
+    morePop.style.left = '500px';
+    await tick();
+    assert(calls.some(c => c.op === 'hide'), '#toolbar-more-pop 重叠网页时立即摘除');
+    calls.length = 0;
+    morePop.remove();
+    await tick();
+    assert.equal(calls.filter(c => c.op === 'open').length, 1, '关闭 #toolbar-more-pop 后恢复挂载');
+
+    // 3. 网页渲染进程崩溃（render-process-gone）后显示恢复提示，点重试立即重挂恢复
+    const tid = w.BrowserPanel.activeTabId;
+    w.__browserState({ tabId: tid, err: '网页进程意外终止（crashed）', failedUrl: 'https://hardened.test', crashed: true });
+    await tick();
+    assert(!q('#browser-error').classList.contains('hidden'), '崩溃后显示错误恢复页');
+    assert(q('#browser-error .be-sub').textContent.includes('网页进程意外终止'), '展示明确进程崩溃提示');
+    calls.length = 0;
+    q('#bw-err-retry').click();
+    await tick();
+    assert.equal(calls.filter(c => c.op === 'open').length, 1, '点击重试触发 viewOpen 恢复网页');
   });
 
   console.log('浏览器遮挡与新标签页 DOM ' + passed + ' 通过 / 0 失败');
