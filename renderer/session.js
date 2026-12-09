@@ -178,7 +178,12 @@ const Session = (() => {
       button = document.createElement('button'); button.id = 'session-recovery-status'; button.className = 'tb-btn'; button.type = 'button';
       button.onclick = () => showRestoreReport(); document.getElementById('statusbar').prepend(button);
     }
-    if (button) { button.hidden = !report?.blocked && !report?.backupKey; button.textContent = report?.blocked ? '部分恢复 · 查看详情' : '会话记录备份'; button.title = '查看恢复记录或复制原记录备份'; }
+    if (button) {
+      button.hidden = !report?.blocked && !report?.backupKey;
+      button.classList.toggle('is-backup', !report?.blocked && !!report?.backupKey);
+      button.textContent = report?.blocked ? '部分恢复 · 查看详情' : '会话记录备份';
+      button.title = '查看恢复记录或复制原记录备份';
+    }
   }
   function showRestoreReport() {
     const root = App.root, report = reports.get(root); if (!report || !window.Modal) return;
@@ -221,7 +226,19 @@ const Session = (() => {
     };
     const copy = document.createElement('button'); copy.type = 'button'; copy.className = 'tb-btn'; copy.textContent = '复制原记录';
     copy.onclick = async () => { if (App.root !== root || reports.get(root) !== report) return; try { const raw = !report.blocked && report.backupKey ? localStorage.getItem(report.backupKey) : report.raw; if (raw === null) throw Error('原记录无法读取'); await MI.copyText(raw); } catch (error) { note('复制原记录失败：' + error.message); } };
-    foot.append(retry, copy, backup); box.append(head, body, foot);
+    foot.append(retry, copy, backup);
+    if (!report.blocked && report.backups.length) {
+      const clearBackups = document.createElement('button'); clearBackups.type = 'button'; clearBackups.className = 'tb-btn'; clearBackups.textContent = '清理备份并关闭提示';
+      clearBackups.onclick = async () => {
+        if (App.root !== root || reports.get(root) !== report) return;
+        const confirmed = await Modal.confirm('清理会话备份', '确认删除该项目的旧会话记录备份并隐藏状态栏提示？（不会影响当前已保存的会话与文件）');
+        if (!confirmed || App.root !== root || reports.get(root) !== report) return;
+        for (const k of report.backups) { try { localStorage.removeItem(k); } catch {} }
+        report.backups = []; report.backupKey = undefined; updateButton(); hide();
+      };
+      foot.append(clearBackups);
+    }
+    box.append(head, body, foot);
     const previous = document.activeElement, hide = () => { if (Modal.stack.at(-1) === box) Modal.hide(); };
     const key = e => { if (Modal.stack.at(-1) !== box) return; if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); e.stopImmediatePropagation(); hide(); } if (e.key === 'Tab') { const buttons = [...box.querySelectorAll('button:not(:disabled)')]; if (e.shiftKey && document.activeElement === buttons[0]) { e.preventDefault(); buttons.at(-1).focus(); } else if (!e.shiftKey && document.activeElement === buttons.at(-1)) { e.preventDefault(); buttons[0].focus(); } } };
     close.onclick = hide; box.onModalHide = () => { document.removeEventListener('keydown', key, true); if (previous?.isConnected) previous.focus(); };

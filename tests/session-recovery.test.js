@@ -181,5 +181,19 @@ const button=(f,label)=>[...f.w.document.querySelectorAll('.session-recovery but
    assert.equal(f.read(),raw);const saved=w.Session.saveNow();assert(saved.protected&&saved.currentSaved);assert.equal(f.read(),raw);
    assert(!JSON.parse(w.localStorage.getItem('myide-session-current:'+P)).state.tabs.some(t=>t.p===dirty.path));
  },viewerFixture);
+ await test('状态栏恢复按钮紧凑样式不遮挡，且可在备份后一键清理隐藏提示','{broken',async f=>{
+   const css=fs.readFileSync(path.join(root,'renderer/session.css'),'utf8');
+   assert(/#session-recovery-status\s*\{[^}]*height:\s*18px[^}]*margin:\s*0\s+10px\s+0\s+0/s.test(css),'状态栏按钮紧凑 18px 高度并留出右边距防贴字');
+   await f.w.Session.restore();
+   const status=f.w.document.getElementById('session-recovery-status');
+   assert(!status.hidden&&!status.classList.contains('is-backup'));
+   f.w.Session.showRestoreReport();
+   button(f,'备份原记录并保存当前会话').click();await tick();
+   assert(!status.hidden&&status.classList.contains('is-backup')&&status.textContent==='会话记录备份');
+   status.click();
+   button(f,'清理备份并关闭提示').click();await tick();
+   assert.equal(status.hidden,true,'清理备份后状态栏按钮彻底隐藏');
+   assert.equal(Object.keys(f.w.localStorage).filter(k=>k.startsWith('myide-session-backup:')).length,0);
+ });
  console.log('会话恢复：'+passed+' 通过 / 0 失败');
 })().catch(e=>{console.error(e.stack);process.exitCode=1;});
