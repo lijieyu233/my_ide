@@ -68,6 +68,8 @@ const StudyPanel = (() => {
     folder: IC('<path d="M2 4.2h4l1.2 1.4h6.8v6.2a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/>'),
     pipDock: IC('<rect x="2" y="3" width="12" height="10" rx="1.4"/><rect x="3.5" y="4.5" width="4.8" height="3.4" rx=".6"/>'),
     dockHide: IC('<rect x="2" y="3" width="12" height="10" rx="1.4"/><path d="M5.5 8h5"/>'),
+    chevronUp: IC('<path d="M4.2 9.8 8 6l3.8 3.8"/>'),
+    chevronDown: IC('<path d="M4.2 6.2 8 10l3.8-3.8"/>'),
     expand: IC('<path d="M5.5 2.8H2.8v2.7M10.5 2.8h2.7v2.7M2.8 10.5v2.7h2.7M13.2 10.5v2.7h-2.7"/>'),
     shrink: IC('<path d="M2.8 5.5h2.7V2.8M13.2 5.5h-2.7V2.8M5.5 13.2v-2.7H2.8M10.5 13.2v-2.7h2.7"/>'),
     popout: IC('<path d="M9 2.5h4.5V7M13.3 2.7 7.6 8.4"/><path d="M12.5 9.2v3.1a1.2 1.2 0 0 1-1.2 1.2H3.7a1.2 1.2 0 0 1-1.2-1.2V4.7a1.2 1.2 0 0 1 1.2-1.2h3.1"/>'),
@@ -182,6 +184,7 @@ const StudyPanel = (() => {
   let videoWrapEl = null;
   let videoCornerEl = null;
   let localStatusEl = null;
+  let localMiniBtn = null;
   let localCenterBtn = null;
   let localPopoutBtn = null;
   let localDockToggleBtn = null;
@@ -191,9 +194,9 @@ const StudyPanel = (() => {
   let biliConnDotEl = null;
   let biliSourceTagEl = null;
   let biliDockToggleBtn = null;
+  let biliMiniBtn = null;
   let biliCenterBtn = null;
   let biliPopoutBtn = null;
-  let biliRefreshBtn = null;
   let timelineEl = null;
   let timeEl = null;
   let playBtn = null;
@@ -2894,9 +2897,8 @@ const StudyPanel = (() => {
     if (localStatusEl) {
       localStatusEl.classList.toggle('hidden', !localCompact);
       if (localCompact) {
-        if (popoutMode) localStatusEl.textContent = '本地 · 独立窗口';
-        else if (centerStageMode) localStatusEl.textContent = '本地 · 中栏分屏';
-        else localStatusEl.textContent = '本地 · 已收起画面';
+        const localIsCollapsed = !popoutMode && !centerStageMode && localCollapsed;
+        localStatusEl.textContent = localIsCollapsed ? '本地 · 已收起' : '本地';
       }
     }
     if (biliCardEl) biliCardEl.classList.toggle('hidden', !showBili);
@@ -2912,60 +2914,58 @@ const StudyPanel = (() => {
       biliMiniHintEl.classList.toggle('hidden', biliDockMounted && !popoutMode);
     }
 
+    const biliCollapsed = !popoutMode && !centerStageMode && state.biliDock === 'hidden';
     if (biliConnDotEl) {
-      const dotState = lastSubError || biliConnState === 'error'
+      const dotState = biliConnState === 'error'
         ? 'error'
         : (state.biliUrl ? biliConnState : 'idle');
       biliConnDotEl.dataset.state = dotState;
-      biliConnDotEl.title = lastSubError?.message || (state.biliUrl ? `进度 ${formatTime(state.currentTime)} / ${formatTime(state.duration)}` : '尚未连接 B 站视频');
+      biliConnDotEl.title = biliConnState === 'error'
+        ? 'B 站播放器连接异常'
+        : (state.biliUrl ? `进度 ${formatTime(state.currentTime)} / ${formatTime(state.duration)}` : '尚未连接 B 站视频');
     }
     if (biliSourceTagEl) {
-      let tagText = 'B站 · 小窗';
-      if (popoutMode) tagText = 'B站 · 独立窗口';
-      else if (centerStageMode) tagText = 'B站 · 中栏分屏';
-      else if (state.biliDock === 'hidden') tagText = 'B站 · 已收起画面';
+      let tagText = 'B站';
+      if (biliConnState === 'error') tagText = 'B站 · 连接异常';
+      else if (biliCollapsed) tagText = 'B站 · 已收起';
       else if (!state.biliUrl) tagText = 'B站 · 待连接';
-      else if (lastSubError || biliConnState === 'error') tagText = 'B站 · 连接异常';
       else if (biliConnState === 'no-video') tagText = 'B站 · 待打开视频页';
       else if (biliConnState === 'paused') tagText = 'B站 · 已暂停';
       biliSourceTagEl.textContent = tagText;
-      biliSourceTagEl.title = state.title ? `${state.title}\n${state.biliUrl || ''}` : 'B站小窗状态';
+      biliSourceTagEl.title = state.title ? `${state.title}\n${state.biliUrl || ''}` : 'B站播放器状态';
     }
 
+    const biliPlace = biliCollapsed ? '' : (popoutMode ? 'popout' : (centerStageMode ? 'center' : 'mini'));
+    for (const [btn, place] of [[biliMiniBtn, 'mini'], [biliCenterBtn, 'center'], [biliPopoutBtn, 'popout']]) {
+      if (!btn) continue;
+      const active = biliPlace === place;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-checked', String(active));
+    }
     if (biliDockToggleBtn) {
-      const miniOn = state.biliDock === 'mini';
-      biliDockToggleBtn.classList.toggle('active', miniOn && !browserActive && !popoutMode);
-      biliDockToggleBtn.innerHTML = miniOn ? SVG.dockHide : SVG.pipDock;
-      biliDockToggleBtn.title = miniOn ? '收起画面（仅保留进度与字幕）' : '显示小窗画面';
-      biliDockToggleBtn.setAttribute('aria-label', miniOn ? '收起画面' : '显示小窗画面');
+      biliDockToggleBtn.classList.remove('active');
+      biliDockToggleBtn.innerHTML = biliCollapsed ? SVG.chevronDown : SVG.chevronUp;
+      const label = biliCollapsed ? '展开画面' : '收起画面';
+      biliDockToggleBtn.title = biliCollapsed ? '展开小窗画面' : '收起画面（仅保留进度与字幕）';
+      biliDockToggleBtn.setAttribute('aria-label', label);
+      biliDockToggleBtn.setAttribute('aria-expanded', String(!biliCollapsed));
     }
-    if (biliCenterBtn) {
-      biliCenterBtn.classList.toggle('active', centerStageMode);
-      biliCenterBtn.innerHTML = centerStageMode ? SVG.shrink : SVG.expand;
-      biliCenterBtn.title = centerStageMode ? '缩回小窗 (Esc)' : '中栏分屏放大 (F)';
-      biliCenterBtn.setAttribute('aria-label', centerStageMode ? '缩回小窗' : '中栏分屏放大');
-    }
-    if (biliPopoutBtn) {
-      biliPopoutBtn.classList.toggle('active', popoutMode);
-      biliPopoutBtn.title = popoutMode ? '缩回主窗' : '独立置顶窗口';
-      biliPopoutBtn.setAttribute('aria-label', biliPopoutBtn.title);
-    }
-    if (localCenterBtn) {
-      localCenterBtn.classList.toggle('active', centerStageMode);
-      localCenterBtn.innerHTML = centerStageMode ? SVG.shrink : SVG.expand;
-      localCenterBtn.title = centerStageMode ? '缩回小窗 (Esc)' : '中栏分屏放大 (F)';
-      localCenterBtn.setAttribute('aria-label', centerStageMode ? '缩回小窗' : '中栏分屏放大');
-    }
-    if (localPopoutBtn) {
-      localPopoutBtn.classList.toggle('active', popoutMode);
-      localPopoutBtn.title = popoutMode ? '缩回主窗' : '独立置顶窗口';
-      localPopoutBtn.setAttribute('aria-label', localPopoutBtn.title);
+
+    const localIsCollapsed = !popoutMode && !centerStageMode && localCollapsed;
+    const localPlace = localIsCollapsed ? '' : (popoutMode ? 'popout' : (centerStageMode ? 'center' : 'mini'));
+    for (const [btn, place] of [[localMiniBtn, 'mini'], [localCenterBtn, 'center'], [localPopoutBtn, 'popout']]) {
+      if (!btn) continue;
+      const active = localPlace === place;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-checked', String(active));
     }
     if (localDockToggleBtn) {
-      localDockToggleBtn.classList.toggle('active', localCollapsed);
-      localDockToggleBtn.innerHTML = localCollapsed ? SVG.pipDock : SVG.dockHide;
-      localDockToggleBtn.title = localCollapsed ? '展开画面' : '收起画面';
-      localDockToggleBtn.setAttribute('aria-label', localDockToggleBtn.title);
+      localDockToggleBtn.classList.remove('active');
+      localDockToggleBtn.innerHTML = localIsCollapsed ? SVG.chevronDown : SVG.chevronUp;
+      const label = localIsCollapsed ? '展开画面' : '收起画面';
+      localDockToggleBtn.title = label;
+      localDockToggleBtn.setAttribute('aria-label', label);
+      localDockToggleBtn.setAttribute('aria-expanded', String(!localIsCollapsed));
     }
 
     const dur = Math.max(1, Math.round(state.duration || (state.cues.at(-1)?.to || 0) || 1));
@@ -4658,6 +4658,7 @@ const StudyPanel = (() => {
       items.push(
         { label: subFetching ? '提取 B 站字幕中…' : '提取 B 站字幕', disabled: subFetching, act: () => fetchBilibiliSubtitles() },
         { label: '同步当前 B 站页', act: () => syncFromBilibili() },
+        { label: '刷新小窗画面', act: () => refreshMiniDockView() },
         { label: isBrowserMainActive() ? '缩回小窗播放' : '打开原网页', act: () => (isBrowserMainActive() ? dockBackToCorner() : openBuiltinBrowser()) },
         { label: state.biliDock === 'mini' ? '收起小窗画面' : '显示小窗画面', act: () => setBiliDock(state.biliDock === 'mini' ? 'hidden' : 'mini') }
       );
@@ -4889,11 +4890,14 @@ const StudyPanel = (() => {
 
           <div class="study-video-wrap hidden" id="study-video-wrap">
             <video id="study-video" playsinline></video>
-            <span class="study-local-status hidden" id="study-local-status">本地 · 小窗</span>
+            <span class="study-local-status hidden" id="study-local-status">本地</span>
             <div class="study-video-corner" id="study-video-corner">
-              <button type="button" class="study-corner-btn" id="study-local-center-btn" title="中栏分屏放大 (F)" aria-label="中栏分屏放大">${SVG.expand}</button>
-              <button type="button" class="study-corner-btn" id="study-local-popout-btn" title="独立置顶窗口" aria-label="独立置顶窗口">${SVG.popout}</button>
-              <button type="button" class="study-corner-btn" id="study-local-dock-toggle" title="收起画面" aria-label="收起画面">${SVG.dockHide}</button>
+              <div class="study-place-seg" id="study-local-place-seg" role="radiogroup" aria-label="视频画面位置">
+                <button type="button" class="study-place-btn active" id="study-local-mini-btn" data-place="mini" role="radio" aria-checked="true" title="小窗播放">小窗</button>
+                <button type="button" class="study-place-btn" id="study-local-center-btn" data-place="center" role="radio" aria-checked="false" title="中栏分屏放大 (F)">中栏</button>
+                <button type="button" class="study-place-btn" id="study-local-popout-btn" data-place="popout" role="radio" aria-checked="false" title="独立置顶窗口">浮窗</button>
+              </div>
+              <button type="button" class="study-ic-btn study-collapse-btn" id="study-local-dock-toggle" title="收起画面" aria-label="收起画面" aria-expanded="true">${SVG.chevronUp}</button>
             </div>
           </div>
 
@@ -4901,12 +4905,14 @@ const StudyPanel = (() => {
             <div class="study-bili-stage">
               <div class="study-bili-corner-bar">
                 <span class="study-conn-dot" id="study-bili-dot" data-state="idle" aria-hidden="true"></span>
-                <span class="study-bili-source-tag" id="study-bili-source-tag">B站 · 小窗</span>
+                <span class="study-bili-source-tag" id="study-bili-source-tag">B站</span>
                 <div class="study-bili-corner-acts">
-                  <button type="button" class="study-ic-btn" id="study-bili-center-btn" title="中栏分屏放大 (F)" aria-label="中栏分屏放大">${SVG.expand}</button>
-                  <button type="button" class="study-ic-btn" id="study-bili-popout-btn" title="独立置顶窗口" aria-label="独立置顶窗口">${SVG.popout}</button>
-                  <button type="button" class="study-ic-btn" id="study-bili-refresh-btn" title="刷新画面" aria-label="刷新画面">${SVG.sync}</button>
-                  <button type="button" class="study-ic-btn" id="study-bili-dock-toggle" title="收起画面" aria-label="收起画面">${SVG.dockHide}</button>
+                  <div class="study-place-seg" id="study-bili-place-seg" role="radiogroup" aria-label="视频画面位置">
+                    <button type="button" class="study-place-btn active" id="study-bili-mini-btn" data-place="mini" role="radio" aria-checked="true" title="小窗播放">小窗</button>
+                    <button type="button" class="study-place-btn" id="study-bili-center-btn" data-place="center" role="radio" aria-checked="false" title="中栏分屏放大 (F)">中栏</button>
+                    <button type="button" class="study-place-btn" id="study-bili-popout-btn" data-place="popout" role="radio" aria-checked="false" title="独立置顶窗口">浮窗</button>
+                  </div>
+                  <button type="button" class="study-ic-btn study-collapse-btn" id="study-bili-dock-toggle" title="收起画面" aria-label="收起画面" aria-expanded="true">${SVG.chevronUp}</button>
                 </div>
               </div>
               <div class="study-bili-mini-slot hidden" id="study-bili-mini-slot">
@@ -5018,6 +5024,7 @@ const StudyPanel = (() => {
     videoWrapEl = rootEl.querySelector('#study-video-wrap');
     videoCornerEl = rootEl.querySelector('#study-video-corner');
     localStatusEl = rootEl.querySelector('#study-local-status');
+    localMiniBtn = rootEl.querySelector('#study-local-mini-btn');
     localCenterBtn = rootEl.querySelector('#study-local-center-btn');
     localPopoutBtn = rootEl.querySelector('#study-local-popout-btn');
     localDockToggleBtn = rootEl.querySelector('#study-local-dock-toggle');
@@ -5027,9 +5034,9 @@ const StudyPanel = (() => {
     biliConnDotEl = rootEl.querySelector('#study-bili-dot');
     biliSourceTagEl = rootEl.querySelector('#study-bili-source-tag');
     biliDockToggleBtn = rootEl.querySelector('#study-bili-dock-toggle');
+    biliMiniBtn = rootEl.querySelector('#study-bili-mini-btn');
     biliCenterBtn = rootEl.querySelector('#study-bili-center-btn');
     biliPopoutBtn = rootEl.querySelector('#study-bili-popout-btn');
-    biliRefreshBtn = rootEl.querySelector('#study-bili-refresh-btn');
     timelineEl = rootEl.querySelector('#study-timeline');
     timeEl = rootEl.querySelector('#study-time');
     playBtn = rootEl.querySelector('#study-play');
@@ -5071,19 +5078,55 @@ const StudyPanel = (() => {
       }
     });
 
-    // 画面右上角控制
-    biliDockToggleBtn.onclick = () => {
-      if (popoutMode) { void setPopoutMode(false, { reason: 'dock' }); return; }
-      setBiliDock(state.biliDock === 'mini' ? 'hidden' : 'mini');
+    // 画面右上角位置切换与折叠控制
+    const bindPlacementRadiogroup = (groupEl) => {
+      if (!groupEl) return;
+      groupEl.addEventListener('keydown', (e) => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        const btns = [...groupEl.querySelectorAll('.study-place-btn')];
+        const idx = btns.indexOf(document.activeElement);
+        if (idx < 0 || !btns.length) return;
+        e.preventDefault();
+        const next = btns[(idx + (e.key === 'ArrowRight' ? 1 : btns.length - 1)) % btns.length];
+        next.focus();
+        next.click();
+      });
     };
-    biliCenterBtn.onclick = () => { void toggleCenterStageMode(); };
-    biliPopoutBtn.onclick = () => { void togglePopoutMode(); };
-    biliRefreshBtn.onclick = () => { void refreshMiniDockView(); };
-    localCenterBtn.onclick = () => { void toggleCenterStageMode(); };
-    localPopoutBtn.onclick = () => { void togglePopoutMode(); };
+    bindPlacementRadiogroup(rootEl.querySelector('#study-bili-place-seg'));
+    bindPlacementRadiogroup(rootEl.querySelector('#study-local-place-seg'));
+
+    biliMiniBtn.onclick = async () => {
+      if (popoutMode) await setPopoutMode(false, { reason: 'dock' });
+      if (centerStageMode) await setCenterStageMode(false);
+      setBiliDock('mini');
+    };
+    biliCenterBtn.onclick = () => { void setCenterStageMode(true); };
+    biliPopoutBtn.onclick = () => { void setPopoutMode(true); };
+    biliDockToggleBtn.onclick = () => {
+      const isCollapsed = !popoutMode && !centerStageMode && state.biliDock === 'hidden';
+      if (isCollapsed) { setBiliDock('mini'); return; }
+      if (popoutMode) {
+        void setPopoutMode(false, { reason: 'dock', skipDockRestore: true }).then(() => setBiliDock('hidden'));
+        return;
+      }
+      setBiliDock('hidden');
+    };
+
+    localMiniBtn.onclick = async () => {
+      if (popoutMode) await setPopoutMode(false, { reason: 'dock' });
+      if (centerStageMode) await setCenterStageMode(false);
+      setLocalCollapsed(false);
+    };
+    localCenterBtn.onclick = () => { void setCenterStageMode(true); };
+    localPopoutBtn.onclick = () => { void setPopoutMode(true); };
     localDockToggleBtn.onclick = () => {
-      if (popoutMode) { void setPopoutMode(false, { reason: 'dock' }); return; }
-      setLocalCollapsed(!localCollapsed);
+      const isCollapsed = !popoutMode && !centerStageMode && localCollapsed;
+      if (isCollapsed) { setLocalCollapsed(false); return; }
+      if (popoutMode) {
+        void setPopoutMode(false, { reason: 'dock', skipDockRestore: true }).then(() => setLocalCollapsed(true));
+        return;
+      }
+      setLocalCollapsed(true);
     };
 
     videoWrapEl.addEventListener('dblclick', (e) => {

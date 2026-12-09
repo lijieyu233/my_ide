@@ -670,13 +670,20 @@ async function runTest(name, fn, options) {
     await w.StudyPanel.seek(340, { pause: true });
     assert.equal(biliSeeks.at(-1).sec, 340);
 
-    // 小窗停靠与刷新画面按钮
+    // 小窗停靠与「⋯」菜单中的刷新画面（已从角标栏移出）
     await tick(35);
     assert.equal(w.StudyPanel.getState().biliDockMounted, true);
+    assert.equal(d.getElementById('study-bili-refresh-btn'), null, '角标栏已移除刷新按钮');
+    assert.equal(d.getElementById('study-bili-source-tag').textContent, 'B站', '正常播放时左侧标签简洁显示 B站');
     biliDockCalls.length = 0;
-    d.getElementById('study-bili-refresh-btn').click();
+    d.getElementById('study-more-btn').click();
+    await tick(10);
+    const refreshItem = [...d.querySelectorAll('#ctx-menu .ctx-item')].find((el) => el.textContent.includes('刷新小窗画面'));
+    assert(refreshItem, '底部 ⋯ 菜单 B 站分支提供「刷新小窗画面」');
+    refreshItem.click();
     await tick(20);
     assert(biliDockCalls.some((c) => c.op === 'refresh'));
+    w.resetCtxMenu();
 
     // 当 #ctx-menu 重叠小窗区域时自动隐藏原生 View 防止遮挡
     biliDockCalls.length = 0;
@@ -831,12 +838,23 @@ async function runTest(name, fn, options) {
     await w.StudyPanel.seek(88, { pause: false });
     await w.StudyPanel.setPlaybackRate(1.25);
 
-    // 1. 中栏大播放器分屏 + Esc 焦点约束 + 拖拽分隔条高度记忆
-    d.getElementById('study-local-center-btn').click();
+    // 1. 本地视频：[小窗 | 中栏 | 浮窗] 互斥切换、收起取消三项高亮、Esc 焦点约束
+    const localMiniBtn = d.getElementById('study-local-mini-btn');
+    const localCenterBtn = d.getElementById('study-local-center-btn');
+    const localPopoutBtn = d.getElementById('study-local-popout-btn');
+    const localCollapseBtn = d.getElementById('study-local-dock-toggle');
+    assert.equal(localMiniBtn.getAttribute('aria-checked'), 'true');
+    assert.equal(localCenterBtn.getAttribute('aria-checked'), 'false');
+    assert.equal(localPopoutBtn.getAttribute('aria-checked'), 'false');
+    assert.equal(localCollapseBtn.classList.contains('active'), false);
+
+    localCenterBtn.click();
     await tick(15);
     const centerStage = d.getElementById('study-center-stage');
     const centerSlot = d.getElementById('study-center-slot');
     assert.equal(w.StudyPanel.getState().centerStageMode, true);
+    assert.equal(localCenterBtn.getAttribute('aria-checked'), 'true');
+    assert.equal(localMiniBtn.getAttribute('aria-checked'), 'false');
     assert(!centerStage.classList.contains('hidden'));
     assert(centerSlot.contains(d.getElementById('study-video')), '本地视频无损迁入中栏舞台');
 
@@ -848,11 +866,28 @@ async function runTest(name, fn, options) {
     centerStage.focus();
     centerStage.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     assert.equal(w.StudyPanel.getState().centerStageMode, false);
+    assert.equal(localMiniBtn.getAttribute('aria-checked'), 'true');
 
-    // 2. 独立置顶窗口 popout 双向同步 + 关闭回写
-    d.getElementById('study-local-popout-btn').click();
+    // 收起本地画面后三项均不高亮、折叠按钮无蓝底、再点中栏直接展开到中栏
+    localCollapseBtn.click();
+    await tick(15);
+    assert.equal(localMiniBtn.getAttribute('aria-checked'), 'false');
+    assert.equal(localCenterBtn.getAttribute('aria-checked'), 'false');
+    assert.equal(localPopoutBtn.getAttribute('aria-checked'), 'false');
+    assert.equal(localCollapseBtn.classList.contains('active'), false);
+    assert.equal(localCollapseBtn.getAttribute('aria-expanded'), 'false');
+    assert.equal(d.getElementById('study-local-status').textContent, '本地 · 已收起');
+    localCenterBtn.click();
+    await tick(15);
+    assert.equal(w.StudyPanel.getState().centerStageMode, true);
+    assert.equal(localCenterBtn.getAttribute('aria-checked'), 'true');
+
+    // 2. 独立置顶窗口 popout 双向同步 + 切回小窗 + 关闭回写
+    localPopoutBtn.click();
     await tick(20);
+    assert.equal(w.StudyPanel.getState().centerStageMode, false);
     assert.equal(w.StudyPanel.getState().popoutMode, true);
+    assert.equal(localPopoutBtn.getAttribute('aria-checked'), 'true');
     assert.equal(popoutCalls.at(-1).op, 'open');
 
     triggerPopoutState({ source: 'popout', currentTime: 340, duration: 720, paused: false, playbackRate: 1.5 });
@@ -864,14 +899,48 @@ async function runTest(name, fn, options) {
     await tick(20);
     assert.equal(w.StudyPanel.getState().popoutMode, false);
     assert.equal(w.StudyPanel.getState().currentTime, 562);
+    assert.equal(localMiniBtn.getAttribute('aria-checked'), 'true');
 
-    // 3. B 站中栏切独立窗口后缩回自动恢复左侧小窗停靠
+    // 3. B 站 [小窗 | 中栏 | 浮窗] 互斥切换与折叠态 + 缩回自动恢复左侧小窗停靠
     w.StudyPanel.syncVisible(true);
     await w.StudyPanel.syncFromBilibili();
-    await w.StudyPanel.setCenterStageMode(true);
+    const biliMiniBtn = d.getElementById('study-bili-mini-btn');
+    const biliCenterBtn = d.getElementById('study-bili-center-btn');
+    const biliPopoutBtn = d.getElementById('study-bili-popout-btn');
+    const biliCollapseBtn = d.getElementById('study-bili-dock-toggle');
+    assert.equal(biliMiniBtn.getAttribute('aria-checked'), 'true');
+    assert.equal(biliCollapseBtn.classList.contains('active'), false);
+
+    biliCenterBtn.click();
     await tick(15);
     assert.equal(w.StudyPanel.getState().centerStageMode, true);
+    assert.equal(biliCenterBtn.getAttribute('aria-checked'), 'true');
+    assert.equal(d.getElementById('study-bili-source-tag').textContent, 'B站');
     triggerBiliDockKey('F12'); // 忽略未知按键不崩
+    biliDockCalls.length = 0;
+    biliPopoutBtn.click();
+    await tick(20);
+    assert.equal(w.StudyPanel.getState().centerStageMode, false);
+    assert.equal(w.StudyPanel.getState().popoutMode, true);
+    assert.equal(biliPopoutBtn.getAttribute('aria-checked'), 'true');
+    biliMiniBtn.click();
+    await tick(20);
+    assert.equal(w.StudyPanel.getState().popoutMode, false);
+    assert.equal(w.StudyPanel.getState().biliDock, 'mini');
+    assert.equal(biliMiniBtn.getAttribute('aria-checked'), 'true');
+
+    // 收起 B 站画面后三项不高亮、状态简洁显示「B站 · 已收起」、点中栏直接展开
+    biliCollapseBtn.click();
+    await tick(15);
+    assert.equal(w.StudyPanel.getState().biliDock, 'hidden');
+    assert.equal(biliMiniBtn.getAttribute('aria-checked'), 'false');
+    assert.equal(biliCenterBtn.getAttribute('aria-checked'), 'false');
+    assert.equal(biliPopoutBtn.getAttribute('aria-checked'), 'false');
+    assert.equal(biliCollapseBtn.classList.contains('active'), false);
+    assert.equal(d.getElementById('study-bili-source-tag').textContent, 'B站 · 已收起');
+    biliCenterBtn.click();
+    await tick(15);
+    assert.equal(w.StudyPanel.getState().centerStageMode, true);
     biliDockCalls.length = 0;
     d.getElementById('study-center-popout-btn').click();
     await tick(20);
@@ -1034,7 +1103,44 @@ async function runTest(name, fn, options) {
     assert(/#study-seek=\(\[a-z0-9_-\]\+@\)\?/.test(viewerSrc) || /#study-seek=/.test(viewerSrc), 'viewer.js 支持跨视频 #study-seek=vN@秒数');
   });
 
-  console.log(`\n全部通过 (${passed}/10)`);
+  {
+    let failState = false;
+    await runTest(
+      '11. 字幕获取失败不触发假红点，仅真实连接异常标红',
+      async ({ w, d }) => {
+        w.StudyPanel.syncVisible(true);
+        await w.StudyPanel.syncFromBilibili();
+        const subRes = await w.StudyPanel.fetchBilibiliSubtitles();
+        assert.equal(subRes.ok, false);
+        assert.equal(d.getElementById('study-bili-dot').dataset.state, 'linked', '字幕获取失败不触发连接异常假红点');
+        assert.equal(d.getElementById('study-bili-source-tag').textContent, 'B站', '字幕获取失败不显示「B站 · 连接异常」');
+        w.StudyPanel.setSubView('cues');
+        assert(d.getElementById('study-sub-list').textContent.includes('该视频未提供 CC/AI 字幕'), '字幕失败原因保留在字幕区展示');
+
+        failState = true;
+        await w.StudyPanel.syncFromBilibili();
+        assert.equal(d.getElementById('study-bili-dot').dataset.state, 'error', '真实播放器连接异常才显示红点');
+        assert.equal(d.getElementById('study-bili-source-tag').textContent, 'B站 · 连接异常');
+      },
+      {
+        biliSubOverride: async () => ({ ok: false, error: '该视频未提供 CC/AI 字幕' }),
+        biliStateOverride: async () => failState
+          ? { ok: false, error: '播放器连接已断开', errorCode: 'BILI_DISCONNECTED' }
+          : {
+              ok: true,
+              url: 'https://www.bilibili.com/video/BV1Test123456/?p=1',
+              title: 'Transformer 原理精讲',
+              currentTime: 120,
+              duration: 720,
+              paused: false,
+              playbackRate: 1,
+              hasVideo: true,
+            },
+      }
+    );
+  }
+
+  console.log(`\n全部通过 (${passed}/11)`);
 })().catch((err) => {
   console.error(err);
   process.exit(1);
