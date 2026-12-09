@@ -335,19 +335,138 @@ const BrowserPanel = (() => {
    */
   function setProject() { /* 刻意留空：见上面的注释 */ }
   const VALID_FAVICON = /^(?:https?:|data:image\/)/i;
-  function applyTabFavicon(targetEl, tabId, fallbackSvg) {
+  const FAVICON_CACHE_KEY = 'myide-browser-favicons';
+  const loadedFavicons = new Set();
+  const failedFavicons = new Set();
+  const faviconToneCache = new Map();
+  let faviconOriginCache = null;
+
+  function urlOrigin(raw) {
+    try {
+      const u = new URL(String(raw || ''));
+      return /^https?:$/i.test(u.protocol) && u.origin !== 'null' ? u.origin : '';
+    } catch { return ''; }
+  }
+  function loadOriginFaviconMap() {
+    if (faviconOriginCache) return faviconOriginCache;
+    const raw = loadJSON(FAVICON_CACHE_KEY, {});
+    faviconOriginCache = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...raw } : {};
+    return faviconOriginCache;
+  }
+  function cachedOriginFavicon(rawUrl) {
+    const origin = urlOrigin(rawUrl);
+    if (!origin) return '';
+    const v = loadOriginFaviconMap()[origin];
+    return typeof v === 'string' && VALID_FAVICON.test(v) ? v : '';
+  }
+  function rememberOriginFavicon(rawUrl, src) {
+    const origin = urlOrigin(rawUrl);
+    if (!origin || !src || !VALID_FAVICON.test(src)) return;
+    if (src.startsWith('data:') && src.length > 24 * 1024) return;
+    const map = loadOriginFaviconMap();
+    if (map[origin] === src) return;
+    delete map[origin];
+    map[origin] = src;
+    const keys = Object.keys(map);
+    while (keys.length > 120) delete map[keys.shift()];
+    saveJSON(FAVICON_CACHE_KEY, map);
+  }
+  function detectFaviconTone(img, src) {
+    if (!src || !src.startsWith('data:image/')) return 'normal';
+    if (faviconToneCache.has(src)) return faviconToneCache.get(src);
+    let tone = 'normal';
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 16; canvas.height = 16;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (ctx) {
+        ctx.drawImage(img, 0, 0, 16, 16);
+        const data = ctx.getImageData(0, 0, 16, 16).data;
+        let opaque = 0, lumSum = 0, chromaSum = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          const a = data[i + 3];
+          if (a < 64) continue;
+          const r = data[i], g = data[i + 1], b = data[i + 2];
+          opaque++;
+          lumSum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          chromaSum += Math.max(r, g, b) - Math.min(r, g, b);
+        }
+        if (opaque > 0 && (chromaSum / opaque) < 22) {
+          const avgLum = lumSum / opaque;
+          if (avgLum < 48) tone = 'dark-mono';
+          else if (avgLum > 212) tone = 'light-mono';
+        }
+      }
+    } catch {}
+    faviconToneCache.set(src, tone);
+    return tone;
+  }
+  function applyFaviconToneClass(icon, tone) {
+    icon.classList.toggle('is-dark-mono', tone === 'dark-mono');
+    icon.classList.toggle('is-light-mono', tone === 'light-mono');
+  }
+  function collectTabFaviconCandidates(tabId, tabUrl) {
+    const runtime = tabRuntime.get(tabId);
+    const seen = new Set();
+    const list = [];
+    const push = raw => {
+      const u = String(raw || '').trim();
+      if (!u || seen.has(u) || !VALID_FAVICON.test(u) || failedFavicons.has(u)) return;
+      seen.add(u);
+      list.push(u);
+    };
+    if (Array.isArray(runtime?.favicons)) runtime.favicons.forEach(push);
+    push(runtime?.favicon);
+    if (!list.length && tabUrl) push(cachedOriginFavicon(tabUrl));
+    return list;
+  }
+  function applyTabFavicon(targetEl, tabId, fallbackSvg, tabUrl = '') {
     targetEl.innerHTML = fallbackSvg;
     targetEl.classList.remove('has-favicon');
-    const favicon = tabRuntime.get(tabId)?.favicon;
-    if (favicon && VALID_FAVICON.test(favicon)) {
-      const icon = document.createElement('img');
-      icon.className = 'bw-tab-favicon';
-      icon.alt = '';
-      icon.src = favicon;
-      icon.onerror = () => { icon.remove(); targetEl.classList.remove('has-favicon'); };
-      targetEl.prepend(icon);
-      targetEl.classList.add('has-favicon');
-    }
+    const candidates = collectTabFaviconCandidates(tabId, tabUrl);
+    if (!candidates.length) return;
+    const icon = document.createElement('img');
+    icon.className = 'bw-tab-favicon';
+    icon.alt = '';
+    icon.decoding = 'async';
+    icon.referrerPolicy = 'no-referrer';
+    targetEl.prepend(icon);
+
+    let idx = 0;
+    const reveal = src => {
+      loadedFavicons.add(src);
+      rememberOriginFavicon(tabUrl, src);
+      applyFaviconToneClass(icon, detectFaviconTone(icon, src));
+      if (icon.parentNode === targetEl) targetEl.classList.add('has-favicon');
+    };
+    const failCurrent = src => {
+      failedFavicons.add(src);
+      targetEl.classList.remove('has-favicon');
+      idx++;
+      loadNext();
+    };
+    const loadNext = () => {
+      while (idx < candidates.length && failedFavicons.has(candidates[idx])) idx++;
+      if (idx >= candidates.length) {
+        icon.remove();
+        targetEl.classList.remove('has-favicon');
+        return;
+      }
+      const src = candidates[idx];
+      icon.onload = () => {
+        if ((icon.naturalWidth || 0) <= 1 && (icon.naturalHeight || 0) <= 1) {
+          failCurrent(src);
+          return;
+        }
+        reveal(src);
+      };
+      icon.onerror = () => failCurrent(src);
+      icon.src = src;
+      if (loadedFavicons.has(src) || (icon.complete && ((icon.naturalWidth || 0) > 1 || (icon.naturalHeight || 0) > 1))) {
+        reveal(src);
+      }
+    };
+    loadNext();
   }
   function clearRailDropMarks() {
     const list = document.getElementById('bw-rail-tabs');
@@ -462,7 +581,7 @@ const BrowserPanel = (() => {
       item.draggable = true;
       if (group) { item.classList.add('grouped'); item.dataset.groupColor = group.color || 'blue'; }
       item.title = (tab.title || '新标签页') + (tab.url ? '\n' + tab.url : '') + (group ? '\n组：' + group.name : '');
-      applyTabFavicon(item, tab.id, IC_GLOBE);
+      applyTabFavicon(item, tab.id, IC_GLOBE, tab.url);
       if (tabRuntime.get(tab.id)?.loading) item.classList.add('loading');
       item.onclick = () => activateTab(tab.id);
       item.onkeydown = event => {
@@ -973,7 +1092,7 @@ const BrowserPanel = (() => {
       const pick = () => activateTab(tab.id);
       row.onclick = pick;
       row.onkeydown = event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); pick(); } };
-      const ico = document.createElement('span'); ico.className = 'bw-session-ico'; applyTabFavicon(ico, tab.id, IC_GLOBE);
+      const ico = document.createElement('span'); ico.className = 'bw-session-ico'; applyTabFavicon(ico, tab.id, IC_GLOBE, tab.url);
       const nm = document.createElement('span'); nm.className = 'bw-session-name'; nm.textContent = tab.title || '新标签页';
       const cls = document.createElement('button');
       cls.className = 'bw-session-close'; cls.innerHTML = IC_CLOSE; cls.title = '关闭标签';
@@ -1450,7 +1569,16 @@ const BrowserPanel = (() => {
       // 只有一个 store 了（标签全局），但仍按 tabId 反查一次：
       // 状态回推可能对应已关闭的标签，那种情况直接丢掉，别去污染活动标签。
       if (!tabStore.state.tabs.some(t => t.id === s.tabId)) return;
-      const runtime = {...tabRuntime.get(s.tabId), ...s}; if (s.navigated) delete runtime.err; tabRuntime.set(s.tabId, runtime);
+      const prevRuntime = tabRuntime.get(s.tabId) || {};
+      const prevTab = tabStore.state.tabs.find(t => t.id === s.tabId);
+      const originChanged = !!(s.navigated && !s.inPage && s.url && urlOrigin(s.url) !== urlOrigin(prevRuntime.url || prevTab?.url));
+      const runtime = {...prevRuntime, ...s};
+      if (originChanged && s.favicon === undefined && s.favicons === undefined) {
+        delete runtime.favicon;
+        delete runtime.favicons;
+      }
+      if (s.navigated) delete runtime.err;
+      tabRuntime.set(s.tabId, runtime);
       const patch = {};
       if (s.navigated && s.url && BrowserTabs.validURL(s.url)) patch.url = s.url;
       if (s.err && s.failedUrl && BrowserTabs.validURL(s.failedUrl)) patch.url = s.failedUrl;
@@ -1476,9 +1604,16 @@ const BrowserPanel = (() => {
       const patch = {};
       if (s.navigated && s.url && BrowserTabs.validURL(s.url)) patch.url = s.url;
       if (s.title) patch.title = s.title;
-      if (s.favicon !== undefined) tabRuntime.set(tabStore.active.id, { ...tabRuntime.get(tabStore.active.id), favicon: s.favicon });
+      if (s.favicon !== undefined || s.favicons !== undefined) {
+        const prev = tabRuntime.get(tabStore.active.id) || {};
+        tabRuntime.set(tabStore.active.id, {
+          ...prev,
+          ...(s.favicon !== undefined ? { favicon: s.favicon } : {}),
+          ...(s.favicons !== undefined ? { favicons: s.favicons } : {}),
+        });
+      }
       if (Object.keys(patch).length) { tabStore.update(tabStore.active.id, patch); storageStatus(); }
-      if (s.favicon !== undefined || Object.keys(patch).length) { renderTabs(); renderGroups(); }
+      if (s.favicon !== undefined || s.favicons !== undefined || Object.keys(patch).length) { renderTabs(); renderGroups(); }
     }
     if (s.navigated && s.url) {
       currentUrl = s.url;

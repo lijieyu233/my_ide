@@ -5372,13 +5372,17 @@ body.browser-immersive #bw-vtabs { display: none; }
 .bw-rail-tab svg.ic { width: 15px; height: 15px; flex-shrink: 0; }
 .bw-rail-tab.loading svg.ic { color: var(--accent); }
 .bw-rail-tab .bw-tab-favicon {
+  display: none;
   width: 16px;
   height: 16px;
   border-radius: 3px;
   object-fit: contain;
   flex-shrink: 0;
 }
+.bw-rail-tab.has-favicon .bw-tab-favicon { display: block; }
 .bw-rail-tab.has-favicon > svg.ic { display: none; }
+body:not(.theme-light-family) .bw-tab-favicon.is-dark-mono { filter: invert(1) brightness(1.08); }
+body.theme-light-family .bw-tab-favicon.is-light-mono { filter: invert(1) brightness(.85); }
 .bw-rail-tab.dragging { opacity: .4; }
 .bw-rail-tab.drop-before { box-shadow: inset 0 2px 0 0 var(--accent); }
 .bw-rail-tab.drop-after { box-shadow: inset 0 -2px 0 0 var(--accent); }
@@ -5508,7 +5512,8 @@ body.browser-immersive #bw-vtabs { display: none; }
 .bw-session-tab svg { width: 14px; height: 14px; color: var(--text-dim); flex-shrink: 0; }
 .bw-session-ico { display: inline-flex; flex-shrink: 0; align-items: center; }
 .bw-session-ico svg { color: var(--text-dim); }
-.bw-session-ico .bw-tab-favicon { width: 14px; height: 14px; border-radius: 2px; object-fit: contain; flex-shrink: 0; }
+.bw-session-ico .bw-tab-favicon { display: none; width: 14px; height: 14px; border-radius: 2px; object-fit: contain; flex-shrink: 0; }
+.bw-session-ico.has-favicon .bw-tab-favicon { display: block; }
 .bw-session-ico.has-favicon > svg { display: none; }
 /* 名称单独占一列并允许省略；关闭按钮是行内最后一个 flex 项，不再被 span 的
    「撑满 + 省略」规则吃掉（老规则 .bw-session-tab span 会把按钮也当 span 处理）。 */

@@ -579,6 +579,7 @@ ipcMain.handle('browser:translation-keys',(event,keys)=>{
   browserTranslationKeys=[...keys];return {ok:true};
 });
 const browserInteractions=require('./src/main/browser/browser-interactions').createService({directory:()=>path.join(app.getPath('userData'),'ai-browser-artifacts')});
+const browserFavicon=require('./src/main/browser/browser-favicon').createService();
 const browserColorScheme=require('./src/main/browser/browser-color-scheme').createService({nativeTheme,onError:error=>mainWindow?.webContents.send('browser:state',{colorSchemeError:String(error.message||error)})});
 app.on('will-quit',()=>{browserColorScheme.dispose();stopStudyRootWatch();studyPopout.dispose();});
 const browserFullscreen=require('./src/main/browser/browser-fullscreen').createService({getWindow:()=>mainWindow,headless:HIDDEN_WINDOW});
@@ -675,6 +676,16 @@ function createBwView(tabId) {
   };
   wc.on('did-start-navigation', trackNavigation);
   wc.on('did-redirect-navigation', trackNavigation);
+  let faviconSeq = 0, lastFaviconOrigin = '', resolvedFaviconSeq = 0;
+  const originOf = raw => { try { const u = new URL(raw); return /^https?:$/i.test(u.protocol) ? u.origin : ''; } catch { return ''; } };
+  const resolveTabFavicon = (urls, pageUrl) => {
+    const seq = faviconSeq;
+    void browserFavicon.resolve({ session: wc.session, urls, pageUrl }).then(dataUrl => {
+      if (!dataUrl || seq !== faviconSeq || wc.isDestroyed()) return;
+      resolvedFaviconSeq = seq;
+      push({ favicon: dataUrl, favicons: [dataUrl] });
+    }).catch(() => {});
+  };
   wc.on('did-navigate', (_e, url) => {
     bwPendingUrls.delete(view);
     bwFailedUrls.delete(view);
@@ -682,7 +693,13 @@ function createBwView(tabId) {
     if (view === studyMiniView) {
       void ensureStudyMiniCss(view).then(() => wakeStudyMiniView(view));
     }
-    push({ navigated: true, url });
+    const nextOrigin = originOf(url);
+    const originChanged = nextOrigin !== lastFaviconOrigin;
+    if (originChanged) {
+      faviconSeq++;
+      lastFaviconOrigin = nextOrigin;
+    }
+    push(originChanged ? { navigated: true, url, favicon: '', favicons: [] } : { navigated: true, url });
   });
   wc.on('did-navigate-in-page', (_e, url) => {
     if (view === studyMiniView) {
@@ -696,7 +713,17 @@ function createBwView(tabId) {
     }
   });
   wc.on('page-title-updated', (_e, title) => push({ title }));
-  wc.on('page-favicon-updated', (_e, icons) => push({favicon:icons[0] || ''}));
+  wc.on('page-favicon-updated', (_e, icons) => {
+    const list = (Array.isArray(icons) ? icons : []).filter(u => typeof u === 'string' && u.trim()).slice(0, 6);
+    push({ favicon: list[0] || '', favicons: list });
+    if (list.length) resolveTabFavicon(list, wc.getURL());
+  });
+  wc.on('did-finish-load', () => {
+    const pageUrl = wc.getURL();
+    if (resolvedFaviconSeq !== faviconSeq && originOf(pageUrl)) {
+      resolveTabFavicon([], pageUrl);
+    }
+  });
   wc.on('did-start-loading', () => push({ loading: true }));
   wc.on('did-stop-loading', () => {
     bwPendingUrls.delete(view);

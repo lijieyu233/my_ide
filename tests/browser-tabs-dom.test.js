@@ -629,17 +629,35 @@ async function test(name, run) { const f = fixture(); try { await run(f); passed
     assert.equal(toggleBtn.title, '展开标签组与收藏');
     assert(toggleBtn.querySelector('svg.ic'), '顶部展开按钮为线性 SVG');
 
-    // 无 favicon 时显示默认网页线性 SVG；推送 favicon 后显示 img，报错时回退
+    // 无 favicon 时显示默认网页线性 SVG；推送 favicon 后在图片加载完成前不隐藏兜底 SVG（绝不空白），加载成功后显示，报错/空像素自动回退
     const tabItemA = () => q('#bw-rail-tabs [data-tab-id="' + a + '"]');
     assert(tabItemA().querySelector('svg.ic'), '无 favicon 时显示默认 SVG 图标');
     assert(!tabItemA().querySelector('.bw-tab-favicon'), '尚未设置 favicon 时无 img');
-    push({ tabId: a, favicon: 'https://a.test/icon.png', title: '站点 A' });
-    const img = tabItemA().querySelector('.bw-tab-favicon');
-    assert(img && img.getAttribute('src') === 'https://a.test/icon.png', '收到 favicon 后渲染图片图标');
-    assert(tabItemA().classList.contains('has-favicon'));
+    push({ tabId: a, favicon: 'https://a.test/broken.png', favicons: ['https://a.test/broken.png', 'https://a.test/icon.png'], title: '站点 A' });
+    let img = tabItemA().querySelector('.bw-tab-favicon');
+    assert(img && img.getAttribute('src') === 'https://a.test/broken.png', '收到 favicon 后先尝试首候选图标');
+    assert(!tabItemA().classList.contains('has-favicon'), '图标尚未加载完成前保持兜底 SVG 可见，避免空白占位');
     assert(tabItemA().title.includes('站点 A') && tabItemA().title.includes('https://a.test'), '悬浮提示含完整标题与网址');
+    // 首候选失败时自动切到第二候选
     img.dispatchEvent(new w.Event('error'));
-    assert(!tabItemA().classList.contains('has-favicon') && !tabItemA().querySelector('.bw-tab-favicon'), '图标加载失败自动移除并回退默认 SVG');
+    assert.equal(img.getAttribute('src'), 'https://a.test/icon.png', '首候选失败自动尝试下一候选图标');
+    assert(!tabItemA().classList.contains('has-favicon'), '第二候选未加载完成前仍保留兜底 SVG');
+    // 1x1 占位像素视为无效，触发回退
+    Object.defineProperty(img, 'naturalWidth', { configurable: true, value: 1 });
+    Object.defineProperty(img, 'naturalHeight', { configurable: true, value: 1 });
+    img.dispatchEvent(new w.Event('load'));
+    assert(!tabItemA().classList.contains('has-favicon') && !tabItemA().querySelector('.bw-tab-favicon'), '全部候选失败或 1x1 空像素时移除 img 并回退默认 SVG');
+    // 有效图标加载成功后才展示并缓存同源
+    push({ tabId: a, favicon: 'https://a.test/good.png', favicons: ['https://a.test/good.png'] });
+    img = tabItemA().querySelector('.bw-tab-favicon');
+    assert(img && img.getAttribute('src') === 'https://a.test/good.png');
+    Object.defineProperty(img, 'naturalWidth', { configurable: true, value: 32 });
+    Object.defineProperty(img, 'naturalHeight', { configurable: true, value: 32 });
+    img.dispatchEvent(new w.Event('load'));
+    assert(tabItemA().classList.contains('has-favicon'), '图标校验通过后才切换为站点图标');
+    // 再次触发重渲染时已校验图标直接显示，不回退闪回
+    push({ tabId: a, title: '站点 A 已更新' });
+    assert(tabItemA().classList.contains('has-favicon'), '已校验图标在重渲染时直接保持显示');
 
     // 激活切换与箭头导航
     assert(q('#bw-rail-tabs [data-tab-id="' + b + '"]').classList.contains('active'));
