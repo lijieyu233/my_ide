@@ -385,3 +385,107 @@ test('native AiPanel antigravity-desktop mode reuses left sidebar, right chat ca
     w.close();
   }
 });
+
+test('desktop reader & AiPanel follow desktop annotations archived state with live catalog sync and archive toggle', async () => withTempGemini(async ({ geminiDir }) => {
+  const projA = 'proj-arch-a';
+  await fsp.writeFile(path.join(geminiDir, 'config', 'projects', projA + '.json'), JSON.stringify({
+    id: projA,
+    name: '心理项目',
+    projectResources: { resources: [{ gitFolder: { folderUri: 'file:///c%3A/fixture/A' } }] },
+  }));
+
+  await seedSummaryDb(path.join(geminiDir, 'antigravity', 'conversation_summaries.db'), [
+    { id: 'conv-arch-newer', title: '已归档子任务', preview: '完成并归档', stepCount: 3, projectId: projA, updatedAt: '2026-12-09T10:00:00Z' },
+    { id: 'conv-active-1', title: '司令部', preview: '活跃主会话', stepCount: 8, projectId: projA, updatedAt: '2026-12-09T09:00:00Z' },
+  ]);
+  // Notice conv-arch-newer has NO brain/transcript.jsonl — its annotation must still be honored!
+  await fsp.writeFile(path.join(geminiDir, 'antigravity', 'annotations', 'conv-arch-newer.pbtxt'), 'title:"已归档子任务" archived:true\n');
+
+  const activeOnly = await reader.listConversations({ geminiDir, scope: 'all', archived: 'active', limit: 1 });
+  assert.equal(activeOnly.ok, true);
+  assert.equal(activeOnly.activeCount, 1);
+  assert.equal(activeOnly.archivedCount, 1);
+  assert.deepEqual(activeOnly.items.map(i => i.id), ['conv-active-1'], 'archived items must be excluded before slicing limit');
+
+  const archivedOnly = await reader.listConversations({ geminiDir, scope: 'all', archived: 'only', limit: 10 });
+  assert.deepEqual(archivedOnly.items.map(i => i.id), ['conv-arch-newer']);
+  assert.equal(archivedOnly.items[0].archived, true);
+
+  // Catalog watcher notifies on annotation .pbtxt updates
+  const catalogEvents = [];
+  const catWatch = reader.createCatalogWatcher({ geminiDir, debounceMs: 80, onChange: ev => catalogEvents.push(ev) });
+  try {
+    catWatch.start();
+    await fsp.writeFile(path.join(geminiDir, 'antigravity', 'annotations', 'conv-active-1.pbtxt'), 'archived:true\n');
+    for (let i = 0; i < 25 && catalogEvents.length < 1; i++) await new Promise(r => setTimeout(r, 40));
+    assert.equal(catalogEvents.length >= 1, true);
+    assert.equal(catalogEvents[0].type, 'catalog');
+  } finally {
+    catWatch.stop();
+  }
+
+  // Restore active state for renderer verification
+  await fsp.writeFile(path.join(geminiDir, 'antigravity', 'annotations', 'conv-active-1.pbtxt'), 'archived:false\n');
+
+  const html = fs.readFileSync(path.join(__dirname, '../renderer/index.html'), 'utf8');
+  const source = fs.readFileSync(path.join(__dirname, '../renderer/ai-panel.js'), 'utf8');
+  const dom = new JSDOM(html, { runScripts: 'outside-only', pretendToBeVisual: true, url: 'http://fixture.test' });
+  const w = dom.window;
+  let desktopListener = null;
+  let listCalls = [];
+
+  w.App = { root: 'C:/fixture/A', getPageContext: () => ({ id: 'project', name: '项目', projectContext: true }), showAi: () => w.document.getElementById('ai-panel').classList.remove('hidden'), getProjects: () => [], knownProjects: () => [], showTool() {}, refreshAll() {} };
+  w.Viewer = { activeTab: null };
+  w.MI = { toast() {}, log() {} };
+  w.Settings = { open() {} };
+  w.Modal = { show() {}, hide() {}, confirm: async () => true };
+  w.myIDE = {
+    fs: { readFile: async () => ({ error: 'missing' }), readDir: async () => [] },
+    ai: {
+      permissions: async root => ({ ok: true, root, config: { permWrite: 'ask', permRun: 'ask' }, revision: 0 }),
+      onPermissionsChanged() {}, onStopped() {}, onChunk() {}, onDone() {},
+      finish: async () => ({ ok: true }), clearSession: async () => ({ ok: true }),
+      antigravityDesktopList: async params => {
+        listCalls.push(params);
+        return reader.listConversations({ geminiDir, scope: 'all', archived: params?.archived || 'all', limit: params?.limit || 120 });
+      },
+      antigravityDesktopRead: async ({ conversationId }) => ({ ok: true, conversationId, title: conversationId, hasTranscript: false, running: false, entries: [], artifacts: [] }),
+      antigravityDesktopWatch: async () => ({ ok: true }),
+      antigravityDesktopBridgeStatus: async () => ({ ok: true, installed: false, sidecarAlive: false }),
+      onAntigravityDesktopEvent: fn => { desktopListener = fn; return () => {}; },
+    },
+  };
+
+  try {
+    w.eval(source);
+    w.AiPanel.init();
+    w.App.showAi();
+    const engine = w.document.getElementById('ai-engine');
+    engine.value = 'antigravity-desktop';
+    await engine.onchange();
+    w.AiPanel.syncSessionSidebar(true);
+    await new Promise(r => setTimeout(r, 60));
+
+    // Active view hides desktop-archived session by default
+    const activeTitles = () => [...w.document.querySelectorAll('.ai-hist-row .ai-hist-nm')].map(el => el.textContent);
+    assert.deepEqual(activeTitles(), ['司令部']);
+    assert.equal(listCalls.at(-1).archived, 'active');
+
+    // Archiving conv-active-1 on disk + catalog event immediately hides it from active sidebar
+    await fsp.writeFile(path.join(geminiDir, 'antigravity', 'annotations', 'conv-active-1.pbtxt'), 'archived:true\n');
+    desktopListener({ type: 'catalog', source: 'annotations' });
+    await new Promise(r => setTimeout(r, 60));
+    assert.deepEqual(activeTitles(), []);
+
+    // Switching sidebar options to 「查看桌面端已归档」 shows both archived desktop sessions
+    w.document.querySelector('[data-hist-options]').click();
+    const archiveOpt = [...w.document.querySelectorAll('#ctx-menu .ctx-item')].find(el => /查看桌面端已归档/.test(el.textContent));
+    assert.ok(archiveOpt, 'expected archive view toggle in desktop sidebar menu');
+    archiveOpt.click();
+    await new Promise(r => setTimeout(r, 60));
+    assert.equal(listCalls.at(-1).archived, 'only');
+    assert.deepEqual(activeTitles().sort(), ['司令部', '已归档子任务'].sort());
+  } finally {
+    w.close();
+  }
+}));

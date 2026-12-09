@@ -2428,6 +2428,7 @@ const AiPanel = (() => {
           title: local?.renamed ? local.title : item.title || local?.title || '未命名会话',
           ts: toEpochMs(item.updatedAt) || toEpochMs(local?.ts) || 0,
           rootDir,
+          archived: Boolean(item.archived || item.localArchived || local?.archived),
           readOnly: item.readOnly !== false,
           running: Boolean(item.running || running.has(id) || (agyDetachedRun?.nativeSessionId && agyDetachedRun.nativeSessionId === nativeSessionId)),
         });
@@ -2511,7 +2512,7 @@ const AiPanel = (() => {
 
   // Antigravity 桌面端原生融合：沿用左侧「会话」侧栏、右侧聊天区/输入框与内置浏览器 Remote Control。
   const AGY_REMOTE_CONTROL_URL = 'https://antigravity.google.com';
-  let agyDesktopCatalog = { items: [], projects: [], fetchedAt: 0 }, agyDesktopCatalogRequest = null;
+  let agyDesktopCatalog = { items: [], projects: [], archivedCount: 0, archivedMode: 'active', fetchedAt: 0 }, agyDesktopCatalogRequest = null, agyDesktopArchiveOnly = false;
   let agyDesktopBridgeStatus = null, agyDesktopLatestHook = null;
   let agyDesktopActiveId = '', agyDesktopActiveData = null, agyDesktopSending = false, agyDesktopLoadTicket = 0;
   let agyDesktopRunTimer = null, agyDesktopRunHideTimer = null, agyDesktopObservedGroup = null, agyDesktopWasRunning = false;
@@ -2753,12 +2754,15 @@ const AiPanel = (() => {
   let agyDesktopCatalogSeeded = false;
   async function refreshAntigravityDesktopCatalog({ background = false, manual = false } = {}) {
     if (!isAgyDesktop()) return;
-    if (agyDesktopCatalogRequest) return agyDesktopCatalogRequest;
+    const archivedMode = agyDesktopArchiveOnly ? 'only' : 'active';
+    if (agyDesktopCatalogRequest?.archivedMode === archivedMode) return agyDesktopCatalogRequest.promise;
     const root = workspaceRoot();
-    agyDesktopCatalogRequest = (async () => {
+    const request = { archivedMode };
+    agyDesktopCatalogRequest = request;
+    request.promise = (async () => {
       try {
-        const res = await window.myIDE?.ai?.antigravityDesktopList?.({ workspaceRoot: root, scope: 'all', limit: 120 });
-        if (!isAgyDesktop()) return;
+        const res = await window.myIDE?.ai?.antigravityDesktopList?.({ workspaceRoot: root, scope: 'all', archived: archivedMode, limit: 120 });
+        if (!isAgyDesktop() || agyDesktopCatalogRequest !== request) return;
         if (res?.ok) {
           const nextItems = res.items || [];
           for (const item of nextItems) {
@@ -2767,7 +2771,9 @@ const AiPanel = (() => {
             const updatedMs = toEpochMs(item.updatedAt);
             const wasRunning = agyDesktopObservedRunning.has(cid);
             const prevUpdated = agyDesktopObservedUpdated.get(cid);
-            if (item.running) {
+            if (item.archived) {
+              agyDesktopObservedRunning.delete(cid);
+            } else if (item.running) {
               agyDesktopObservedRunning.add(cid);
             } else {
               agyDesktopObservedRunning.delete(cid);
@@ -2779,7 +2785,10 @@ const AiPanel = (() => {
             if (updatedMs) agyDesktopObservedUpdated.set(cid, updatedMs);
           }
           agyDesktopCatalogSeeded = true;
-          agyDesktopCatalog = { ...res, items: nextItems, projects: res.projects || [], fetchedAt: Date.now() };
+          const archivedCount = typeof res.archivedCount === 'number'
+            ? res.archivedCount
+            : nextItems.filter(item => item.archived === true).length;
+          agyDesktopCatalog = { ...res, items: nextItems, projects: res.projects || [], archivedCount, archivedMode, fetchedAt: Date.now() };
           dshOptionsState = 'ready';
         } else if (!background || manual) {
           MI.toast(res?.error || '读取 Antigravity 桌面端会话失败', 'err');
@@ -2787,26 +2796,29 @@ const AiPanel = (() => {
       } catch (error) {
         if (!background || manual) MI.toast(error?.message || '读取 Antigravity 桌面端会话失败', 'err');
       } finally {
-        agyDesktopCatalogRequest = null;
+        if (agyDesktopCatalogRequest === request) agyDesktopCatalogRequest = null;
         if (isAgyDesktop()) {
           refreshHistInPlace();
           refreshModelSel();
           antigravityDesktopConnectionInfo();
-          if (!agyDesktopActiveId && !msgs.length && !localStorage.getItem(sessKey() + ':draft') && agyDesktopCatalog.items.length) {
-            const preferred = agyDesktopCatalog.items.find(i => i.inCurrentProject) || agyDesktopCatalog.items[0];
+          if (!agyDesktopArchiveOnly && !agyDesktopActiveId && !msgs.length && !localStorage.getItem(sessKey() + ':draft') && agyDesktopCatalog.items.length) {
+            const activeItems = agyDesktopCatalog.items.filter(i => !i.archived);
+            const preferred = activeItems.find(i => i.inCurrentProject) || activeItems[0];
             if (preferred) void openAntigravityDesktopSession({ id: 'agyd:' + preferred.id, nativeSessionId: preferred.id, title: preferred.title, rootDir: preferred.roots?.[0] || '' }, false);
           }
         }
       }
     })();
-    return agyDesktopCatalogRequest;
+    return request.promise;
   }
   function antigravityDesktopSessionsForHist() {
     const running = new Set();
     const all = [];
     for (const item of agyDesktopCatalog.items || []) {
+      const archived = item.archived === true;
+      if (archived !== agyDesktopArchiveOnly) continue;
       const id = 'agyd:' + item.id;
-      if (item.running) running.add(id);
+      if (!archived && item.running) running.add(id);
       all.push({
         id,
         nativeSessionId: item.id,
@@ -2815,12 +2827,14 @@ const AiPanel = (() => {
         rootDir: item.roots?.[0] || '',
         cwd: item.roots?.[0] || '',
         projectName: item.projectName || '',
-        running: !!item.running,
+        archived,
+        pinned: !!item.pinned,
+        running: !archived && !!item.running,
         readOnly: true,
         virtual: true,
       });
     }
-    if (curSessionId && !agyDesktopActiveId && !all.some(item => item.id === curSessionId)) {
+    if (!agyDesktopArchiveOnly && curSessionId && !agyDesktopActiveId && !all.some(item => item.id === curSessionId)) {
       all.unshift({ id: curSessionId, title: '新建桌面会话', rootDir: workspaceRoot(), cwd: workspaceRoot(), ts: Date.now(), virtual: true });
     }
     all.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || (toEpochMs(b.ts) - toEpochMs(a.ts)) || String(a.nativeSessionId || a.id || '').localeCompare(String(b.nativeSessionId || b.id || '')));
@@ -2884,6 +2898,11 @@ const AiPanel = (() => {
   }
   function handleAntigravityDesktopEvent(payload) {
     if (!payload || typeof payload !== 'object') return;
+    if (payload.type === 'catalog') {
+      if (isAgyDesktop()) void refreshAntigravityDesktopCatalog({ background: true });
+      else if (getConfig().engine === 'antigravity') void refreshAntigravityCatalog({ background: true });
+      return;
+    }
     if (payload.type === 'transcript' && isAgyDesktop() && payload.conversationId === agyDesktopActiveId && payload.data?.ok) {
       const nearBottom = msgsEl ? msgsEl.scrollHeight - msgsEl.scrollTop - msgsEl.clientHeight < 80 : true;
       agyDesktopActiveData = payload.data;
@@ -6517,6 +6536,7 @@ const AiPanel = (() => {
   function historyArchiveOnly(config) {
     if (config.engine === 'dsh') return historyPrefs.archive === 'archived';
     if (config.engine === 'antigravity') return antigravityArchiveOnly;
+    if (isAgyDesktop(config.engine)) return agyDesktopArchiveOnly;
     return codexProjectHistory() && codexArchiveOnly;
   }
 
@@ -6746,6 +6766,14 @@ const AiPanel = (() => {
   function showHistoryOptions(anchor) {
     const options = [{ label: '搜索会话', run: startHistorySearch }];
     if(getConfig().engine==='antigravity')options.push({label:antigravityArchiveOnly?'返回会话列表':'查看 MyIDE 已归档',run:()=>{antigravityArchiveOnly=!antigravityArchiveOnly;refreshHistInPlace();}});
+    if(isAgyDesktop())options.push({
+      label: agyDesktopArchiveOnly ? '返回会话列表' : ('查看桌面端已归档' + (agyDesktopCatalog.archivedCount ? ' (' + agyDesktopCatalog.archivedCount + ')' : '')),
+      run: () => {
+        agyDesktopArchiveOnly = !agyDesktopArchiveOnly;
+        refreshHistInPlace();
+        void refreshAntigravityDesktopCatalog({ background: true });
+      },
+    });
     if (codexProjectHistory()) options.push({
       label: codexArchiveOnly ? '返回会话列表' : '查看已归档',
       run: () => {
@@ -6859,7 +6887,7 @@ const AiPanel = (() => {
     const config = getConfig(), dsh = config.engine === 'dsh', codex = codexProjectHistory();
     syncHistorySelection(config);
     const title = sidebar.querySelector('[data-hist-title]');
-    const panelTitle = codex && codexArchiveOnly ? '已归档' : '会话';
+    const panelTitle = (codex && codexArchiveOnly) || (isAgyDesktop(config.engine) && agyDesktopArchiveOnly) || (config.engine === 'antigravity' && antigravityArchiveOnly) ? '已归档' : '会话';
     if (title && title.textContent !== panelTitle) title.textContent = panelTitle;
     const archiveOnly = historyArchiveOnly(config);
     const activity = archiveOnly ? null : historyActivitySnapshot;
@@ -6878,7 +6906,7 @@ const AiPanel = (() => {
     const editor = pathKey(editorRoot()), root = pathKey(workspaceRoot());
     const flat = dsh && historyPrefs.group === 'flat', tree = dsh && historyPrefs.group === 'tree';
     const query = historySearch.toLowerCase();
-    const narrow = !!query || archiveOnly && (dsh || codex);
+    const narrow = !!query || archiveOnly && (dsh || codex || isAgyDesktop(config.engine));
     const expandedFor = (key, items) => activity
       ? activity.expansion.get(key) ?? true
       : narrow || (historyWorkspaces.get(key)?.expanded ?? defaultHistoryExpanded(key, items, root, running));
@@ -7036,7 +7064,7 @@ const AiPanel = (() => {
     }
     if (!groups.size && !histLoading) {
       const empty = activity && !query ? '没有运行中或已完成未查看的会话' :
-        codex && codexArchiveOnly ? '暂无已归档会话' : '暂无会话';
+        archiveOnly ? '暂无已归档会话' : '暂无会话';
       html = '<div class="ai-hist-empty sb-empty">' +
         '<svg class="ic sb-empty-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.4 3.2h11.2v7.6H6.8l-2.8 2.6v-2.6H2.4z"/></svg>' +
         '<div class="sb-empty-title">' + empty + '</div>' +
@@ -10049,7 +10077,9 @@ const AiPanel = (() => {
       if (document.hidden) return;
       syncAiLifecycle(true);
       refreshHistInPlace();
-      if (visibleHistoryRefresh() === refreshCodexCatalog) void refreshCodexCatalog({ background: true, forceHistory: true });
+      const refresh = visibleHistoryRefresh();
+      if (refresh === refreshCodexCatalog) void refreshCodexCatalog({ background: true, forceHistory: true });
+      else if (refresh === refreshAntigravityDesktopCatalog) void refreshAntigravityDesktopCatalog({ background: true });
     };
     window.addEventListener('focus', refreshVisibleAi);
     document.addEventListener('visibilitychange', refreshVisibleAi);

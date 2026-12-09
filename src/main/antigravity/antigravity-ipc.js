@@ -63,6 +63,10 @@ function createIpc({ ipcMain, service, sender, readView, assertRun, openApproval
   const desktopWatcher = typeof desktopReader?.createWatcher === 'function'
     ? desktopReader.createWatcher({ geminiDir, onUpdate: payload => sendDesktopEvent?.(payload) })
     : null;
+  const catalogWatcher = typeof desktopReader?.createCatalogWatcher === 'function' && typeof sendDesktopEvent === 'function'
+    ? desktopReader.createCatalogWatcher({ geminiDir, onChange: payload => sendDesktopEvent?.(payload) })
+    : null;
+  catalogWatcher?.start();
   const hookTailer = typeof desktopBridge?.createEventTailer === 'function' && typeof sendDesktopEvent === 'function'
     ? desktopBridge.createEventTailer({ geminiDir, onEvent: payload => sendDesktopEvent?.(payload) })
     : null;
@@ -234,6 +238,7 @@ function createIpc({ ipcMain, service, sender, readView, assertRun, openApproval
     scope: params?.scope === 'all' ? 'all' : 'project',
     query: typeof params?.query === 'string' ? params.query.slice(0, 200) : '',
     includeChildren: params?.includeChildren === true,
+    archived: ['active', 'only', 'all'].includes(params?.archived) ? params.archived : 'all',
     limit: params?.limit,
   }));
   register('desktop-read', async (_event, params = {}) => desktopReader.readConversation({
@@ -278,6 +283,7 @@ function createIpc({ ipcMain, service, sender, readView, assertRun, openApproval
 
   function dispose() {
     desktopWatcher?.stop();
+    catalogWatcher?.stop();
     hookTailer?.stop();
   }
 

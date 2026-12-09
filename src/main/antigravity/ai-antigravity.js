@@ -67,6 +67,23 @@ async function readCliConversationMap(cliDataDir) {
   }
   return map;
 }
+async function readArchivedAnnotationIds(dirs) {
+  const archived = new Set();
+  for (const baseDir of dirs) {
+    if (!baseDir) continue;
+    const annDir = path.join(baseDir, 'annotations');
+    let entries;
+    try { entries = await fs.readdir(annDir, { withFileTypes: true }); } catch { continue; }
+    await Promise.all(entries.map(async entry => {
+      if (!entry.isFile() || !entry.name.endsWith('.pbtxt')) return;
+      try {
+        const text = await fs.readFile(path.join(annDir, entry.name), 'utf8');
+        if (/\barchived\s*:\s*true\b/.test(text)) archived.add(entry.name.slice(0, -6));
+      } catch {}
+    }));
+  }
+  return archived;
+}
 const opaqueId = value => typeof value === 'string' && value.length > 0 && value.length <= 4096 && !value.includes('\0');
 const parseTimeMs = value => {
   if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? (value > 1e12 ? value : Math.round(value * 1000)) : 0;
@@ -875,7 +892,11 @@ function createService(options = {}) {
     if (!conn.capabilities.sessionCapabilities?.list) return { ok: true, supported: false, sessions: localHistory(info), nextCursor: null };
     const allWorkspaces = pagination?.allWorkspaces === true;
     const cliDataDir = options.cliDataDir || (!options.connectFactory ? path.join(os.homedir(), '.gemini', 'antigravity-cli') : '');
-    const cliConvMap = cliDataDir ? await readCliConversationMap(cliDataDir) : null;
+    const desktopDataDir = options.desktopDataDir || (!options.connectFactory ? path.join(os.homedir(), '.gemini', 'antigravity') : '');
+    const [cliConvMap, archivedIds] = await Promise.all([
+      cliDataDir ? readCliConversationMap(cliDataDir) : Promise.resolve(null),
+      (cliDataDir || desktopDataDir) ? readArchivedAnnotationIds([cliDataDir, desktopDataDir]) : Promise.resolve(new Set()),
+    ]);
     const result = await conn.rpc.request('session/list', { cwd: info.cwd, ...(pagination.cursor ? { cursor: pagination.cursor } : {}) });
     const activeIds = new Set();
     for (const r of runs.values()) if (!r.finished && r.record?.id) activeIds.add(r.record.id);
@@ -906,6 +927,7 @@ function createService(options = {}) {
         ...clone(row),
         updatedAt,
         title: own?.localTitle || row.title,
+        archived: archivedIds.has(row.sessionId) || own?.localArchived === true,
         localArchived: own?.localArchived === true,
         id: row.sessionId,
         nativeSessionId: row.sessionId,

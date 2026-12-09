@@ -201,7 +201,7 @@ async function querySummariesDb(dbPath, { query = '' } = {}) {
     db = new SQL.Database(new Uint8Array(buffer));
     const rows = [];
     const stmt = db.prepare(
-      'SELECT conversation_id, title, preview, step_count, last_modified_time, workspace_uris, status, source, project_id, agent_name, parent_conversation_id, not_fully_idle, last_user_input_time FROM conversation_summaries ORDER BY last_modified_time DESC LIMIT 500'
+      'SELECT conversation_id, title, preview, step_count, last_modified_time, workspace_uris, status, source, project_id, agent_name, parent_conversation_id, not_fully_idle, last_user_input_time FROM conversation_summaries ORDER BY last_modified_time DESC LIMIT 2000'
     );
     try {
       while (stmt.step()) rows.push(stmt.getAsObject());
@@ -342,7 +342,7 @@ async function inspectTranscriptHead(filePath) {
   }
 }
 
-async function listConversations({ geminiDir = defaultGeminiDir(), workspaceRoot = '', scope = 'project', query = '', includeChildren = false, includeCli = false, limit = 80 } = {}) {
+async function listConversations({ geminiDir = defaultGeminiDir(), workspaceRoot = '', scope = 'project', query = '', includeChildren = false, includeCli = false, archived = 'all', limit = 80 } = {}) {
   const appDataDir = path.join(geminiDir, 'antigravity');
   const projects = await listProjects({ geminiDir });
   const projectById = new Map(projects.map(p => [p.id, p]));
@@ -391,6 +391,27 @@ async function listConversations({ geminiDir = defaultGeminiDir(), workspaceRoot
   catch {}
 
   const annDir = path.join(appDataDir, 'annotations');
+  const annFileIds = new Set();
+  try {
+    const annEntries = await fsp.readdir(annDir, { withFileTypes: true });
+    for (const entry of annEntries) {
+      if (entry.isFile() && entry.name.endsWith('.pbtxt')) {
+        annFileIds.add(entry.name.slice(0, -6));
+      }
+    }
+  } catch {}
+  const annLoaded = new Set();
+  const readAnnotation = async id => {
+    annLoaded.add(id);
+    if (!annFileIds.has(id)) return {};
+    try {
+      const pbtxt = await fsp.readFile(path.join(annDir, id + '.pbtxt'), 'utf8');
+      return parseAnnotationPbtxt(pbtxt);
+    } catch {
+      return {};
+    }
+  };
+
   for (const entry of brainEntries) {
     if (!entry.isDirectory()) continue;
     const id = safeConversationId(entry.name);
@@ -399,11 +420,7 @@ async function listConversations({ geminiDir = defaultGeminiDir(), workspaceRoot
     const head = await inspectTranscriptHead(tPath);
     if (!head) continue;
 
-    let ann = {};
-    try {
-      const pbtxt = await fsp.readFile(path.join(annDir, id + '.pbtxt'), 'utf8');
-      ann = parseAnnotationPbtxt(pbtxt);
-    } catch {}
+    const ann = await readAnnotation(id);
 
     const existing = byId.get(id);
     if (existing) {
@@ -442,6 +459,20 @@ async function listConversations({ geminiDir = defaultGeminiDir(), workspaceRoot
     }
   }
 
+  // Also load annotations/<id>.pbtxt for summaries that lack brain/<id>/transcript.jsonl
+  // so archived/pinned flags set in Antigravity Desktop are never missed.
+  const pendingAnnIds = [...byId.keys()].filter(id => !annLoaded.has(id) && annFileIds.has(id));
+  if (pendingAnnIds.length) {
+    await Promise.all(pendingAnnIds.map(async id => {
+      const ann = await readAnnotation(id);
+      const item = byId.get(id);
+      if (!item) return;
+      if (!item.title && ann.title) item.title = ann.title;
+      if (ann.archived != null) item.archived = ann.archived;
+      if (ann.pinned != null) item.pinned = ann.pinned;
+    }));
+  }
+
   const normalizedQuery = String(query || '').trim().toLowerCase();
   const allItems = [...byId.values()].filter(item => {
     if (!includeChildren && item.parentId) return false;
@@ -465,6 +496,12 @@ async function listConversations({ geminiDir = defaultGeminiDir(), workspaceRoot
         || item.id.toLowerCase().includes(normalizedQuery);
     });
   }
+
+  const archivedCount = filtered.filter(item => item.archived === true).length;
+  const activeCount = filtered.length - archivedCount;
+  const archivedMode = archived === 'active' || archived === 'only' ? archived : 'all';
+  if (archivedMode === 'active') filtered = filtered.filter(item => !item.archived);
+  else if (archivedMode === 'only') filtered = filtered.filter(item => item.archived === true);
 
   filtered.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || (b.updatedAt || 0) - (a.updatedAt || 0));
 
@@ -490,9 +527,12 @@ async function listConversations({ geminiDir = defaultGeminiDir(), workspaceRoot
     ok: true,
     dbAvailable,
     scope: scope === 'all' ? 'all' : 'project',
+    archived: archivedMode,
     workspaceRoot: workspaceRoot ? displayLocalPath(workspaceRoot) : '',
     matchedProjectIds,
     totalCount: allItems.length,
+    activeCount,
+    archivedCount,
     projectCount: normWorkspace ? allItems.filter(projectMatched).length : allItems.length,
     projects: projects.filter(p => !p.isSidecar && p.id !== 'default-cli-project').map(p => ({ id: p.id, name: p.name, roots: p.roots })),
     items,
@@ -810,6 +850,45 @@ function createWatcher({ geminiDir = defaultGeminiDir(), onUpdate, pollMs = 700 
   return { watch, stop, current: () => activeId };
 }
 
+function createCatalogWatcher({ geminiDir = defaultGeminiDir(), onChange, debounceMs = 300 } = {}) {
+  let watcher = null;
+  let debounce = null;
+  let started = false;
+
+  function trigger() {
+    if (!started) return;
+    if (debounce) clearTimeout(debounce);
+    debounce = setTimeout(() => {
+      debounce = null;
+      if (!started) return;
+      try { onChange?.({ type: 'catalog', source: 'annotations' }); } catch {}
+    }, Math.max(80, debounceMs));
+    debounce.unref?.();
+  }
+
+  function start() {
+    if (started) return;
+    started = true;
+    const annDir = path.join(geminiDir, 'antigravity', 'annotations');
+    try {
+      if (fs.existsSync(annDir)) {
+        watcher = fs.watch(annDir, { persistent: false }, (_ev, filename) => {
+          if (!filename || String(filename).endsWith('.pbtxt')) trigger();
+        });
+        watcher.on('error', () => {});
+      }
+    } catch {}
+  }
+
+  function stop() {
+    started = false;
+    if (debounce) { clearTimeout(debounce); debounce = null; }
+    if (watcher) { try { watcher.close(); } catch {} watcher = null; }
+  }
+
+  return { start, stop };
+}
+
 module.exports = {
   defaultGeminiDir,
   normalizeLocalPath,
@@ -824,4 +903,5 @@ module.exports = {
   readConversation,
   readArtifact,
   createWatcher,
+  createCatalogWatcher,
 };
