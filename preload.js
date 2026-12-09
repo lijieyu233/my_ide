@@ -136,6 +136,13 @@ contextBridge.exposeInMainWorld('myIDE', {
     toggleMaximize: () => ipcRenderer.invoke('win:toggleMaximize'),
     close: () => ipcRenderer.invoke('win:close'),
     isMaximized: () => ipcRenderer.invoke('win:isMaximized'),
+    getState: () => ipcRenderer.invoke('win:getState'),
+    onStateChanged: (cb) => {
+      if (typeof cb !== 'function') return () => {};
+      const fn = (_e, st) => cb(st || { maximized: false, fullscreen: false });
+      ipcRenderer.on('ui:window-state', fn);
+      return () => ipcRenderer.removeListener('ui:window-state', fn);
+    },
     setFullscreen: (enabled) => ipcRenderer.invoke('win:setFullscreen', !!enabled),
     onFullscreenChanged: (cb) => { const fn = (_e, v) => cb(!!v); ipcRenderer.on('ui:fullscreen', fn); return () => ipcRenderer.removeListener('ui:fullscreen', fn); },
     zoom: (dir) => ipcRenderer.invoke('win:zoom', dir), // 1 放大 / -1 缩小 / 0 重置（编辑器内 Ctrl+± 为代码折叠）

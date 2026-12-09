@@ -353,7 +353,15 @@ function makeDom() {
       exportCsv: async () => ({ ok: true, data: { rows: 1, file: 'C:/t.csv' } }),
       importCsv: async () => ({ ok: true, data: { inserted: 1 } }),
     },
-    win: { minimize: async () => {}, toggleMaximize: async () => {}, close: async () => {}, isMaximized: async () => false, zoom: async (d) => { (calls.zoom = calls.zoom || []).push(d); } },
+    win: {
+      minimize: async () => {},
+      toggleMaximize: async () => { (calls.winToggleMax = (calls.winToggleMax || 0) + 1); },
+      close: async () => {},
+      isMaximized: async () => !!(calls.winState?.maximized),
+      getState: async () => calls.winState || { maximized: false, fullscreen: false },
+      onStateChanged: (cb) => { calls._onWinStateChanged = cb; return () => { if (calls._onWinStateChanged === cb) calls._onWinStateChanged = null; }; },
+      zoom: async (d) => { (calls.zoom = calls.zoom || []).push(d); },
+    },
     clip: {
       copy: async (t) => { calls.copy.push(t); return true; },
       copyFiles: async (paths, move) => { fakeCopied = paths.slice(); fakeCopiedMove = move; return true; },
@@ -9798,6 +9806,18 @@ assert_(panel, 'CM6 搜索面板出现');
       await tick(); await tick();
       assert_($(f, '#file-locks-modal') !== null, '点击 toast 按钮直接打开占用检测弹窗');
       f.window.FileLocks.close();
+
+      // 5. #win-max 跟随窗口最大化/全屏状态同步双框还原图标与文案
+      const winMaxBtn = $(f, '#win-max');
+      assert_(winMaxBtn && winMaxBtn.getAttribute('aria-label') === '最大化', '默认态 #win-max 文案为最大化');
+      assert_(winMaxBtn.querySelectorAll('rect').length === 1 && !winMaxBtn.querySelector('path'), '默认态 #win-max 为单框图标');
+      calls._onWinStateChanged?.({ maximized: true, fullscreen: false });
+      assert_(winMaxBtn.getAttribute('aria-label') === '还原窗口' && winMaxBtn.title === '还原窗口', '最大化态 #win-max 文案切为还原窗口');
+      assert_(winMaxBtn.querySelector('rect') && winMaxBtn.querySelector('path'), '最大化态 #win-max 切为双框还原 SVG');
+      calls._onWinStateChanged?.({ maximized: false, fullscreen: true });
+      assert_(winMaxBtn.getAttribute('aria-label') === '还原窗口', '全屏态 #win-max 仍保持还原窗口态');
+      calls._onWinStateChanged?.({ maximized: false, fullscreen: false });
+      assert_(winMaxBtn.getAttribute('aria-label') === '最大化' && !winMaxBtn.querySelector('path'), '还原后 #win-max 切回单框最大化图标');
     } finally {
       f.window.close();
     }

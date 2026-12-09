@@ -1728,9 +1728,27 @@ const App = (() => {
     document.getElementById('btn-open').onclick = openFolder;
     document.getElementById('btn-open2').onclick = openFolder;
     // 自绘标题栏窗口控制
-    document.getElementById('win-min').onclick = () => { try { window.myIDE.win.minimize(); } catch {} };
-    document.getElementById('win-max').onclick = () => { try { window.myIDE.win.toggleMaximize(); } catch {} };
-    document.getElementById('win-close').onclick = () => { try { window.myIDE.win.close(); } catch {} };
+    const winMinBtn = document.getElementById('win-min');
+    const winMaxBtn = document.getElementById('win-max');
+    const winCloseBtn = document.getElementById('win-close');
+    const WIN_MAX_SVG = '<svg class="ic win-ic" viewBox="0 0 12 12" aria-hidden="true"><rect x="2.2" y="2.2" width="7.6" height="7.6" rx="0.6"/></svg>';
+    const WIN_RESTORE_SVG = '<svg class="ic win-ic" viewBox="0 0 12 12" aria-hidden="true"><rect x="1.8" y="3.8" width="6.4" height="6.4" rx="0.6"/><path d="M3.8 3.8V2.4a.6.6 0 0 1 .6-.6h5.2a.6.6 0 0 1 .6.6v5.2a.6.6 0 0 1-.6.6H8.2"/></svg>';
+    function syncWinMaxButton(st) {
+      if (!winMaxBtn) return;
+      const expanded = !!(st?.maximized || st?.fullscreen);
+      const label = expanded ? '还原窗口' : '最大化';
+      winMaxBtn.innerHTML = expanded ? WIN_RESTORE_SVG : WIN_MAX_SVG;
+      winMaxBtn.title = label;
+      winMaxBtn.setAttribute('aria-label', label);
+    }
+    if (winMinBtn) winMinBtn.onclick = () => { try { window.myIDE.win.minimize(); } catch {} };
+    if (winMaxBtn) winMaxBtn.onclick = () => { try { window.myIDE.win.toggleMaximize(); } catch {} };
+    if (winCloseBtn) winCloseBtn.onclick = () => { try { window.myIDE.win.close(); } catch {} };
+    syncWinMaxButton({ maximized: false, fullscreen: false });
+    window.myIDE.win?.onStateChanged?.(syncWinMaxButton);
+    Promise.resolve(window.myIDE.win?.getState?.()).then((st) => {
+      if (st && typeof st === 'object') syncWinMaxButton(st);
+    }).catch(() => {});
     // HTML 预览 iframe 内的按键转发（沙箱 iframe 抢焦点导致 Ctrl+1/2/3 等快捷键失效）
     window.addEventListener('message', (e) => {
       const d = e.data;

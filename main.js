@@ -1,8 +1,9 @@
 // main.js —— Electron 主进程：窗口 + IPC（文件系统 / Git / 剪贴板）
-const { app, BrowserWindow, WebContentsView, ipcMain, dialog, clipboard, shell, Menu, net, nativeImage, nativeTheme, safeStorage, protocol, session } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, dialog, clipboard, shell, Menu, net, nativeImage, nativeTheme, safeStorage, protocol, session, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const windowToggle = require('./src/main/app/window-toggle');
 const HtmlPreview = require('./src/main/browser/html-preview');
 const htmlPreview = HtmlPreview.createService();
 protocol.registerSchemesAsPrivileged([{scheme:HtmlPreview.SCHEME,privileges:{standard:true,secure:true,supportFetchAPI:true,corsEnabled:true}}]);
@@ -464,7 +465,66 @@ ipcMain.handle('settings:probe', () => {
   return out;
 });
 
+let lastNormalBounds = null;
+let lastWindowState = null;
+let pendingFullscreenRestoreBounds = null;
+let pendingFullscreenRestoreTimer = null;
+let pendingUnmaximizeRestoreBounds = null;
+let pendingUnmaximizeRestoreTimer = null;
+
+function clearPendingWindowRestores() {
+  pendingFullscreenRestoreBounds = null;
+  if (pendingFullscreenRestoreTimer) { clearTimeout(pendingFullscreenRestoreTimer); pendingFullscreenRestoreTimer = null; }
+  pendingUnmaximizeRestoreBounds = null;
+  if (pendingUnmaximizeRestoreTimer) { clearTimeout(pendingUnmaximizeRestoreTimer); pendingUnmaximizeRestoreTimer = null; }
+}
+
+function getWindowWorkArea(win, bounds) {
+  try {
+    const b = bounds || win?.getBounds?.();
+    const display = b ? screen.getDisplayMatching(b) : screen.getPrimaryDisplay();
+    return display?.workArea || screen.getPrimaryDisplay().workArea;
+  } catch {
+    return { x: 0, y: 0, width: 1380, height: 880 };
+  }
+}
+
+function getMainWindowState() {
+  if (!mainWindow || mainWindow.isDestroyed()) return { maximized: false, fullscreen: false };
+  const bounds = mainWindow.getBounds();
+  const workArea = getWindowWorkArea(mainWindow, bounds);
+  return windowToggle.getWindowState({
+    isFullScreen: mainWindow.isFullScreen(),
+    isMaximized: mainWindow.isMaximized(),
+    bounds,
+    workArea,
+  });
+}
+
+function recordNormalWindowBounds() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isFullScreen() || mainWindow.isMaximized()) return;
+  const bounds = mainWindow.getBounds();
+  const workArea = getWindowWorkArea(mainWindow, bounds);
+  if (windowToggle.isNormalRestorableBounds(bounds, workArea)) {
+    lastNormalBounds = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
+  }
+}
+
+function pushWindowState(force = false) {
+  if (!isMainWinAlive()) return;
+  const next = getMainWindowState();
+  if (!force && lastWindowState && lastWindowState.maximized === next.maximized && lastWindowState.fullscreen === next.fullscreen) {
+    return;
+  }
+  lastWindowState = next;
+  try { mainWindow.webContents.send('ui:window-state', next); } catch {}
+}
+
 function createWindow() {
+  lastNormalBounds = null;
+  lastWindowState = null;
+  clearPendingWindowRestores();
   mainWindow = new BrowserWindow({
     width: 1380,
     height: 880,
@@ -490,6 +550,43 @@ function createWindow() {
     },
   });
   require('./src/main/app/app-instance').showOnReady(mainWindow, HIDDEN_WINDOW);
+  mainWindow.once('ready-to-show', () => {
+    recordNormalWindowBounds();
+    pushWindowState(true);
+  });
+  mainWindow.on('maximize', () => pushWindowState());
+  mainWindow.on('unmaximize', () => {
+    if (pendingUnmaximizeRestoreBounds && mainWindow && !mainWindow.isDestroyed()) {
+      const restore = pendingUnmaximizeRestoreBounds;
+      pendingUnmaximizeRestoreBounds = null;
+      if (pendingUnmaximizeRestoreTimer) { clearTimeout(pendingUnmaximizeRestoreTimer); pendingUnmaximizeRestoreTimer = null; }
+      const b = mainWindow.getBounds();
+      const wa = getWindowWorkArea(mainWindow, b);
+      if (windowToggle.isPseudoMaximized(b, wa)) mainWindow.setBounds(restore);
+    }
+    recordNormalWindowBounds();
+    pushWindowState();
+  });
+  mainWindow.on('enter-full-screen', () => pushWindowState());
+  mainWindow.on('leave-full-screen', () => {
+    if (pendingFullscreenRestoreBounds && mainWindow && !mainWindow.isDestroyed()) {
+      const restore = pendingFullscreenRestoreBounds;
+      pendingFullscreenRestoreBounds = null;
+      if (pendingFullscreenRestoreTimer) { clearTimeout(pendingFullscreenRestoreTimer); pendingFullscreenRestoreTimer = null; }
+      if (mainWindow.isMaximized()) mainWindow.unmaximize();
+      const b = mainWindow.getBounds();
+      const wa = getWindowWorkArea(mainWindow, b);
+      if (mainWindow.isMaximized() || windowToggle.isPseudoMaximized(b, wa)) mainWindow.setBounds(restore);
+    }
+    recordNormalWindowBounds();
+    pushWindowState();
+  });
+  const onWindowBoundsChanged = () => {
+    recordNormalWindowBounds();
+    pushWindowState();
+  };
+  mainWindow.on('resize', onWindowBoundsChanged);
+  mainWindow.on('move', onWindowBoundsChanged);
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   launchExit.bindWindow(mainWindow);
   const aiHost = mainWindow.webContents;
@@ -539,6 +636,8 @@ function createWindow() {
     win.webContents.executeJavaScript('window.Reader?.prepareClose?.().then(()=>true).catch(()=>false) ?? true').then(saved=>{readerClosePending=false;if(saved&&!win.isDestroyed()){readerCloseReady=true;win.close();}}).catch(()=>{readerClosePending=false;});
   });
   mainWindow.on('closed', () => {
+    clearPendingWindowRestores();
+    lastWindowState = null;
     try { studyPopout.dispose(); } catch {}
     studyMiniView = null;
     bwMutedTabs.clear();
@@ -1116,13 +1215,37 @@ ipcMain.handle('ai:browser',async(e,context,call)=>{
 // ---------- IPC：窗口控制（自绘标题栏）----------
 ipcMain.handle('win:minimize', () => { if (mainWindow) mainWindow.minimize(); });
 ipcMain.handle('win:toggleMaximize', () => {
-  if (!mainWindow) return false;
-  if (mainWindow.isMaximized()) mainWindow.unmaximize();
-  else mainWindow.maximize();
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  clearPendingWindowRestores();
+  const plan = windowToggle.executeWindowToggle({
+    win: mainWindow,
+    getWorkArea: (b) => getWindowWorkArea(mainWindow, b),
+    lastNormalBounds,
+    onExitFullscreen: () => {
+      if (editorFullscreen.active) editorFullscreen.reset();
+    },
+  });
+  if (plan?.action === 'maximize' && plan.nextNormalBounds) {
+    lastNormalBounds = plan.nextNormalBounds;
+  } else if (plan?.action === 'exit-fullscreen' && plan.restoreBounds) {
+    pendingFullscreenRestoreBounds = plan.restoreBounds;
+    pendingFullscreenRestoreTimer = setTimeout(() => {
+      pendingFullscreenRestoreBounds = null;
+      pendingFullscreenRestoreTimer = null;
+    }, 800);
+  } else if (plan?.action === 'unmaximize' && plan.restoreBounds) {
+    pendingUnmaximizeRestoreBounds = plan.restoreBounds;
+    pendingUnmaximizeRestoreTimer = setTimeout(() => {
+      pendingUnmaximizeRestoreBounds = null;
+      pendingUnmaximizeRestoreTimer = null;
+    }, 400);
+  }
+  pushWindowState();
   return true;
 });
 ipcMain.handle('win:close', () => { if (mainWindow) mainWindow.close(); });
-ipcMain.handle('win:isMaximized', () => (mainWindow ? mainWindow.isMaximized() : false));
+ipcMain.handle('win:getState', () => getMainWindowState());
+ipcMain.handle('win:isMaximized', () => getMainWindowState().maximized);
 const editorFullscreen = (() => {
   let active = false, original = false, bound = null;
   const push = () => { if (mainWindow && !mainWindow.isDestroyed()) try { mainWindow.webContents.send('ui:fullscreen', active); } catch {} };
@@ -1147,7 +1270,13 @@ const editorFullscreen = (() => {
     push();
     return { ok: true, fullscreen: active };
   }
-  return { set, get active() { return active; } };
+  function reset() {
+    if (!active && !original) return;
+    active = false;
+    original = false;
+    push();
+  }
+  return { set, reset, get active() { return active; } };
 })();
 ipcMain.handle('win:setFullscreen', (e, enabled) => {
   try {

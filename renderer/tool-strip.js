@@ -408,7 +408,7 @@ window.ToolStrip = (() => {
   const AUTO_LEFT_KEY = 'myide-chrome-autohide-left';
   const HIDE_DELAY = 180;
   let autoTop = false, autoLeft = false;
-  let topTimer = null, leftTimer = null, autoHideBound = false, lastInputWasKey = false;
+  let topTimer = null, leftTimer = null, autoHideBound = false, lastInputWasKey = false, topPointerDown = false;
   const lastPtr = { x: -1, y: -1, inside: false };
 
   function readAutoHide() {
@@ -458,8 +458,10 @@ window.ToolStrip = (() => {
     return lastPtr.inside && lastPtr.x >= 0 && lastPtr.x <= leftKeepX();
   }
   function isTopLocked() {
+    if (topPointerDown) return true;
     const tb = document.getElementById('toolbar');
     if (hasKeyboardFocus(tb)) return true;
+    if (tb?.querySelector?.('.win-btns:hover, .tb-btn:hover')) return true;
     const themeMenu = document.getElementById('theme-menu');
     if (themeMenu && !themeMenu.hidden && !themeMenu.classList.contains('hidden')) return true;
     const ctx = document.getElementById('ctx-menu');
@@ -614,20 +616,45 @@ window.ToolStrip = (() => {
       if (autoTop) scheduleHideTop();
       if (autoLeft) scheduleHideLeft();
     });
+    const syncTopPtr = (ev, fallbackY = 0) => {
+      const x = Number.isFinite(ev?.clientX) ? ev.clientX : (lastPtr.x >= 0 ? lastPtr.x : 0);
+      const y = Number.isFinite(ev?.clientY) ? ev.clientY : fallbackY;
+      lastPtr.x = x; lastPtr.y = y; lastPtr.inside = true;
+    };
+    const clearTopPtrDown = () => { topPointerDown = false; };
+    window.addEventListener('pointerup', clearTopPtrDown, { capture: true, passive: true });
+    window.addEventListener('pointercancel', clearTopPtrDown, { capture: true, passive: true });
+    window.addEventListener('mouseup', clearTopPtrDown, { capture: true, passive: true });
+    window.addEventListener('blur', clearTopPtrDown, { passive: true });
     if (hotTop) {
-      hotTop.addEventListener('mouseenter', () => showPeekTop());
+      hotTop.addEventListener('mouseenter', (ev) => { syncTopPtr(ev, 0); showPeekTop(); });
     }
     if (tb) {
-      tb.addEventListener('mouseenter', () => { if (autoTop) showPeekTop(); });
+      tb.addEventListener('mouseenter', (ev) => { if (autoTop) { syncTopPtr(ev, 0); showPeekTop(); } });
+      tb.addEventListener('pointerdown', (ev) => {
+        topPointerDown = true;
+        syncTopPtr(ev, 0);
+        if (autoTop && document.body.classList.contains('chrome-peek-top')) showPeekTop();
+      }, { capture: true });
+      tb.addEventListener('mousedown', (ev) => {
+        topPointerDown = true;
+        syncTopPtr(ev, 0);
+        if (autoTop && document.body.classList.contains('chrome-peek-top')) showPeekTop();
+      }, { capture: true });
       tb.addEventListener('mouseleave', (ev) => {
         if (!autoTop) return;
+        if (ev.relatedTarget && tb.contains(ev.relatedTarget)) return;
         const rect = tb.getBoundingClientRect();
-        const insideDragZone = rect.height > 0 && ev.clientY > 1 && ev.clientY < rect.bottom - 2 && ev.clientX > 1 && ev.clientX < window.innerWidth - 2;
+        // 含右上角窗口按钮贴边区域（x <= innerWidth, y >= 0），避免拖区或边缘触发假 mouseleave 抢占点击
+        const insideDragZone = rect.height > 0 && ev.clientY >= 0 && ev.clientY < rect.bottom - 2 && ev.clientX >= 0 && ev.clientX <= window.innerWidth && (!ev.relatedTarget || tb.contains(ev.relatedTarget));
         if (insideDragZone) return;
         scheduleHideTop();
       });
       tb.addEventListener('focusin', () => { if (autoTop && hasKeyboardFocus(tb)) showPeekTop(); });
-      tb.addEventListener('focusout', () => { if (autoTop) scheduleHideTop(); });
+      tb.addEventListener('focusout', (ev) => {
+        if (!autoTop || (ev.relatedTarget && tb.contains(ev.relatedTarget)) || isPtrInTop()) return;
+        scheduleHideTop();
+      });
       tb.addEventListener('transitionend', (ev) => {
         if (autoTop && ev.target === tb && ev.propertyName === 'transform') window.BrowserPanel?.syncOverlay?.();
       });

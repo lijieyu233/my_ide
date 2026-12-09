@@ -396,5 +396,32 @@ async function test(name,fn){const f=fixture();try{await fn(f);passed++;console.
   assert(/\.chrome-pin-btn\.active\s*\{[^}]*background:\s*var\(--accent\)/.test(css),'自动收起激活态为高对比度实心强调色');
   assert(/#tool-strip\s+\.tool-btn\.active\.tool-main-active::before\s*\{[^}]*right:\s*-2px/.test(css),'主编辑区工具激活指示条靠右以与侧栏工具区分');
  });
+ await test('chrome-autohide-top 滑出顶栏后点击右上角窗口按钮不被边缘 mouseleave/自动隐藏抢占',async f=>{
+  const {w,d,q}=f;
+  const tb=q('#toolbar');
+  const winMax=q('#win-max'), winClose=q('#win-close');
+  assert(tb&&winMax&&winClose,'顶栏与窗口按钮存在');
+  tb.getBoundingClientRect=()=>({top:0,bottom:36,left:0,right:w.innerWidth,width:w.innerWidth,height:36});
+  q('#btn-toolbar-autohide').click();
+  assert(d.body.classList.contains('chrome-autohide-top'));
+
+  // 悬停顶缘呼出顶栏后，指针移到右上角边缘（y=0, x=innerWidth-1）触发拖区/边缘假 mouseleave，顶栏不得自动收起
+  q('#chrome-hot-top').dispatchEvent(new w.MouseEvent('mouseenter',{bubbles:false,clientX:w.innerWidth-12,clientY:0}));
+  assert(d.body.classList.contains('chrome-peek-top'),'悬停顶缘呼出顶栏');
+  tb.dispatchEvent(new w.MouseEvent('mouseleave',{bubbles:false,clientX:w.innerWidth-1,clientY:0,relatedTarget:null}));
+  await new Promise(r=>setTimeout(r,230));
+  assert(d.body.classList.contains('chrome-peek-top'),'贴边假 mouseleave 不提前收起顶栏');
+
+  // 按下窗口按钮期间保活，确保 click 不被自动隐藏抢占
+  let maxClicks=0;
+  winMax.onclick=()=>maxClicks++;
+  winMax.dispatchEvent(new w.MouseEvent('mousedown',{bubbles:true,clientX:w.innerWidth-50,clientY:10}));
+  tb.dispatchEvent(new w.FocusEvent('focusout',{bubbles:true,relatedTarget:d.body}));
+  await new Promise(r=>setTimeout(r,220));
+  assert(d.body.classList.contains('chrome-peek-top'),'按下窗口按钮期间保活不收起');
+  winMax.click();
+  w.dispatchEvent(new w.MouseEvent('mouseup',{bubbles:true}));
+  assert.equal(maxClicks,1,'#win-max 点击顺利触发');
+ });
  console.log('功能栏排序与快捷键 '+passed+' 通过 / 0 失败');
 })().catch(error=>{console.error(error);process.exitCode=1;});
