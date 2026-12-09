@@ -15,7 +15,7 @@ function fixture(saved){
  w.matchBrowserKey=input=>nativeService.match(input);
  for(const file of ['shortcuts.js','settings.js'])w.eval(read(file));
  w.Shortcuts.register('tool-quick-launch',{desc:'打开快速启动',keys:[],run:()=>w.App.showTool('quick-launch')});
- for(const name of ['project','outline','browser','bookshelf','remote','db','tasks','launch','quick-launch','log','git','search'])d.getElementById('tool-'+name).onclick=()=>{w.App.tool=name;calls.push('click:'+name);};
+ for(const name of ['project','outline','browser','bookshelf','remote','db','launch','quick-launch','log','git'])d.getElementById('tool-'+name).onclick=()=>{w.App.tool=name;calls.push('click:'+name);};
  w.eval(read('tool-strip.js'));w.ToolStrip.init();
  const q=s=>d.querySelector(s),order=()=>[...q('#tool-strip').children].map(e=>e.id||'@gap');
  const fire=(selector,type,extra={})=>{const e=new w.Event(type,{bubbles:true,cancelable:true});Object.assign(e,extra);q(selector).dispatchEvent(e);return e;};
@@ -376,11 +376,11 @@ async function test(name,fn){const f=fixture();try{await fn(f);passed++;console.
   w.ToolStrip.hide('log');
   w.ToolStrip.hide('db');
   w.ToolStrip.hide('remote');
-  fire('#tool-tasks','dragstart',{dataTransfer:transfer});
+  fire('#tool-launch','dragstart',{dataTransfer:transfer});
   fire('#tool-strip','dragover',{clientY:gapLowerY,dataTransfer:transfer});
   assert(q('#btn-strip-autohide').classList.contains('tool-drop-before'),'底部为空时在图钉上方显示落点提示');
   fire('#tool-strip','drop',{clientY:gapLowerY,dataTransfer:transfer});
-  assert(order().indexOf('tool-tasks')>order().indexOf('@gap'),'底部为空时仍可把图标拖到底部');
+  assert(order().indexOf('tool-launch')>order().indexOf('@gap'),'底部为空时仍可把图标拖到底部');
 
   // 4) 外部拖入空白区不会改变顺序
   const snap=order();

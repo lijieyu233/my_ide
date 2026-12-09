@@ -23,6 +23,9 @@ const Viewer = (() => {
   const navigationFocus = new Map();
   const pathChanges = new Set();
   const pathBusy = (p) => [...pathChanges].some(change => change.ranges.some(range => DocumentPaths.contains(range,p)));
+  const sameFileVersion = (a, b) => !!a && !!b && a.schema === 1 && b.schema === 1 && !a.absent && !b.absent
+    && ['target', 'stamp', 'hash'].every(key => typeof a[key] === 'string' && typeof b[key] === 'string')
+    && DocumentPaths.key(a.target) === DocumentPaths.key(b.target) && a.stamp === b.stamp && a.hash === b.hash;
   let activeTabId = null;
   let focusedTabId=null;
   const currentTab = () => tabs.find(t => t.id === activeTabId) || null;
@@ -182,7 +185,7 @@ const Viewer = (() => {
   function refreshSelectionStatus(state) {
     if(!window.App)return;
     const tab=currentTab(),tool=App.getTool?.();
-    if(!tab || !tab.mode || ['remote','launch','db','browser','quick-launch','tasks'].includes(tool)) {
+    if(!tab || !tab.mode || ['remote','launch','db','browser','quick-launch'].includes(tool)) {
       App.updateStatusbar({selectedChars:0});return;
     }
     if(cmApi?.__tab===tab && cmApi.view.dom.isConnected) {
@@ -525,7 +528,7 @@ const Viewer = (() => {
     // 以为编辑没打开（实测截图就是这个现象）。
     if (window.App) {
       const tool = App.getTool();
-      if (tool === 'browser' || tool === 'clipboard' || tool === 'quick-launch' || tool === 'bookshelf' || tool === 'remote' || (tool === 'tasks' && window.Tasks && Tasks.view === 'dag')) App.backToEditor();
+      if (tool === 'browser' || tool === 'clipboard' || tool === 'quick-launch' || tool === 'bookshelf' || tool === 'remote') App.backToEditor();
     }
     recordRecent(path);
     const name = path.split(/[\\/]/).pop();
@@ -602,15 +605,15 @@ const Viewer = (() => {
           });
           if(ready){let timer;const result=await Promise.race([ready,new Promise(resolve=>{timer=setTimeout(()=>resolve({ok:false,error:'预览加载超时'}),30000);})]);clearTimeout(timer);if(!stable())return {stale:true};if(!result?.ok)return fail(result?.error||'预览解析失败');}
           candidate.diskVersion=observed.version;candidate.preparedPreview=prepared;
-        }else if(!SearchModel.sameVersion(candidate.diskVersion,observed.version))return fail('读取期间文件已变化');
+        }else if(!sameFileVersion(candidate.diskVersion,observed.version))return fail('读取期间文件已变化');
         const latest=await window.myIDE.fs.fileVersion(path);if(!stable())return {stale:true};
-        if(latest.error||!SearchModel.sameVersion(observed.version,latest.version))return fail(latest.error||'预览加载期间文件已变化');
+        if(latest.error||!sameFileVersion(observed.version,latest.version))return fail(latest.error||'预览加载期间文件已变化');
         if(tabs.some(tab=>DocumentPaths.key(tab.path)===DocumentPaths.key(path)))return {stale:true};
         const old=tabs.find(tab=>tab.retention==='preview');let replace=false;
         const replaceable=()=>old&&tabs.includes(old)&&old.retention==='preview'&&!request.keep&&!old.dirty&&!old.pinned&&!old.error&&old.mode!=null&&!old.formatBusy&&!old.saveError&&!closePending.has(old.id)&&!pathBusy(old.path)&&!saveQueues.has(DocumentPaths.key(old.path));
         if(old&&!request.keep){
           replace=replaceable();
-          if(replace){const disk=await window.myIDE.fs.fileVersion(old.path);if(!stable())return {stale:true};replace=replaceable()&&!disk.error&&SearchModel.sameVersion(disk.version,old.diskVersion);}
+          if(replace){const disk=await window.myIDE.fs.fileVersion(old.path);if(!stable())return {stale:true};replace=replaceable()&&!disk.error&&sameFileVersion(disk.version,old.diskVersion);}
         }
         if(!stable())return {stale:true};
         if(request.keep)candidate.retention='regular';
@@ -618,7 +621,7 @@ const Viewer = (() => {
         if(replace)tabs.splice(tabs.indexOf(old),1,candidate);else tabs.push(candidate);
         if(options.focusRequest)navigationFocus.set(candidate.id,options.focusRequest);
         prepared=null;stage?.remove();stage=null;previewFeedback='';
-        const tool=App.getTool();if(tool==='browser'||tool==='clipboard'||tool==='quick-launch'||tool==='bookshelf'||tool==='remote'||tool==='tasks'&&window.Tasks?.view==='dag')App.backToEditor();
+        const tool=App.getTool();if(tool==='browser'||tool==='clipboard'||tool==='quick-launch'||tool==='bookshelf'||tool==='remote')App.backToEditor();
         activate(tabs.indexOf(candidate),{history:false});recordRecent(path);if(options.reveal!==false)window.Tree?.reveal(path);return {ok:true};
       }catch(e){return fail(String(e.message||e));}
       finally{request.settled=true;if(previewSequence===request.sequence&&!stable())note('预览已取消：'+path+'；当前文档或弹窗已变化，原标签已保留');if(prepared){for(const media of prepared.querySelectorAll('video,audio')){media.pause();media.removeAttribute('src');media.load();}prepared.previewDispose?.();}stage?.remove();if(pendingPreview===request)pendingPreview=null;}
@@ -764,10 +767,10 @@ const Viewer = (() => {
     const reject=(error,errorCode)=>({ok:false,error,errorCode});
     try {
       if(!valid())return {stale:true};
-      if(!hit||!DocumentPaths.contains(root,hit.path)||!SearchModel.sameVersion(hit.version,hit.version))return reject('搜索位置不属于当前项目或没有有效版本','INVALID_LOCATION');
+      if(!hit||!DocumentPaths.contains(root,hit.path)||!sameFileVersion(hit.version,hit.version))return reject('搜索位置不属于当前项目或没有有效版本','INVALID_LOCATION');
       if(pathBusy(hit.path))return reject('路径迁移正在进行，请完成后再定位','PATH_BUSY');
       const version=await window.myIDE.fs.fileVersion(hit.path);if(!valid())return {stale:true};
-      if(version.error||!SearchModel.sameVersion(version.version,hit.version))return reject(version.error||'文件已改变，请重新搜索','VERSION_CONFLICT');
+      if(version.error||!sameFileVersion(version.version,hit.version))return reject(version.error||'文件已改变，请重新搜索','VERSION_CONFLICT');
       const prior=tabs.find(tab=>DocumentPaths.key(tab.path)===DocumentPaths.key(hit.path));
       if(prior?.dirty)return reject('目标文件有未保存的输入，磁盘搜索位置已过期','DIRTY_DOCUMENT');
       // 先读取并验证候选，失败不先切走原页；已打开的标签仍按原身份复用。
@@ -778,7 +781,7 @@ const Viewer = (() => {
       if(pathBusy(hit.path))return reject('路径迁移正在进行，请完成后再定位','PATH_BUSY');
       if(prior&&!tabs.includes(prior)||!prior&&tabs.some(tab=>DocumentPaths.key(tab.path)===DocumentPaths.key(hit.path)))return {stale:true};
       if(candidate.error||candidate.mode==null||candidate.content==null)return reject(candidate.error||'目标文件没有成功打开','READ_FAILED');
-      if(candidate.dirty||!SearchModel.sameVersion(candidate.diskVersion,hit.version)||candidate.encoding!==hit.encoding||candidate.content.slice(hit.startOffset,hit.endOffset)!==hit.match)return reject('当前文档与搜索版本不一致，请重新搜索','VERSION_CONFLICT');
+      if(candidate.dirty||!sameFileVersion(candidate.diskVersion,hit.version)||candidate.encoding!==hit.encoding||candidate.content.slice(hit.startOffset,hit.endOffset)!==hit.match)return reject('当前文档与搜索版本不一致，请重新搜索','VERSION_CONFLICT');
       if(candidate.mode==='preview'&&!options.allowSource){
         const markdown=MD_EXTS.has(extOf(candidate.name));
         const preview=markdown&&(candidate===source?viewer.querySelector('.md-view'):MI.renderFor(candidate)?.(candidate));
@@ -789,7 +792,7 @@ const Viewer = (() => {
       previewSequence++;previewFeedback='';
       // 搜索已完成这次懒读取，激活时再读会覆盖选区并抢走搜索焦点。
       candidate.lazy=false;delete candidate.restoreLine;
-      if(window.App&&(['browser','clipboard','quick-launch','bookshelf','remote'].includes(App.getTool())||App.getTool()==='tasks'&&window.Tasks?.view==='dag'))App.backToEditor();
+      if(window.App&&['browser','clipboard','quick-launch','bookshelf','remote'].includes(App.getTool()))App.backToEditor();
       recordRecent(candidate.path);navigationFocus.set(candidate.id,focusRequest);
       if(currentTab()!==candidate)activate(tabs.indexOf(candidate),{history:false});
       keepTab(candidate);if(window.Tree)Tree.reveal(candidate.path);
@@ -797,7 +800,7 @@ const Viewer = (() => {
       const tab=currentTab();if(DocumentPaths.key(tab?.path)!==DocumentPaths.key(hit.path))return reject('目标文件没有成功打开','NO_DOCUMENT');
       if(tab.loadPromise&&tab.mode==null)await tab.loadPromise;if(!valid()||currentTab()!==tab)return {stale:true};
       if(tab.error||tab.mode==null||tab.content==null)return reject(tab.error||'目标文件没有成功打开','READ_FAILED');
-      if(tab.dirty||!SearchModel.sameVersion(tab.diskVersion,hit.version)||tab.encoding!==hit.encoding||tab.content.slice(hit.startOffset,hit.endOffset)!==hit.match)
+      if(tab.dirty||!sameFileVersion(tab.diskVersion,hit.version)||tab.encoding!==hit.encoding||tab.content.slice(hit.startOffset,hit.endOffset)!==hit.match)
         return reject('当前文档与搜索版本不一致，请重新搜索','VERSION_CONFLICT');
       if(options.allowSource&&tab.mode==='preview'&&!tab.binary&&!tab.tooLarge){
         tab.mode=MD_EXTS.has(extOf(tab.name))?'source':'edit';navigationFocus.set(tab.id,focusRequest);renderView();
@@ -852,7 +855,7 @@ const Viewer = (() => {
       scroll:{top:primary?.scrollTop||0,left:primary?.scrollLeft||0,anchor,previewAnchor,previewTop:preview?.scrollTop||0,previewLeft:preview?.scrollLeft||0}};
   }
   async function restoreLocation(location,isCurrent,origin,source) {
-    const fail=error=>({ok:false,error}),same=SearchModel.sameVersion;
+    const fail=error=>({ok:false,error}),same=sameFileVersion;
     if(location.invalid)return fail(location.invalid);
     if(!DocumentPaths.contains(App.root,location.path)||DocumentPaths.key(App.root)!==DocumentPaths.key(location.root))return fail('原位置不属于当前项目');
     if(pathBusy(location.path))return fail('路径迁移正在进行，请完成后再返回或前进');
@@ -881,7 +884,7 @@ const Viewer = (() => {
     if(ranges?.some(range=>!Number.isSafeInteger(range.anchor)||!Number.isSafeInteger(range.head)||range.anchor<0||range.head<0||range.anchor>text.length||range.head>text.length))return fail('原文本位置已过期');
     const markdown=/\.(md|markdown)$/i.test(tab.name),needsCm=['live','source'].includes(location.mode)||['edit','split'].includes(location.mode)&&!markdown;
     if(ranges&&(!['live','source','edit','split'].includes(location.mode)||needsCm&&(!window.CM6||!(markdown?window.MdEditor:window.CodeEditor))))return fail('当前视图无法恢复文本选区');
-    const focusRequest={isCurrent,focusTarget:origin?.closest?.('#panel-search')?origin:null};navigationFocus.set(tab.id,focusRequest);
+    const focusRequest={isCurrent,focusTarget:null};navigationFocus.set(tab.id,focusRequest);
     keepTab(tab);
     try{
       if(['live','source','split','edit','preview'].includes(location.mode))tab.mode=location.mode;
@@ -1073,8 +1076,8 @@ const Viewer = (() => {
     await loadTab(candidate,true);
     if(!stable()||pathBusy(record.path))return fail('当前文档或路径已变化，重开未执行');
     if(candidate.error||candidate.mode==='error'||candidate.mode==null)return fail(candidate.error||'当前文件格式无法打开');
-    if(candidate.diskVersion&&!SearchModel.sameVersion(candidate.diskVersion,observed.version))return fail('读取期间文件已变化，请重试');
-    const same=record.version&&SearchModel.sameVersion(record.version,candidate.diskVersion),markdown=MD_EXTS.has(extOf(candidate.name));
+    if(candidate.diskVersion&&!sameFileVersion(candidate.diskVersion,observed.version))return fail('读取期间文件已变化，请重试');
+    const same=record.version&&sameFileVersion(record.version,candidate.diskVersion),markdown=MD_EXTS.has(extOf(candidate.name));
     if((markdown?['live','source','split','preview']:['edit','split','preview']).includes(record.mode)&&!IMG_EXTS.has(extOf(candidate.name))&&!MEDIA_EXTS.has(extOf(candidate.name))&&!OFFICE_EXTS.has(extOf(candidate.name)))candidate.mode=record.mode;
     const ranges=same&&!record.discarded?record.selection?.ranges:null,text=String(candidate.content||'').replace(/\r\n?|\n/g,'\n');
     const validRanges=ranges?.every(range=>Number.isSafeInteger(range.anchor)&&Number.isSafeInteger(range.head)&&range.anchor>=0&&range.head>=0&&range.anchor<=text.length&&range.head<=text.length);
@@ -3067,7 +3070,7 @@ const Viewer = (() => {
     if (!tab || !/\.(md|markdown)$/i.test(tab.name)) return '请先打开Markdown文件';
     if (ctx && (ctx.documentId !== tab.id || ctx.revision !== tab.editRevision)) return '文档已改变，请重新选择命令';
     if (tab.content == null || tab.error || tab.binary || tab.tooLarge || tab.formatBusy || pathBusy(tab.path)) return '文档暂不可编辑';
-    if (['browser-panel','db-panel','tasks-dag-panel','remote-panel','quick-launch-main','bookshelf-panel'].some(id=>{const element=document.getElementById(id);return element&&!element.classList.contains('hidden');})) return '请先回到编辑区';
+    if (['browser-panel','db-panel','remote-panel','quick-launch-main','bookshelf-panel'].some(id=>{const element=document.getElementById(id);return element&&!element.classList.contains('hidden');})) return '请先回到编辑区';
     if (['live', 'source'].includes(tab.mode) && cmApi?.__tab === tab && cmApi.view.dom.isConnected && !cmApi.view.state.readOnly && cmApi.view.state.facet(CM6.View.EditorView.editable)) return true;
     if (['split', 'edit'].includes(tab.mode) && tab.ta?.isConnected && !tab.ta.readOnly) return true;
     return '请切换到Markdown编辑视图';

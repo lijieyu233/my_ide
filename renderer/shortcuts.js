@@ -290,7 +290,7 @@ const Shortcuts = (() => {
         // 例外：全屏工具面板（浏览器/数据库/依赖图）以 absolute 盖住编辑区，viewer 并未
         // display:none → 残留在 CM6/输入框里的焦点仍「可见」。此时用户操作对象是面板，
         // 豁免会让 Ctrl+Z 落到看不见的编辑器上（用户眼中「撤销无效」）。被盖住则不让位。
-        const coveredByTool = ae.closest && ae.closest('#viewer') && ['browser-panel', 'db-panel', 'tasks-dag-panel']
+        const coveredByTool = ae.closest && ae.closest('#viewer') && ['browser-panel', 'db-panel']
           .some((id) => { const p = document.getElementById(id); return p && !p.classList.contains('hidden'); });
         if (!coveredByTool) return;
       }
@@ -331,7 +331,6 @@ Shortcuts.register('chrome-autohide-both', { desc: '自动收起 / 固定顶部�
 Shortcuts.register('open-folder', { desc: '打开项目', keys: ['ctrl+o'], run: () => App.openFolder() });
 Shortcuts.register('new-project', { desc: '新建项目', run: () => App.createProject() });
 Shortcuts.register('quick-open', { desc: '快速打开文件', keys: ['ctrl+p', 'ctrl+shift+n'], run: () => QuickOpen.open() });
-Shortcuts.register('search', { desc: '搜索内容', keys: ['ctrl+shift+f'], run: () => Search.open() });
 Shortcuts.register('copy-path', { desc: '复制当前文件完整路径', keys: ['ctrl+shift+c'], run: copyActivePath });
 // Ctrl+K / Alt+I = 「提交」动作（PyCharm）：打开面板 **并聚焦提交消息框**
 // Alt+0 / Ctrl+3 / Ctrl+4 = 只打开提交工具窗口（不抢焦点）
@@ -387,29 +386,6 @@ Shortcuts.register('tool-db', { desc: '工具窗口：数据库（侧栏连接/�
 Shortcuts.register('tool-ai', { desc: '工具窗口：AI 助手（展开 / 收起右侧对话）', keys: ['alt+1', 'ctrl+8'], panelToggle: true, run: () => App.toggleAi() });
 // 兼容快捷方式：同样用于展开 / 收起 AI 助手面板
 Shortcuts.register('ai-toggle', { desc: '收起 / 展开 AI 助手面板', keys: ['ctrl+shift+a'], panelToggle: true, run: () => App.toggleAi() });
-Shortcuts.register('tool-tasks', { desc: '工具窗口：任务（清单 + DAG 依赖图，按项目隔离）', keys: ['ctrl+9'], run: () => App.showTool('tasks') });
-// Ctrl+Enter：任务工具打开时快捷创建（侧栏输入框聚焦/图中央原地输入；焦点在输入框时让位）
-Shortcuts.register('task-quick-new', { desc: '快捷创建任务（任务工具打开时）', keys: ['ctrl+enter'], run: () => {
-  if (!window.Tasks || !window.App || App.getTool() !== 'tasks') return;
-  if (window.Modal && Modal.stack && Modal.stack.length) return; // 弹窗自管 Ctrl+Enter
-  const ae = document.activeElement;
-  const editable = ae && (/^(TEXTAREA|INPUT|SELECT)$/.test(ae.tagName) || ae.isContentEditable);
-  if (editable) {
-    if (ae.id === 'tasks-new-input') { // 焦点在任务输入框：直接提交
-      const v = ae.value.trim();
-      if (v) { Tasks.add(v); ae.value = ''; }
-    }
-    return; // 其他输入框（提交信息/SQL/AI 对话等）不劫持
-  }
-  Tasks.quickNew();
-} });
-// 统一撤销 / 重做（5.2）：覆盖改名/状态/优先级/依赖/移动/删除等全部写操作；焦点在输入框时让位给原生编辑
-// ★ ctrl+z 不再注册两个动作（后注册的 keyMap 覆盖先注册的，「依赖图里 Ctrl+Z 无效」根因）——
-//   task-undo 并入 undo-file 按激活工具分流（同下方 Ctrl+C 的分流模式）
-Shortcuts.register('task-redo', { desc: '任务：重做', keys: ['ctrl+shift+z', 'ctrl+y'], run: () => {
-  if (!window.Tasks || !Tasks.canRedo) return;
-  Tasks.redo();
-} });
 Shortcuts.register('refresh', { desc: '刷新项目', keys: ['ctrl+r'], run: () => App.refreshAll() });
 Shortcuts.register('theme', { desc: '切换主题（深色族 → 浅色族依次循环）', keys: ['ctrl+shift+t'], run: () => { Theme.toggle(); } });
 Shortcuts.register('settings', { desc: '打开设置', keys: ['ctrl+alt+s'], run: () => Settings.open() });
@@ -430,21 +406,10 @@ Shortcuts.register('win-zoom-reset', { desc: '整窗缩放重置', keys: ['ctrl+
 Shortcuts.register('hunk-next', { desc: '下一个 diff hunk', keys: ['alt+arrowdown'], run: () => { const b = document.querySelector('.df-nav .vt-btn[title="下一个 hunk"]'); if (b) b.click(); } });
 Shortcuts.register('hunk-prev', { desc: '上一个 diff hunk', keys: ['alt+arrowup'], run: () => { const b = document.querySelector('.df-nav .vt-btn[title="上一个 hunk"]'); if (b) b.click(); } });
 Shortcuts.register('replace', { desc: '编辑器替换', keys: ['ctrl+h'], run: () => Viewer.openFind(true) });
-// Ctrl+C 按激活工具分流：任务工具 → 复制选中任务描述（多选逐行标题）；否则 → 复制文件树选中项
-Shortcuts.register('copy-files', { desc: '复制选中（任务工具激活时复制任务描述，否则复制选中的文件）', keys: ['ctrl+c'], run: () => {
-  if (window.Tasks && window.App && App.getTool() === 'tasks') return Tasks.copySelection();
-  return Tree.copySelected();
-} });
+Shortcuts.register('copy-files', { desc: '复制选中的文件', keys: ['ctrl+c'], run: () => Tree.copySelected() });
 Shortcuts.register('cut-files', { desc: '剪切选中的文件（粘贴时移动）', keys: ['ctrl+x'], run: () => Tree.cutSelected() });
 Shortcuts.register('paste-files', { desc: '粘贴文件到目标位置', keys: ['ctrl+v'], run: () => Tree.pasteTo(Tree.getPasteTarget()) });
-Shortcuts.register('undo-file', { desc: '撤销（任务工具激活时撤销任务修改，否则撤销文件操作）', keys: ['ctrl+z'], run: () => {
-  // 任务工具激活且有可撤销历史 → 撤任务修改（依赖图里的优先级/状态/位置/删除等）
-  if (window.Tasks && window.App && App.getTool() === 'tasks' && Tasks.canUndo) {
-    Tasks.undo();
-    return;
-  }
-  return Tree.undo();
-} });
+Shortcuts.register('undo-file', { desc: '撤销文件操作', keys: ['ctrl+z'], run: () => Tree.undo() });
 // Shift+F6 = 重命名（PyCharm 同款）；Ctrl+Shift+F6 保留为旧键位兼容。
 Shortcuts.register('rename-file', { desc: '重命名（目录树选中项 / 当前文件）', keys: ['shift+f6', 'ctrl+shift+f6'], palette: true, category: '文件', aliases: ['rename', '重命名'], run: () => Tree.renameSelected() });
 
@@ -466,7 +431,6 @@ const paletteActions = {
   'open-folder': { category: '项目', aliases: ['open project', '打开文件夹'] },
   'new-project': { category: '项目', aliases: ['new project', 'create project'] },
   'quick-open': { category: '项目', aliases: ['go to file', '查找文件'], requiresProject: true },
-  search: { category: '项目', aliases: ['search', 'find in files', '项目搜索'], requiresProject: true },
   'git-log': { category: '项目', aliases: ['git log', '提交历史'], requiresProject: true },
   save: { category: '文件', aliases: ['save'], requiresDocument: true, requiresText: true },
   'close-tab': { category: '文件', aliases: ['close file'], requiresDocument: true },
@@ -485,7 +449,6 @@ const paletteActions = {
   'tool-outline': { category: '工作台', aliases: ['outline', '标题'], requiresDocument: true, requiresText: true },
   'tool-browser': { category: '工作台', aliases: ['browser', '浏览器'] },
   'tool-db': { category: '工作台', aliases: ['database', 'SQL', '数据库'] },
-  'tool-tasks': { category: '工作台', aliases: ['tasks', '任务'], requiresProject: true },
   'tool-ai': { category: '工作台', aliases: ['AI', '对话'] },
 };
 for (const binding of Shortcuts.bindings()) {
@@ -495,7 +458,6 @@ for (const binding of Shortcuts.bindings()) {
   Shortcuts.describe(binding.id, metadata);
 }
 Shortcuts.register('theme-settings', { desc: '主题设置', keys: [], palette: true, category: '工作台', aliases: ['theme', '颜色', '主题配置'], run: () => Settings.open('theme') });
-Shortcuts.register('search-panel', { desc: '在侧栏搜索内容', keys: [], palette: true, category: '项目', aliases: ['search panel', '常驻搜索'], requiresProject: true, run: () => Search.showDock() });
 Shortcuts.register('tree-new-drawio', { desc: '新建 draw.io 图表', keys: [], palette: true, category: '项目', aliases: ['draw.io', 'diagrams.net', '流程图'], requiresProject: true, run: () => Tree.createItemAt('drawio') });
 Shortcuts.register('all-tabs', { desc: '全部打开的标签', keys: [], palette: true, category: '文件', aliases: ['open tabs', '标签列表'], requiresDocument: true, run:ctx=>TabPicker.open(ctx.invoker) });
 Shortcuts.register('focus-tabs', { desc: '聚焦文件标签', keys: [], palette: true, category: '文件', aliases: ['focus tabs', '标签栏'], requiresDocument: true, run:()=>Viewer.focusTab() });

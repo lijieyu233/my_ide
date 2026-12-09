@@ -4543,7 +4543,7 @@ const GitPanel = (() => {
     // 浏览器/依赖图占主区会盖住编辑区：diff 显示前先让位（log 底部停靠不挡，不动）
     if (window.App) {
       const tool = App.getTool();
-      if (['browser', 'clipboard', 'quick-launch', 'bookshelf'].includes(tool) || (tool === 'tasks' && window.Tasks && Tasks.view === 'dag')) App.backToEditor();
+      if (['browser', 'clipboard', 'quick-launch', 'bookshelf'].includes(tool)) App.backToEditor();
     }
     const list = Array.isArray(rs) ? rs : [rs];
     const view = document.getElementById('viewer');

@@ -314,7 +314,7 @@ const AiPanel = (() => {
   }
 
   const PROJECT_TOOLS = new Set(['list_files','read_file','search_files','write_file','replace_edit','run_command',...(window.AiProjectTools?.projectOnly||[])]);
-  function isProjectTool(name){const d=window.AiWorkbenchTools?.definitions[name];return PROJECT_TOOLS.has(name)||(['reader','bookshelf'].includes(currentPage().id)&&!!d&&(d.project||['project','editor','markdown','git','tasks'].includes(d.module)));}
+  function isProjectTool(name){const d=window.AiWorkbenchTools?.definitions[name];return PROJECT_TOOLS.has(name)||(['reader','bookshelf'].includes(currentPage().id)&&!!d&&(d.project||['project','editor','markdown','git'].includes(d.module)));}
   let pageKey = null, pageEpoch = 0, followTask = null, pageEditorRoot;
   function currentPage() {
     if(backgroundView?.run.engine==='antigravity')return {...backgroundView.run.page,projectContext:false};

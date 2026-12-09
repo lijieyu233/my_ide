@@ -226,14 +226,14 @@ const App = (() => {
   // activeTool：project/outline/git/tasks/db/browser/log 七选一（null=全收起）
   // sideTool：browser/log 激活期间侧栏保留的面板（project/outline/git/tasks 四选一）
   // aiOpen：AI 右侧面板独立开关——不与左侧任何工具互斥（可边看项目树边对话）
-  const ALL_TOOLS = ['project', 'sessions', 'outline', 'search', 'git', 'tasks', 'launch', 'db', 'remote', 'clipboard', 'browser', 'study', 'log', 'quick-launch', 'bookshelf'];
-  const SIDE_TOOLS = ['project', 'sessions', 'outline', 'search', 'git', 'tasks', 'launch', 'study'];
+  const ALL_TOOLS = ['project', 'sessions', 'outline', 'git', 'launch', 'db', 'remote', 'clipboard', 'browser', 'study', 'log', 'quick-launch', 'bookshelf'];
+  const SIDE_TOOLS = ['project', 'sessions', 'outline', 'git', 'launch', 'study'];
   // 纯侧边栏工具（只弹出左侧 #sidebar，不占用主编辑区；在主区开着浏览器/剪贴板/Git 日志等时点击它们不会挤掉主区工具）
-  const PURE_SIDE_TOOLS = ['project', 'sessions', 'outline', 'search', 'git', 'study'];
+  const PURE_SIDE_TOOLS = ['project', 'sessions', 'outline', 'git', 'study'];
   // 只在主编辑区弹出、不占用左侧 #sidebar 的工具（与侧栏工具激活显示及切换均互不冲突）
   const MAIN_ONLY_TOOLS = ['clipboard', 'browser', 'log', 'quick-launch', 'bookshelf'];
-  const DUAL_TOOLS = ['tasks', 'launch', 'db', 'remote'];
-  const SIDE_PANELS = ['project', 'sessions', 'outline', 'search', 'git', 'tasks', 'launch', 'study', 'db', 'remote'];
+  const DUAL_TOOLS = ['launch', 'db', 'remote'];
+  const SIDE_PANELS = ['project', 'sessions', 'outline', 'git', 'launch', 'study', 'db', 'remote'];
   let activeTool = 'project';
   let sideTool = 'project';
   let sideCollapsed = false; // 侧栏面板是否收起（project/outline 再点收起时置位）
@@ -432,13 +432,6 @@ const App = (() => {
       activeTool = null;
       renderToolStrip();
       saveToolState();
-    } else if (activeTool === 'tasks') {
-      // 依赖图全屏覆盖主区：打开文件时任务工具整体让位（侧栏清单+图都收起，侧栏回退项目面板），
-      // 再点工具栏任务按钮即回到图（图视图常开，无视图状态可言）
-      activeTool = null;
-      if (sideTool === 'tasks') sideTool = 'project';
-      renderToolStrip();
-      saveToolState();
     }
   }
 
@@ -504,7 +497,6 @@ const App = (() => {
     if (projectPanelVisible && !lastProjectPanelVisible) requestAnimationFrame(() => window.Tree?.scrollSelectedIntoView?.());
     lastProjectPanelVisible = projectPanelVisible;
     window.AiPanel?.syncSessionSidebar?.(!sideCollapsed && sidePanel === 'sessions' && !document.body.classList.contains('sidebar-collapsed'));
-    window.Search?.syncVisible(!sideCollapsed && sidePanel==='search' && !document.body.classList.contains('sidebar-collapsed'));
     window.GitPanel?.syncVisible?.(!sideCollapsed && sidePanel==='git' && !document.body.classList.contains('sidebar-collapsed'));
     // 数据库工具是「侧栏 + 右侧数据区」双区联动：激活时右侧显示数据/SQL，切换走则隐藏
     const dbContent = document.getElementById('db-panel');
@@ -535,16 +527,6 @@ const App = (() => {
     // browser / log 面板显隐由 applyToolChange 调用模块 show/hide 完成
     if (activeTool === 'outline') {
       Outline.refresh(Viewer.activeTab);
-    }
-    // 任务面板数据来自存储（无 IPC）：切到它时重渲染即可保持最新
-    if (activeTool === 'tasks' && window.Tasks) {
-      Tasks.refresh();
-    }
-    // 任务依赖图占主区：任务工具激活且处于图视图时显示（清单保留在侧栏可对照）
-    const tasksDag = document.getElementById('tasks-dag-panel');
-    if (tasksDag) {
-      tasksDag.classList.toggle('hidden',
-        !(activeTool === 'tasks' && window.Tasks && Tasks.view === 'dag'));
     }
     window.AiPanel?.onPageChange?.();
     window.Viewer?.refreshSelectionStatus?.();
@@ -621,8 +603,7 @@ const App = (() => {
     }
     const wasCollapsed = body.classList.contains('editor-collapsed');
     // Git 日志（log）仅占 #content 底部 42%，上方仍为编辑区，允许与编辑区一起收起。
-    const centerTool = ['db', 'remote', 'clipboard', 'launch', 'quick-launch', 'bookshelf'].includes(activeTool) ||
-      (activeTool === 'tasks' && window.Tasks?.view === 'dag');
+    const centerTool = ['db', 'remote', 'clipboard', 'launch', 'quick-launch', 'bookshelf'].includes(activeTool);
     const canCollapse = (left || right) && !centerTool;
     if (!canCollapse) editorCollapsed = false;
     body.classList.toggle('editor-collapsed', editorCollapsed);
@@ -684,8 +665,7 @@ const App = (() => {
     if (next && !editorFullscreen) {
       if (window.BrowserPanel?.fullscreen) window.BrowserPanel.setFullscreen(false);
       setEditorCollapsed(false);
-      const independent = ['db', 'remote', 'clipboard', 'launch', 'log', 'quick-launch', 'bookshelf', 'browser'].includes(activeTool) ||
-        (activeTool === 'tasks' && window.Tasks?.view === 'dag');
+      const independent = ['db', 'remote', 'clipboard', 'launch', 'log', 'quick-launch', 'bookshelf', 'browser'].includes(activeTool);
       if (independent) backToEditor();
     }
     const changed = editorFullscreen !== next;
@@ -722,9 +702,9 @@ const App = (() => {
   function getTool() { return activeTool; }
   // 独立工具主区会遮住编辑器；侧栏搜索/大纲仍属于项目工作区。
   function getPageContext() {
-    const names = { project:'项目', sessions:'会话', outline:'大纲', search:'搜索', git:'Git', tasks:'任务',
+    const names = { project:'项目', sessions:'会话', outline:'大纲', git:'Git',
       launch:'启动面板', study:'学习工作台', db:'数据库', remote:'远程服务器', browser:'内置浏览器', log:'Git 日志', 'quick-launch':'快速启动',bookshelf:'书架' };
-    const independent = ['tasks','launch','db','remote','clipboard','browser','quick-launch','bookshelf'].includes(activeTool);
+    const independent = ['launch','db','remote','clipboard','browser','quick-launch','bookshelf'].includes(activeTool);
     const book=window.Viewer?.activeTab;
     if(!independent&&book?.reader)return {id:'reader',name:'阅读器',tool:activeTool||'project',toolName:'阅读目录',projectContext:false,reader:{title:book.readerInfo?.title||book.name,kind:book.readerInfo?.kind||null}};
     const projectContext = !!root && !independent;
@@ -1290,11 +1270,9 @@ const App = (() => {
           Viewer.syncEmptyState?.();
           MI.activeRoot = null;
           Tree.setRoot(null);
-          Search.setRoot();
           NavigationHistory.reset(null);
           GitPanel.rootDir = null;
           if (window.GitLog) GitLog.setRoot(null);
-          if (window.Tasks) Tasks.setRoot(null);
           GitPanel.refresh();
           window.AiPanel?.onEditorProjectChange?.();
           await rememberActiveProject(null);
@@ -1541,9 +1519,7 @@ const App = (() => {
     Tree.setRoot(p);
     GitPanel.rootDir = p;
     if (window.GitLog) GitLog.setRoot(p);
-    if (window.Tasks) Tasks.setRoot(p); // 任务数据按项目隔离，随项目切换换库
     QuickOpen.invalidate(true);
-    Search.setRoot();
     NavigationHistory.reset(p);
     window.Shortcuts?.invalidateContext();
     if (window.MdEditor && MdEditor.invalidateWikiIndex) MdEditor.invalidateWikiIndex();
@@ -1573,7 +1549,6 @@ const App = (() => {
     if (window.MdEditor && MdEditor.invalidateWikiIndex) MdEditor.invalidateWikiIndex();
     await GitPanel.refresh({force:true});
     if (activeTool === 'outline') Outline.refresh(Viewer.activeTab);
-    if (window.Tasks) Tasks.reload(); // 任务存在 localStorage：外部改动后靠刷新重新载入
   }
   // 保存后刷新 Git 状态：500ms 防抖，连续保存只刷一次
   let gitRefreshTimer = null;
@@ -1702,7 +1677,7 @@ const App = (() => {
   }
 
   // ---------- 悬浮岛屿：滚动显线（内容滚入头部下方才浮现发丝线与轻投影） ----------
-  const SIDEBAR_SCROLL_SEL = '#tree, #outline, #cd-files, #db-tables, #tasks-body, #launch-body, #remote-profiles, #search-list, .ai-hist-rows';
+  const SIDEBAR_SCROLL_SEL = '#tree, #outline, #cd-files, #db-tables, #launch-body, #remote-profiles, .ai-hist-rows';
   function syncSidebarScrollHint() {
     const sidebar = document.getElementById('sidebar');
     if (!sidebar) return;
@@ -1768,7 +1743,7 @@ const App = (() => {
       }));
     });
     const actionButtons = { 'btn-open': 'open-folder', 'btn-open2': 'open-folder',
-      'btn-search': 'search', 'btn-settings': 'settings', 'btn-help': 'help' };
+      'btn-settings': 'settings', 'btn-help': 'help' };
     const syncActionButtons = () => {
       const bindings = new Map(Shortcuts.bindings().map(binding => [binding.id, binding]));
       for (const [buttonId, actionId] of Object.entries(actionButtons)) {
@@ -1839,7 +1814,6 @@ const App = (() => {
     document.getElementById('tool-sessions').onclick = () => switchTool('sessions');
     document.getElementById('tool-project').onclick = () => switchTool('project');
     document.getElementById('tool-outline').onclick = () => switchTool('outline');
-    document.getElementById('tool-search').onclick = () => { switchTool('search'); if(isSidePanelVisible('search'))Search.focusDock(); };
     document.getElementById('tool-git').onclick = () => switchTool('git');
     document.getElementById('tool-bookshelf').onclick = () => switchTool('bookshelf');
     if (window.GitLog) document.getElementById('tool-log').onclick = () => switchTool('log');
@@ -1851,7 +1825,6 @@ const App = (() => {
     // （我最初只加了 HTML + ALL_TOOLS，这里和 shortcuts/tool-strip 都漏了，
     //   真实点击完全没反应 —— 端到端补上「真实鼠标点击」这一步才抓出来。）
     if (window.ClipboardPanel) { document.getElementById('tool-clipboard').onclick = () => switchTool('clipboard'); }
-    if (window.Tasks) { document.getElementById('tool-tasks').onclick = () => switchTool('tasks'); }
     if (window.LaunchPanel) { LaunchPanel.init(); document.getElementById('tool-launch').onclick = () => switchTool('launch'); }
     if (window.QuickLaunch) { QuickLaunch.init(); document.getElementById('tool-quick-launch').onclick = () => switchTool('quick-launch'); }
     if (window.AiPanel) {

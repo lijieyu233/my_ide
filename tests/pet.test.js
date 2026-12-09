@@ -139,8 +139,6 @@ function createFixture(saved = {}, opts = {}) {
   evalFile('outline.js');
   evalFile('git-panel.js');
   evalFile('quickopen.js');
-  evalFile('search-model.js');
-  evalFile('search.js');
   evalFile('session.js');
   evalFile('shortcuts.js');
   evalFile('settings.js');

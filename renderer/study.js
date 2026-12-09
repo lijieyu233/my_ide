@@ -2427,7 +2427,7 @@ const StudyPanel = (() => {
     if (['browser', 'db', 'remote', 'clipboard', 'launch', 'quick-launch', 'bookshelf'].includes(tool)) {
       return false;
     }
-    if (document.querySelector('#browser-panel:not(.hidden), #db-panel:not(.hidden), #remote-main:not(.hidden), #clipboard-main:not(.hidden), #launch-main:not(.hidden), #tasks-dag-panel:not(.hidden)')) {
+    if (document.querySelector('#browser-panel:not(.hidden), #db-panel:not(.hidden), #remote-main:not(.hidden), #clipboard-main:not(.hidden), #launch-main:not(.hidden)')) {
       return false;
     }
     return true;
@@ -2950,7 +2950,7 @@ const StudyPanel = (() => {
         if ((visible || centerStageMode) && state.mode === 'bilibili') scheduleDockSync();
       });
       mo.observe(document.body, { attributes: true, attributeFilter: ['class', 'data-workbench-layout'] });
-      for (const id of ['modal-mask', 'ctx-menu', 'ctx-submenu', 'toolbar-more-pop', 'theme-menu', 'statusbar', 'browser-panel', 'db-panel', 'remote-main', 'clipboard-main', 'launch-main', 'tasks-dag-panel']) {
+      for (const id of ['modal-mask', 'ctx-menu', 'ctx-submenu', 'toolbar-more-pop', 'theme-menu', 'statusbar', 'browser-panel', 'db-panel', 'remote-main', 'clipboard-main', 'launch-main']) {
         const el = document.getElementById(id);
         if (el) mo.observe(el, { attributes: true, attributeFilter: ['class', 'hidden', 'open'] });
       }

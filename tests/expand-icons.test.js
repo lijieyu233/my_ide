@@ -46,23 +46,23 @@ test('项目树、Git 面板、大纲、搜索面板共用同一份展开/收起
   assert.equal(norm(treeExpand[1]), norm(icons.expandAll), '项目树「展开全部」必须与 icons.js 一致');
   assert(!/rect x="2\.6" y="2\.6"/.test(treeCollapse[1]), '不再使用方框加减号');
 
-  // 三个 JS 面板必须走 window.Icons（保留 fallback 允许，但主路径必须是共享图标）
-  for (const [file, label] of [['git-panel.js', 'Git 面板'], ['outline.js', '大纲'], ['search.js', '搜索面板']]) {
+  // 两个 JS 面板必须走 window.Icons（保留 fallback 允许，但主路径必须是共享图标）
+  for (const [file, label] of [['git-panel.js', 'Git 面板'], ['outline.js', '大纲']]) {
     const src = read(file);
     assert(/window\.Icons/.test(src) || /\(window\.Icons \|\| \{\}\)\./.test(src),
       label + ' 应引用 window.Icons 而不是自己写死图标');
   }
-  // 旧的三套形状必须消失
-  const all = ['git-panel.js', 'outline.js', 'search.js', 'index.html'].map(read).join('\n');
+  // 旧的形状必须消失
+  const all = ['git-panel.js', 'outline.js', 'index.html'].map(read).join('\n');
   assert(!/M4\.6 3\.6L8 7l3\.4-3\.4/.test(all), '大纲的旧双箭头应已移除');
-  assert(!/M4 10l4-4 4 4/.test(all), '搜索面板的旧单箭头应已移除');
+  assert(!/M4 10l4-4 4 4/.test(all), '旧单箭头应已移除');
 });
 
 test('index.html 在其余面板之前加载 icons.js', () => {
   const html = read('index.html');
   const at = html.indexOf('src="icons.js"');
   assert(at > 0, 'index.html 必须引入 icons.js');
-  for (const later of ['src="outline.js"', 'src="git-panel.js"', 'src="search.js"', 'src="app.js"']) {
+  for (const later of ['src="outline.js"', 'src="git-panel.js"', 'src="app.js"']) {
     const pos = html.indexOf(later);
     if (pos > 0) assert(at < pos, 'icons.js 必须在 ' + later + ' 之前加载，否则 window.Icons 还是 undefined');
   }

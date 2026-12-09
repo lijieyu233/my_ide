@@ -33,11 +33,6 @@
     unwrap(result);const actual=await gitState();await GitPanel.refresh({force:true});
     return {ok:true,committed:true,result,...actual,...(a.operation==='push'?{remoteCheck:unwrap(await myIDE.git.aheadBehind(root,{remote:a.remote||'origin'}))}:{})};
   }});
-  async function tasksState(){await Tasks.ready;return {root:Tasks.root,loadState:Tasks.loadState,mode:Tasks.storeMode,tasks:copy(Tasks.tasks),progress:{total:Tasks.tasks.length,done:Tasks.tasks.filter(t=>t.status==='done').length},saveResult:Tasks.saveResult};}
-  W.register('tasks',{state:tasksState,async operate(call,context){
-    if(call.name==='tasks_state'){const s=await tasksState();if(call.args.task)s.tasks=s.tasks.filter(t=>t.id===call.args.task);if(call.args.query)s.tasks=s.tasks.filter(t=>(t.title+'\n'+t.note).includes(call.args.query));return W.observe('tasks',s);}
-    await W.checkpoint(call,context);return Tasks.aiControl(call.args);
-  }});
 })();
 
 (()=>{const W=AiWorkbench;W.register('database',{state:()=>DbPanel.aiState(),async operate(call,context){const a=call.args;

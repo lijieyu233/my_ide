@@ -66,14 +66,6 @@ contextBridge.exposeInMainWorld('myIDE', {
     exportTo: destination=>ipcRenderer.invoke('quick-launch:export-to',destination),
     reveal: (target) => ipcRenderer.invoke('quick-launch:reveal', target),
   },
-  tasks: {
-    inspect: (project) => ipcRenderer.invoke('tasks:inspect', project),
-    list: (project) => ipcRenderer.invoke('tasks:list', project),
-    read: (project, id) => ipcRenderer.invoke('tasks:read', project, id),
-    save: (project, raw, expectedVersion, onlyLocal) => ipcRenderer.invoke('tasks:save', project, raw, expectedVersion, onlyLocal),
-    restore: (project, id, expectedVersion) => ipcRenderer.invoke('tasks:restore', project, id, expectedVersion),
-    exportCopy: (project, id, target) => ipcRenderer.invoke('tasks:exportCopy', project, id, target),
-  },
   fs: {
     openFolder: (purpose) => ipcRenderer.invoke('fs:openFolder', purpose),
     pickImage: () => ipcRenderer.invoke('fs:pickImage'),
@@ -86,9 +78,6 @@ contextBridge.exposeInMainWorld('myIDE', {
     readDir: (p, showHidden) => ipcRenderer.invoke('fs:readDir', p, showHidden),
     listAll: (p, showHidden) => ipcRenderer.invoke('fs:listAll', p, showHidden),
     grep: (p, q) => ipcRenderer.invoke('fs:grep', p, q),
-    search: (request) => ipcRenderer.invoke('fs:search', request),
-    cancelSearch: (requestId) => ipcRenderer.invoke('fs:search-cancel', requestId),
-    onSearchBatch: (cb) => { const listener = (_e, batch) => cb(batch); ipcRenderer.on('fs:search-batch', listener); return () => ipcRenderer.removeListener('fs:search-batch', listener); },
     readFile: (p, enc) => ipcRenderer.invoke('fs:readFile', p, enc),
     readBuffer: (p) => ipcRenderer.invoke('fs:readBuffer', p),
     // 拖进来的文件取真实路径：Electron 32+ 移除了 File.path，只能走 webUtils.getPathForFile

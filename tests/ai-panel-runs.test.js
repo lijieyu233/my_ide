@@ -727,7 +727,7 @@ const test = async (name, fn) => { await fn(); passed++; console.log('  ok ' + n
     f.w.Viewer.activeTab={path:f.file('one.md')};await f.w.AiPanel.followActive();
     assert(f.element('.ai-ctx-chip.follow'));f.send('解释当前页面');await until(()=>f.calls.length===1&&f.element('#ai-send').textContent==='➤');
     assert(JSON.stringify(f.calls[0].messages).includes('FILE_CONTEXT_SECRET'));assert(f.calls[0].messages[0].content.includes('RULE_CONTEXT_SECRET'));
-    for(const page of ['remote','launch','db','browser','tasks','quick-launch']){
+    for(const page of ['remote','launch','db','browser','quick-launch']){
       f.w.App.showTool(page);assert(!f.element('.ai-ctx-chip'));assert(!f.element('#ai-usage'));assert(f.element('#ai-context-details').title.includes('未附带项目文件'));assert(f.element('#ai-session-origin').title.includes('未附带项目文件'));
       const n=f.calls.length;f.send('我现在在哪个页面');await until(()=>f.calls.length>n&&f.element('#ai-send').textContent==='➤');
       const body=f.calls.at(-1);assert(body.messages[0].content.includes('"id":"'+page+'"'));const wire=JSON.stringify(body.messages);
@@ -1514,7 +1514,7 @@ const test = async (name, fn) => { await fn(); passed++; console.log('  ok ' + n
     assert.equal(f.w.AiPanel.aiState().current,active);assert(!f.text().includes('不能回填'));assert(!f.w.localStorage.getItem('myide-ai-sessions:'+f.A+':dsh')?.includes('session-foreign'));assert.equal(f.binds?.length||0,0);
   });
   await test('跨工程打开期间切工具页不重复读取，完成后可继续使用',async()=>{
-    for(const tool of ['tasks','reader']){
+    for(const tool of ['db','reader']){
       const f=fixture();await f.w.AiPanel.setConfig({engine:'dsh'});f.w.App.showAi();const pending=defer();let reads=0;
       f.dshCatalog=[{sessionId:'session-foreign',title:'跨工程慢历史',cwd:f.B,rootDir:f.B}];
       f.w.myIDE.ai.dshHistory=()=>{reads++;return pending.promise;};
@@ -2081,7 +2081,7 @@ const test = async (name, fn) => { await fn(); passed++; console.log('  ok ' + n
     for(const wrong of [{watchId:'old-watch'},{sessionId:'session-other'},{hostId:'host-other'},{rootId:f.B},{scope:'reader'},{revision:base.revision}])
       f.watchEvent({...base,revision:base.revision+1,turns:[{parts:[{kind:'text',role:'assistant',text:'污染正文'}]}],...wrong});
     assert(!f.text().includes('污染正文'));gate.resolve({ok:true,watchId:route.watchId});await tick();
-    f.w.App.showTool('tasks');await tick();assert.equal(f.unwatches.length,0);assert.equal(f.watches.length,1);
+    f.w.App.showTool('db');await tick();assert.equal(f.unwatches.length,0);assert.equal(f.watches.length,1);
     f.watchPush({turns:[{parts:[{kind:'text',role:'assistant',text:'切侧栏后继续'}]}]});assert(f.text().includes('切侧栏后继续'));
   });
   await test('own-run期间watch只缓存，结束前后都不得用旧history覆盖，fresh sync才接管',async()=>{
@@ -2165,7 +2165,7 @@ const test = async (name, fn) => { await fn(); passed++; console.log('  ok ' + n
     f.w.myIDE.ai.dshOptions=async()=>{options++;return {ok:true,configOptions:[]};};
     const original=await f.openHost();f.watchPush({turns:[{parts:[{kind:'text',role:'assistant',text:'断线前正文'}]}]});
     f.watchPush({connected:false,error:'follow已断开'});assert.equal(f.w.AiPanel.aiState().dshWatch.connected,false);
-    const before=options;f.w.App.showTool('tasks');await until(()=>options>before);await tick();await tick();
+    const before=options;f.w.App.showTool('db');await until(()=>options>before);await tick();await tick();
     assert.equal(f.watches.length,1);assert.equal(f.unwatches.length,0);assert(f.text().includes('断线前正文'));
     f.watchStart=state=>{f.watchPush({connected:true,running:true,runId:'after-reconnect',preview:{text:'重连后实时回复'}});return {ok:true,watchId:state.watchId};};
     assert(!f.element('#ai-dsh-reconnect').disabled);f.element('#ai-dsh-reconnect').click();

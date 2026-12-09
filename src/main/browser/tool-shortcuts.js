@@ -1,6 +1,6 @@
 // 原生网页只接受宿主登记的工具和面板快捷键。
 const panelToggles = new Set(['toggle-sidebar', 'button:btn-editor-collapse', 'toggle-sidebar-right']);
-const allowed=new Set(['tool-sessions','tool-clipboard','tool-project','tool-outline','search-panel','commit-tool-window','tool-browser','tool-study','tool-bookshelf','tool-remote','tool-db','tool-tasks','tool-launch','tool-quick-launch','git-log','tool-ai','ai-toggle',...panelToggles]);
+const allowed=new Set(['tool-sessions','tool-clipboard','tool-project','tool-outline','commit-tool-window','tool-browser','tool-study','tool-bookshelf','tool-remote','tool-db','tool-launch','tool-quick-launch','git-log','tool-ai','ai-toggle',...panelToggles]);
 function codeToKey(code){
  if(typeof code!=='string'||!code)return '';
  if(/^Digit[0-9]$/.test(code))return code.slice(5);

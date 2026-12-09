@@ -9,7 +9,7 @@
     definitions[name]={name,module,description,kind,project,reads,parameters:{...object(fields),required}};
   }
   tool('ui_state','ui','读取当前页面、项目、标签、面板、焦点、弹窗与可用操作；结果含模块操作快照。');
-  tool('workbench_state','ui','读取指定模块实际状态与操作快照；用于project等无独立state工具的模块。',{'module!':choice('ui','project','editor','markdown','translation','launch','remote','quick-launch','git','tasks','database','settings','ai','reader','study')});
+  tool('workbench_state','ui','读取指定模块实际状态与操作快照；用于project等无独立state工具的模块。',{'module!':choice('ui','project','editor','markdown','translation','launch','remote','quick-launch','git','database','settings','ai','reader','study')});
   tool('ui_selection','ui','读取当前编辑器、网页或终端选区；不读取密码输入。');
   tool('ui_dialogs','ui','读取当前应用弹窗与真实按钮ID，不读取秘密输入；AI权限审批页不能由此批准。');
   tool('ui_dialog_action','ui','使用最新弹窗快照点击确切按钮，或取消顶层弹窗；不允许批准AI自身权限。',{'operation!':choice('click','cancel'),'button':id},'write');
@@ -49,8 +49,6 @@
   tool('quick_launch_control','quick-launch','管理快速启动入口/分组/顺序，打开入口，导入配置或导出；配置与启动面板独立。',{'operation!':choice('entry_save','entry_delete','group_save','group_delete','order','open','import','export'),'entry':object({id,name:id,type:choice('app','file','folder','web'),target:str(4096),groupId:id,args:list(str(4096),100),cwd:str(4096)}),'group':object({id,name:id}),'id':id,'order':list(),'config':object({format:integer(2,2),groups:list(object({id,name:id}),100),entries:list(object({id,name:id,type:choice('app','file','folder','web'),target:str(4096),groupId:id,args:list(str(4096),100),cwd:str(4096)}),1000)}),'destination':str(4096)},'run');
   tool('git_state','git','读取当前仓库状态、分支、历史、差异或冲突；不写入仓库。',{query:choice('status','branches','log','diff','conflicts'),path:str(4096),ref:id,oid:id,limit:integer(1,200)});
   tool('git_control','git','对当前仓库暂存/取消暂存、提交、推拉、建切分支或解决冲突；执行后核对真实仓库结果。',{'operation!':choice('stage','unstage','commit','push','pull','branch_create','checkout','resolve','continue','abort','reveal'),'files':list(str(4096)),'message':str(10000),'ref':id,'remote':id,'path':str(4096),'side':choice('ours','theirs','custom'),'text':text,'oid':id},'run',true);
-  tool('tasks_state','tasks','读取当前项目任务、依赖、大纲与进度；可按ID或关键词过滤。',{task:id,query:str(500)});
-  tool('tasks_control','tasks','维护项目任务、状态、依赖、父任务、负责人、日期、文件链接或定位任务；等待实际保存结果。',{'operation!':choice('add','update','delete','focus'),'task':id,'title':str(500),'note':str(30000),'status':choice('todo','doing','done'),'priority':choice('low','normal','high'),'deps':list(),'parent':str(),'owner':str(200),'dueDate':str(100),'files':list(str(4096)),'estimate':integer(0,100000)},'write',true);
   tool('database_state','database','读取脱敏连接配置、连接状态、表/字段结构及查询任务。',{connection:id,table:id,job:id});
   tool('database_config','database','新增/更新/删除独立数据库配置；查询端不返回密码。',{'operation!':choice('save','delete'),'id':id,'config':object({name:id,type:choice('sqlite','mysql','postgres'),host:id,port:integer(1,65535),user:id,password:str(4096),database:id,file:str(4096)})},'write');
   tool('database_connect','database','连接或断开一个已保存的数据库配置。',{'operation!':choice('connect','disconnect'),'connection!':id},'run');
@@ -87,7 +85,7 @@
       for(const k of schema.required||[])if(!Object.hasOwn(value,k))throw Error(key+'缺少字段 '+k);
     }
   }
-  const enabledModules=new Set(['ui','project','editor','markdown','translation','launch','remote','quick-launch','git','tasks','database','settings','ai','reader','study']);
+  const enabledModules=new Set(['ui','project','editor','markdown','translation','launch','remote','quick-launch','git','database','settings','ai','reader','study']);
   for(const [name,d] of Object.entries(definitions))if(!enabledModules.has(d.module))delete definitions[name];
   const has=name=>Object.hasOwn(definitions,name),effect=call=>definitions[call.name].reads.includes(call.args.operation)?null:definitions[call.name].kind;
   function validateCall(call){try{check(call.args,definitions[call.name].parameters);if(JSON.stringify(call.args).length>512*1024)throw Error('参数超过512KiB');return Object.freeze({id:call.id,name:call.name,args:JSON.parse(JSON.stringify(call.args))});}catch(error){error.code='INVALID_TOOL_ARGS';throw error;}}

@@ -6,12 +6,7 @@ const mover=require('./path-move');
 const report=(phase,done,total)=>{try{parentPort.postMessage({progress:{phase,done,total}});}catch{}}
 try {
   const {op,args}=workerData;
-  if(op.startsWith('tasks:')){
-    const method=op.slice(6);
-    if(!['inspect','list','read','save','restore','exportCopy'].includes(method))throw Error('未知任务恢复操作');
-    const service=require('../tasks/task-recovery').createService(args[0]);
-    parentPort.postMessage({result:service[method](...args.slice(1))});
-  }else if(op.startsWith('copy:')){
+  if(op.startsWith('copy:')){
     const method=op.slice(5);
     if(!['prepare','commit','undo','prepareDelete','commitDelete','undoDelete','trashPlan','validateTrash','list','listOverview','exportRecovery','clear','clearFinished','ranges','location'].includes(method))throw Error('未知恢复操作');
     // 第三个参数才是 options：第二参是原生适配器，误传会把 {report} 当成 native（实测报 native.snapshot is not a function）。
