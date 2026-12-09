@@ -56,14 +56,80 @@ window.ToolStrip = (() => {
   }
   function clearDrag() {
     if(dragging)suppressed=Date.now()+250;
-    dragging=null;strip.querySelectorAll('.tool-dragging,.tool-drop-before,.tool-drop-after').forEach(node=>node.classList.remove('tool-dragging','tool-drop-before','tool-drop-after'));
+    dragging=null;strip?.classList.remove('is-dragging');strip?.querySelectorAll('.tool-dragging,.tool-drop-before,.tool-drop-after').forEach(node=>node.classList.remove('tool-dragging','tool-drop-before','tool-drop-after'));
   }
   function move(target,after) {
-    if(!dragging||dragging===target.id)return;
-    const ids=order().filter(id=>id!==dragging),at=ids.indexOf(target.id);if(at<0)return;
+    const targetId=typeof target==='string'?target:target?.id;
+    if(!dragging||!targetId||dragging===targetId)return;
+    const ids=order().filter(id=>id!==dragging),at=ids.indexOf(targetId);if(at<0)return;
     ids.splice(at+(after?1:0),0,dragging);const bytes=JSON.stringify(ids);
     try { localStorage.setItem(key,bytes);if(localStorage.getItem(key)!==bytes)throw Error('未确认读回');apply(ids); }
     catch(error){MI.toast('功能栏排序未保存，原顺序保留：'+error.message,'err');}
+  }
+  // 统一解析工具条空白间隔区、顶部折叠按钮与底部图钉区域的落点，支持把任意图标直接拖到底部或拖回顶部
+  function resolveStripDrop(clientY) {
+    const ordered=order();
+    const gapIdx=ordered.indexOf(gapId);
+    const isVisibleBtn=id=>{
+      if(id===gapId)return false;
+      const el=nodes.get(id);
+      return !!el&&!el.classList.contains('tool-hidden');
+    };
+    const topIds=(gapIdx>=0?ordered.slice(0,gapIdx):ordered).filter(isVisibleBtn);
+    const bottomIds=(gapIdx>=0?ordered.slice(gapIdx+1):[]).filter(isVisibleBtn);
+    const hitBtn=list=>{
+      for(const id of list){
+        const el=nodes.get(id),r=el.getBoundingClientRect();
+        if(r.height>0&&clientY>=r.top&&clientY<=r.bottom){
+          const after=clientY>=r.top+r.height/2;
+          return {targetId:id,after,indicatorEl:el,indicatorClass:after?'tool-drop-after':'tool-drop-before'};
+        }
+      }
+      return null;
+    };
+    const direct=hitBtn(topIds)||hitBtn(bottomIds);
+    if(direct)return direct;
+
+    const topFirst=topIds.length?nodes.get(topIds[0]):null;
+    const topLast=topIds.length?nodes.get(topIds[topIds.length-1]):null;
+    const bottomFirst=bottomIds.length?nodes.get(bottomIds[0]):null;
+    const bottomLast=bottomIds.length?nodes.get(bottomIds[bottomIds.length-1]):null;
+    const sidebarBtn=document.getElementById('tool-sidebar');
+    const pinBtn=document.getElementById('btn-strip-autohide');
+    const stripRect=strip.getBoundingClientRect();
+
+    const topStartY=topFirst?topFirst.getBoundingClientRect().top:(sidebarBtn?sidebarBtn.getBoundingClientRect().bottom:stripRect.top);
+    const topEndY=topLast?topLast.getBoundingClientRect().bottom:topStartY;
+    const bottomStartY=bottomFirst?bottomFirst.getBoundingClientRect().top:(pinBtn?pinBtn.getBoundingClientRect().top:stripRect.bottom);
+    const bottomEndY=bottomLast?bottomLast.getBoundingClientRect().bottom:bottomStartY;
+
+    if(clientY<topStartY){
+      if(topFirst)return {targetId:topFirst.id,after:false,indicatorEl:topFirst,indicatorClass:'tool-drop-before'};
+      return {targetId:gapId,after:false,indicatorEl:sidebarBtn,indicatorClass:'tool-drop-after'};
+    }
+    if(clientY>=bottomEndY){
+      if(bottomLast)return {targetId:bottomLast.id,after:true,indicatorEl:bottomLast,indicatorClass:'tool-drop-after'};
+      return {targetId:gapId,after:true,indicatorEl:pinBtn||nodes.get(gapId),indicatorClass:'tool-drop-before'};
+    }
+    if(clientY>topEndY&&clientY<bottomStartY){
+      const gapSpan=bottomStartY-topEndY;
+      const splitY=topEndY+Math.min(24,gapSpan*0.35);
+      if(clientY<splitY){
+        if(topLast)return {targetId:topLast.id,after:true,indicatorEl:topLast,indicatorClass:'tool-drop-after'};
+        return {targetId:gapId,after:false,indicatorEl:sidebarBtn,indicatorClass:'tool-drop-after'};
+      }
+      if(bottomFirst)return {targetId:bottomFirst.id,after:false,indicatorEl:bottomFirst,indicatorClass:'tool-drop-before'};
+      return {targetId:gapId,after:true,indicatorEl:pinBtn||nodes.get(gapId),indicatorClass:'tool-drop-before'};
+    }
+    const allVisible=[...topIds,...bottomIds];
+    let best=null;
+    for(const id of allVisible){
+      const el=nodes.get(id),r=el.getBoundingClientRect(),mid=r.top+r.height/2;
+      const dist=Math.abs(clientY-mid);
+      if(!best||dist<best.dist)best={dist,targetId:id,after:clientY>=mid,indicatorEl:el};
+    }
+    if(best)return {targetId:best.targetId,after:best.after,indicatorEl:best.indicatorEl,indicatorClass:best.after?'tool-drop-after':'tool-drop-before'};
+    return {targetId:gapId,after:true,indicatorEl:pinBtn||nodes.get(gapId),indicatorClass:'tool-drop-before'};
   }
   function menu(button,name,x,y,fixedAction) {
     closeMenu();const menu=document.getElementById('ctx-menu');
@@ -597,14 +663,39 @@ window.ToolStrip = (() => {
     window.myIDE?.browser?.onToolShortcut?.(id=>{if(browserActions.includes(id)&&!Modal.stack.length&&!Shortcuts.isCapturing()&&!document.querySelector('dialog[open]'))Shortcuts.execute(id);});
     for(const [name,id] of Object.entries(actions)) {
       const button=document.getElementById('tool-'+name);if(!button)continue;button.draggable=true;
-      button.addEventListener('dragstart',event=>{closeMenu();dragging=button.id;button.classList.add('tool-dragging');event.dataTransfer?.setData('application/x-myide-tool',button.id);if(event.dataTransfer)event.dataTransfer.effectAllowed='move';});
-      button.addEventListener('dragover',event=>{if(!dragging)return;event.preventDefault();if(event.dataTransfer)event.dataTransfer.dropEffect='move';strip.querySelectorAll('.tool-drop-before,.tool-drop-after').forEach(node=>node.classList.remove('tool-drop-before','tool-drop-after'));if(button.id!==dragging)button.classList.add(event.clientY<button.getBoundingClientRect().top+button.offsetHeight/2?'tool-drop-before':'tool-drop-after');});
+      button.addEventListener('dragstart',event=>{closeMenu();dragging=button.id;strip.classList.add('is-dragging');button.classList.add('tool-dragging');if(autoLeft)showPeekLeft();event.dataTransfer?.setData('application/x-myide-tool',button.id);if(event.dataTransfer)event.dataTransfer.effectAllowed='move';});
+      button.addEventListener('dragover',event=>{if(!dragging)return;event.preventDefault();if(event.dataTransfer)event.dataTransfer.dropEffect='move';if(autoLeft)showPeekLeft();strip.querySelectorAll('.tool-drop-before,.tool-drop-after').forEach(node=>node.classList.remove('tool-drop-before','tool-drop-after'));if(button.id!==dragging)button.classList.add(event.clientY<button.getBoundingClientRect().top+button.offsetHeight/2?'tool-drop-before':'tool-drop-after');});
       button.addEventListener('dragleave',()=>button.classList.remove('tool-drop-before','tool-drop-after'));
       button.addEventListener('drop',event=>{if(!dragging)return;event.preventDefault();event.stopPropagation();move(button,event.clientY>=button.getBoundingClientRect().top+button.offsetHeight/2);clearDrag();});
       button.addEventListener('dragend',clearDrag);
       button.addEventListener('contextmenu',event=>{event.preventDefault();event.stopPropagation();clearDrag();menu(button,name,event.clientX,event.clientY);});
       button.addEventListener('keydown',event=>{if(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10'){event.preventDefault();event.stopPropagation();const r=button.getBoundingClientRect();menu(button,name,r.right+4,r.top);}});
     }
+    strip.addEventListener('dragover',event=>{
+      if(!dragging)return;
+      event.preventDefault();
+      if(event.dataTransfer)event.dataTransfer.dropEffect='move';
+      if(autoLeft)showPeekLeft();
+      if(event.target.closest?.('.tool-btn[draggable="true"]'))return;
+      const plan=resolveStripDrop(event.clientY);
+      strip.querySelectorAll('.tool-drop-before,.tool-drop-after').forEach(node=>node.classList.remove('tool-drop-before','tool-drop-after'));
+      if(plan?.indicatorEl&&plan.targetId!==dragging)plan.indicatorEl.classList.add(plan.indicatorClass);
+    });
+    strip.addEventListener('dragleave',event=>{
+      if(!dragging)return;
+      if(!event.relatedTarget||!strip.contains(event.relatedTarget)){
+        strip.querySelectorAll('.tool-drop-before,.tool-drop-after').forEach(node=>node.classList.remove('tool-drop-before','tool-drop-after'));
+      }
+    });
+    strip.addEventListener('drop',event=>{
+      if(!dragging)return;
+      event.preventDefault();event.stopPropagation();
+      if(!event.target.closest?.('.tool-btn[draggable="true"]')){
+        const plan=resolveStripDrop(event.clientY);
+        if(plan)move(plan.targetId,plan.after);
+      }
+      clearDrag();
+    });
     const collapse=document.getElementById('tool-sidebar');collapse.addEventListener('contextmenu',event=>{event.preventDefault();event.stopPropagation();menu(collapse,'sidebar',event.clientX,event.clientY);});
     // 空白处（工具条本体、间隔条）右键：恢复被隐藏的图标。
     strip.addEventListener('contextmenu',event=>{

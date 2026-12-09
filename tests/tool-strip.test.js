@@ -327,5 +327,54 @@ async function test(name,fn){const f=fixture();try{await fn(f);passed++;console.
   assert(/body\.style-construct\s+#toolbar\s*\{[^}]*background:\s*var\(--construct-rail-bg\)[^}]*\}/.test(css),'style-construct 顶栏滑出态保留构成主义轨道底色与边线');
   assert(!/body\.style-[a-z-]+\s+#tool-strip\s*\{[^}]*position\s*:/m.test(css),'所有风格主题不得覆盖 #tool-strip 的 position');
  });
+ await test('支持把图标直接往下拖入空白区或底部图钉区域停靠到底部，底部为空时同样生效',async f=>{
+  const {w,q,order,fire}=f;
+  const setRect=(el,top,height)=>{el.getBoundingClientRect=()=>({top,bottom:top+height,left:0,right:36,width:36,height});};
+  const stripEl=q('#tool-strip');
+  setRect(stripEl,0,820);
+  setRect(q('#tool-sidebar'),4,34);
+  const topOrder=order().filter(id=>id!=='tool-sidebar'&&id!=='@gap'&&id!=='tool-log');
+  topOrder.forEach((id,i)=>setRect(q('#'+id),40+i*36,34));
+  const topBottom=40+topOrder.length*36;
+  setRect(q('#tool-log'),topBottom+120,34);
+  setRect(q('#btn-strip-autohide'),topBottom+160,30);
+
+  // 1) 从上半区拖到中间空白区偏下位置 → 停靠到底部组顶部（@gap 之后、tool-log 之前）
+  const transfer={setData(){}};
+  const gapLowerY=topBottom+90;
+  fire('#tool-db','dragstart',{dataTransfer:transfer});
+  const evGap=fire('#tool-strip','dragover',{clientY:gapLowerY,dataTransfer:transfer});
+  assert(evGap.defaultPrevented,'空白区接受 dragover');
+  assert(q('#tool-log').classList.contains('tool-drop-before'),'拖到空白区偏下时提示落到底部组顶部');
+  fire('#tool-strip','drop',{clientY:gapLowerY,dataTransfer:transfer});
+  const ord1=order();
+  assert(ord1.indexOf('tool-db')>ord1.indexOf('@gap')&&ord1.indexOf('tool-db')<ord1.indexOf('tool-log'),'tool-db 已拖入底部组并排在 tool-log 之前');
+
+  // 2) 拖到底部图钉按钮处 → 放到最底部（tool-log 之后、图钉之前）
+  const pinY=topBottom+175;
+  fire('#tool-remote','dragstart',{dataTransfer:transfer});
+  fire('#btn-strip-autohide','dragover',{clientY:pinY,dataTransfer:transfer});
+  assert(q('#tool-log').classList.contains('tool-drop-after'),'拖到图钉区域提示落到底部末尾');
+  fire('#btn-strip-autohide','drop',{clientY:pinY,dataTransfer:transfer});
+  const ord2=order();
+  assert(ord2.indexOf('tool-remote')>ord2.indexOf('tool-log'),'tool-remote 已放到最底部');
+
+  // 3) 底部组全部移回或隐藏后（底部为空），仍可直接往下拖入底部区
+  w.ToolStrip.hide('log');
+  w.ToolStrip.hide('db');
+  w.ToolStrip.hide('remote');
+  fire('#tool-tasks','dragstart',{dataTransfer:transfer});
+  fire('#tool-strip','dragover',{clientY:gapLowerY,dataTransfer:transfer});
+  assert(q('#btn-strip-autohide').classList.contains('tool-drop-before'),'底部为空时在图钉上方显示落点提示');
+  fire('#tool-strip','drop',{clientY:gapLowerY,dataTransfer:transfer});
+  assert(order().indexOf('tool-tasks')>order().indexOf('@gap'),'底部为空时仍可把图标拖到底部');
+
+  // 4) 外部拖入空白区不会改变顺序
+  const snap=order();
+  const ext=fire('#tool-strip','dragover',{clientY:gapLowerY,dataTransfer:transfer});
+  assert(!ext.defaultPrevented,'外部拖入空白区不拦截');
+  fire('#tool-strip','drop',{clientY:gapLowerY,dataTransfer:transfer});
+  assert.deepEqual(order(),snap);
+ });
  console.log('功能栏排序与快捷键 '+passed+' 通过 / 0 失败');
 })().catch(error=>{console.error(error);process.exitCode=1;});
