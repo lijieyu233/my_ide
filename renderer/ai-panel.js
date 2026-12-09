@@ -4647,17 +4647,26 @@ const AiPanel = (() => {
     }
     for(const item of items){
       const row=document.createElement('div');row.className='ai-queue-item';row.dataset.queueId=item.id;
-      const mode=document.createElement('span');mode.className='ai-queue-mode';mode.textContent=item.syncing?'确认中':item.mode==='steer'?'下一步':'下一轮';const text=document.createElement('span');text.className='ai-queue-text';text.textContent=item.text||'（图片或附件）';text.title=text.textContent;row.append(mode,text);
-      const add=(name,kind,disabled=false)=>{const button=document.createElement('button');button.type='button';button.className='ai-queue-action';button.textContent=name;button.disabled=!target||nativeInputPending||disabled;button.dataset.queueAction=kind;button.onclick=()=>updateNativeQueue(item,kind);row.appendChild(button);};
+      const mode=document.createElement('span');
+      mode.className='ai-queue-mode '+(item.syncing?'is-pending':item.mode==='steer'?'is-steer':'is-queued');
+      mode.textContent=item.syncing?'确认中':item.mode==='steer'?'下一步':'下一轮';
+      const text=document.createElement('span');text.className='ai-queue-text';text.textContent=item.text||'（图片或附件）';text.title=text.textContent;row.append(mode,text);
+      const add=(name,kind,disabled=false,extraClass='')=>{const button=document.createElement('button');button.type='button';button.className='ai-queue-action'+(extraClass?' '+extraClass:'');button.textContent=name;button.disabled=!target||nativeInputPending||disabled;button.dataset.queueAction=kind;button.onclick=()=>updateNativeQueue(item,kind);row.appendChild(button);};
       if (item.editable) add('编辑', 'edit');
       if (!item.syncing && item.mode === 'queue') {
         if (canInsertQueuedCodex) add('插入', 'steerQueued');
         if (!codex && running) add('插入', 'steer', target?.kind === 'run' ? !currentRun?.inputActive : !dshWatch?.state?.running);
       }
-      if (!item.syncing) add('撤回', 'remove');
+      if (!item.syncing) add('撤回', 'remove', false, 'ai-queue-danger');
       box.appendChild(row);
     }
-    for(const item of failed){const row=document.createElement('div');row.className='ai-queue-item ai-queue-failed';const text=document.createElement('span');text.className='ai-queue-text';text.textContent='待确认／可恢复：'+item.draft.text;text.title=item.error;const restore=document.createElement('button');restore.type='button';restore.className='ai-queue-action';restore.textContent='恢复草稿';restore.onclick=async()=>{if(inputEl.value.trim()&&inputEl.value!==item.draft.raw&&(!await Modal.confirm('恢复草稿','输入框已有其他内容，确定替换为这条未确认的消息？')))return;if(item.draft.scope!==inputScopeKey())return;inputEl.value=item.draft.raw;pendingImages=item.draft.imgs.slice();autoGrowInput();renderImages();nativeInputRequests.delete(item.requestId);renderNativeInputUI();};row.append(text,restore);box.appendChild(row);}
+    for(const item of failed){
+      const row=document.createElement('div');row.className='ai-queue-item ai-queue-failed';
+      const mode=document.createElement('span');mode.className='ai-queue-mode is-failed';mode.textContent='待确认';mode.title=item.error||'提交状态未确认';
+      const text=document.createElement('span');text.className='ai-queue-text';text.textContent=item.draft.text||'（图片或附件）';text.title=item.error?(text.textContent+'\n'+item.error):text.textContent;
+      const restore=document.createElement('button');restore.type='button';restore.className='ai-queue-action ai-queue-restore';restore.textContent='恢复草稿';restore.onclick=async()=>{if(inputEl.value.trim()&&inputEl.value!==item.draft.raw&&(!await Modal.confirm('恢复草稿','输入框已有其他内容，确定替换为这条未确认的消息？')))return;if(item.draft.scope!==inputScopeKey())return;inputEl.value=item.draft.raw;pendingImages=item.draft.imgs.slice();autoGrowInput();renderImages();nativeInputRequests.delete(item.requestId);renderNativeInputUI();};
+      row.append(mode,text,restore);box.appendChild(row);
+    }
   }
   const codexReceiptWaitMs = 60_000;
   function rememberCodexSubmission(key, itemId, clientUserMessageId, text) {
@@ -9152,6 +9161,41 @@ const AiPanel = (() => {
       renderNativeInputUI();
     }
   }
+  async function restoreFailedAntigravityItem(item) {
+    const target=nativeInputTarget(),key=antigravityStateKey();
+    if(!item||nativeInputPending)return;
+    const raw=item.text||item.message?._text||'';
+    const imgs=Array.isArray(item.message?._imgs)?item.message._imgs.slice():[];
+    if(inputEl&&inputEl.value.trim()&&inputEl.value!==raw){
+      const ok=await Modal.confirm('回填草稿','输入框已有其他内容，确定替换为这条发送失败的消息？');
+      if(!ok||key!==antigravityStateKey())return;
+    }
+    if(inputEl){
+      inputEl.value=raw;
+      if(imgs.length){pendingImages=imgs;renderImages();}
+      autoGrowInput();
+      saveAntigravityComposer();
+      inputEl.focus();
+    }
+    if(target)await updateAntigravityQueue(item,'remove');
+  }
+  async function clearFailedAntigravityItems(items) {
+    const target=nativeInputTarget(),key=antigravityStateKey();
+    if(!target||!items?.length||nativeInputPending)return;
+    nativeInputPending=true;renderNativeInputUI();
+    try{
+      for(const item of items){
+        const result=await window.myIDE.ai.antigravityInput({...getConfig(),...dshView()},target,{kind:'remove',itemId:item.id});
+        if(!result?.ok)throw Error(result?.error||'移除失败项失败');
+        if(key===antigravityStateKey()&&result.queue)antigravityQueues.set(key,result.queue);
+      }
+      if(key===antigravityStateKey())await refreshAntigravityQueue();
+    }catch(error){
+      if(key===antigravityStateKey())MI.toast(error.message,'err');
+    }finally{
+      nativeInputPending=false;renderNativeInputUI();
+    }
+  }
   function renderAntigravityInputUI(b) {
     const actions=document.getElementById('ai-running-input-actions'),queueButton=document.getElementById('ai-queue-submit'),steerButton=document.getElementById('ai-steer-submit');
     const target=nativeInputTarget(),queue=nativeQueueSource(),running=b&&currentRun?.engine==='antigravity',key=antigravityStateKey();
@@ -9165,11 +9209,54 @@ const AiPanel = (() => {
     const reconcile=dshSessionAccess?.unknown&&dshSessionAccess?.hasHistory;
     const visibleItems=(queue?.items || []).filter(item=>!['completed','abandoned'].includes(item.state));
     box.classList.toggle('hidden',!visibleItems.length&&!reconcile);box.replaceChildren();if(!visibleItems.length&&!reconcile)return;
-    const head=document.createElement('div');head.className='ai-queue-head';const label=document.createElement('span');label.textContent=reconcile?'原输入提交状态待核对':'待发 '+visibleItems.length+' 条'+(queue?.paused?' · 已暂停':'');head.append(label);
-    const add=(row,label,kind,item,disabled=false)=>{const button=document.createElement('button');button.className='ai-queue-action';button.type='button';button.textContent=label;button.dataset.queueAction=kind;button.disabled=disabled||nativeInputPending||!target;button.onclick=()=>updateAntigravityQueue(item,kind);row.append(button);};
-    if(reconcile)add(head,'放弃未确认输入','reconcile');else add(head,queue?.paused?'继续待发':'暂停待发',queue?.paused?'resume':'pause');
+    const isPendingState=state=>['submitting','unknown','accepted'].includes(state);
+    const failedItems=visibleItems.filter(item=>item.state==='failed');
+    const queuedItems=visibleItems.filter(item=>!isPendingState(item.state)&&item.state!=='failed');
+    const onlyFailed=!reconcile&&failedItems.length>0&&queuedItems.length===0&&!visibleItems.some(item=>isPendingState(item.state));
+    const head=document.createElement('div');head.className='ai-queue-head';
+    const label=document.createElement('span');
+    if(reconcile){label.textContent='原输入提交状态待核对';}
+    else if(onlyFailed){label.textContent='发送失败 '+failedItems.length+' 条';label.classList.add('is-failed');}
+    else{
+      const parts=[];
+      const activeCount=visibleItems.length-failedItems.length;
+      if(activeCount>0)parts.push('待发 '+activeCount+' 条');
+      if(failedItems.length>0)parts.push(failedItems.length+' 条失败');
+      if(queue?.paused)parts.push('已暂停');
+      label.textContent=parts.join(' · ')||('待发 '+visibleItems.length+' 条');
+    }
+    head.append(label);
+    const add=(row,text,kind,item,disabled=false,extraClass='')=>{const button=document.createElement('button');button.className='ai-queue-action'+(extraClass?' '+extraClass:'');button.type='button';button.textContent=text;button.dataset.queueAction=kind;button.disabled=disabled||nativeInputPending||!target;button.onclick=()=>updateAntigravityQueue(item,kind);row.append(button);return button;};
+    if(reconcile){add(head,'放弃未确认输入','reconcile',null,false,'ai-queue-danger');}
+    else if(onlyFailed){
+      const clearBtn=document.createElement('button');clearBtn.type='button';clearBtn.className='ai-queue-action ai-queue-danger';clearBtn.dataset.queueAction='clearFailed';clearBtn.textContent='清空失败';clearBtn.disabled=nativeInputPending||!target;clearBtn.onclick=()=>clearFailedAntigravityItems(failedItems);head.append(clearBtn);
+    }else{
+      add(head,queue?.paused?'继续待发':'暂停待发',queue?.paused?'resume':'pause',null,false,queue?.paused?'ai-queue-primary':'');
+      if(failedItems.length>=2){
+        const clearBtn=document.createElement('button');clearBtn.type='button';clearBtn.className='ai-queue-action ai-queue-danger';clearBtn.dataset.queueAction='clearFailed';clearBtn.textContent='清空失败';clearBtn.disabled=nativeInputPending||!target;clearBtn.onclick=()=>clearFailedAntigravityItems(failedItems);head.append(clearBtn);
+      }
+    }
     const refresh=document.createElement('button');refresh.type='button';refresh.className='ai-queue-action';refresh.textContent='刷新';refresh.onclick=()=>refreshAntigravityQueue(false);head.append(refresh);box.append(head);
-    for(const item of visibleItems){const row=document.createElement('div');row.className='ai-queue-item';row.dataset.queueId=item.id;const mode=document.createElement('span');mode.className='ai-queue-mode';mode.textContent=['submitting','unknown','accepted'].includes(item.state)?'待核对':item.state==='failed'?'发送失败':'下一轮';const text=document.createElement('span');text.className='ai-queue-text';text.textContent=item.text||item.message?._text||'（图片或附件）';text.title=text.textContent;row.append(mode,text);if(!['submitting','unknown','accepted','completed','failed'].includes(item.state)){const sendNow=document.createElement('button');sendNow.className='ai-queue-action ai-queue-send-now';sendNow.type='button';sendNow.dataset.queueAction='sendNow';const isSendingThis=agyPendingSendNow?.key===key&&agyPendingSendNow?.itemId===item.id;sendNow.textContent=isSendingThis?'发送中…':'立即发送';sendNow.title=anyRunning?'停止当前轮次并立即发送这条消息':'立即发送这条待发消息';sendNow.disabled=nativeInputPending||!target||reconcile||stopping||!!(agyPendingSendNow&&agyPendingSendNow.key===key);sendNow.onclick=()=>sendAntigravityQueueNow(item);row.append(sendNow);add(row,'编辑','edit',item);add(row,'撤回','remove',item);}else if(item.state==='failed'||(item.state==='unknown'&&!dshSessionAccess?.unknown)){add(row,'移除','remove',item);}box.append(row);}
+    for(const item of visibleItems){
+      const pending=isPendingState(item.state),failed=item.state==='failed';
+      const row=document.createElement('div');row.className='ai-queue-item'+(failed?' ai-queue-failed':'');row.dataset.queueId=item.id;
+      const mode=document.createElement('span');mode.className='ai-queue-mode '+(failed?'is-failed':pending?'is-pending':'is-queued');mode.textContent=pending?'待核对':failed?'发送失败':'下一轮';
+      if(failed&&item.error)mode.title=String(item.error);
+      const text=document.createElement('span');text.className='ai-queue-text';text.textContent=item.text||item.message?._text||'（图片或附件）';
+      text.title=failed&&item.error?(text.textContent+'\n失败原因：'+item.error):text.textContent;
+      row.append(mode,text);
+      if(!pending&&!failed){
+        const sendNow=document.createElement('button');sendNow.className='ai-queue-action ai-queue-send-now';sendNow.type='button';sendNow.dataset.queueAction='sendNow';const isSendingThis=agyPendingSendNow?.key===key&&agyPendingSendNow?.itemId===item.id;sendNow.textContent=isSendingThis?'发送中…':'立即发送';sendNow.title=anyRunning?'停止当前轮次并立即发送这条消息':'立即发送这条待发消息';sendNow.disabled=nativeInputPending||!target||reconcile||stopping||!!(agyPendingSendNow&&agyPendingSendNow.key===key);sendNow.onclick=()=>sendAntigravityQueueNow(item);row.append(sendNow);
+        add(row,'编辑','edit',item);
+        add(row,'撤回','remove',item,false,'ai-queue-danger');
+      }else if(failed){
+        const restore=document.createElement('button');restore.type='button';restore.className='ai-queue-action ai-queue-restore';restore.dataset.queueAction='restore';restore.textContent='回填';restore.title='回填到输入框重新编辑或发送，并从失败列表移除';restore.disabled=nativeInputPending;restore.onclick=()=>restoreFailedAntigravityItem(item);row.append(restore);
+        add(row,'移除','remove',item,false,'ai-queue-danger');
+      }else if(item.state==='unknown'&&!dshSessionAccess?.unknown){
+        add(row,'移除','remove',item,false,'ai-queue-danger');
+      }
+      box.append(row);
+    }
   }
   let antigravityIdleDispatching=false,agyPendingQueueDispatchKey='';
   async function dispatchAntigravityQueue(previous,preferredItemId='') {

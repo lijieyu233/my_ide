@@ -744,5 +744,42 @@ async function test(name,fn){const f=fixture();fixtures.push(f);await fn(f);pass
   assert.equal(f3.w.AiPanel.dshView().rootId,'C:/fixture/A');
   assert.equal(f3.w.document.getElementById('ai-session-origin').textContent,'A');
  });
+ await test('Antigravity 头部按钮防换行样式 + 待发失败项语义标记、回填与一键清空',async f=>{
+  const css=fs.readFileSync(path.join(__dirname,'../renderer/styles.css'),'utf8');
+  assert(/\.ai-dsh-status\s*>\s*\.vt-btn:not\(#ai-dsh-reconnect\)[\s\S]*?white-space:\s*nowrap/.test(css),'账号等头部状态按钮禁止换行');
+  assert(/\.ai-dsh-status\s*\{[^}]*flex:\s*none/.test(css),'右侧状态栏按钮组不因窄宽度被挤扁');
+  assert(/\.ai-panel-header\s+\.ai-session-origin\s*\{[^}]*flex:\s*1\s+1\s+0/.test(css),'工程来源优先省略截断而非挤压右侧按钮');
+
+  f.items=[{sessionId:'native-fail-ui',cwd:'C:/fixture/A',rootDir:'C:/fixture/A',title:'失败队列UI',updatedAt:1796283000000,running:false,readOnly:false}];
+  f.onHistory=()=>({ok:true,rootDir:'C:/fixture/A',nativeSessionId:'native-fail-ui',readOnly:false,unknown:false,messages:[{role:'user',content:'hi'},{role:'assistant',content:'ok'}]});
+  f.queue=[
+   {id:'qf-1',state:'failed',text:'失败消息一',error:'上游超时',message:{role:'user',content:'失败消息一',_text:'失败消息一'}},
+   {id:'qf-2',state:'failed',text:'失败消息二',error:'连接中断',message:{role:'user',content:'失败消息二',_text:'失败消息二'}},
+  ];
+  f.paused=true;
+  await f.enable();
+  f.w.AiPanel.syncSessionSidebar(true);
+  await until(()=>f.w.document.querySelector('[data-id="antigravity:native-fail-ui"]'));
+  f.w.document.querySelector('[data-id="antigravity:native-fail-ui"] .ai-hist-open').click();
+  await until(()=>f.w.document.querySelectorAll('#ai-input-queue .ai-queue-item.ai-queue-failed').length===2);
+
+  const doc=f.w.document;
+  assert.equal(doc.querySelector('.ai-queue-head > span').textContent,'发送失败 2 条','仅剩失败项时标题明确提示失败条数');
+  assert(doc.querySelector('.ai-queue-head > span').classList.contains('is-failed'));
+  assert.equal(doc.querySelector('.ai-queue-head .ai-queue-action:last-child').textContent,'刷新','刷新按钮保持在头部末尾');
+  const firstRow=doc.querySelector('#ai-input-queue [data-queue-id="qf-1"]');
+  assert(firstRow.querySelector('.ai-queue-mode.is-failed')?.textContent==='发送失败');
+  assert(firstRow.querySelector('.ai-queue-text').title.includes('上游超时'),'失败行悬停展示失败原因');
+
+  // 点「回填」：将文本回填到输入框并从失败队列移除
+  firstRow.querySelector('[data-queue-action="restore"]').click();
+  await until(()=>f.queue.every(i=>i.id!=='qf-1')&&!doc.querySelector('#ai-input-queue [data-queue-id="qf-1"]')&&!doc.querySelector('.ai-queue-head [data-queue-action="clearFailed"]')?.disabled);
+  assert.equal(doc.getElementById('ai-input').value,'失败消息一');
+  assert.equal(doc.querySelector('.ai-queue-head > span').textContent,'发送失败 1 条');
+
+  // 点「清空失败」：移除剩余失败项并自动隐藏队列面板
+  doc.querySelector('.ai-queue-head [data-queue-action="clearFailed"]').click();
+  await until(()=>f.queue.length===0&&doc.getElementById('ai-input-queue').classList.contains('hidden'));
+ });
  console.log('Antigravity renderer: '+passed+' passed');
 })().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>fixtures.forEach(f=>f.close()));
