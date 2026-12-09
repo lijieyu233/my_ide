@@ -5587,7 +5587,8 @@ assert_(panel, 'CM6 搜索面板出现');
     click($(dom, '#tool-browser'));
     await tick();
     assert_(!$(dom, '#browser-panel').classList.contains('hidden'), '工具条按钮打开面板');
-    assert_($(dom, '#tool-browser').classList.contains('active'), '按钮高亮');
+    assert_($(dom, '#tool-browser').classList.contains('active') && $(dom, '#tool-browser').classList.contains('tool-main-active'), '主区浏览器按钮高亮并标记 tool-main-active');
+    assert_($(dom, '#tool-project').classList.contains('active') && $(dom, '#tool-project').classList.contains('tool-side-active'), '打开仅占主编辑区的浏览器时，左侧栏激活按钮不冲突且保持高亮');
     assert_(!$(dom, '#panel-browser'), '主侧栏不再存在 panel-browser');
     assert_(!$(dom, '#panel-project').classList.contains('hidden'), '打开浏览器保留原左侧主侧栏 #panel-project');
     assert_(!$(dom, '.bw-tab-strip') && !$(dom, '#bw-tabs'), '已移除顶部重复横向标签栏');
@@ -5619,6 +5620,23 @@ assert_(panel, 'CM6 搜索面板出现');
     await tick();
     assert_($(dom, '#browser-panel').classList.contains('hidden'), '再点一次收起面板');
     assert_(!$(dom, '#tool-browser').classList.contains('active'), '按钮取消高亮');
+    assert_($(dom, '#tool-project').classList.contains('active'), '收起浏览器后侧栏项目按钮保持高亮');
+    // Git 日志 / 剪贴板等仅占主编辑区的按钮也与侧栏按钮共存不冲突，且收起侧栏只取消侧栏按钮高亮
+    click($(dom, '#tool-log'));
+    await tick();
+    assert_($(dom, '#tool-log').classList.contains('active') && $(dom, '#tool-log').classList.contains('tool-main-active'), 'Git 日志按钮作为主编辑区工具高亮');
+    assert_($(dom, '#tool-project').classList.contains('active') && $(dom, '#tool-project').classList.contains('tool-side-active'), '打开 Git 日志时侧栏项目按钮仍保持高亮');
+    dom.window.App.switchTool('clipboard');
+    await tick();
+    assert_($(dom, '#tool-clipboard').classList.contains('active') && $(dom, '#tool-clipboard').classList.contains('tool-main-active'), '剪贴板按钮作为主编辑区工具高亮');
+    assert_($(dom, '#tool-project').classList.contains('active') && $(dom, '#tool-project').classList.contains('tool-side-active'), '打开剪贴板时侧栏项目按钮仍保持高亮');
+    dom.window.App.toggleSidebar(true);
+    assert_(!$(dom, '#tool-project').classList.contains('active'), '收起侧栏后侧栏按钮取消高亮');
+    assert_($(dom, '#tool-clipboard').classList.contains('active'), '收起侧栏不影响主编辑区按钮高亮');
+    dom.window.App.toggleSidebar(false);
+    dom.window.App.switchTool('clipboard');
+    await tick();
+    assert_(!$(dom, '#tool-clipboard').classList.contains('active') && $(dom, '#tool-project').classList.contains('active'), '收起剪贴板后仅保留侧栏高亮');
   });
 
   await okAsync('内置浏览器：Ctrl+6 始终跳转打开，图标仍可点击关闭', async () => {

@@ -376,5 +376,11 @@ async function test(name,fn){const f=fixture();try{await fn(f);passed++;console.
   fire('#tool-strip','drop',{clientY:gapLowerY,dataTransfer:transfer});
   assert.deepEqual(order(),snap);
  });
+ await test('固定图钉按钮显眼样式与主编辑区/侧栏双激活指示条样式生效',async ()=>{
+  const css=read('styles.css');
+  assert(/\.tool-pin-btn\s*\{[^}]*border:\s*1px solid[^}]*background:\s*color-mix/.test(css),'固定按钮常态具备清晰描边与底色');
+  assert(/\.chrome-pin-btn\.active\s*\{[^}]*background:\s*var\(--accent\)/.test(css),'自动收起激活态为高对比度实心强调色');
+  assert(/#tool-strip\s+\.tool-btn\.active\.tool-main-active::before\s*\{[^}]*right:\s*-2px/.test(css),'主编辑区工具激活指示条靠右以与侧栏工具区分');
+ });
  console.log('功能栏排序与快捷键 '+passed+' 通过 / 0 失败');
 })().catch(error=>{console.error(error);process.exitCode=1;});

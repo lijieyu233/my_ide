@@ -228,6 +228,10 @@ const App = (() => {
   // aiOpen：AI 右侧面板独立开关——不与左侧任何工具互斥（可边看项目树边对话）
   const ALL_TOOLS = ['project', 'sessions', 'outline', 'search', 'git', 'tasks', 'launch', 'db', 'remote', 'clipboard', 'browser', 'study', 'log', 'quick-launch', 'bookshelf'];
   const SIDE_TOOLS = ['project', 'sessions', 'outline', 'search', 'git', 'tasks', 'launch', 'study'];
+  // 只在主编辑区弹出、不占用左侧 #sidebar 的工具（与侧栏工具激活显示互不冲突）
+  const MAIN_ONLY_TOOLS = ['clipboard', 'browser', 'log', 'quick-launch', 'bookshelf'];
+  const DUAL_TOOLS = ['tasks', 'launch', 'db', 'remote'];
+  const SIDE_PANELS = ['project', 'sessions', 'outline', 'search', 'git', 'tasks', 'launch', 'study', 'db', 'remote'];
   let activeTool = 'project';
   let sideTool = 'project';
   let sideCollapsed = false; // 侧栏面板是否收起（project/outline 再点收起时置位）
@@ -257,8 +261,8 @@ const App = (() => {
     }
     activeTool = next;
     if (SIDE_TOOLS.includes(next)) sideTool = next;
-    // 浏览器与书架均不占用左侧主侧栏 #sidebar，因此不强行展开或重设侧栏折叠态
-    if (next !== 'bookshelf' && next !== 'browser' && !preserveSidebar) sideCollapsed = false;
+    // 只在主编辑区弹出的工具（浏览器/书架/剪贴板/Git 日志/快速启动）不占用左侧主侧栏 #sidebar，不强行展开或重设侧栏折叠态
+    if (!MAIN_ONLY_TOOLS.includes(next) && !preserveSidebar) sideCollapsed = false;
     if (prev !== next) applyToolChange(prev, next);
     renderToolStrip();
     saveToolState();
@@ -267,10 +271,11 @@ const App = (() => {
   function switchTool(name) {
     if (!ALL_TOOLS.includes(name)) return;
     // 侧栏整体收起（⏴）时点击占用侧栏的工具项：先展开侧栏，本次点击只做展开不做收起切换；
-    // 浏览器与书架在主区独立运行，不强占或强行展开左侧主侧栏。
+    // 只占主编辑区的工具独立运行，不强占或强行展开左侧主侧栏。
+    const mainOnly = MAIN_ONLY_TOOLS.includes(name);
     const wasCollapsed = document.body.classList.contains('sidebar-collapsed');
-    if (wasCollapsed && name !== 'bookshelf' && name !== 'browser') toggleSidebar(false);
-    if (activeTool === name && (!wasCollapsed || name === 'bookshelf' || name === 'browser')) { // 再点一次收起（PyCharm 行为）
+    if (wasCollapsed && !mainOnly) toggleSidebar(false);
+    if (activeTool === name && (!wasCollapsed || mainOnly)) { // 再点一次收起（PyCharm 行为）
       if (name === 'browser') { closeBrowser(); return; }
       if (SIDE_TOOLS.includes(name)) sideCollapsed = true;
       else sideCollapsed = false;
@@ -294,9 +299,10 @@ const App = (() => {
     if (!ALL_TOOLS.includes(name)) return;
     const keepSessions = auto && name !== 'sessions' && isSessionsSidebarActive();
     if (keepSessions && name !== 'browser') return;
+    const mainOnly = MAIN_ONLY_TOOLS.includes(name);
     preserveSidebar = name === 'browser' && (preserveSidebar || keepSessions);
-    if (!preserveSidebar && name !== 'bookshelf' && name !== 'browser' && document.body.classList.contains('sidebar-collapsed')) toggleSidebar(false);
-    if (activeTool !== name || (!preserveSidebar && name !== 'bookshelf' && name !== 'browser' && sideCollapsed)) setToolState(name, { preserveSidebar });
+    if (!preserveSidebar && !mainOnly && document.body.classList.contains('sidebar-collapsed')) toggleSidebar(false);
+    if (activeTool !== name || (!preserveSidebar && !mainOnly && sideCollapsed)) setToolState(name, { preserveSidebar });
     if (name === 'browser') setEditorCollapsed(false);
   }
   function hideSideTool(name) {
@@ -388,19 +394,29 @@ const App = (() => {
   let lastProjectPanelVisible = false;
   function renderToolStrip() {
     const sidebarTool = activeTool === 'browser' ? (browserReturn?.tool ?? sideTool) : activeTool;
-    // 互斥工具的按钮高亮，AI 面板独立处理。
-    for (const t of ALL_TOOLS) {
-      const b = document.getElementById('tool-' + t);
-      if (b) b.classList.toggle('active', activeTool === t);
-    }
-    document.getElementById('tool-bookshelf')?.setAttribute('aria-pressed',String(activeTool==='bookshelf'));
-    document.getElementById('tool-sessions')?.setAttribute('aria-pressed',String(sidebarTool==='sessions'&&!sideCollapsed));
-    // 侧栏面板：db/remote 激活时显示对应侧栏；browser/log/bookshelf 保留原左侧栏面板
+    // 侧栏面板：db/remote 激活时显示对应侧栏；只占主编辑区的工具（browser/clipboard/log/bookshelf/quick-launch）保留原左侧栏面板
     let sidePanel = sideTool;
     if (['db', 'remote'].includes(sidebarTool)) sidePanel = sidebarTool;
+    const sidebarVisible = !sideCollapsed && !document.body.classList.contains('sidebar-collapsed');
+    const activeSideTool = sidebarVisible && SIDE_PANELS.includes(sidePanel) ? sidePanel : null;
+    // 弹出侧边栏与只弹出主编辑区的按钮各自按真实可见态激活，互不顶掉彼此高亮；AI 面板在右侧独立处理。
+    for (const t of ALL_TOOLS) {
+      const b = document.getElementById('tool-' + t);
+      if (!b) continue;
+      const isMainOnly = MAIN_ONLY_TOOLS.includes(t);
+      const isDual = DUAL_TOOLS.includes(t);
+      const isSideActive = !isMainOnly && activeSideTool === t;
+      const isMainActive = isMainOnly && activeTool === t;
+      const isActive = isMainOnly ? isMainActive : (isDual ? (activeTool === t || isSideActive) : isSideActive);
+      b.classList.toggle('active', isActive);
+      b.classList.toggle('tool-side-active', isSideActive);
+      b.classList.toggle('tool-main-active', isMainActive);
+    }
+    document.getElementById('tool-bookshelf')?.setAttribute('aria-pressed',String(activeTool==='bookshelf'));
+    document.getElementById('tool-sessions')?.setAttribute('aria-pressed',String(sidebarTool==='sessions'&&sidebarVisible));
     // 每个工具窗口独占侧栏。曾把大纲挂在项目树下面做成上下分栏，
     // 用户反馈"下面的大纲去掉"→ 已撤（大纲仍是独立工具窗口，见 #panel-outline）。
-    for (const t of ['project', 'sessions', 'outline', 'search', 'git', 'tasks', 'launch', 'study', 'db', 'remote']) {
+    for (const t of SIDE_PANELS) {
       const p = document.getElementById('panel-' + t);
       if (p) p.classList.toggle('hidden', sideCollapsed || sidePanel !== t);
     }
