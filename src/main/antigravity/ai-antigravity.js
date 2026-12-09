@@ -1488,7 +1488,13 @@ function createService(options = {}) {
     const result = await chat(cfg, [message], [], context, onEvent);
     await store.transaction(data => {
       const queue = data.outbox[storeKey], item = queue.items.find(item => item.id === itemId);
-      item.state = result.submissionUnknown ? 'unknown' : result.complete ? 'completed' : 'failed';
+      if (!item) return;
+      // 只要原生已确认受理并进入终态（含被用户中断 cancelled 或达到输出上限 incomplete），
+      // 消息本身已经送达原会话，不得误标为「发送失败」误导用户重复发送。
+      const delivered = result.complete || Boolean(result.stopReason && ['cancelled', 'max_tokens', 'max_turn_requests'].includes(result.stopReason));
+      item.state = result.submissionUnknown ? 'unknown' : delivered ? 'completed' : 'failed';
+      if (item.state === 'failed' && result.error) item.error = result.error;
+      else delete item.error;
       if (!result.complete) queue.paused = true;
     });
     if (result.complete) await queueReady(info, context);

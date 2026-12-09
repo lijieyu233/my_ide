@@ -922,6 +922,21 @@ async function test(name, fn) { await fn(); passed++; console.log('PASS ' + name
         await turnPromise;
       } finally { await f.service.dispose(); }
     });
+    await test('cancelled queued turn that reached Antigravity is marked completed rather than failed', async () => {
+      const f = fixture({ hold: true });
+      try {
+        const ctx = f.context();
+        const queued = await f.service.changeInput({}, ctx, { kind: 'enqueue', text: 'sent then interrupted' });
+        const runPromise = f.service.dispatchQueued({}, f.context(), queued.itemId);
+        await until(() => f.pending.size);
+        for (const pending of f.pending.values()) pending.resolve({ stopReason: 'cancelled' });
+        const outcome = await runPromise;
+        assert.equal(outcome.status, 'aborted');
+        assert.equal(outcome.stopReason, 'cancelled');
+        const listed = await f.service.changeInput({}, ctx, { kind: 'list' });
+        assert.equal(listed.queue.items[0].state, 'completed', '已送达后被中断的待发项应标记 completed 而非误报 failed');
+      } finally { await f.service.dispose(); }
+    });
     console.log(`Antigravity session service: ${passed} passed`);
   } finally { await fs.rm(temp, { recursive: true, force: true }); }
 })().catch(cause => { console.error(cause); process.exitCode = 1; });

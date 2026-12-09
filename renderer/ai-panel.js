@@ -9216,7 +9216,8 @@ const AiPanel = (() => {
     if(steerButton){steerButton.classList.toggle('hidden',!antigravityCap('steer'));steerButton.textContent='插入';steerButton.title='向当前 Antigravity 轮次插入要求（Alt+Enter）';steerButton.disabled=!target||!hasInputDraft()||nativeInputPending||currentRun?.antigravityStopping;}
     const box=document.getElementById('ai-input-queue');if(!box)return;
     const reconcile=dshSessionAccess?.unknown&&dshSessionAccess?.hasHistory;
-    const visibleItems=(queue?.items || []).filter(item=>!['completed','abandoned'].includes(item.state));
+    const activeQueueId=running?(currentRun?.antigravityQueueItemId||''):'';
+    const visibleItems=(queue?.items || []).filter(item=>!['completed','abandoned'].includes(item.state)&&!(activeQueueId&&item.id===activeQueueId&&['queued','pending','submitting'].includes(item.state||'queued')));
     box.classList.toggle('hidden',!visibleItems.length&&!reconcile);box.replaceChildren();if(!visibleItems.length&&!reconcile)return;
     const isPendingState=state=>['submitting','unknown','accepted'].includes(state);
     const failedItems=visibleItems.filter(item=>item.state==='failed');
@@ -9290,6 +9291,16 @@ const AiPanel = (() => {
     let dispatched=false;
     try{
       let result;try{result=await window.myIDE.ai.antigravityQueue(cfg,target);}catch{return;}
+      if(preferredItemId&&result?.ok){
+        const initialQueue=result.queue || {items:result.items || [],paused:result.paused};
+        const targetQueued=initialQueue.items?.find(entry=>entry.id===preferredItemId&&['queued','pending'].includes(entry.state||'queued'));
+        if(targetQueued&&initialQueue.paused){
+          try{
+            const pri=await window.myIDE.ai.antigravityInput({...cfg,...dshView()},target,{kind:'prioritize',itemId:preferredItemId});
+            if(pri?.ok)result=pri.queue?{ok:true,queue:pri.queue}:await window.myIDE.ai.antigravityQueue(cfg,target);
+          }catch{}
+        }
+      }
       const start=()=>{
         if(key!==antigravityStateKey()||busy||(!record&&(agyDetachedRun||agyBgActivity))||!antigravityCanSend()||!result?.ok)return;
         const queue=result.queue || {items:result.items || [],paused:result.paused};antigravityQueues.set(key,queue);
@@ -9297,6 +9308,7 @@ const AiPanel = (() => {
         if(agyPendingSendNow?.itemId===item.id)agyPendingSendNow=null;
         if(previous)previous.antigravityPendingSendNowId='';
         dispatched=true;
+        antigravityQueues.set(key,{...queue,items:(queue.items||[]).map(entry=>entry.id===item.id?{...entry,state:'submitting'}:entry)});
         const run=beginRun();run.antigravityQueueItemId=item.id;
         busy=true;if(record){record.run=run;run.background=record;}
         const message=item.message || {role:'user',content:item.text || '',_text:item.text || ''};msgs.push(message);addMsg('user',message._text || item.text || '',{imgs:message._imgs || []});

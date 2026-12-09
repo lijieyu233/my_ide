@@ -580,10 +580,12 @@ async function test(name,fn){const f=fixture();fixtures.push(f);await fn(f);pass
   assert(sendNowBtn&&sendNowBtn.textContent==='立即发送','待发项显示立即发送按钮');
   sendNowBtn.click();
   await until(()=>f.aborts.length===1);
-  // 当前轮返回 cancelled 后自动派发 q-1
+  // 当前轮返回 cancelled（真实主进程会顺带暂停队列）后仍自动恢复并派发 q-1，且派发中的 q-1 立即从待发栏消失
+  f.paused=true;
   f.finish(0,{ok:false,aborted:true,complete:false,finishReason:'cancelled',status:'cancelled',error:'Antigravity 已停止'});
   await until(()=>f.calls.length===2);
-  assert.equal(f.calls[1].context.antigravityQueueItemId,'q-1','停止当前轮后立刻派发目标待发项');
+  assert.equal(f.calls[1].context.antigravityQueueItemId,'q-1','停止当前轮后即使队列被暂停仍立刻派发目标待发项');
+  assert(!f.w.document.querySelector('#ai-input-queue [data-queue-id="q-1"]'),'正在派发执行中的待发项不再滞留显示在待发栏');
   f.finish(1);
   await until(()=>!f.w.AiPanel.aiState().busy);
   f.queue.forEach(i=>{if(i.id==='q-1')i.state='completed';});
