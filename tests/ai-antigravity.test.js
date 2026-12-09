@@ -902,6 +902,26 @@ async function test(name, fn) { await fn(); passed++; console.log('PASS ' + name
         assert.deepEqual(prioritized.queue.items.map(i => i.id), [second.itemId, first.itemId]);
       } finally { await f.service.dispose(); }
     });
+    await test('changeInput prioritize and resume succeed during an active turn instead of falsely throwing AGY_SUBMISSION_UNKNOWN', async () => {
+      const f = fixture({ hold: true });
+      try {
+        const ctx = f.context();
+        const turnPromise = f.send(ctx);
+        await until(() => f.pending.size);
+        // 活动轮次进行中，store 内 record.unknown 为 true；此时排队、暂停、继续、置顶立即发送均应允许
+        const first = await f.service.changeInput({}, ctx, { kind: 'enqueue', text: 'first while busy' });
+        const second = await f.service.changeInput({}, ctx, { kind: 'enqueue', text: 'second while busy' });
+        await f.service.changeInput({}, ctx, { kind: 'pause' });
+        await f.service.changeInput({}, ctx, { kind: 'resume' });
+        await f.service.changeInput({}, ctx, { kind: 'pause' });
+        await f.service.changeInput({}, ctx, { kind: 'prioritize', itemId: second.itemId });
+        const listed = await f.service.changeInput({}, ctx, { kind: 'list' });
+        assert.equal(listed.queue.paused, false);
+        assert.deepEqual(listed.queue.items.map(i => i.id), [second.itemId, first.itemId]);
+        for (const pending of f.pending.values()) pending.resolve({ stopReason: 'end_turn' });
+        await turnPromise;
+      } finally { await f.service.dispose(); }
+    });
     console.log(`Antigravity session service: ${passed} passed`);
   } finally { await fs.rm(temp, { recursive: true, force: true }); }
 })().catch(cause => { console.error(cause); process.exitCode = 1; });

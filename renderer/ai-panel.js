@@ -7543,9 +7543,12 @@ const AiPanel = (() => {
     }
   }
   async function stopDetachedAntigravity() {
-    if (!agyDetachedRunning() || agyDetachedRun.stopping) return;
-    const targetNativeId = agyDetachedRun.nativeSessionId;
-    agyDetachedRun.stopping = true;
+    const hasDetached = agyDetachedRunning();
+    const bgNativeId = !hasDetached && getConfig().engine === 'antigravity' ? (agyBgActivity?.nativeSessionId || '') : '';
+    if (!hasDetached && !bgNativeId) return;
+    if (hasDetached && agyDetachedRun.stopping) return;
+    const targetNativeId = hasDetached ? agyDetachedRun.nativeSessionId : bgNativeId;
+    if (hasDetached) agyDetachedRun.stopping = true;
     renderAgyDetachedRunState();
     setBusyUI(busy);
     try {
@@ -7557,7 +7560,13 @@ const AiPanel = (() => {
         if (agyBgActivity?.nativeSessionId === targetNativeId) agyBgActivity = null;
         renderAgyDetachedRunState(null, true);
         setBusyUI(busy);
-        if (targetNativeId) void openAntigravitySession({ id: curSessionId, nativeSessionId: targetNativeId, forceReload: true });
+        const pendingId = agyPendingSendNow?.key === antigravityStateKey() ? agyPendingSendNow.itemId : '';
+        if (pendingId) {
+          agyPendingSendNow = null;
+          void dispatchAntigravityQueue(null, pendingId);
+        } else if (targetNativeId) {
+          void openAntigravitySession({ id: curSessionId, nativeSessionId: targetNativeId, forceReload: true });
+        }
       }
     } catch (error) {
       if (agyDetachedRun) agyDetachedRun.stopping = false;
@@ -7570,7 +7579,7 @@ const AiPanel = (() => {
     const view = goalView();
     if (view?.goal?.status === 'active' && (!await updateCodexGoal('pause') || view !== goalView())) return;
     if (dshOwnRun() || currentRun?.status === 'active') stopRun();
-    else if (agyDetachedRunning()) return stopDetachedAntigravity();
+    else if (agyDetachedRunning() || (getConfig().engine === 'antigravity' && !!agyBgActivity?.nativeSessionId)) return stopDetachedAntigravity();
     else if (codexSharedTurn()) return stopObservedCodex();
     else if (dshObservedRunning()) return stopDshHost();
   }
@@ -9339,7 +9348,8 @@ const AiPanel = (() => {
         void refreshAntigravityCatalog({ background: true });
       }
       if (matchesCurrent && !event.hasPendingTask && !busy) {
-        queueMicrotask(() => dispatchAntigravityQueue(null));
+        const preferred = agyPendingSendNow?.key === antigravityStateKey() ? agyPendingSendNow.itemId : '';
+        queueMicrotask(() => dispatchAntigravityQueue(null, preferred));
       }
       return;
     }
@@ -9356,7 +9366,8 @@ const AiPanel = (() => {
       }
       refreshHistInPlace();
       if (matchesCurrent && !busy) {
-        queueMicrotask(() => dispatchAntigravityQueue(null));
+        const preferred = agyPendingSendNow?.key === antigravityStateKey() ? agyPendingSendNow.itemId : '';
+        queueMicrotask(() => dispatchAntigravityQueue(null, preferred));
       }
       return;
     }

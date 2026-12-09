@@ -1401,8 +1401,30 @@ function createService(options = {}) {
     }
     if (action.kind === 'list') { const queue = store.snapshot().outbox[storeKey] || { items: [], paused: true }; return { ok: true, ...queue, queue: { available: true, ...queue, items: queue.items.map(item => ({ ...item, text: item.message?._text || (typeof item.message?.content === 'string' ? item.message.content : '') })) } }; }
     if (action.kind === 'dispatch') return dispatchQueued(cfg, context, action.itemId, action.onEvent);
+    let sessionActive = [...runs.values()].some(run => !run.finished && (run.storeKey || run.info?.key) === storeKey);
+    if (['resume', 'prioritize'].includes(action.kind) && !sessionActive) {
+      const rec = recordOf(info);
+      const conn = connections.get(info.root);
+      if (conn && rec?.id && (nativeRuns.has(nativeKey(conn, rec.id)) || conn.daemonActiveTurns?.has(rec.id))) {
+        sessionActive = true;
+      } else if (rec?.unknown && rec.id) {
+        if (conn) {
+          const reconciled = await reconcileCompletedTurn(conn, info, rec).catch(() => rec);
+          if (reconciled?.unknown && getSharedHost()) {
+            const remote = await getSharedHost().collectTurn(info.root, rec.id, false).catch(() => null);
+            if (remote?.active) sessionActive = true;
+          }
+        } else if (getSharedHost()) {
+          const remote = await getSharedHost().collectTurn(info.root, rec.id, false).catch(() => null);
+          if (remote?.active) sessionActive = true;
+        }
+      }
+    }
     const result = await store.transaction(data => {
       const queue = data.outbox[storeKey] ||= { paused: false, items: [] };
+      const hasUnknownItem = queue.items.some(item => item.state === 'unknown');
+      const hasStaleInFlight = !sessionActive && queue.items.some(item => ['submitting', 'accepted'].includes(item.state));
+      const hasUnreconciledSession = !!data.sessions[storeKey]?.unknown && !sessionActive;
       if (['queue', 'enqueue'].includes(action.kind)) {
         if (queue.items.filter(item => !['completed', 'failed', 'abandoned'].includes(item.state)).length >= 100) throw error('Antigravity 待发队列已满', 'AGY_QUEUE_LIMIT');
         const id = action.localMessageId || action.requestId || crypto.randomUUID();
@@ -1417,10 +1439,10 @@ function createService(options = {}) {
       }
       if (action.kind === 'pause') { queue.paused = true; for (const item of queue.items) queueNotified.delete(item.id); }
       else if (action.kind === 'resume') {
-        if (queue.items.some(item => ['unknown', 'submitting', 'accepted'].includes(item.state)) || data.sessions[storeKey]?.unknown) throw error('Antigravity 存在待核对提交，不能自动继续队列', 'AGY_SUBMISSION_UNKNOWN');
+        if (hasUnknownItem || hasStaleInFlight || hasUnreconciledSession) throw error('Antigravity 存在待核对提交，不能自动继续队列', 'AGY_SUBMISSION_UNKNOWN');
         queue.paused = false;
       } else if (action.kind === 'prioritize') {
-        if (queue.items.some(item => ['unknown', 'submitting', 'accepted'].includes(item.state)) || data.sessions[storeKey]?.unknown) throw error('Antigravity 存在待核对提交，请先核对后再发送', 'AGY_SUBMISSION_UNKNOWN');
+        if (hasUnknownItem || hasStaleInFlight || hasUnreconciledSession) throw error('Antigravity 存在待核对提交，请先核对后再发送', 'AGY_SUBMISSION_UNKNOWN');
         const idx = queue.items.findIndex(item => item.id === action.itemId && item.state === 'queued');
         if (idx < 0) throw error('只能立即发送尚未派发的 Antigravity 消息', 'AGY_QUEUE_STATE');
         const [targetItem] = queue.items.splice(idx, 1);
@@ -1431,7 +1453,6 @@ function createService(options = {}) {
         queueNotified.delete(targetItem.id);
       } else if (['edit', 'remove'].includes(action.kind)) {
         const item = queue.items.find(item => item.id === action.itemId);
-        const sessionActive = [...runs.values()].some(run => (run.storeKey || run.info?.key) === storeKey);
         const canRemoveOrphan = action.kind === 'remove' && item && (item.state === 'failed' || (item.state === 'unknown' && !data.sessions[storeKey]?.unknown && !sessionActive));
         if (!item || (item.state !== 'queued' && !canRemoveOrphan)) throw error('只能编辑或撤回尚未派发的 Antigravity 消息', 'AGY_QUEUE_STATE');
         if (action.kind === 'remove') {
