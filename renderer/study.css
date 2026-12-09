@@ -693,19 +693,19 @@
 
 .study-sub-tab {
   height: 22px;
-  padding: 0 7px;
+  padding: 0 5.5px;
   border: 0;
   border-radius: 4.5px;
   background: transparent;
   color: var(--text-dim);
   font: inherit;
-  font-size: 0.87em;
+  font-size: 0.84em;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   transition: background-color .12s, color .12s;
 }
 
@@ -1495,4 +1495,176 @@ body.study-center-resizing {
 body.study-center-resizing .study-center-resizer {
   background: var(--accent);
   opacity: .5;
+}
+
+/* ---------- 学习目录「文件」Tab ---------- */
+.study-file-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--scroll-line);
+  background: color-mix(in srgb, var(--text) 2.5%, transparent);
+  flex-shrink: 0;
+}
+
+.study-file-bar.hidden {
+  display: none;
+}
+
+.study-file-root-path {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.8em;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.study-file-bar-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.study-file-act-btn {
+  height: 21px;
+  padding: 0 6px;
+  font-size: 0.8em;
+  gap: 3px;
+}
+
+.study-file-bar-acts .study-ic-btn {
+  width: 21px;
+  height: 21px;
+  min-width: 21px;
+}
+
+.study-file-bar-acts .study-ic-btn svg.ic {
+  width: 12.5px;
+  height: 12.5px;
+}
+
+.study-file-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px 4px 8px;
+}
+
+.study-file-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding-right: 4px;
+  border-radius: 5px;
+  cursor: pointer;
+  color: var(--text);
+  font-size: 0.89em;
+  user-select: none;
+  transition: background-color .1s, color .1s;
+}
+
+.study-file-row:hover {
+  background: var(--bg-hover);
+  color: var(--text-bright);
+}
+
+.study-file-row.selected {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+
+.study-file-row.active {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--text-bright);
+}
+
+.study-file-caret {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-dim);
+  transition: transform .12s;
+}
+
+.study-file-caret svg.ic {
+  width: 11px;
+  height: 11px;
+}
+
+.study-file-row.expanded .study-file-caret {
+  transform: rotate(90deg);
+}
+
+.study-file-caret.is-leaf {
+  visibility: hidden;
+}
+
+.study-file-ic {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-dim);
+}
+
+.study-file-row.is-dir .study-file-ic {
+  color: var(--accent);
+  opacity: .88;
+}
+
+.study-file-row.active .study-file-ic {
+  color: var(--accent);
+}
+
+.study-file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.study-file-more {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  flex-shrink: 0;
+  transition: opacity .1s, background-color .1s, color .1s;
+}
+
+.study-file-row:hover .study-file-more,
+.study-file-row:focus-within .study-file-more {
+  opacity: 1;
+}
+
+.study-file-more:hover {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  color: var(--text-bright);
+}
+
+.study-file-empty-hint,
+.study-file-loading {
+  padding: 8px 10px;
+  font-size: 0.84em;
+  color: var(--text-dim);
 }

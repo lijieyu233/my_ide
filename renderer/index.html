@@ -25,10 +25,12 @@
 <header id="toolbar">
   <button id="btn-open" class="tb-btn tb-ic" title="打开项目 (Ctrl+O)" aria-label="打开项目"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 12.5V4h4l1.2 1.6H13V8M2 12.5l2.3-5h10l-2.1 5z"/></svg></button>
   <span class="tb-sep" aria-hidden="true"></span>
+  <span id="space-mode-badge" class="space-badge" hidden>学习空间</span>
   <div id="project-bar-wrap">
     <!-- 「全部项目」入口由 app.js 注入到此层（在横向滚动容器之外 → 结构上不可能压住项目按钮） -->
     <div id="project-bar" title="已打开的项目，点击切换"></div>
   </div>
+  <button id="btn-leave-study" type="button" class="tb-btn space-leave-btn" title="返回开发空间" aria-label="返回开发空间" hidden>返回开发</button>
   <span class="spacer"></span>
   <span class="tb-sep" aria-hidden="true"></span>
   <button id="navigation-back" class="tb-btn tb-ic" title="返回" aria-label="返回" disabled><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5L5.5 8l4.5 4.5"/></svg></button>

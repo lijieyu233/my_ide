@@ -28,7 +28,8 @@ function createFixture(options = {}) {
   });
   const w = dom.window;
   const d = w.document;
-  const files = new Map();
+  const files = new Map(Object.entries(options.files || {}));
+  const dirs = new Set((options.dirs || []).map((p) => String(p).replace(/\//g, '\\').toLowerCase()));
   const binaryFiles = new Map();
   const cacheStore = new Map();
   const cacheWrites = [];
@@ -43,6 +44,8 @@ function createFixture(options = {}) {
   const shellCalls = [];
   const openProjectCalls = [];
   const popoutCalls = [];
+  const promptQueue = [];
+  const confirmQueue = [];
   const fsChangedCbs = [];
   const studyFsChangedCbs = [];
   const onBiliDockKeyCbs = [];
@@ -116,6 +119,18 @@ function createFixture(options = {}) {
   }
 
   w.MI = { toast: (...args) => toasts.push(args) };
+  w.Modal = {
+    stack: [],
+    prompt: async (title, label, val) => {
+      if (promptQueue.length) return promptQueue.shift();
+      return options.onPrompt ? options.onPrompt(title, label, val) : null;
+    },
+    confirm: async (title, msg, opts) => {
+      confirmQueue.push({ title, msg, opts });
+      if (options.onConfirm) return options.onConfirm(title, msg, opts);
+      return true;
+    },
+  };
   w.resetCtxMenu = () => {
     const m = d.getElementById('ctx-menu');
     if (m) {
@@ -128,6 +143,8 @@ function createFixture(options = {}) {
     root: options.initialRoot !== undefined ? options.initialRoot : 'D:\\study_proj',
     tool: 'project',
     toolOpts: null,
+    openStudyFolderCalls: 0,
+    createStudyProjectCalls: 0,
     showTool(name, opts) {
       this.tool = name;
       this.toolOpts = opts || null;
@@ -138,6 +155,14 @@ function createFixture(options = {}) {
     getTool() { return this.tool; },
     getPageContext() { return { id: 'project', projectContext: true }; },
     showAi() { this.aiOpen = true; },
+    async openStudyFolder() {
+      this.openStudyFolderCalls++;
+      return options.onOpenStudyFolder ? options.onOpenStudyFolder() : false;
+    },
+    async createStudyProject() {
+      this.createStudyProjectCalls++;
+      return options.onCreateStudyProject ? options.onCreateStudyProject() : false;
+    },
     async openProject(p) {
       openProjectCalls.push(p);
       this.root = p;
@@ -192,23 +217,77 @@ function createFixture(options = {}) {
       openExternal: async (url) => { browserCalls.push({ op: 'external', url }); return { ok: true }; },
     },
     fs: {
-      mkdir: async () => ({ ok: true }),
+      mkdir: async (p) => { if (p) dirs.add(normKey(p).replace(/\\+$/, '')); return { ok: true }; },
       readDir: async (dir) => {
         const prefix = normKey(dir).replace(/\\+$/, '') + '\\';
         const seen = new Set();
         const out = [];
+        for (const dKey of dirs) {
+          if (dKey.startsWith(prefix)) {
+            const seg = dKey.slice(prefix.length);
+            if (seg && !seg.includes('\\') && !seen.has(seg)) {
+              seen.add(seg);
+              out.push({ name: seg, type: 'dir', path: dir.replace(/[\\/]+$/, '') + '\\' + seg, mtime: Date.now() });
+            }
+          }
+        }
         for (const map of [files, binaryFiles]) {
           for (const key of map.keys()) {
             if (key.startsWith(prefix)) {
-              const name = key.slice(prefix.length);
-              if (name && !name.includes('\\') && !seen.has(name)) {
-                seen.add(name);
-                out.push({ name, type: 'file', path: dir + '\\' + name, mtime: Date.now() });
+              const rest = key.slice(prefix.length);
+              const slashIdx = rest.indexOf('\\');
+              if (slashIdx > 0) {
+                const subDir = rest.slice(0, slashIdx);
+                if (!seen.has(subDir)) {
+                  seen.add(subDir);
+                  out.push({ name: subDir, type: 'dir', path: dir.replace(/[\\/]+$/, '') + '\\' + subDir, mtime: Date.now() });
+                }
+              } else if (rest && !seen.has(rest)) {
+                seen.add(rest);
+                out.push({ name: rest, type: 'file', path: dir.replace(/[\\/]+$/, '') + '\\' + rest, mtime: Date.now() });
               }
             }
           }
         }
         return out;
+      },
+      createItem: async (_root, parent, name, type) => {
+        const target = parent.replace(/[\\/]+$/, '') + '\\' + name;
+        const k = normKey(target);
+        if (type === 'dir') dirs.add(k);
+        else files.set(k, '');
+        return { ok: true, path: target };
+      },
+      rename: async (oldPath, newName) => {
+        const parent = oldPath.replace(/[\\/][^\\/]+$/, '');
+        const nextPath = parent + '\\' + newName;
+        const oldK = normKey(oldPath);
+        const newK = normKey(nextPath);
+        if (files.has(oldK)) {
+          files.set(newK, files.get(oldK));
+          files.delete(oldK);
+        } else if (dirs.has(oldK)) {
+          dirs.delete(oldK);
+          dirs.add(newK);
+        }
+        return { ok: true, path: nextPath };
+      },
+      trashPlan: async (_root, paths) => ({ ok: true, paths }),
+      trashCommit: async (_root, plan) => {
+        for (const p of (plan?.paths || [])) {
+          const k = normKey(p);
+          files.delete(k);
+          binaryFiles.delete(k);
+          dirs.delete(k);
+        }
+        return { ok: true };
+      },
+      remove: async (p) => {
+        const k = normKey(p);
+        files.delete(k);
+        binaryFiles.delete(k);
+        dirs.delete(k);
+        return { ok: true };
       },
       readFile: async (p) => {
         const hit = files.get(normKey(p)) ?? files.get(p);
@@ -402,8 +481,9 @@ function createFixture(options = {}) {
   }
 
   return {
-    w, d, files, binaryFiles, cacheStore, cacheWrites, getScopeInfo, openedFiles, toasts, aiCalls,
+    w, d, files, dirs, binaryFiles, cacheStore, cacheWrites, getScopeInfo, openedFiles, toasts, aiCalls,
     biliSeeks, biliRates, biliSubCalls, biliDockCalls, popoutCalls, browserCalls, shellCalls, openProjectCalls,
+    promptQueue, confirmQueue,
     getBiliStateCalls: () => biliStateCalls,
     triggerFsChanged: (info) => fsChangedCbs.forEach((cb) => cb(info)),
     triggerStudyFsChanged: (info) => studyFsChangedCbs.forEach((cb) => cb(info)),
@@ -488,9 +568,9 @@ async function runTest(name, fn, options) {
     frameBtn.click();
     assert.equal(w.StudyPanel.getState().withFrame, false);
 
-    // 第 3 段：视频(0) | 字幕(0) | 大纲(0) 三 Tab + 原位展开添加条
+    // 第 3 段：视频(0) | 字幕(0) | 大纲(0) | 文件(0) 四 Tab + 原位展开添加条
     const tabs = [...d.querySelectorAll('.study-sub-tab')].map((el) => el.dataset.subView);
-    assert.deepEqual(tabs, ['videos', 'cues', 'outline']);
+    assert.deepEqual(tabs, ['videos', 'cues', 'outline', 'files']);
     const addBar = d.getElementById('study-playlist-add-bar');
     assert(!addBar.classList.contains('is-open'));
     assert.equal(addBar.getAttribute('aria-hidden'), 'true');
@@ -1140,7 +1220,87 @@ async function runTest(name, fn, options) {
     );
   }
 
-  console.log(`\n全部通过 (${passed}/11)`);
+  await runTest(
+    '12. 「文件」Tab：未选目录引导、目录树懒加载/排序/高亮、+笔记/+目录/重命名/删除确认、热刷新与 0 污染',
+    async ({ w, d, files, openedFiles, promptQueue, confirmQueue, triggerFsChanged }) => {
+      // 1) 未绑定学习目录时显示空态引导按钮
+      await w.StudyPanel.onStudyScopeChange('');
+      w.StudyPanel.setSubView('files');
+      await tick(20);
+      assert.equal(d.getElementById('study-sub-files-count').textContent, '0');
+      assert(d.getElementById('study-file-bar').classList.contains('hidden'), '未绑定目录时隐藏顶部快捷栏');
+      assert(d.getElementById('study-sub-list').textContent.includes('尚未绑定学习目录'));
+      d.getElementById('study-files-open-dir').click();
+      d.getElementById('study-files-create-dir').click();
+      assert.equal(w.App.openStudyFolderCalls, 1);
+      assert.equal(w.App.createStudyProjectCalls, 1);
+
+      // 2) 绑定学习目录后：目录优先 + 自然排序 + 展开子目录 + 点击打开高亮
+      const studyDir = 'D:\\study_space_demo';
+      files.set((studyDir + '\\第2讲笔记.md').toLowerCase(), '# 第2讲');
+      files.set((studyDir + '\\第10讲笔记.md').toLowerCase(), '# 第10讲');
+      files.set((studyDir + '\\assets\\frame-001.png').toLowerCase(), 'png');
+      await w.StudyPanel.onStudyScopeChange(studyDir);
+      await tick(20);
+      assert(!d.getElementById('study-file-bar').classList.contains('hidden'), '绑定目录后展示快捷操作栏');
+      assert.equal(d.getElementById('study-sub-files-count').textContent, '3');
+
+      const rowNames = [...d.querySelectorAll('.study-file-row')].map((el) => el.querySelector('.study-file-name').textContent);
+      assert.deepEqual(rowNames, ['assets', '第2讲笔记.md', '第10讲笔记.md'], '目录优先且自然数值排序');
+
+      // 展开 assets 子目录并点击打开文件
+      const assetsRow = [...d.querySelectorAll('.study-file-row')].find((el) => el.dataset.type === 'dir');
+      assetsRow.click();
+      await tick(20);
+      assert(d.querySelector('.study-file-row[data-path*="frame-001.png"]'), '展开子目录渲染下级文件');
+
+      const mdRow = [...d.querySelectorAll('.study-file-row')].find((el) => el.dataset.path.endsWith('第2讲笔记.md'));
+      mdRow.click();
+      await tick(10);
+      assert(openedFiles.at(-1).endsWith('第2讲笔记.md'));
+      assert([...d.querySelectorAll('.study-file-row')].some((el) => el.dataset.path.endsWith('第2讲笔记.md') && el.classList.contains('active')));
+
+      // 3) + 笔记（自动补全 .md、写入标题并打开）与 + 目录
+      promptQueue.push('课堂总结');
+      d.getElementById('study-file-new-note').click();
+      await tick(25);
+      assert(files.has((studyDir + '\\课堂总结.md').toLowerCase()), '自动补全 .md 创建在学习根目录（不建 study/ 子目录）');
+      assert(files.get((studyDir + '\\课堂总结.md').toLowerCase()).includes('# 课堂总结'));
+      assert(openedFiles.at(-1).endsWith('课堂总结.md'));
+
+      promptQueue.push('资料集');
+      d.getElementById('study-file-new-dir').click();
+      await tick(25);
+      assert([...d.querySelectorAll('.study-file-row')].some((el) => el.querySelector('.study-file-name').textContent === '资料集' && el.dataset.type === 'dir'));
+
+      // 4) 重命名与删除（必须触发 Modal.confirm 并写明对象名称）
+      promptQueue.push('课堂复盘.md');
+      await w.StudyPanel.renameStudyItem({ name: '课堂总结.md', path: studyDir + '\\课堂总结.md', type: 'file' });
+      await tick(20);
+      assert(files.has((studyDir + '\\课堂复盘.md').toLowerCase()));
+
+      confirmQueue.length = 0;
+      await w.StudyPanel.deleteStudyItem({ name: '课堂复盘.md', path: studyDir + '\\课堂复盘.md', type: 'file' });
+      await tick(20);
+      assert.equal(confirmQueue.length, 1, '删除文件必须走二次确认弹窗');
+      assert(confirmQueue[0].title.includes('课堂复盘.md'));
+      assert(!files.has((studyDir + '\\课堂复盘.md').toLowerCase()));
+
+      // 5) fs:changed 自动热刷新（外部/AI 新增文件无需手工点刷新）
+      files.set((studyDir + '\\ai-summary.md').toLowerCase(), '# AI Summary');
+      triggerFsChanged({ root: studyDir, path: studyDir + '\\ai-summary.md' });
+      await tick(320);
+      assert([...d.querySelectorAll('.study-file-row')].some((el) => el.querySelector('.study-file-name').textContent === 'ai-summary.md'), 'fs:changed 自动热刷新学习文件树');
+
+      // 确认绝不生成 study/ 二级子目录
+      for (const k of files.keys()) {
+        assert(!k.includes('\\study\\') && !k.includes('\\.study\\'), '不创建 study/ 或 .study/：' + k);
+      }
+    },
+    { initialRoot: '' }
+  );
+
+  console.log(`\n全部通过 (${passed}/12)`);
 })().catch((err) => {
   console.error(err);
   process.exit(1);

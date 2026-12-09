@@ -1,6 +1,11 @@
 // app.js —— 应用入口：工具栏、工具窗口（PyCharm 式）、弹窗（Modal）、状态管理
 const App = (() => {
   let root = null;
+  let spaceMode = 'dev'; // 'dev' | 'study'
+  let studyRoot = '';
+  let lastDevSnapshot = { root: null, activeTool: 'project', sideTool: 'project', sideCollapsed: false };
+  const DEV_SPACE_TOOLS = new Set(['project', 'git', 'outline', 'sessions', 'launch', 'db', 'remote', 'log']);
+  let syncActionButtonsRef = null;
 
   // ---------- Modal（面板栈：支持设置页内再弹 confirm/prompt） ----------
   function resetCtxMenu(extraClass = '') {
@@ -296,6 +301,27 @@ const App = (() => {
 
   function switchTool(name) {
     if (!ALL_TOOLS.includes(name)) return;
+    if (name === 'study') {
+      if (spaceMode !== 'study') { void enterStudySpace(); return; }
+      const wasCollapsed = document.body.classList.contains('sidebar-collapsed');
+      if (MAIN_ONLY_TOOLS.includes(activeTool) && !isMainToolActuallyOpen(activeTool)) activeTool = null;
+      if (isMainOnlyActive()) {
+        exitBrowserOverlayModes();
+        if (wasCollapsed) toggleSidebar(false);
+        if (!wasCollapsed && !sideCollapsed && sideTool === 'study') sideCollapsed = true;
+        else { sideTool = 'study'; sideCollapsed = false; }
+        syncBrowserReturnSidebar();
+        renderToolStrip();
+        return;
+      }
+      if (wasCollapsed) toggleSidebar(false);
+      if (sideCollapsed || activeTool !== 'study') setToolState('study');
+      return;
+    }
+    if (spaceMode === 'study' && DEV_SPACE_TOOLS.has(name)) {
+      void leaveStudySpace({ targetTool: name });
+      return;
+    }
     const mainOnly = MAIN_ONLY_TOOLS.includes(name);
     const pureSide = PURE_SIDE_TOOLS.includes(name);
     const wasCollapsed = document.body.classList.contains('sidebar-collapsed');
@@ -358,6 +384,26 @@ const App = (() => {
   // 非切换语义：快捷键始终「显示」该工具窗口（PyCharm Alt+N 习惯，不因已激活而收起）
   function showTool(name, { preserveSidebar = false, auto = false } = {}) {
     if (!ALL_TOOLS.includes(name)) return;
+    if (name === 'study') {
+      if (spaceMode !== 'study') { void enterStudySpace(); return; }
+      if (MAIN_ONLY_TOOLS.includes(activeTool) && !isMainToolActuallyOpen(activeTool)) activeTool = null;
+      if (isMainOnlyActive()) {
+        exitBrowserOverlayModes();
+        if (!preserveSidebar && document.body.classList.contains('sidebar-collapsed')) toggleSidebar(false);
+        sideTool = 'study';
+        if (!preserveSidebar) sideCollapsed = false;
+        syncBrowserReturnSidebar();
+        renderToolStrip();
+        return;
+      }
+      if (!preserveSidebar && document.body.classList.contains('sidebar-collapsed')) toggleSidebar(false);
+      if (activeTool !== 'study' || (!preserveSidebar && sideCollapsed)) setToolState('study', { preserveSidebar });
+      return;
+    }
+    if (spaceMode === 'study' && DEV_SPACE_TOOLS.has(name)) {
+      void leaveStudySpace({ targetTool: name });
+      return;
+    }
     const keepSessions = auto && name !== 'sessions' && isSessionsSidebarActive();
     if (keepSessions && name !== 'browser') return;
     if (MAIN_ONLY_TOOLS.includes(activeTool) && !isMainToolActuallyOpen(activeTool)) activeTool = null;
@@ -429,7 +475,7 @@ const App = (() => {
     setEditorCollapsed(false);
     if (activeTool === 'browser' || activeTool === 'log' || activeTool === 'quick-launch' || activeTool === 'bookshelf' || activeTool === 'remote' || activeTool === 'clipboard') {
       applyToolChange(activeTool, null);
-      activeTool = null;
+      activeTool = spaceMode === 'study' ? 'study' : null;
       renderToolStrip();
       saveToolState();
     }
@@ -438,7 +484,7 @@ const App = (() => {
   // ---------- 工具窗口状态按项目记忆（不同项目各自记住侧栏/主区工具） ----------
   const TOOL_STATE_PREFIX = 'myide-tool-state:';
   function saveToolState() {
-    if (!root) return;
+    if (!root || spaceMode === 'study') return;
     try { localStorage.setItem(TOOL_STATE_PREFIX + root, JSON.stringify({ activeTool, sideTool })); } catch {}
   }
   function restoreToolState(sessionSidebar) {
@@ -711,6 +757,10 @@ const App = (() => {
     const id = independent ? activeTool : projectContext ? 'project' : 'welcome';
     const page = { id, name: independent ? names[activeTool] : projectContext ? '项目' : '欢迎页',
       tool: activeTool || 'project', toolName: names[activeTool] || '项目', projectContext };
+    if (spaceMode === 'study') {
+      page.spaceMode = 'study';
+      page.studyActive = true;
+    }
     if (projectContext) {
       page.projectRoot = root;
       const tab = window.Viewer?.activeTab;
@@ -723,6 +773,7 @@ const App = (() => {
   // 非切换语义：直接设置（会话恢复用）
   function setTool(name) {
     if (!ALL_TOOLS.includes(name)) return;
+    if (spaceMode === 'study' && DEV_SPACE_TOOLS.has(name)) return;
     setToolState(name);
   }
 
@@ -892,8 +943,12 @@ const App = (() => {
     }
   })();
 
-  // ---------- 多项目（顶部项目栏）----------
+  // ---------- 多项目（顶部项目栏）与独立学习空间 ----------
+  const STUDY_PROJECTS_KEY = 'myide-study-projects:v1';
+  const STUDY_RECENT_KEY = 'myide-study-recent:v1';
+  const STUDY_ACTIVE_ROOT_KEY = 'myide-study-active-root:v1';
   let projects = []; // [{path}]
+  let studyProjects = []; // [{path}]
   let projDragPath = null; // 项目栏拖拽排序：dragstart 记录（dragover 中 getData 不可用）
 
   function loadProjects() {
@@ -913,7 +968,51 @@ const App = (() => {
       renderProjectBar();
     }
   }
-  function getProjects() { return projects.slice(); }
+  function loadStudyProjects() {
+    try {
+      studyProjects = JSON.parse(localStorage.getItem(STUDY_PROJECTS_KEY) || '[]')
+        .filter((x) => x && typeof x.path === 'string' && x.path);
+    } catch { studyProjects = []; }
+  }
+  function saveStudyProjects() {
+    try { localStorage.setItem(STUDY_PROJECTS_KEY, JSON.stringify(studyProjects)); } catch {}
+  }
+  function addStudyProject(p) {
+    if (!p) return;
+    if (!studyProjects.some((x) => projectPathKey(x.path) === projectPathKey(p))) {
+      studyProjects.push({ path: p });
+      saveStudyProjects();
+      if (spaceMode === 'study') renderProjectBar();
+    }
+  }
+  function loadStudyActiveRoot() {
+    try { return String(localStorage.getItem(STUDY_ACTIVE_ROOT_KEY) || '').trim(); }
+    catch { return ''; }
+  }
+  function saveStudyActiveRoot(p) {
+    try { localStorage.setItem(STUDY_ACTIVE_ROOT_KEY, p ? String(p) : ''); } catch {}
+  }
+  function recentStudyProjects() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STUDY_RECENT_KEY) || '[]');
+      return Array.isArray(saved) ? [...new Set(saved.filter((p) => typeof p === 'string' && p))] : [];
+    } catch { return []; }
+  }
+  function pushStudyRecent(p) {
+    if (!p) return;
+    try {
+      const key = projectPathKey(p);
+      const r = recentStudyProjects().filter((x) => projectPathKey(x) !== key);
+      r.unshift(p);
+      localStorage.setItem(STUDY_RECENT_KEY, JSON.stringify(r.slice(0, 8)));
+    } catch {}
+  }
+  function knownStudyProjects() {
+    const opened = studyProjects.map((p) => p.path);
+    return dedupeProjectPaths([...recentStudyProjects(), ...opened], opened);
+  }
+  function getProjects() { return (spaceMode === 'study' ? studyProjects : projects).slice(); }
+  function getStudyProjects() { return studyProjects.slice(); }
 
   // 最近打开历史（独立于 projects：关掉全部项目后空状态仍可一键重开）
   // 注意：键不能叫 myide-recent —— viewer.js 已用它存最近文件（{path,ts} 对象数组）
@@ -939,9 +1038,12 @@ const App = (() => {
     }
     return result;
   }
-  function knownProjects() {
+  function knownDevProjects() {
     const opened = projects.map(p => p.path);
     return dedupeProjectPaths([...recentProjects(), ...opened], opened);
+  }
+  function knownProjects() {
+    return spaceMode === 'study' ? knownStudyProjects() : knownDevProjects();
   }
   function projectLabel(p, paths = knownProjects()) {
     const parts = value => String(value || '').replace(/\\/g, '/').replace(/\/+$/, '').split('/');
@@ -972,8 +1074,9 @@ const App = (() => {
     const box = document.getElementById('empty-recent');
     if (!box) return;
     box.innerHTML = '';
+    const isStudy = spaceMode === 'study';
     // 项目栏的顺序由用户拖动决定；不能让这个顺序冒充最近访问的先后。
-    const shown = knownProjects();
+    const shown = isStudy ? knownStudyProjects() : knownDevProjects();
     const openMenu = (anchorEl) => {
       const anchor = anchorEl || document.querySelector('#project-bar .proj-btn');
       if (anchor) showProjMenu(anchor, true);
@@ -982,7 +1085,7 @@ const App = (() => {
     const head = document.createElement('div');
     head.className = 'empty-list-head';
     const t = document.createElement('span');
-    t.textContent = '最近项目';
+    t.textContent = isStudy ? '最近学习目录' : '最近项目';
     const line = document.createElement('span');
     line.className = 'empty-list-line';
     head.appendChild(t);
@@ -992,7 +1095,7 @@ const App = (() => {
       all.type = 'button';
       all.className = 'empty-list-all';
       all.textContent = '全部 ' + shown.length;
-      all.title = '查看已打开 / 最近打开的全部项目';
+      all.title = isStudy ? '查看已添加 / 最近打开的学习目录' : '查看已打开 / 最近打开的全部项目';
       all.onclick = event => { event.stopPropagation(); openMenu(all); };
       head.appendChild(all);
     }
@@ -1000,7 +1103,7 @@ const App = (() => {
     if (!shown.length) {
       const none = document.createElement('div');
       none.className = 'empty-list-none';
-      none.textContent = '还没有打开过项目 · 也可以把文件夹拖进窗口';
+      none.textContent = isStudy ? '尚未绑定学习目录 · 可先在左侧看视频，或点击下方打开/新建学习目录' : '还没有打开过项目 · 也可以把文件夹拖进窗口';
       box.appendChild(none);
       return;
     }
@@ -1020,7 +1123,7 @@ const App = (() => {
       dir.textContent = pr.replace(/[\\/][^\\/]*$/, '') || pr; // 父目录（超长自动省略）
       row.appendChild(nm);
       row.appendChild(dir);
-      row.onclick = () => openProject(pr);
+      row.onclick = () => (isStudy ? openStudyProject(pr) : openProject(pr));
       list.appendChild(row);
     }
     box.appendChild(list);
@@ -1049,8 +1152,11 @@ const App = (() => {
     clearTimeout(projMenuTimer);
     if (projectMenuCurrent(projMenuState)) { if (focusInput) projMenuState.input.focus(); return; }
     projMenuState?.cleanup?.(); projMenuState = null;
+    const isStudy = spaceMode === 'study';
     const menu = document.getElementById('ctx-menu'); menu.replaceChildren(); menu.classList.add('project-picker');
-    const input = document.createElement('input'); input.id = 'project-filter'; input.type = 'search'; input.placeholder = '搜索项目或路径…'; input.setAttribute('aria-label', '搜索全部项目');
+    const input = document.createElement('input'); input.id = 'project-filter'; input.type = 'search';
+    input.placeholder = isStudy ? '搜索学习目录或路径…' : '搜索项目或路径…';
+    input.setAttribute('aria-label', isStudy ? '搜索全部学习目录' : '搜索全部项目');
     const search = document.createElement('div'); search.className = 'project-picker-search';
     search.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5l3 3"/></svg>'; search.append(input);
     const status = document.createElement('p'); status.className = 'project-picker-status'; status.setAttribute('role', 'status');
@@ -1082,8 +1188,13 @@ const App = (() => {
       button.onclick = run;
       actions.append(button);
     };
-    action('打开项目…', async () => { closeProjMenuNow(); if (await openFolder()) onOpened?.(); }, ACTION_ICONS.open, 'primary');
-    action('新建项目…', async () => { closeProjMenuNow(true); if (await createProject()) onOpened?.(); }, ACTION_ICONS.create);
+    if (isStudy) {
+      action('打开学习目录…', async () => { closeProjMenuNow(); if (await openStudyFolder()) onOpened?.(); }, ACTION_ICONS.open, 'primary');
+      action('新建学习目录…', async () => { closeProjMenuNow(true); if (await createStudyProject()) onOpened?.(); }, ACTION_ICONS.create);
+    } else {
+      action('打开项目…', async () => { closeProjMenuNow(); if (await openFolder()) onOpened?.(); }, ACTION_ICONS.open, 'primary');
+      action('新建项目…', async () => { closeProjMenuNow(true); if (await createProject()) onOpened?.(); }, ACTION_ICONS.create);
+    }
     function markSelection(scroll = false) {
       for (const button of list.querySelectorAll('[data-project-open]')) {
         const selected = button.dataset.projectOpen === state.selected;
@@ -1099,16 +1210,16 @@ const App = (() => {
       list.querySelectorAll('button').forEach(button => { if (button.dataset.projectOpen) button.setAttribute('aria-disabled', 'true'); else button.disabled = true; });
       let failureMessage = '';
       try {
-        const opened = await openProject(p);
+        const opened = await (isStudy ? openStudyProject(p) : openProject(p));
         if (!projectMenuCurrent(state)) return;
         if (opened) {
           closeProjMenuNow();
           if (onOpened) onOpened();
           else document.querySelector('#project-bar .proj-btn.active')?.focus();
         } else {
-          failureMessage = '未切换项目：原项目和标签已保留';
+          failureMessage = isStudy ? '未切换学习目录：原目录和标签已保留' : '未切换项目：原项目和标签已保留';
         }
-      } catch { failureMessage = '未切换项目：原项目和标签已保留'; /* 项目队列已经汇报错误。 */ }
+      } catch { failureMessage = isStudy ? '未切换学习目录：原目录和标签已保留' : '未切换项目：原项目和标签已保留'; /* 项目队列已经汇报错误。 */ }
       finally {
         state.busy = false;
         if (projectMenuCurrent(state)) {
@@ -1122,7 +1233,8 @@ const App = (() => {
       }
     }
     function projectResultCount(query, count) {
-      return query.trim() ? count + ' 个匹配项目' : count + ' 个项目 · 按名称或路径搜索';
+      const noun = isStudy ? '个学习目录' : '个项目';
+      return query.trim() ? count + ' 个匹配项' : count + ' ' + noun + ' · 按名称或路径搜索';
     }
     function makeRowAction(icon, label, title, onClick, extraClass = '') {
       const btn = document.createElement('button');
@@ -1141,7 +1253,9 @@ const App = (() => {
     function render() {
       if (state.busy) return;
       list.replaceChildren(); const needle = input.value.trim().toLocaleLowerCase().replace(/\\/g, '/');
-      const all = knownProjects(), opened = projects.map(p => p.path), openedKeys = new Set(opened.map(projectPathKey)), rootKey = projectPathKey(root);
+      const curList = isStudy ? studyProjects : projects;
+      const all = isStudy ? knownStudyProjects() : knownDevProjects();
+      const opened = curList.map(p => p.path), openedKeys = new Set(opened.map(projectPathKey)), rootKey = projectPathKey(root);
       const matched = all.filter(p => !needle || p.toLocaleLowerCase().replace(/\\/g, '/').includes(needle));
       state.paths = [...opened.filter(p => matched.includes(p)), ...matched.filter(p => !openedKeys.has(projectPathKey(p)))];
       if (!state.paths.includes(state.selected)) state.selected = state.paths[0] || null;
@@ -1160,21 +1274,25 @@ const App = (() => {
           button.append(dotSlot, name); button.onclick = () => accept(p); button.onfocus = () => { state.selected = p; markSelection(); };
           const rowActions = document.createElement('span'); rowActions.className = 'project-picker-row-actions';
           rowActions.append(
-            makeRowAction(ACTION_ICONS.copy, '复制项目路径', '复制项目路径：' + p, async () => {
+            makeRowAction(ACTION_ICONS.copy, '复制路径', '复制路径：' + p, async () => {
               try {
                 await navigator.clipboard.writeText(p);
                 if (projectMenuCurrent(state)) setStatus('已复制路径：' + label, { visible: true });
               } catch {
                 if (projectMenuCurrent(state)) {
-                  setStatus('复制项目路径失败：' + p, { visible: true, error: true });
-                  MI.toast('复制项目路径失败：' + p, 'err');
+                  setStatus('复制路径失败：' + p, { visible: true, error: true });
+                  MI.toast('复制路径失败：' + p, 'err');
                 }
               }
             }),
             makeRowAction(ACTION_ICONS.explorer, '在资源管理器中显示', '在资源管理器中显示：' + p, () => window.myIDE.shell.showInFolder(p))
           );
           if (isOpened) {
-            rowActions.append(makeRowAction(ACTION_ICONS.close, '关闭项目', '关闭项目：' + label, () => { closeProjMenuNow(); removeProject(p); }, 'proj-item-x'));
+            rowActions.append(makeRowAction(ACTION_ICONS.close, isStudy ? '移除学习目录' : '关闭项目', (isStudy ? '移除学习目录：' : '关闭项目：') + label, () => {
+              closeProjMenuNow();
+              if (isStudy) removeStudyProject(p);
+              else removeProject(p);
+            }, 'proj-item-x'));
           }
           row.append(button, rowActions);
           list.append(row);
@@ -1193,7 +1311,7 @@ const App = (() => {
         appendRows(recentList, true);
       }
       if (!matched.length) {
-        const empty = document.createElement('p'); empty.className = 'project-picker-empty'; empty.textContent = needle ? '没有匹配项目' : '暂无项目，可先打开文件夹。';
+        const empty = document.createElement('p'); empty.className = 'project-picker-empty'; empty.textContent = needle ? '没有匹配项目' : (isStudy ? '暂无学习目录，可先打开或新建文件夹。' : '暂无项目，可先打开文件夹。');
         const clear = document.createElement('button'); clear.type = 'button'; clear.textContent = '清空搜索';
         // 清空会移除当前按钮；树的共享菜单外部点击监听不能将这个旧目标误判为外部。
         clear.onclick = event => { event.stopPropagation(); input.value = ''; render(); input.focus(); }; empty.append(clear); list.append(empty);
@@ -1291,7 +1409,19 @@ const App = (() => {
   // 为什么平铺、而不是收成一个「当前项目 ▾」：这排按钮的用途就是**一眼看到、一下点过去**。
   // 收成一个当前项目名之后，"我是谁"留下了、"切到别处"的能力没了 —— 那是砍功能换整洁。
   // 项目多了横向滚动（滚轮 / 右端淡出提示），顺序可拖拽调整。
+  function syncSpaceChrome() {
+    const isStudy = spaceMode === 'study';
+    const badge = document.getElementById('space-mode-badge');
+    if (badge) badge.hidden = !isStudy;
+    const leaveBtn = document.getElementById('btn-leave-study');
+    if (leaveBtn) leaveBtn.hidden = !isStudy;
+    const bar = document.getElementById('project-bar');
+    if (bar) bar.title = isStudy ? '已打开的学习目录，点击切换' : '已打开的项目，点击切换';
+    syncActionButtonsRef?.();
+  }
+
   function renderProjectBar() {
+    syncSpaceChrome();
     const bar = document.getElementById('project-bar');
     if (!bar) return;
     const wrap = bar.parentElement; // #project-bar-wrap
@@ -1301,6 +1431,90 @@ const App = (() => {
     if (wrap) {
       const stale = wrap.querySelector('.proj-all');
       if (stale) stale.remove();
+    }
+    if (spaceMode === 'study') {
+      const knownStudy = knownStudyProjects();
+      if (wrap && (studyProjects.length > 0 || knownStudy.length > 0)) {
+        const all = document.createElement('button');
+        all.type = 'button';
+        all.className = 'proj-all';
+        all.innerHTML = PROJ_LIST_IC + '<span class="proj-all-n">' + studyProjects.length + '</span>';
+        const curName = root ? (root.split(/[\\/]/).pop() || root) : '未选目录';
+        all.title = '全部学习目录（已添加 ' + studyProjects.length + ' 个，当前：' + curName + '）\n点击或移入：快速切换 / 重新打开最近学习目录';
+        all.onmouseenter = () => showProjMenu(all);
+        all.onmouseleave = hideProjMenu;
+        all.setAttribute('aria-label', '全部学习目录：搜索与切换');
+        all.onclick = (e) => { e.stopPropagation(); showProjMenu(all, true); };
+        wrap.insertBefore(all, bar);
+      }
+      for (const pr of studyProjects) {
+        const btn = document.createElement('button');
+        const isAct = !!root && projectPathKey(pr.path) === projectPathKey(root);
+        btn.className = 'proj-btn' + (isAct ? ' active' : '');
+        btn.title = pr.path;
+        btn.dataset.path = pr.path;
+        const nm = document.createElement('span');
+        nm.textContent = projectLabel(pr.path, knownStudy);
+        btn.appendChild(nm);
+        const x = document.createElement('span');
+        x.className = 'proj-close';
+        x.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>';
+        x.setAttribute('aria-label', '移除学习目录');
+        x.title = '移除学习目录';
+        x.onclick = (e) => { e.stopPropagation(); void removeStudyProject(pr.path); };
+        btn.appendChild(x);
+        btn.onclick = () => { void openStudyProject(pr.path); };
+        btn.oncontextmenu = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          closeProjMenuNow();
+          const menu = document.getElementById('ctx-menu');
+          menu.innerHTML = '';
+          const mk = (label, fn, danger) => {
+            const d = document.createElement('div');
+            d.className = 'ctx-item' + (danger ? ' danger' : '');
+            d.textContent = label;
+            d.onclick = () => { menu.classList.add('hidden'); fn(); };
+            menu.appendChild(d);
+          };
+          if (!isAct) mk('📂 打开此学习目录', () => { void openStudyProject(pr.path); });
+          mk('📋 复制完整路径', () => { navigator.clipboard.writeText(pr.path); });
+          mk('🗂 在资源管理器中显示', () => window.myIDE.shell.showInFolder(pr.path));
+          mk('✕ 从学习栏移除' + (isAct ? '（当前）' : ''), () => { void removeStudyProject(pr.path); }, true);
+          menu.classList.remove('hidden');
+          const mw = menu.offsetWidth, mh = menu.offsetHeight;
+          menu.style.left = Math.min(e.clientX, window.innerWidth - mw - 8) + 'px';
+          menu.style.top = Math.min(e.clientY, window.innerHeight - mh - 8) + 'px';
+        };
+        bar.appendChild(btn);
+      }
+      const noneBtn = document.createElement('button');
+      noneBtn.type = 'button';
+      noneBtn.className = 'proj-btn study-none-btn' + (!root ? ' active' : '');
+      noneBtn.title = '仅看视频（不绑定本地学习目录）';
+      noneBtn.textContent = '未选目录（仅视频）';
+      noneBtn.onclick = () => { void clearStudyProject(); };
+      bar.appendChild(noneBtn);
+
+      const newBtn = document.createElement('button');
+      newBtn.type = 'button';
+      newBtn.className = 'proj-btn study-create-btn';
+      newBtn.title = '新建学习目录';
+      newBtn.textContent = '+ 新建';
+      newBtn.onclick = () => { void createStudyProject(); };
+      bar.appendChild(newBtn);
+
+      const act = bar.querySelector('.proj-btn.active');
+      if (act) {
+        const br = bar.getBoundingClientRect();
+        const ar = act.getBoundingClientRect();
+        const relLeft = ar.left - br.left;
+        const overflowRight = relLeft + ar.width - bar.clientWidth;
+        if (relLeft < -1) bar.scrollLeft = Math.max(0, bar.scrollLeft + relLeft);
+        else if (overflowRight > 1) bar.scrollLeft += overflowRight;
+      }
+      updateProjBarOverflow();
+      return;
     }
     if (!projects.length || !wrap) { updateProjBarOverflow(); return; }
     const all = document.createElement('button');
@@ -1446,28 +1660,297 @@ const App = (() => {
   function openProject(p, refreshCurrent = false) {
     projectIntent++;
     return queueProjectChange(async () => {
-      if (p === root && !refreshCurrent) return true;
+      if (spaceMode !== 'study' && p === root && !refreshCurrent) return true;
       if (!await projectAvailable(p)) return false;
       if (!await saveBeforeLeaving()) return false;
       // 保存可能等待很久；目录在这期间失效时，仍不能先清空旧标签。
       if (!await projectAvailable(p)) return false;
-      if(!saveProjectState())return false; // 保存失败时保留当前视图，不能先关标签再离开。
-      const sessionSidebar = root || sideTool === 'sessions' ? { selected: getSidePanelTool() === 'sessions', collapsed: sideCollapsed } : null;
+      if ((spaceMode !== 'study' || root) && !saveProjectState()) return false; // 保存失败时保留当前视图，不能先关标签再离开。
+      const wasStudy = spaceMode === 'study';
+      const prevTool = activeTool;
+      if (wasStudy) {
+        try { await window.StudyPanel?.flushPersistence?.(); } catch {}
+        spaceMode = 'dev';
+        delete document.body.dataset.appSpace;
+        browserReturn = null;
+        if (prevTool === 'browser' && window.BrowserPanel?.visible) BrowserPanel.hide();
+      }
+      const sessionSidebar = !wasStudy && (root || sideTool === 'sessions')
+        ? { selected: getSidePanelTool() === 'sessions', collapsed: sideCollapsed }
+        : null;
       window.AiPanel?.beforeProjectChange?.(p);
-      if (p !== root) Viewer.closeAll();
-      await activateProject(p, sessionSidebar);
+      if (wasStudy || p !== root) Viewer.closeAll();
+      await activateProject(p, sessionSidebar, { skipStudySync: wasStudy });
       return true;
     });
   }
 
+  async function applyStudyRoot(nextPath, { reloadSession = true, reloadStudy = true } = {}) {
+    const clean = nextPath ? String(nextPath) : '';
+    studyRoot = clean;
+    saveStudyActiveRoot(clean);
+    root = clean || null;
+    MI.activeRoot = root;
+    window.Bookshelf?.projectChanged?.();
+    window.BrowserPanel?.setProject?.(root);
+    Viewer.syncEmptyState?.();
+    NavigationHistory.reset(root);
+    window.Shortcuts?.invalidateContext?.();
+    if (window.MdEditor?.invalidateWikiIndex) MdEditor.invalidateWikiIndex();
+
+    if (root) {
+      addStudyProject(root);
+      pushStudyRecent(root);
+      if (reloadSession) await Session.restore();
+      activeTool = isMainOnlyActive() ? activeTool : 'study';
+      sideTool = 'study';
+      sideCollapsed = false;
+      try { await window.myIDE.fs.watch?.(root); } catch {}
+    } else {
+      activeTool = isMainOnlyActive() ? activeTool : 'study';
+      sideTool = 'study';
+      sideCollapsed = false;
+    }
+    window.AiPanel?.onEditorProjectChange?.();
+    if (reloadStudy) await window.StudyPanel?.onStudyScopeChange?.(root || '');
+    renderProjectBar();
+    renderToolStrip();
+    renderEmptyRecent();
+  }
+
+  function enterStudySpace() {
+    projectIntent++;
+    return queueProjectChange(async () => {
+      if (spaceMode === 'study') {
+        if (document.body.classList.contains('sidebar-collapsed')) toggleSidebar(false);
+        sideTool = 'study';
+        sideCollapsed = false;
+        if (!isMainOnlyActive()) activeTool = 'study';
+        renderProjectBar();
+        renderToolStrip();
+        return true;
+      }
+      if (!await saveBeforeLeaving()) return false;
+      if (root && !saveProjectState()) return false;
+      lastDevSnapshot = {
+        root,
+        activeTool,
+        sideTool,
+        sideCollapsed,
+      };
+      const prevTool = activeTool;
+      let nextStudyRoot = loadStudyActiveRoot();
+      if (nextStudyRoot) {
+        try {
+          const check = await window.myIDE.fs.inspectDirectory(nextStudyRoot);
+          if (!check?.ok) nextStudyRoot = '';
+        } catch { nextStudyRoot = ''; }
+      }
+      window.AiPanel?.beforeProjectChange?.(nextStudyRoot || '');
+      Viewer.closeAll();
+      if (prevTool && prevTool !== 'study') applyToolChange(prevTool, 'study');
+      spaceMode = 'study';
+      document.body.dataset.appSpace = 'study';
+      if (document.body.classList.contains('sidebar-collapsed')) {
+        document.body.classList.remove('sidebar-collapsed');
+      }
+      browserReturn = null;
+      activeTool = 'study';
+      sideTool = 'study';
+      sideCollapsed = false;
+      await applyStudyRoot(nextStudyRoot, { reloadSession: true, reloadStudy: true });
+      return true;
+    });
+  }
+
+  function leaveStudySpace({ targetTool = null } = {}) {
+    projectIntent++;
+    return queueProjectChange(async () => {
+      if (spaceMode !== 'study') {
+        if (targetTool) showTool(targetTool);
+        return true;
+      }
+      if (!await saveBeforeLeaving()) return false;
+      if (root && !saveProjectState()) return false;
+      try { await window.StudyPanel?.flushPersistence?.(); } catch {}
+      const prevTool = activeTool;
+      if (prevTool && prevTool !== 'study') applyToolChange(prevTool, null);
+      window.AiPanel?.beforeProjectChange?.(lastDevSnapshot.root || '');
+      Viewer.closeAll();
+
+      spaceMode = 'dev';
+      delete document.body.dataset.appSpace;
+      browserReturn = null;
+
+      const devRoot = lastDevSnapshot.root;
+      let devAvailable = false;
+      if (devRoot) {
+        try {
+          const check = await window.myIDE.fs.inspectDirectory(devRoot);
+          devAvailable = !!check?.ok;
+        } catch { devAvailable = false; }
+      }
+
+      if (devAvailable) {
+        const desiredTool = targetTool || (lastDevSnapshot.activeTool !== 'study' ? lastDevSnapshot.activeTool : 'project');
+        const sessionSidebar = {
+          selected: desiredTool === 'sessions',
+          collapsed: targetTool ? false : !!lastDevSnapshot.sideCollapsed,
+        };
+        await activateProject(devRoot, sessionSidebar, { skipStudySync: true });
+        if (targetTool) {
+          showTool(targetTool);
+        } else {
+          const snapTool = lastDevSnapshot.activeTool;
+          const snapSide = lastDevSnapshot.sideTool || 'project';
+          if (snapTool && ALL_TOOLS.includes(snapTool) && snapTool !== 'study') {
+            activeTool = snapTool;
+            sideTool = SIDE_TOOLS.includes(snapSide) && snapSide !== 'study' ? snapSide : 'project';
+            sideCollapsed = !!lastDevSnapshot.sideCollapsed;
+          } else {
+            activeTool = 'project';
+            sideTool = 'project';
+            sideCollapsed = false;
+          }
+          applyToolChange(null, activeTool, true);
+          renderToolStrip();
+        }
+      } else {
+        root = null;
+        MI.activeRoot = null;
+        window.Bookshelf?.projectChanged?.();
+        window.BrowserPanel?.setProject?.(null);
+        Viewer.syncEmptyState?.();
+        Tree.setRoot(null);
+        NavigationHistory.reset(null);
+        GitPanel.rootDir = null;
+        if (window.GitLog) GitLog.setRoot(null);
+        GitPanel.refresh();
+        window.AiPanel?.onEditorProjectChange?.();
+        await rememberActiveProject(null);
+        const fallbackTool = targetTool || (lastDevSnapshot.activeTool !== 'study' ? lastDevSnapshot.activeTool : 'project');
+        activeTool = fallbackTool || 'project';
+        sideTool = fallbackTool && SIDE_TOOLS.includes(fallbackTool) ? fallbackTool : (lastDevSnapshot.sideTool !== 'study' ? lastDevSnapshot.sideTool : 'project');
+        sideCollapsed = targetTool ? false : !!lastDevSnapshot.sideCollapsed;
+        if (targetTool) showTool(targetTool);
+        else {
+          applyToolChange(null, activeTool, true);
+          renderToolStrip();
+        }
+      }
+      renderProjectBar();
+      renderEmptyRecent();
+      return true;
+    });
+  }
+
+  function openStudyProject(p, refreshCurrent = false) {
+    if (!p) return Promise.resolve(false);
+    projectIntent++;
+    return queueProjectChange(async () => {
+      if (spaceMode === 'study' && projectPathKey(p) === projectPathKey(root) && !refreshCurrent) return true;
+      if (!await projectAvailable(p)) return false;
+      if (!await saveBeforeLeaving()) return false;
+      if (!await projectAvailable(p)) return false;
+      if (root && !saveProjectState()) return false;
+      if (spaceMode !== 'study') {
+        lastDevSnapshot = { root, activeTool, sideTool, sideCollapsed };
+        const prevTool = activeTool;
+        if (prevTool && prevTool !== 'study') applyToolChange(prevTool, 'study');
+        spaceMode = 'study';
+        document.body.dataset.appSpace = 'study';
+        browserReturn = null;
+      }
+      window.AiPanel?.beforeProjectChange?.(p);
+      Viewer.closeAll();
+      await applyStudyRoot(p, { reloadSession: true, reloadStudy: true });
+      return true;
+    });
+  }
+
+  function clearStudyProject() {
+    projectIntent++;
+    return queueProjectChange(async () => {
+      if (spaceMode !== 'study') return false;
+      if (!root) return true;
+      if (!await saveBeforeLeaving()) return false;
+      if (!saveProjectState()) return false;
+      window.AiPanel?.beforeProjectChange?.('');
+      Viewer.closeAll();
+      await applyStudyRoot('', { reloadSession: false, reloadStudy: true });
+      return true;
+    });
+  }
+
+  function removeStudyProject(prPath) {
+    projectIntent++;
+    return queueProjectChange(async () => {
+      const targetKey = projectPathKey(prPath);
+      const remaining = studyProjects.filter((p) => projectPathKey(p.path) !== targetKey);
+      if (root && projectPathKey(root) === targetKey) {
+        const next = remaining[0] || null;
+        if (next && !await projectAvailable(next.path)) return false;
+        if (!await saveBeforeLeaving()) return false;
+        if (next && !await projectAvailable(next.path)) return false;
+        if (!saveProjectState()) return false;
+        window.AiPanel?.beforeProjectChange?.(next?.path || '');
+        Viewer.closeAll();
+        studyProjects = remaining;
+        saveStudyProjects();
+        await applyStudyRoot(next ? next.path : '', { reloadSession: !!next, reloadStudy: true });
+        return true;
+      }
+      studyProjects = remaining;
+      saveStudyProjects();
+      if (spaceMode === 'study') renderProjectBar();
+      renderEmptyRecent();
+      return true;
+    });
+  }
+
+  async function openStudyFolder() {
+    const p = await window.myIDE.fs.openFolder();
+    return p ? openStudyProject(p) : false;
+  }
+
+  let creatingStudyProject = false;
+  async function createStudyProject() {
+    if (creatingStudyProject) return false;
+    creatingStudyProject = true;
+    try {
+      const parent = await window.myIDE.fs.openFolder('new-study-parent');
+      if (!parent) return false;
+      const name = (await Modal.prompt('新建学习目录', '目录名称', ''))?.trim();
+      if (!name) return false;
+
+      const create = () => window.myIDE.fs.createItem(parent, parent, name, 'dir');
+      const result = await (window.PathProgress ? PathProgress.track(create) : create());
+      if (!result?.ok) {
+        throw Error((result?.error || '无法创建目录') +
+          (result?.pendingPath ? '；临时项已保留：' + result.pendingPath : ''));
+      }
+      try {
+        if (await openStudyProject(result.path)) return true;
+      } catch {}
+      MI.toast('学习目录已创建于 ' + result.path, 'ok');
+    } catch (error) {
+      MI.toast('新建学习目录失败：' + (error?.message || error), 'err');
+    } finally {
+      creatingStudyProject = false;
+    }
+    return false;
+  }
+
   // ---------- 打开文件夹 ----------
   async function openFolder() {
+    if (spaceMode === 'study') return openStudyFolder();
     const p = await window.myIDE.fs.openFolder();
     return p ? openProject(p) : false;
   }
 
   let creatingProject = false;
   async function createProject() {
+    if (spaceMode === 'study') return createStudyProject();
     if (creatingProject) return false;
     creatingProject = true;
     try {
@@ -1507,12 +1990,12 @@ const App = (() => {
   }
   // 内部显式setRoot也用于刷新当前项目；保留刷新语义，但仍先保护正文和检查目录。
   function setRoot(p) { return openProject(p, true); }
-  async function activateProject(p, sessionSidebar) {
+  async function activateProject(p, sessionSidebar, { skipStudySync = false } = {}) {
     const t0 = performance.now();
     root = p;
     window.Bookshelf?.projectChanged?.();
     window.BrowserPanel?.setProject?.(p);
-    window.StudyPanel?.onProjectChange?.(p);
+    if (!skipStudySync) window.StudyPanel?.onProjectChange?.(p);
     Viewer.syncEmptyState?.();
     MI.activeRoot = p;
     MI.log('INFO', 'app', '打开项目: ' + p);
@@ -1544,6 +2027,12 @@ const App = (() => {
   // ---------- 刷新 ----------
   async function refreshAll() {
     if (!root) return;
+    if (spaceMode === 'study') {
+      await window.StudyPanel?.refreshFileTree?.();
+      QuickOpen.invalidate();
+      if (window.MdEditor && MdEditor.invalidateWikiIndex) MdEditor.invalidateWikiIndex();
+      return;
+    }
     Tree.refresh();
     QuickOpen.invalidate();
     if (window.MdEditor && MdEditor.invalidateWikiIndex) MdEditor.invalidateWikiIndex();
@@ -1766,9 +2255,17 @@ const App = (() => {
       const bindings = new Map(Shortcuts.bindings().map(binding => [binding.id, binding]));
       for (const [buttonId, actionId] of Object.entries(actionButtons)) {
         const button = document.getElementById(buttonId), binding = bindings.get(actionId);
-        if (button && binding) button.title = binding.desc + '（' + (binding.effectiveCombos.length ? binding.effectiveCombos.join(' / ') : '未设置快捷键') + '）';
+        if (button && binding) {
+          const isOpenBtn = actionId === 'open-folder';
+          const desc = (isOpenBtn && spaceMode === 'study') ? '打开学习目录' : binding.desc;
+          button.title = desc + '（' + (binding.effectiveCombos.length ? binding.effectiveCombos.join(' / ') : '未设置快捷键') + '）';
+          if (isOpenBtn) button.setAttribute('aria-label', spaceMode === 'study' ? '打开学习目录' : '打开项目');
+        }
       }
     };
+    syncActionButtonsRef = syncActionButtons;
+    const leaveStudyBtn = document.getElementById('btn-leave-study');
+    if (leaveStudyBtn) leaveStudyBtn.onclick = () => { void leaveStudySpace(); };
     for (const [buttonId, actionId] of Object.entries(actionButtons)) document.getElementById(buttonId).onclick = () => {
       Shortcuts.execute(actionId).then(result => { if (result.disabled) MI.toast(result.error, 'err'); });
     };
@@ -1806,6 +2303,8 @@ const App = (() => {
     document.getElementById('tool-bookshelf').onclick = () => switchTool('bookshelf');
     if (window.GitLog) document.getElementById('tool-log').onclick = () => switchTool('log');
     if (window.BrowserPanel) { BrowserPanel.init(); document.getElementById('tool-browser').onclick = () => switchTool('browser'); }
+    loadStudyProjects();
+    studyRoot = loadStudyActiveRoot();
     if (window.StudyPanel) { StudyPanel.init(); const sb = document.getElementById('tool-study'); if (sb) sb.onclick = () => switchTool('study'); }
     if (window.DbPanel) { DbPanel.init(); document.getElementById('tool-db').onclick = () => switchTool('db'); }
     if (window.RemotePanel) { RemotePanel.init(); document.getElementById('tool-remote').onclick = () => switchTool('remote'); }
@@ -1860,12 +2359,14 @@ const App = (() => {
     const startupIntent = projectIntent;
     MI.loadPlugins().then(async () => {
       const last = await window.myIDE.fs.getRecent();
-      if (last && !root && projectIntent === startupIntent) await setRoot(last);
+      if (last && !root && spaceMode === 'dev' && projectIntent === startupIntent) await setRoot(last);
     });
   }
 
   return {
     init, openFolder, createProject, setRoot, openProject, removeProject, refreshAll, refreshGit, refreshOutline,
+    openStudyFolder, createStudyProject, openStudyProject, removeStudyProject, clearStudyProject, enterStudySpace, leaveStudySpace,
+    getSpaceMode: () => spaceMode, getStudyRoot: () => studyRoot, getStudyProjects,
     switchTool, showTool, hideSideTool, closeBrowser, getTool, isSidePanelVisible, getPageContext, setTool, backToEditor, setEditorCollapsed, setEditorFullscreen, toggleEditorFullscreen, isEditorFullscreen, syncEditorFullscreenButtons, updateStatusbar, getProjects, knownProjects, toggleSidebar, toggleRightSidebar, showAi, toggleAi, setAiOpen, renderToolStrip, showProjMenu, resetCtxMenu, openProject, LAYOUT, WORKBENCH_LAYOUTS, getWorkbenchLayout, setWorkbenchLayout, resizeColumn, saveColumnWidths,
     get root() { return root; },
     fitName, ftIcon, dirIcon,
