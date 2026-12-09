@@ -34,6 +34,15 @@ const BrowserPanel = (() => {
   const IC_SYSTEM = IC('<rect x="2.3" y="3" width="11.4" height="7.6" rx="1.3"/><path d="M6.2 13.4h3.6M8 10.6v2.8"/>');
   const IC_VTABS_EXPAND = IC('<rect x="2" y="2.6" width="12" height="10.8" rx="1.4"/><path d="M5.6 2.6v10.8M8.4 6.2L10.4 8 8.4 9.8"/>');
   const IC_VTABS_COLLAPSE = IC('<rect x="2" y="2.6" width="12" height="10.8" rx="1.4"/><path d="M5.6 2.6v10.8M10.4 6.2L8.4 8l2 1.8"/>');
+  const IC_STAR = IC('<path d="M8 2.2l1.8 3.6 4 .6-2.9 2.8.7 4-3.6-1.9-3.6 1.9.7-4-2.9-2.8 4-.6z"/>');
+  const IC_PLUS = IC('<path d="M8 3.2v9.6M3.2 8h9.6"/>');
+  const IC_CHECK = IC('<path d="M3.2 8.2l3.1 3.1 6.5-6.6"/>');
+  const IC_SEARCH = IC('<circle cx="7" cy="7" r="4.3"/><path d="M10.2 10.2l3.3 3.3"/>');
+  const IC_MORE = IC('<circle class="fill" cx="3.5" cy="8" r="1.1"/><circle class="fill" cx="8" cy="8" r="1.1"/><circle class="fill" cx="12.5" cy="8" r="1.1"/>');
+  const IC_EDIT = IC('<path d="M11.2 2.6l2.2 2.2-7.4 7.4-2.8.6.6-2.8z"/>');
+  const IC_MOVE = IC('<path d="M2.2 4.2h4l1.1 1.4h6.5v6.8a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1z"/><path d="M6.5 9.2h3.6M8.6 7.4L10.4 9.2l-1.8 1.8"/>');
+  const IC_TRASH = IC('<path d="M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/>');
+  const IC_CURR_TAB = IC('<rect x="2.2" y="3" width="11.6" height="10" rx="1.4"/><path d="M2.2 6h11.6"/>');
 
   // ---------- 网页深色模式 ----------
   // 主进程只对原生网页视图应用偏好与强制深色，网站不支持深色时也能切换。
@@ -2015,23 +2024,141 @@ const BrowserPanel = (() => {
     if (z) z.remove();
     sbListEl.classList.remove('drop-root');
   }
+  let favFilter = '';
+  const favBadgeInfo = (title, host) => {
+    const clean = String(title || '').replace(/^\(\d+\+?\)\s*/, '').trim();
+    const pickFrom = clean || String(host || '').trim();
+    const m = /[A-Za-z0-9\u4e00-\u9fa5]/.exec(pickFrom);
+    const ch = (m ? m[0] : (pickFrom[0] || '?')).toUpperCase();
+    const seed = String(host || clean || '?');
+    let h = 0;
+    for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
+    return { ch, tone: String(h % 6) };
+  };
+  const placeMenu = (m, x, y) => {
+    m.classList.remove('hidden');
+    const mw = m.offsetWidth || 220, mh = m.offsetHeight || 160;
+    m.style.left = Math.max(8, Math.min(x, window.innerWidth - mw - 8)) + 'px';
+    m.style.top = Math.max(8, Math.min(y, window.innerHeight - mh - 8)) + 'px';
+    syncOverlay();
+  };
   function renderSidebar() {
     if (!sbListEl) return;
     ensureDefaultFavs();
-    sbListEl.innerHTML = '';
     const list = favs();
     if (!list.length) {
+      favFilter = '';
+      sbListEl.innerHTML = '';
       const d = document.createElement('div');
       d.className = 'bw-sb-none sb-empty';
       d.innerHTML = '<svg class="ic sb-empty-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.3l1.7 3.5 3.9.6-2.8 2.7.7 3.8L8 11.1l-3.5 1.8.7-3.8-2.8-2.7 3.9-.6z"/></svg><div class="sb-empty-title">暂无收藏</div><div class="sb-empty-sub">浏览网页后点击地址栏收藏按钮即可收藏</div>';
       sbListEl.appendChild(d);
       return;
     }
+    let filterWrap = sbListEl.querySelector(':scope > .bw-sb-filter');
+    let bodyHost = sbListEl.querySelector(':scope > .bw-sb-body');
+    if (!filterWrap || !bodyHost) {
+      sbListEl.innerHTML = '';
+      filterWrap = document.createElement('div');
+      filterWrap.className = 'bw-sb-filter';
+      filterWrap.innerHTML = '<span class="bw-sb-filter-ic" aria-hidden="true">' + IC_SEARCH + '</span>'
+        + '<input id="bw-sb-filter-input" class="bw-sb-filter-input" type="text" placeholder="筛选收藏…" aria-label="筛选收藏" spellcheck="false" autocomplete="off">'
+        + '<button type="button" class="bw-sb-filter-clear hidden" title="清空筛选" aria-label="清空筛选">' + IC_CLOSE + '</button>';
+      const fInput = filterWrap.querySelector('.bw-sb-filter-input');
+      const fClear = filterWrap.querySelector('.bw-sb-filter-clear');
+      fInput.value = favFilter;
+      fClear.classList.toggle('hidden', !favFilter);
+      fInput.addEventListener('input', () => {
+        favFilter = fInput.value;
+        fClear.classList.toggle('hidden', !favFilter);
+        renderSidebar();
+      });
+      fInput.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape' && favFilter) {
+          ev.stopPropagation();
+          favFilter = '';
+          fInput.value = '';
+          fClear.classList.add('hidden');
+          renderSidebar();
+        }
+      });
+      fClear.addEventListener('click', () => {
+        favFilter = '';
+        fInput.value = '';
+        fClear.classList.add('hidden');
+        renderSidebar();
+        fInput.focus();
+      });
+      bodyHost = document.createElement('div');
+      bodyHost.className = 'bw-sb-body';
+      sbListEl.append(filterWrap, bodyHost);
+    } else {
+      const fInput = filterWrap.querySelector('.bw-sb-filter-input');
+      const fClear = filterWrap.querySelector('.bw-sb-filter-clear');
+      if (fInput && document.activeElement !== fInput && fInput.value !== favFilter) fInput.value = favFilter;
+      if (fClear) fClear.classList.toggle('hidden', !favFilter);
+    }
+    bodyHost.innerHTML = '';
+
+    const qText = favFilter.trim().toLowerCase();
+    const matchFav = (f) => {
+      if (!qText) return true;
+      const hay = ((f.title || '') + ' ' + (f.url || '') + ' ' + (f.folder || '')).toLowerCase();
+      return hay.includes(qText);
+    };
+
+    const openItemMenu = (f, x, y) => {
+      const m = document.getElementById('ctx-menu');
+      window.App?.resetCtxMenu?.('bw-fav-ctx');
+      if (!window.App?.resetCtxMenu) m.className = 'bw-fav-ctx';
+      m.innerHTML = '';
+      const mk = (icon, label, fn, danger) => {
+        const d = document.createElement('div');
+        d.className = 'ctx-item bw-fav-opt' + (danger ? ' danger' : '');
+        d.innerHTML = '<span class="bw-fav-opt-ic" aria-hidden="true">' + icon + '</span><span class="bw-fav-opt-nm"></span>';
+        d.querySelector('.bw-fav-opt-nm').textContent = label;
+        d.onclick = () => { m.classList.add('hidden'); fn(); };
+        m.appendChild(d);
+      };
+      mk(IC_OPEN, '在新标签打开', () => newTab(f.url, f.title));
+      mk(IC_CURR_TAB, '在当前标签打开', () => go(f.url));
+      const sep1 = document.createElement('div');
+      sep1.className = 'ctx-sep';
+      m.appendChild(sep1);
+      mk(IC_EDIT, '重命名', async () => {
+        const name = await Modal.prompt('重命名收藏', '名称', f.title || f.url);
+        if (!name || !name.trim()) return;
+        if (!renameFav(f.url, name)) { MI.toast('名称未变化', 'err'); return; }
+        renderSidebar();
+        renderEmpty();
+        renderFavBtn();
+      });
+      mk(IC_MOVE, '移动到…', () => openFavPosMenu(f.url, x, y, true, f.title));
+      const sep2 = document.createElement('div');
+      sep2.className = 'ctx-sep';
+      m.appendChild(sep2);
+      mk(IC_TRASH, '取消收藏', () => {
+        removeFav(f.url);
+        renderSidebar();
+        renderFavBtn();
+        renderEmpty();
+      }, true);
+      placeMenu(m, x, y);
+    };
+
     const mkItem = (f) => {
       const it = document.createElement('div');
       it.className = 'bw-sb-item';
       let host = '';
       try { host = new URL(f.url).hostname.replace(/^www\./, ''); } catch {}
+      const badgeInfo = favBadgeInfo(f.title, host);
+      const badge = document.createElement('span');
+      badge.className = 'bw-sb-badge';
+      badge.dataset.tone = badgeInfo.tone;
+      badge.setAttribute('aria-hidden', 'true');
+      badge.textContent = badgeInfo.ch;
+      const info = document.createElement('div');
+      info.className = 'bw-sb-info';
       const nm = document.createElement('span');
       nm.className = 'bw-sb-nm';
       nm.textContent = f.title || f.url;
@@ -2039,11 +2166,21 @@ const BrowserPanel = (() => {
       const h = document.createElement('span');
       h.className = 'bw-sb-host';
       h.textContent = host;
-      it.appendChild(nm);
-      it.appendChild(h);
+      info.append(nm, h);
+      const more = document.createElement('button');
+      more.type = 'button';
+      more.className = 'bw-sb-more';
+      more.title = '更多操作';
+      more.setAttribute('aria-label', '更多操作');
+      more.innerHTML = IC_MORE;
+      more.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const r = more.getBoundingClientRect();
+        openItemMenu(f, r.right + 4, r.bottom + 2);
+      };
+      it.append(badge, info, more);
       // 左键：新开一个标签页，不覆盖当前正在看的页面。
-      // 原来这里是 go(f.url)，会直接把当前标签导航走 —— 用户在手头页面里查资料时
-      // 点一下收藏，正在读的那页就没了。要在当前页打开用右键菜单的第一项。
       it.onclick = () => newTab(f.url, f.title);
       // 中键也走新标签（浏览器通行习惯），并阻止中键在页面上触发滚动/自动滚动。
       it.onauxclick = (e) => { if (e.button === 1) { e.preventDefault(); newTab(f.url, f.title); } };
@@ -2051,42 +2188,9 @@ const BrowserPanel = (() => {
       it.oncontextmenu = (e) => {
         e.preventDefault();
         e.stopPropagation();
-        const m = document.getElementById('ctx-menu');
-        window.App?.resetCtxMenu?.();
-        m.innerHTML = '';
-        const mk = (label, fn, danger) => {
-          const d = document.createElement('div');
-          d.className = 'ctx-item' + (danger ? ' danger' : '');
-          d.textContent = label;
-          d.onclick = () => { m.classList.add('hidden'); fn(); };
-          m.appendChild(d);
-        };
-        // 左键已改成一律新开标签，所以这里把「在当前页打开」单独列出来，
-        // 否则一旦当前页被新标签挤到后面，用户就没有回到「用当前页导航」的路。
-        mk('🔗 在新标签打开', () => newTab(f.url, f.title));
-        mk('📂 在当前标签打开', () => go(f.url));
-        mk('✏️ 重命名', async () => {
-          const name = await Modal.prompt('重命名收藏', '名称', f.title || f.url);
-          if (!name || !name.trim()) return;
-          if (!renameFav(f.url, name)) { MI.toast('名称未变化', 'err'); return; }
-          renderSidebar();
-          renderEmpty();
-          renderFavBtn();
-        });
-        mk('📦 移动到…', () => openFavPosMenu(f.url, e.clientX, e.clientY, true));
-        mk('🗑 取消收藏', () => {
-          removeFav(f.url);
-          renderSidebar();
-          renderFavBtn();
-          renderEmpty();
-        }, true);
-        m.classList.remove('hidden');
-        m.style.left = Math.min(e.clientX, window.innerWidth - 240) + 'px';
-        m.style.top = Math.min(e.clientY, window.innerHeight - 180) + 'px';
-        syncOverlay();
+        openItemMenu(f, e.clientX, e.clientY);
       };
       // 拖动换位置：拖到条目上 = 插到它的前/后（并跟着它换文件夹）；拖到文件夹标题 = 放进该文件夹
-      // 注意：dragover 里 dataTransfer.getData 恒为空（Chromium 安全限制）→ 用模块级 dragFavUrl 判断源
       it.draggable = true;
       it.addEventListener('dragstart', (e) => {
         dragFavUrl = f.url;
@@ -2104,12 +2208,11 @@ const BrowserPanel = (() => {
         hideRootZone();
       });
       it.addEventListener('dragover', (e) => {
-        if (!dragFavUrl || dragFavUrl === f.url) return; // 拖到自己身上不算落点
+        if (!dragFavUrl || dragFavUrl === f.url) return;
         e.preventDefault();
         e.stopPropagation();
         e.dataTransfer.dropEffect = 'move';
         const r = it.getBoundingClientRect();
-        // jsdom / 未布局时高度为 0 → 一律当「插到前面」，行为可预期
         const after = !!r.height && e.clientY - r.top > r.height / 2;
         clearDropMarks();
         it.classList.add(after ? 'drop-after' : 'drop-before');
@@ -2132,7 +2235,6 @@ const BrowserPanel = (() => {
       });
       return it;
     };
-    // 「插到这条之后」需要一条同组锚点：取组内下一条，没有就 null（= 放到该组末尾）
     const nextInFolder = (arr, f) => {
       for (let k = arr.indexOf(f) + 1; k < arr.length; k++) {
         if ((arr[k].folder || '') === (f.folder || '')) return arr[k].url;
@@ -2140,18 +2242,20 @@ const BrowserPanel = (() => {
       return null;
     };
     // 根收藏在前，文件夹分组随后
-    list.filter((f) => !f.folder).forEach((f) => sbListEl.appendChild(mkItem(f)));
+    const rootItems = list.filter((f) => !f.folder && matchFav(f));
+    rootItems.forEach((f) => bodyHost.appendChild(mkItem(f)));
+    let matchedCount = rootItems.length;
     folders().forEach((name) => {
+      const items = list.filter((f) => f.folder === name && matchFav(f));
+      if (qText && !items.length && !name.toLowerCase().includes(qText)) return;
+      matchedCount += items.length;
       const g = document.createElement('div');
       g.className = 'bw-sb-group';
-      const items = list.filter((f) => f.folder === name);
-      // 标题拆成 三角 / 图标 / 名称 / 计数 四段（整段 textContent 只剩「名称（n）」）：
-      // 三角与图标列宽固定，多个组看下来名称起点才对齐 —— 跟文件树 .tree-row .ic 一个道理
       const gTitle = document.createElement('div');
       gTitle.className = 'bw-sb-gtitle';
       const gCaret = document.createElement('span');
       gCaret.className = 'bw-sb-gcaret';
-      gCaret.innerHTML = IC_CARET_DOWN; // 折叠态用 CSS rotate(-90deg)，同工具条折叠箭头
+      gCaret.innerHTML = IC_CARET_DOWN;
       const gIcon = document.createElement('span');
       gIcon.className = 'bw-sb-gicon';
       const gName = document.createElement('span');
@@ -2160,27 +2264,23 @@ const BrowserPanel = (() => {
       gName.title = name;
       const gCnt = document.createElement('span');
       gCnt.className = 'bw-sb-gcnt';
-      // 计数不用全角括号「（2）」：跟本项目其它计数一个口径（.g-count 的「2 个文件」/ #tasks-count），
-      // 弱色 + 单位，读起来是一句话而不是「名字后面挂个括号」
       gCnt.textContent = items.length + ' 个收藏';
-      gTitle.appendChild(gCaret);
-      gTitle.appendChild(gIcon);
-      gTitle.appendChild(gName);
-      gTitle.appendChild(gCnt);
+      gTitle.append(gCaret, gIcon, gName, gCnt);
       const gBody = document.createElement('div');
       gBody.className = 'bw-sb-gbody';
+      const isFolded = () => !qText && foldedFolders.has(name);
       const paintTitle = () => {
-        const folded = foldedFolders.has(name);
+        const folded = isFolded();
         gIcon.innerHTML = folded ? IC_FOLDER_CLOSED : IC_FOLDER_OPEN;
         gTitle.classList.toggle('folded', folded);
         gTitle.classList.toggle('empty', !items.length);
       };
       paintTitle();
       gTitle.title = '点击收起 / 展开 · 右键删除文件夹 · 可把收藏拖进来';
-      if (foldedFolders.has(name)) gBody.style.display = 'none';
+      if (isFolded()) gBody.style.display = 'none';
       items.forEach((f) => gBody.appendChild(mkItem(f)));
       gTitle.onclick = () => {
-        const fold = gBody.style.display !== 'none'; // 当前展开 → 折叠
+        const fold = gBody.style.display !== 'none';
         if (fold) foldedFolders.add(name); else foldedFolders.delete(name);
         gBody.style.display = fold ? 'none' : '';
         paintTitle();
@@ -2189,31 +2289,29 @@ const BrowserPanel = (() => {
         e.preventDefault();
         e.stopPropagation();
         const m = document.getElementById('ctx-menu');
-        window.App?.resetCtxMenu?.();
+        window.App?.resetCtxMenu?.('bw-fav-ctx');
+        if (!window.App?.resetCtxMenu) m.className = 'bw-fav-ctx';
         m.innerHTML = '';
         const d = document.createElement('div');
-        d.className = 'ctx-item danger';
-        d.textContent = '🗑 删除文件夹「' + name + '」';
+        d.className = 'ctx-item bw-fav-opt danger';
+        d.innerHTML = '<span class="bw-fav-opt-ic" aria-hidden="true">' + IC_TRASH + '</span><span class="bw-fav-opt-nm"></span>';
+        d.querySelector('.bw-fav-opt-nm').textContent = '删除文件夹「' + name + '」';
         d.title = '文件夹内收藏移回根目录（收藏本身不删除）';
         d.onclick = () => {
           m.classList.add('hidden');
-          const n = removeFolder(name);
+          removeFolder(name);
           foldedFolders.delete(name);
           renderSidebar();
           renderEmpty();
         };
         m.appendChild(d);
-        m.classList.remove('hidden');
-        m.style.left = Math.min(e.clientX, window.innerWidth - 240) + 'px';
-        m.style.top = Math.min(e.clientY, window.innerHeight - 80) + 'px';
-        syncOverlay();
+        placeMenu(m, e.clientX, e.clientY);
       };
-      // 拖进文件夹：标题（折叠着也行）和内容区都是落点 → 放到该组末尾
       const asFolderTarget = (el) => {
         el.addEventListener('dragover', (e) => {
           if (!dragFavUrl) return;
           e.preventDefault();
-          e.stopPropagation(); // 别冒泡到列表容器（那是「移回根目录」）
+          e.stopPropagation();
           e.dataTransfer.dropEffect = 'move';
           clearDropMarks();
           gTitle.classList.add('drop-target');
@@ -2230,7 +2328,6 @@ const BrowserPanel = (() => {
           clearDropMarks();
           hideRootZone();
           if (!src) return;
-          // 收着的文件夹被放进东西 → 自动展开，让用户看见东西去哪了
           foldedFolders.delete(name);
           gBody.style.display = '';
           paintTitle();
@@ -2241,10 +2338,19 @@ const BrowserPanel = (() => {
       };
       asFolderTarget(gTitle);
       asFolderTarget(gBody);
-      g.appendChild(gTitle);
-      g.appendChild(gBody);
-      sbListEl.appendChild(g);
+      g.append(gTitle, gBody);
+      bodyHost.appendChild(g);
     });
+    if (qText && !matchedCount && !bodyHost.children.length) {
+      const empty = document.createElement('div');
+      empty.className = 'bw-sb-none bw-sb-nomatch';
+      empty.innerHTML = '<div>未找到匹配的收藏</div><button type="button" class="bw-sb-reset-filter">清空筛选</button>';
+      empty.querySelector('.bw-sb-reset-filter').onclick = () => {
+        favFilter = '';
+        renderSidebar();
+      };
+      bodyHost.appendChild(empty);
+    }
   }
 
   // ---------- 收藏位置选择（收藏当前页 / 移动收藏共用） ----------
@@ -2252,12 +2358,31 @@ const BrowserPanel = (() => {
   // 否则是收藏当前页：选完位置落收藏
   function openFavPosMenu(url, x, y, move, title) {
     const menu = document.getElementById('ctx-menu');
-    window.App?.resetCtxMenu?.();
+    window.App?.resetCtxMenu?.('bw-fav-menu');
+    if (!window.App?.resetCtxMenu) menu.className = 'bw-fav-menu';
     menu.innerHTML = '';
+    const allFavs = favs();
+    const existing = allFavs.find((f) => f.url === url);
+    const curFolder = move && existing ? (existing.folder || '') : null;
+    const rawTitle = (title !== undefined ? title : currentTitle) || existing?.title || '';
+    let host = '';
+    try { host = new URL(url).hostname.replace(/^www\./, ''); } catch {}
+
     const head = document.createElement('div');
-    head.className = 'ctx-item ctx-title';
-    head.textContent = move ? '移动到…' : '收藏到…';
+    head.className = 'bw-fav-mhead';
+    const headTitle = document.createElement('div');
+    headTitle.className = 'bw-fav-mtitle';
+    headTitle.textContent = move ? '移动到' : '收藏到';
+    head.appendChild(headTitle);
+    if (rawTitle || host) {
+      const sub = document.createElement('div');
+      sub.className = 'bw-fav-msub';
+      sub.textContent = rawTitle && host && rawTitle !== host ? rawTitle + ' · ' + host : (rawTitle || host);
+      sub.title = url;
+      head.appendChild(sub);
+    }
     menu.appendChild(head);
+
     const pick = (folder) => {
       menu.classList.add('hidden');
       if (move) {
@@ -2271,21 +2396,37 @@ const BrowserPanel = (() => {
         renderEmpty();
       }
     };
-    const root = document.createElement('div');
-    root.className = 'ctx-item';
-    root.textContent = '★ 根目录';
-    root.onclick = () => pick('');
-    menu.appendChild(root);
-    folders().forEach((name) => {
+
+    const listEl = document.createElement('div');
+    listEl.className = 'bw-fav-mlist';
+    const addOpt = (icon, label, count, isCurrent, onPick) => {
       const d = document.createElement('div');
-      d.className = 'ctx-item';
-      d.textContent = '📁 ' + name;
-      d.onclick = () => pick(name);
-      menu.appendChild(d);
+      d.className = 'ctx-item bw-fav-opt' + (isCurrent ? ' is-current' : '');
+      d.innerHTML = '<span class="bw-fav-opt-ic" aria-hidden="true">' + icon + '</span>'
+        + '<span class="bw-fav-opt-nm"></span>'
+        + '<span class="bw-fav-opt-cnt"></span>'
+        + (isCurrent ? '<span class="bw-fav-opt-chk" aria-hidden="true">' + IC_CHECK + '</span>' : '');
+      d.querySelector('.bw-fav-opt-nm').textContent = label;
+      d.querySelector('.bw-fav-opt-cnt').textContent = String(count);
+      d.onclick = onPick;
+      listEl.appendChild(d);
+    };
+
+    const rootCount = allFavs.filter((f) => !f.folder).length;
+    addOpt(IC_STAR, '根目录', rootCount, curFolder === '', () => pick(''));
+    folders().forEach((name) => {
+      const cnt = allFavs.filter((f) => f.folder === name).length;
+      addOpt(IC_FOLDER_CLOSED, name, cnt, curFolder === name, () => pick(name));
     });
+    menu.appendChild(listEl);
+
+    const sep = document.createElement('div');
+    sep.className = 'ctx-sep';
+    menu.appendChild(sep);
+
     const neo = document.createElement('div');
-    neo.className = 'ctx-item';
-    neo.textContent = '＋ 新建文件夹…';
+    neo.className = 'ctx-item bw-fav-opt bw-fav-new';
+    neo.innerHTML = '<span class="bw-fav-opt-ic" aria-hidden="true">' + IC_PLUS + '</span><span class="bw-fav-opt-nm">新建文件夹…</span>';
     neo.onclick = async () => {
       menu.classList.add('hidden');
       const name = await Modal.prompt('新建收藏文件夹', '文件夹名称', '');
@@ -2294,10 +2435,7 @@ const BrowserPanel = (() => {
       pick(v);
     };
     menu.appendChild(neo);
-    menu.classList.remove('hidden');
-    menu.style.left = Math.min(x, window.innerWidth - 220) + 'px';
-    menu.style.top = Math.min(y, window.innerHeight - 220) + 'px';
-    syncOverlay();
+    placeMenu(menu, x, y);
   }
 
   // ---------- 初始化 ----------

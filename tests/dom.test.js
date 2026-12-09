@@ -5799,6 +5799,8 @@ assert_(panel, 'CM6 搜索面板出现');
     await tick();
     const posMenu = dom.window.document.getElementById('ctx-menu');
     assert_(posMenu && !posMenu.classList.contains('hidden'), '点☆弹出收藏位置菜单');
+    assert_(posMenu.classList.contains('bw-fav-menu') && !!posMenu.querySelector('.bw-fav-mhead') && !!posMenu.querySelector('.bw-fav-opt-ic svg'), '收藏位置浮层使用线性 SVG 与摘要头');
+    assert_(!/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(posMenu.textContent), '收藏位置浮层无 emoji 残留');
     const rootOpt = [...posMenu.querySelectorAll('.ctx-item')].find((d) => d.textContent.includes('根目录'));
     assert_(!!rootOpt, '菜单含「根目录」选项');
     click(rootOpt);
@@ -5854,6 +5856,17 @@ assert_(panel, 'CM6 搜索面板出现');
     const openShape = giconPaths();
     assert_(!!gt.querySelector('.bw-sb-gcaret svg') && !!gt.querySelector('.bw-sb-gicon svg'), '三角与文件夹都是内联 SVG');
     assert_(!/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test($(dom, '#bw-sb-list').textContent), '侧栏无 emoji 残留');
+    assert_(!!$(dom, '#bw-sb-list .bw-sb-badge') && !!$(dom, '#bw-sb-list .bw-sb-more') && !!$(dom, '#bw-sb-filter-input'), '收藏条目带站点徽章、更多按钮与筛选框');
+    // 筛选框可实时跨文件夹筛选并可清空还原
+    const filterInput = $(dom, '#bw-sb-filter-input');
+    filterInput.value = '不存在关键字zzz';
+    filterInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    await tick();
+    assert_(!!$(dom, '#bw-sb-list .bw-sb-nomatch'), '筛选无命中时显示无匹配空态');
+    click($(dom, '#bw-sb-list .bw-sb-reset-filter'));
+    await tick();
+    assert_(!!gtitleOf('文档') && !$(dom, '#bw-sb-list .bw-sb-nomatch'), '清空筛选恢复分组列表');
+    gt = gtitleOf('文档');
     // 折叠：点击 → display none + 图标换形态 + 三角转 -90°；再点 → 展开还原
     click(gt);
     await tick();
