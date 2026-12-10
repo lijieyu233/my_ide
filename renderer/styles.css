@@ -507,6 +507,56 @@ body.sidebar-collapsed #sidebar-resizer { display: none; }
   left: auto; right: -2px; top: 8px; bottom: 8px; width: 2.5px;
 }
 
+/* 底部状态栏停靠工具条（与左侧 #tool-strip 双向自由拖拽互移；空态非拖拽时完全隐身） */
+#tool-strip-bottom {
+  flex: 1 1 auto; min-width: 0; height: 100%;
+  display: flex; align-items: center; justify-content: center; gap: 3px;
+  padding: 0 8px; margin: 0 4px;
+  overflow-x: auto; scrollbar-width: none;
+  border-radius: 5px;
+  outline: 1px dashed transparent; outline-offset: -2px;
+  transition: background-color .12s, outline-color .12s;
+}
+#tool-strip-bottom::-webkit-scrollbar { display: none; }
+body.tool-dock-dragging #tool-strip-bottom {
+  outline-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+body.tool-dock-dragging #tool-strip-bottom.is-drag-over {
+  outline-color: color-mix(in srgb, var(--accent) 78%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+#tool-strip-bottom .tool-btn {
+  position: relative; flex-shrink: 0;
+  width: 24px; height: 19px; padding: 0; margin: 0; border-radius: 4px;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+#tool-strip-bottom .tool-btn svg.ic { width: 13.5px; height: 13.5px; opacity: .72; transition: opacity .12s; }
+#tool-strip-bottom .tool-btn:hover svg.ic,
+#tool-strip-bottom .tool-btn.active svg.ic { opacity: 1; }
+#tool-strip-bottom .tool-btn.tool-hidden { display: none; }
+#tool-strip-bottom .tool-btn.tool-dragging { opacity: .35; }
+#tool-strip-bottom .tool-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#tool-strip-bottom .tool-btn.active::before {
+  content: ''; position: absolute; left: 4px; right: 4px; bottom: 0; height: 2px;
+  border-radius: 2px; background: var(--accent);
+}
+#tool-strip-bottom .tool-btn.active.tool-main-active {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 36%, transparent);
+}
+#tool-strip-bottom .tool-btn.active.tool-main-active::before {
+  left: 4px; right: 4px; bottom: 0; height: 2px;
+}
+#tool-strip-bottom .tool-btn.tool-drop-before::after,
+#tool-strip-bottom .tool-btn.tool-drop-after::after {
+  content: ''; position: absolute; top: 2px; bottom: 2px; width: 2px; border-radius: 2px;
+  background: var(--accent); box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 55%, transparent);
+  pointer-events: none; z-index: 2;
+}
+#tool-strip-bottom .tool-btn.tool-drop-before::after { left: -2px; }
+#tool-strip-bottom .tool-btn.tool-drop-after::after { right: -2px; }
+
 #sidebar {
   /* 项目树、大纲和会话栏使用同一套行高和缩进。行高与 Tree.rowH() 的四舍五入一致。 */
   --sidebar-tree-row-height: round(nearest, calc(var(--tool-font, 13px) * 1.7), 1px);
@@ -5151,7 +5201,7 @@ body.theme-antigravity :is(.proj-btn, .tab).active {
   border-color: var(--border-mid);
 }
 body.theme-antigravity .tab.active .tic { color: var(--text); }
-body.theme-antigravity :is(#tool-strip, #tool-strip-right) .tool-btn.active,
+body.theme-antigravity :is(#tool-strip, #tool-strip-bottom, #tool-strip-right) .tool-btn.active,
 body.theme-antigravity #btn-editor-collapse:is([aria-expanded="false"], .active) {
   background: var(--bg-selected);
   color: var(--text-bright);
@@ -5528,12 +5578,13 @@ body.browser-fullscreen #browser-panel { position: fixed; inset: 0; }
 body.browser-fullscreen #browser-panel > :is(.browser-toolbar, .browser-prog, #bw-save-status),
 body.browser-fullscreen #bw-vtabs { display: none; }
 body.browser-fullscreen #toolbar, body.browser-fullscreen #statusbar,
-body.browser-fullscreen #tool-strip, body.browser-fullscreen #sidebar,
+body.browser-fullscreen #tool-strip, body.browser-fullscreen #tool-strip-bottom, body.browser-fullscreen #sidebar,
 body.browser-fullscreen #ai-panel, body.browser-fullscreen #pet { visibility: hidden; }
 /* 编辑区全屏（F11 / 编辑栏统一全屏按钮）：编辑区铺满整窗，临时隐藏顶栏、左右侧栏、工具条与状态栏，不改动侧栏保存态 */
 body.editor-fullscreen #toolbar,
 body.editor-fullscreen #statusbar,
 body.editor-fullscreen #tool-strip,
+body.editor-fullscreen #tool-strip-bottom,
 body.editor-fullscreen #tool-strip-right,
 body.editor-fullscreen #sidebar,
 body.editor-fullscreen #sidebar-resizer,
@@ -8129,7 +8180,7 @@ body.theme-light-family .lm-log-bar {
 .vt-btn.active { background: var(--ui-focus); }
 .panel-title { font-weight: 600; border-bottom-color: var(--border-pane); }
 .panel-title-actions .vt-btn { border-radius: 4px; }
-#tool-strip .tool-btn.active, #tool-strip-right .tool-btn.active { background: var(--ui-focus); }
+#tool-strip .tool-btn.active, #tool-strip-bottom .tool-btn.active, #tool-strip-right .tool-btn.active { background: var(--ui-focus); }
 #tree-search, #tasks-filter, #gl-author, #gl-search, #bw-url { border-radius: var(--ui-radius); }
 #tree-search:focus, #tasks-filter:focus, #gl-author:focus, #gl-search:focus { box-shadow: inset 0 0 0 1px var(--accent); }
 #ctx-menu { padding: 4px; border-radius: 8px; border-color: var(--ui-line); box-shadow: 0 8px 28px rgba(0,0,0,.28); }
@@ -9634,11 +9685,15 @@ body.style-jelly :is(.tb-btn.primary, .ig-btn.primary, #ai-send):active:not(:dis
   transform: translateY(1px);
   border-bottom-width: 2px;
 }
-body.style-jelly :is(.proj-btn.active, #tool-strip .tool-btn.active, #tool-strip-right .tool-btn.active, #btn-editor-collapse:is([aria-expanded="false"], .active)) {
+body.style-jelly :is(.proj-btn.active, #tool-strip .tool-btn.active, #tool-strip-bottom .tool-btn.active, #tool-strip-right .tool-btn.active, #btn-editor-collapse:is([aria-expanded="false"], .active)) {
   border-radius: 999px;
   background: var(--bg-selected);
   color: var(--accent);
   box-shadow: 0 2px 6px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+body.style-jelly #tool-strip-bottom .tool-btn.active::before {
+  left: 6px;
+  right: 6px;
 }
 
 /* ---------- 2. 构成主义 (style-construct：0px 直角单线建筑网格 + 克制先锋红点睛) ---------- */
@@ -9747,6 +9802,26 @@ body.style-construct #tool-strip .tool-btn.active {
   border: 0;
 }
 body.style-construct #tool-strip .tool-btn.active::before {
+  display: none;
+}
+body.style-construct #tool-strip-bottom .tool-btn {
+  border-radius: 0;
+  color: var(--construct-rail-dim);
+  border: 0;
+}
+body.style-construct #tool-strip-bottom .tool-btn svg.ic {
+  opacity: 0.92;
+}
+body.style-construct #tool-strip-bottom .tool-btn:hover {
+  background: var(--construct-rail-hover);
+  color: var(--construct-rail-fg);
+}
+body.style-construct #tool-strip-bottom .tool-btn.active {
+  background: var(--accent);
+  color: var(--on-accent);
+  border: 0;
+}
+body.style-construct #tool-strip-bottom .tool-btn.active::before {
   display: none;
 }
 body.style-construct :is(#sidebar #tree-head, #sidebar .panel-title, #sidebar .git-head, #sidebar #db-side-bar, #sidebar #outline-filter, #tabbar, .ai-panel-header) {
@@ -9967,10 +10042,16 @@ body.style-pixel:not(.editor-fullscreen):not(.browser-fullscreen) :is(#sidebar, 
   border-radius: 0;
   box-shadow: inset 1px 1px 0 var(--style-bevel-hi, rgba(255, 255, 255, 0.25));
 }
-body.style-pixel :is(.proj-btn.active, #tool-strip .tool-btn.active, #tool-strip-right .tool-btn.active, #btn-editor-collapse:is([aria-expanded="false"], .active)) {
+body.style-pixel :is(.proj-btn.active, #tool-strip .tool-btn.active, #tool-strip-bottom .tool-btn.active, #tool-strip-right .tool-btn.active, #btn-editor-collapse:is([aria-expanded="false"], .active)) {
   background: var(--accent);
   color: var(--on-accent);
   border: 2px solid var(--border);
+}
+body.style-pixel #tool-strip-bottom .tool-btn {
+  border-radius: 0;
+}
+body.style-pixel #tool-strip-bottom .tool-btn.active::before {
+  display: none;
 }
 body.style-pixel .tab.active {
   border: 2px solid var(--border);
@@ -10026,11 +10107,17 @@ body.style-pop:not(.editor-fullscreen):not(.browser-fullscreen) :is(#sidebar, #c
 body.style-pop :is(#sidebar #tree-head, #sidebar .panel-title, #tabbar, .ai-panel-header) {
   border-bottom: 2px solid var(--border);
 }
-body.style-pop :is(.proj-btn.active, #tool-strip .tool-btn.active, #tool-strip-right .tool-btn.active, #btn-editor-collapse:is([aria-expanded="false"], .active)) {
+body.style-pop :is(.proj-btn.active, #tool-strip .tool-btn.active, #tool-strip-bottom .tool-btn.active, #tool-strip-right .tool-btn.active, #btn-editor-collapse:is([aria-expanded="false"], .active)) {
   background: var(--accent);
   color: var(--on-accent);
   border: 2px solid var(--border);
   box-shadow: 2px 2px 0 var(--style-shadow, var(--border));
+}
+body.style-pop #tool-strip-bottom .tool-btn.active {
+  box-shadow: 1px 1px 0 var(--style-shadow, var(--border));
+}
+body.style-pop #tool-strip-bottom .tool-btn.active::before {
+  display: none;
 }
 body.style-pop .tab.active {
   border: 2px solid var(--border);
@@ -10068,10 +10155,13 @@ body.style-atom:not(.editor-fullscreen):not(.browser-fullscreen) :is(#sidebar, #
   border: 1.5px solid var(--border);
   box-shadow: inset 0 1px 0 var(--style-chrome, rgba(255, 255, 255, 0.14));
 }
-body.style-atom :is(.proj-btn.active, #tool-strip .tool-btn.active, #tool-strip-right .tool-btn.active, #btn-editor-collapse:is([aria-expanded="false"], .active)) {
+body.style-atom :is(.proj-btn.active, #tool-strip .tool-btn.active, #tool-strip-bottom .tool-btn.active, #tool-strip-right .tool-btn.active, #btn-editor-collapse:is([aria-expanded="false"], .active)) {
   border-radius: 999px;
   background: var(--accent);
   color: var(--on-accent);
+}
+body.style-atom #tool-strip-bottom .tool-btn.active::before {
+  display: none;
 }
 body.style-atom .tab.active {
   box-shadow: inset 0 2.5px 0 var(--accent), 0 1px 2px rgba(0, 0, 0, 0.14);
@@ -10110,11 +10200,14 @@ body.style-cyber:not(.editor-fullscreen):not(.browser-fullscreen) :is(#sidebar, 
 body.style-cyber :is(#sidebar #tree-head, #sidebar .panel-title, #tabbar, .ai-panel-header) {
   border-bottom: 1px solid var(--border);
 }
-body.style-cyber :is(.proj-btn.active, #tool-strip .tool-btn.active, #tool-strip-right .tool-btn.active, #btn-editor-collapse:is([aria-expanded="false"], .active)) {
+body.style-cyber :is(.proj-btn.active, #tool-strip .tool-btn.active, #tool-strip-bottom .tool-btn.active, #tool-strip-right .tool-btn.active, #btn-editor-collapse:is([aria-expanded="false"], .active)) {
   background: var(--accent);
   color: var(--on-accent);
   border: 1px solid var(--accent);
   box-shadow: 0 0 10px var(--cyber-accent-glow, rgba(252, 238, 10, 0.28));
+}
+body.style-cyber #tool-strip-bottom .tool-btn.active::before {
+  display: none;
 }
 body.style-cyber .tab.active {
   border-top: 2px solid var(--accent);

@@ -1,6 +1,6 @@
 // 只移动现有按钮节点，保留面板事件与焦点；排序与项目内容无关，按本机偏好保存。
 window.ToolStrip = (() => {
-  const key='myide-tool-strip-order', gapId='@gap';
+  const key='myide-tool-strip-order', bottomKey='myide-tool-strip-bottom-order', gapId='@gap';
   // 隐藏是「本机偏好」而非项目属性：同一台机器上换了项目，习惯的工具集不该变。
   const hiddenKey='myide-tool-strip-hidden';
   // 右侧工具条的按钮表：name → 动作 id（与左侧 actions 同构，只是集合小）。
@@ -37,34 +37,147 @@ window.ToolStrip = (() => {
   // 右键设快捷键、拖拽排序、隐藏。之前只给左侧做了这些，右侧只有两个裸按钮，
   // 右键毫无反应 —— 用户截图里问的就是这个。
   const labels={sessions:'会话',project:'项目',outline:'大纲',git:'提交',browser:'内置浏览器',study:'学习工作台',bookshelf:'书架',remote:'远程服务器',clipboard:'剪贴板历史',db:'数据库',launch:'服务进程','quick-launch':'快速启动',log:'Git 日志'};
-  let strip, defaults, nodes, dragging=null, suppressed=0, closeMenu=()=>{};
+  let strip, bottomStrip, defaults, nodes, dragging=null, suppressed=0, closeMenu=()=>{};
+  const isDockableId=id=>nodes.has(id)&&id!==gapId&&id!=='tool-sidebar'&&id!=='btn-strip-autohide';
   const order=()=>[...strip.children].map(node=>node===nodes.get(gapId)?gapId:node.id).filter(id=>nodes.has(id));
-  function normalize(saved) {
-    const result=Array.isArray(saved)?saved.filter((id,i)=>nodes.has(id)&&saved.indexOf(id)===i):[];
-    for (let i=0;i<defaults.length;i++) if(!result.includes(defaults[i])) {
-      const next=defaults.slice(i+1).find(id=>result.includes(id));
-      result.splice(next?result.indexOf(next):result.length,0,defaults[i]);
+  const bottomOrder=()=>bottomStrip?[...bottomStrip.children].map(node=>node.id).filter(isDockableId):[];
+  function normalize(savedLeft, savedBottom) {
+    const bottomIds=bottomStrip&&Array.isArray(savedBottom)
+      ? savedBottom.filter((id,i)=>isDockableId(id)&&savedBottom.indexOf(id)===i)
+      : [];
+    const bottomSet=new Set(bottomIds);
+    const leftIds=Array.isArray(savedLeft)
+      ? savedLeft.filter((id,i)=>nodes.has(id)&&!bottomSet.has(id)&&savedLeft.indexOf(id)===i)
+      : [];
+    for (let i=0;i<defaults.length;i++) if(!leftIds.includes(defaults[i])&&!bottomSet.has(defaults[i])) {
+      const next=defaults.slice(i+1).find(id=>leftIds.includes(id));
+      leftIds.splice(next?leftIds.indexOf(next):leftIds.length,0,defaults[i]);
     }
-    return result;
+    return {leftIds, bottomIds};
   }
-  function apply(ids) {
+  function apply(leftIds, bottomIds=[]) {
     const focused=document.activeElement;
     const pin=document.getElementById('btn-strip-autohide');
-    for(const id of ids)strip.append(nodes.get(id));
+    for(const id of leftIds)strip.append(nodes.get(id));
     if(pin&&pin.parentElement===strip)strip.append(pin);
-    if(strip.contains(focused))focused.focus({preventScroll:true});
+    if(bottomStrip){
+      for(const id of bottomIds)bottomStrip.append(nodes.get(id));
+      bottomStrip.classList.toggle('has-items',bottomIds.length>0);
+    }
+    if(focused&&(strip.contains(focused)||bottomStrip?.contains(focused)))focused.focus({preventScroll:true});
+  }
+  function saveLayout(leftIds, bottomIds) {
+    const prevLeft=localStorage.getItem(key);
+    const prevBottom=localStorage.getItem(bottomKey);
+    const leftBytes=JSON.stringify(leftIds);
+    const bottomBytes=JSON.stringify(bottomIds);
+    try {
+      localStorage.setItem(key,leftBytes);
+      if(localStorage.getItem(key)!==leftBytes)throw Error('未确认读回');
+      localStorage.setItem(bottomKey,bottomBytes);
+      if(localStorage.getItem(bottomKey)!==bottomBytes)throw Error('未确认读回');
+      apply(leftIds,bottomIds);
+      return true;
+    } catch(error) {
+      try {
+        if(prevLeft===null)localStorage.removeItem(key);else localStorage.setItem(key,prevLeft);
+        if(prevBottom===null)localStorage.removeItem(bottomKey);else localStorage.setItem(bottomKey,prevBottom);
+      } catch {}
+      MI.toast('功能栏排序未保存，原顺序保留：'+error.message,'err');
+      return false;
+    }
+  }
+  function clearDropIndicators() {
+    strip?.querySelectorAll('.tool-drop-before,.tool-drop-after').forEach(node=>node.classList.remove('tool-drop-before','tool-drop-after'));
+    bottomStrip?.classList.remove('is-drag-over');
+    bottomStrip?.querySelectorAll('.tool-drop-before,.tool-drop-after').forEach(node=>node.classList.remove('tool-drop-before','tool-drop-after'));
   }
   function clearDrag() {
     if(dragging)suppressed=Date.now()+250;
-    dragging=null;strip?.classList.remove('is-dragging');strip?.querySelectorAll('.tool-dragging,.tool-drop-before,.tool-drop-after').forEach(node=>node.classList.remove('tool-dragging','tool-drop-before','tool-drop-after'));
+    dragging=null;
+    document.body.classList.remove('tool-dock-dragging');
+    strip?.classList.remove('is-dragging');
+    bottomStrip?.classList.remove('is-dragging');
+    clearDropIndicators();
+    strip?.querySelectorAll('.tool-dragging').forEach(node=>node.classList.remove('tool-dragging'));
+    bottomStrip?.querySelectorAll('.tool-dragging').forEach(node=>node.classList.remove('tool-dragging'));
   }
   function move(target,after) {
     const targetId=typeof target==='string'?target:target?.id;
-    if(!dragging||!targetId||dragging===targetId)return;
-    const ids=order().filter(id=>id!==dragging),at=ids.indexOf(targetId);if(at<0)return;
-    ids.splice(at+(after?1:0),0,dragging);const bytes=JSON.stringify(ids);
-    try { localStorage.setItem(key,bytes);if(localStorage.getItem(key)!==bytes)throw Error('未确认读回');apply(ids); }
-    catch(error){MI.toast('功能栏排序未保存，原顺序保留：'+error.message,'err');}
+    if(!dragging||!isDockableId(dragging)||!targetId||dragging===targetId)return;
+    const leftIds=order().filter(id=>id!==dragging);
+    const bottomIds=bottomOrder().filter(id=>id!==dragging);
+    const at=leftIds.indexOf(targetId);if(at<0)return;
+    leftIds.splice(at+(after?1:0),0,dragging);
+    saveLayout(leftIds,bottomIds);
+  }
+  function moveToBottom(target,after) {
+    if(!bottomStrip)return;
+    const targetId=typeof target==='string'?target:target?.id;
+    if(!dragging||!isDockableId(dragging)||(targetId&&dragging===targetId))return;
+    const leftIds=order().filter(id=>id!==dragging);
+    const bottomIds=bottomOrder().filter(id=>id!==dragging);
+    if(targetId){
+      const at=bottomIds.indexOf(targetId);
+      if(at>=0)bottomIds.splice(at+(after?1:0),0,dragging);
+      else bottomIds.push(dragging);
+    }else{
+      bottomIds.push(dragging);
+    }
+    saveLayout(leftIds,bottomIds);
+  }
+  function dockTool(buttonId,toBottom) {
+    if(!isDockableId(buttonId))return;
+    if(toBottom){
+      if(!bottomStrip)return;
+      const leftIds=order().filter(id=>id!==buttonId);
+      const bottomIds=[...bottomOrder().filter(id=>id!==buttonId),buttonId];
+      saveLayout(leftIds,bottomIds);
+      return;
+    }
+    const bottomIds=bottomOrder().filter(id=>id!==buttonId);
+    const leftIds=order().filter(id=>id!==buttonId);
+    const defIdx=defaults.indexOf(buttonId);
+    const anchor=defIdx>=0?defaults.slice(defIdx+1).find(id=>leftIds.includes(id)):null;
+    const at=anchor?leftIds.indexOf(anchor):leftIds.length;
+    leftIds.splice(at>=0?at:leftIds.length,0,buttonId);
+    saveLayout(leftIds,bottomIds);
+  }
+  // 解析底部状态栏横向落点：命中按钮左/右半侧插前/后；落空白处靠左插最前、靠右插最后、空栏直接追加
+  function resolveBottomDrop(clientX) {
+    if(!bottomStrip)return null;
+    const visibleBtns=bottomOrder().map(id=>nodes.get(id)).filter(el=>el&&!el.classList.contains('tool-hidden'));
+    if(!visibleBtns.length)return {targetId:null,after:false,indicatorEl:null,indicatorClass:null};
+    for(const el of visibleBtns){
+      const r=el.getBoundingClientRect(),w=r.width||el.offsetWidth;
+      if(w>0&&clientX>=r.left&&clientX<=r.right){
+        const after=clientX>=r.left+w/2;
+        return {targetId:el.id,after,indicatorEl:el,indicatorClass:after?'tool-drop-after':'tool-drop-before'};
+      }
+    }
+    const first=visibleBtns[0],last=visibleBtns[visibleBtns.length-1];
+    const firstRect=first.getBoundingClientRect(),lastRect=last.getBoundingClientRect();
+    const firstW=firstRect.width||first.offsetWidth,lastW=lastRect.width||last.offsetWidth;
+    if(firstW>0&&clientX<firstRect.left){
+      return {targetId:first.id,after:false,indicatorEl:first,indicatorClass:'tool-drop-before'};
+    }
+    if(lastW>0&&clientX>lastRect.right){
+      return {targetId:last.id,after:true,indicatorEl:last,indicatorClass:'tool-drop-after'};
+    }
+    if(firstW>0||lastW>0){
+      let best=null;
+      for(const el of visibleBtns){
+        const r=el.getBoundingClientRect(),w=r.width||el.offsetWidth,mid=r.left+w/2;
+        const dist=Math.abs(clientX-mid);
+        if(!best||dist<best.dist)best={dist,targetId:el.id,after:clientX>=mid,indicatorEl:el};
+      }
+      if(best)return {targetId:best.targetId,after:best.after,indicatorEl:best.indicatorEl,indicatorClass:best.after?'tool-drop-after':'tool-drop-before'};
+    }
+    const stripRect=bottomStrip.getBoundingClientRect(),stripW=stripRect.width||bottomStrip.offsetWidth;
+    const isLeftHalf=stripW>0?clientX<stripRect.left+stripW/2:(typeof clientX==='number'&&clientX<0);
+    return isLeftHalf
+      ?{targetId:first.id,after:false,indicatorEl:first,indicatorClass:'tool-drop-before'}
+      :{targetId:last.id,after:true,indicatorEl:last,indicatorClass:'tool-drop-after'};
   }
   // 统一解析工具条空白间隔区、顶部折叠按钮与底部图钉区域的落点，支持把任意图标直接拖到底部或拖回顶部
   function resolveStripDrop(clientY) {
@@ -147,16 +260,25 @@ window.ToolStrip = (() => {
     item.onclick=event=>{event.stopPropagation();if(!item.isConnected||!menu.contains(item)||menu.dataset.toolOwner!==owner||menu.classList.contains('hidden'))return;closeMenu();Settings.editShortcut(actionId,button);};
     // 「隐藏这个工具」：侧栏开关（tool-sidebar）不提供 —— 它是收起侧栏的唯一入口，
     // 藏了就没有替代路径了。其余工具都可隐藏，且隐藏后快捷键仍然有效。
+    if(!fixedAction && name!=='sidebar' && isDockableId(button.id)){
+      const inBottom=!!(bottomStrip&&bottomStrip.contains(button));
+      const dockBtn=document.createElement('button');dockBtn.className='ctx-item';dockBtn.type='button';dockBtn.setAttribute('role','menuitem');
+      dockBtn.textContent=inBottom?'⬅ 移回左侧工具条':'⬇ 移至底部状态栏';
+      dockBtn.onclick=event=>{event.stopPropagation();closeMenu();dockTool(button.id,!inBottom);};
+      menu.append(dockBtn);
+    }
     if(!fixedAction && name!=='sidebar'){
       const hide=document.createElement('button');hide.className='ctx-item';hide.type='button';hide.setAttribute('role','menuitem');
       hide.textContent='👁 隐藏「'+(labels[name]||name)+'」';
       hide.onclick=event=>{event.stopPropagation();closeMenu();hideTool(name);};
       menu.append(hide);
     }
-    menu.style.left=Math.max(8,Math.min(x,innerWidth-menu.offsetWidth-8))+'px';menu.style.top=Math.max(8,Math.min(y,innerHeight-menu.offsetHeight-8))+'px';
+    const mw=menu.offsetWidth,mh=menu.offsetHeight;
+    menu.style.left=Math.max(8,Math.min(x,innerWidth-mw-8))+'px';
+    menu.style.top=(y+mh+8>innerHeight?Math.max(8,y-mh):Math.max(8,Math.min(y,innerHeight-mh-8)))+'px';
     item.focus({preventScroll:true});
     document.addEventListener('pointerdown',event=>{if(!menu.contains(event.target))closeMenu();},{capture:true,signal:events.signal});
-    document.addEventListener('keydown',event=>{if(['Escape','Tab'].includes(event.key)){event.preventDefault();event.stopImmediatePropagation();closeMenu(true);}else if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();event.stopImmediatePropagation();item.focus();}},{capture:true,signal:events.signal});
+    document.addEventListener('keydown',event=>{if(['Escape','Tab'].includes(event.key)){event.preventDefault();event.stopImmediatePropagation();closeMenu(true);}else if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();event.stopImmediatePropagation();const items=[...menu.querySelectorAll('[role="menuitem"]')];if(!items.length)return;const idx=items.indexOf(document.activeElement);if(event.key==='Home')items[0].focus();else if(event.key==='End')items[items.length-1].focus();else if(event.key==='ArrowDown')items[(idx+1)%items.length].focus();else items[(idx<=0?items.length:idx)-1].focus();}},{capture:true,signal:events.signal});
     window.addEventListener('blur',()=>closeMenu(),{signal:events.signal});window.addEventListener('resize',()=>closeMenu(),{signal:events.signal});
     observer=new MutationObserver(()=>{if(menu.classList.contains('hidden')||menu.dataset.toolOwner!==owner||!menu.contains(item)){events.abort();observer.disconnect();}});observer.observe(menu,{attributes:true,childList:true});
   }
@@ -177,20 +299,23 @@ window.ToolStrip = (() => {
     try { localStorage.setItem(hiddenKey,bytes); if(localStorage.getItem(hiddenKey)!==bytes)throw Error('未确认读回'); }
     catch(error){ MI.toast('工具条隐藏项未保存：'+error.message,'err'); }
   }
+  const hasVisibleToolBtn = () =>
+    [...strip.children, ...(bottomStrip ? bottomStrip.children : [])]
+      .some(node => node.id !== 'tool-sidebar' && node.id !== 'tool-strip-restore' && node.classList.contains('tool-btn') && !node.classList.contains('tool-hidden'));
   function applyHidden() {
     for (const name of Object.keys(actions)) {
       const button=document.getElementById('tool-'+name);
       if (button) button.classList.toggle('tool-hidden',hidden.has(name));
     }
     // 全藏光时给个能救回来的入口：否则用户把图标全隐了就没法撤回。
-    const anyVisible=[...strip.children].some(node=>node.classList.contains('tool-btn')&&!node.classList.contains('tool-hidden'));
+    const anyVisible=hasVisibleToolBtn();
     strip.classList.toggle('all-hidden',!anyVisible);
     syncRestoreButton();
   }
   // 兜底按钮：平时不占位，全部隐藏后才出现在工具条顶端。
   function syncRestoreButton() {
     let button=document.getElementById('tool-strip-restore');
-    const anyVisible=[...strip.children].some(node=>node.classList.contains('tool-btn')&&!node.classList.contains('tool-hidden'));
+    const anyVisible=hasVisibleToolBtn();
     if (!anyVisible) {
       if (!button) {
         button=document.createElement('button');
@@ -258,8 +383,9 @@ window.ToolStrip = (() => {
     topToggle.textContent=autoHide.get().top?'📌 固定顶部栏':'↕ 自动收起顶部栏';
     topToggle.onclick=event=>{event.stopPropagation();close();autoHide.toggleTop();};
     menu.append(leftToggle,topToggle);items.push(leftToggle,topToggle);
-    menu.style.left=Math.max(8,Math.min(x,innerWidth-menu.offsetWidth-8))+'px';
-    menu.style.top=Math.max(8,Math.min(y,innerHeight-menu.offsetHeight-8))+'px';
+    const mw=menu.offsetWidth,mh=menu.offsetHeight;
+    menu.style.left=Math.max(8,Math.min(x,innerWidth-mw-8))+'px';
+    menu.style.top=(y+mh+8>innerHeight?Math.max(8,y-mh):Math.max(8,Math.min(y,innerHeight-mh-8)))+'px';
     items[0]?.focus({preventScroll:true});
     document.addEventListener('pointerdown',event=>{if(!menu.contains(event.target))close();},{capture:true,signal:events.signal});
     document.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();close();}},{capture:true,signal:events.signal});
@@ -360,7 +486,7 @@ window.ToolStrip = (() => {
     const fixed = document.querySelectorAll('#toolbar button, #main button, #statusbar button');
     const keys = ['treeView', 'hideMode', 'clipFilter', 'goalAction'];
     for (const button of fixed) {
-      if (button.closest('#tool-strip,#tool-strip-right,dialog')) continue;
+      if (button.closest('#tool-strip,#tool-strip-bottom,#tool-strip-right,dialog')) continue;
       let key = button.id;
       let locate = () => document.getElementById(key);
       if (!key) {
@@ -381,7 +507,7 @@ window.ToolStrip = (() => {
     for (const [key, label, selector] of generatedPanelButtons) add(key, label, () => document.querySelector(selector));
     Shortcuts.syncActions('button:', commands);
     const bindingFor = button => {
-      if (button.closest('#tool-strip,#tool-strip-right')) return null;
+      if (button.closest('#tool-strip,#tool-strip-bottom,#tool-strip-right')) return null;
       const key = button.dataset.fixedShortcut || button.dataset.editorShortcut ||
         generatedPanelButtons.find(([, , selector]) => button.matches(selector))?.[0];
       const alias = button.dataset.shortcutAction || fixedAliases[key];
@@ -666,6 +792,13 @@ window.ToolStrip = (() => {
     }
     if (hotLeft) {
       hotLeft.addEventListener('mouseenter', () => showPeekLeft());
+      const peekOnDrag = ev => {
+        if (!dragging || !autoLeft) return;
+        ev.preventDefault();
+        showPeekLeft();
+      };
+      hotLeft.addEventListener('dragenter', peekOnDrag);
+      hotLeft.addEventListener('dragover', peekOnDrag);
     }
     if (strip) {
       strip.addEventListener('mouseenter', () => { if (autoLeft) showPeekLeft(); });
@@ -688,8 +821,13 @@ window.ToolStrip = (() => {
 
   function init() {
     if(strip)return;strip=document.getElementById('tool-strip');if(!strip)return;
+    bottomStrip=document.getElementById('tool-strip-bottom');
     nodes=new Map([...strip.children].filter(node=>node.id!=='tool-sidebar'&&node.id!=='btn-strip-autohide').map(node=>[node.classList.contains('tool-strip-gap')?gapId:node.id,node]));defaults=[...nodes.keys()];
-    let saved;try{saved=JSON.parse(localStorage.getItem(key)||'null');}catch{}apply(normalize(saved));
+    let savedLeft,savedBottom;
+    try{savedLeft=JSON.parse(localStorage.getItem(key)||'null');}catch{}
+    try{savedBottom=JSON.parse(localStorage.getItem(bottomKey)||'null');}catch{}
+    const normalized=normalize(savedLeft,savedBottom);
+    apply(normalized.leftIds,normalized.bottomIds);
     initAutoHide();
     // 隐藏项必须在拖拽/右键绑定之前应用：后面 syncRestoreButton 会往 strip 里
     // prepend 兜底按钮，而 nodes 只收 strip 的原始子节点，顺序不能错。
@@ -699,13 +837,42 @@ window.ToolStrip = (() => {
     window.myIDE?.browser?.onToolShortcut?.(id=>{if(browserActions.includes(id)&&!Modal.stack.length&&!Shortcuts.isCapturing()&&!document.querySelector('dialog[open]'))Shortcuts.execute(id);});
     for(const [name,id] of Object.entries(actions)) {
       const button=document.getElementById('tool-'+name);if(!button)continue;button.draggable=true;
-      button.addEventListener('dragstart',event=>{closeMenu();dragging=button.id;strip.classList.add('is-dragging');button.classList.add('tool-dragging');if(autoLeft)showPeekLeft();event.dataTransfer?.setData('application/x-myide-tool',button.id);if(event.dataTransfer)event.dataTransfer.effectAllowed='move';});
-      button.addEventListener('dragover',event=>{if(!dragging)return;event.preventDefault();if(event.dataTransfer)event.dataTransfer.dropEffect='move';if(autoLeft)showPeekLeft();strip.querySelectorAll('.tool-drop-before,.tool-drop-after').forEach(node=>node.classList.remove('tool-drop-before','tool-drop-after'));if(button.id!==dragging)button.classList.add(event.clientY<button.getBoundingClientRect().top+button.offsetHeight/2?'tool-drop-before':'tool-drop-after');});
+      button.addEventListener('dragstart',event=>{closeMenu();dragging=button.id;document.body.classList.add('tool-dock-dragging');strip.classList.add('is-dragging');bottomStrip?.classList.add('is-dragging');button.classList.add('tool-dragging');if(autoLeft&&strip.contains(button))showPeekLeft();event.dataTransfer?.setData('application/x-myide-tool',button.id);if(event.dataTransfer)event.dataTransfer.effectAllowed='move';});
+      button.addEventListener('dragover',event=>{
+        if(!dragging)return;
+        event.preventDefault();
+        if(event.dataTransfer)event.dataTransfer.dropEffect='move';
+        clearDropIndicators();
+        if(bottomStrip?.contains(button)){
+          bottomStrip.classList.add('is-drag-over');
+          if(button.id!==dragging){
+            const r=button.getBoundingClientRect(),mid=r.left+(r.width||button.offsetWidth)/2;
+            button.classList.add(event.clientX<mid?'tool-drop-before':'tool-drop-after');
+          }
+          return;
+        }
+        if(autoLeft)showPeekLeft();
+        if(button.id!==dragging){
+          const r=button.getBoundingClientRect(),mid=r.top+(r.height||button.offsetHeight)/2;
+          button.classList.add(event.clientY<mid?'tool-drop-before':'tool-drop-after');
+        }
+      });
       button.addEventListener('dragleave',()=>button.classList.remove('tool-drop-before','tool-drop-after'));
-      button.addEventListener('drop',event=>{if(!dragging)return;event.preventDefault();event.stopPropagation();move(button,event.clientY>=button.getBoundingClientRect().top+button.offsetHeight/2);clearDrag();});
+      button.addEventListener('drop',event=>{
+        if(!dragging)return;
+        event.preventDefault();event.stopPropagation();
+        if(bottomStrip?.contains(button)){
+          const r=button.getBoundingClientRect(),mid=r.left+(r.width||button.offsetWidth)/2;
+          moveToBottom(button,event.clientX>=mid);
+        }else{
+          const r=button.getBoundingClientRect(),mid=r.top+(r.height||button.offsetHeight)/2;
+          move(button,event.clientY>=mid);
+        }
+        clearDrag();
+      });
       button.addEventListener('dragend',clearDrag);
       button.addEventListener('contextmenu',event=>{event.preventDefault();event.stopPropagation();clearDrag();menu(button,name,event.clientX,event.clientY);});
-      button.addEventListener('keydown',event=>{if(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10'){event.preventDefault();event.stopPropagation();const r=button.getBoundingClientRect();menu(button,name,r.right+4,r.top);}});
+      button.addEventListener('keydown',event=>{if(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10'){event.preventDefault();event.stopPropagation();const r=button.getBoundingClientRect();if(bottomStrip?.contains(button))menu(button,name,r.left,r.top-4);else menu(button,name,r.right+4,r.top);}});
     }
     strip.addEventListener('dragover',event=>{
       if(!dragging)return;
@@ -713,8 +880,8 @@ window.ToolStrip = (() => {
       if(event.dataTransfer)event.dataTransfer.dropEffect='move';
       if(autoLeft)showPeekLeft();
       if(event.target.closest?.('.tool-btn[draggable="true"]'))return;
+      clearDropIndicators();
       const plan=resolveStripDrop(event.clientY);
-      strip.querySelectorAll('.tool-drop-before,.tool-drop-after').forEach(node=>node.classList.remove('tool-drop-before','tool-drop-after'));
       if(plan?.indicatorEl&&plan.targetId!==dragging)plan.indicatorEl.classList.add(plan.indicatorClass);
     });
     strip.addEventListener('dragleave',event=>{
@@ -732,13 +899,52 @@ window.ToolStrip = (() => {
       }
       clearDrag();
     });
+    const statusBar=document.getElementById('statusbar');
+    if(statusBar&&bottomStrip){
+      statusBar.addEventListener('dragover',event=>{
+        if(!dragging)return;
+        event.preventDefault();
+        if(event.dataTransfer)event.dataTransfer.dropEffect='move';
+        if(event.target.closest?.('#tool-strip-bottom .tool-btn[draggable="true"]'))return;
+        clearDropIndicators();
+        bottomStrip.classList.add('is-drag-over');
+        const plan=resolveBottomDrop(event.clientX);
+        if(plan?.indicatorEl&&plan.targetId!==dragging)plan.indicatorEl.classList.add(plan.indicatorClass);
+      });
+      statusBar.addEventListener('dragleave',event=>{
+        if(!dragging)return;
+        if(!event.relatedTarget||!statusBar.contains(event.relatedTarget)){
+          bottomStrip.classList.remove('is-drag-over');
+          bottomStrip.querySelectorAll('.tool-drop-before,.tool-drop-after').forEach(node=>node.classList.remove('tool-drop-before','tool-drop-after'));
+        }
+      });
+      statusBar.addEventListener('drop',event=>{
+        if(!dragging)return;
+        event.preventDefault();event.stopPropagation();
+        const btn=event.target.closest?.('#tool-strip-bottom .tool-btn[draggable="true"]');
+        if(btn){
+          const r=btn.getBoundingClientRect(),mid=r.left+(r.width||btn.offsetWidth)/2;
+          moveToBottom(btn,event.clientX>=mid);
+        }else{
+          const plan=resolveBottomDrop(event.clientX);
+          moveToBottom(plan?.targetId??null,!!plan?.after);
+        }
+        clearDrag();
+      });
+      bottomStrip.addEventListener('contextmenu',event=>{
+        if(event.target.closest('.tool-btn'))return;
+        event.preventDefault();event.stopPropagation();emptyMenu(event.clientX,event.clientY);
+      });
+    }
     const collapse=document.getElementById('tool-sidebar');collapse.addEventListener('contextmenu',event=>{event.preventDefault();event.stopPropagation();menu(collapse,'sidebar',event.clientX,event.clientY);});
     // 空白处（工具条本体、间隔条）右键：恢复被隐藏的图标。
     strip.addEventListener('contextmenu',event=>{
       if(event.target.closest('.tool-btn, .tool-pin-btn'))return; // 图标自己有菜单或独立按钮，别抢
       event.preventDefault();event.stopPropagation();emptyMenu(event.clientX,event.clientY);
     });
-    strip.addEventListener('click',event=>{if(Date.now()<suppressed){event.preventDefault();event.stopImmediatePropagation();}},{capture:true});
+    const suppressClick=event=>{if(Date.now()<suppressed){event.preventDefault();event.stopImmediatePropagation();}};
+    strip.addEventListener('click',suppressClick,{capture:true});
+    bottomStrip?.addEventListener('click',suppressClick,{capture:true});
     // ── 右侧工具条（AI 助手）────────────────────────────────────────────────
     // 与左侧同一套交互：右键设快捷键 / 拖拽排序 / 隐藏。
     // 右侧目前只有一个可配置按钮（tool-ai），所以没有「全隐藏兜底」按钮那种问题，
@@ -829,8 +1035,9 @@ window.ToolStrip = (() => {
       menu.append(hint);
     }
     menu.classList.remove('hidden');
-    menu.style.left=Math.max(8,Math.min(x,innerWidth-menu.offsetWidth-8))+'px';
-    menu.style.top=Math.max(8,Math.min(y,innerHeight-menu.offsetHeight-8))+'px';
+    const mw=menu.offsetWidth,mh=menu.offsetHeight;
+    menu.style.left=Math.max(8,Math.min(x,innerWidth-mw-8))+'px';
+    menu.style.top=(y+mh+8>innerHeight?Math.max(8,y-mh):Math.max(8,Math.min(y,innerHeight-mh-8)))+'px';
     const close=()=>{menu.classList.add('hidden');document.removeEventListener('pointerdown',onDown,true);document.removeEventListener('keydown',onKey,true);};
     const onDown=event=>{if(!menu.contains(event.target))close();};
     const onKey=event=>{if(event.key==='Escape'||event.key==='Tab'){event.preventDefault();event.stopImmediatePropagation();close();}};

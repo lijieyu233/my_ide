@@ -17,12 +17,12 @@ function fixture(saved){
  w.Shortcuts.register('tool-quick-launch',{desc:'打开快速启动',keys:[],run:()=>w.App.showTool('quick-launch')});
  for(const name of ['project','outline','browser','bookshelf','remote','db','launch','quick-launch','log','git'])d.getElementById('tool-'+name).onclick=()=>{w.App.tool=name;calls.push('click:'+name);};
  w.eval(read('tool-strip.js'));w.ToolStrip.init();
- const q=s=>d.querySelector(s),order=()=>[...q('#tool-strip').children].map(e=>e.id||'@gap');
+ const q=s=>d.querySelector(s),order=()=>[...q('#tool-strip').children].map(e=>e.id||'@gap'),bottomOrder=()=>[...(q('#tool-strip-bottom')?.children||[])].map(e=>e.id);
  const fire=(selector,type,extra={})=>{const e=new w.Event(type,{bubbles:true,cancelable:true});Object.assign(e,extra);q(selector).dispatchEvent(e);return e;};
  const drag=(source,target,after=false)=>{const transfer={setData(){}};fire('#tool-'+source,'dragstart',{dataTransfer:transfer});fire('#tool-'+target,'dragover',{clientY:after?1:-1,dataTransfer:transfer});fire('#tool-'+target,'drop',{clientY:after?1:-1,dataTransfer:transfer});};
  const menu=async name=>{fire('#tool-'+name,'contextmenu',{clientX:40,clientY:100});await tick();};
  const key=(key,mods={},target=d.body)=>{const e=new w.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...mods});target.dispatchEvent(e);return e;};
- return {w,d,q,calls,notices,order,fire,drag,menu,key,close:()=>w.close()};
+ return {w,d,q,calls,notices,order,bottomOrder,fire,drag,menu,key,close:()=>w.close()};
 }
 async function test(name,fn){const f=fixture();try{await fn(f);passed++;console.log('PASS '+name);}finally{f.close();}}
 (async()=>{
@@ -422,6 +422,193 @@ async function test(name,fn){const f=fixture();try{await fn(f);passed++;console.
   winMax.click();
   w.dispatchEvent(new w.MouseEvent('mouseup',{bubbles:true}));
   assert.equal(maxClicks,1,'#win-max 点击顺利触发');
+ });
+ await test('左侧拖拽停靠到底部状态栏并持久化，重载后恢复且不误触发点击',async f=>{
+  const {w,d,q,order,bottomOrder,fire,calls}=f;
+  const transfer={setData(){}};
+  const dbBtn=q('#tool-db');
+  const bottomStrip=q('#tool-strip-bottom');
+  assert(bottomStrip,'#tool-strip-bottom 容器存在');
+  assert(!bottomStrip.classList.contains('has-items'),'初始无底部停靠图标时不带 has-items');
+
+  fire('#tool-db','dragstart',{dataTransfer:transfer});
+  assert(d.body.classList.contains('tool-dock-dragging'),'拖拽态为 body 添加 tool-dock-dragging');
+  const overEv=fire('#statusbar','dragover',{clientX:320,dataTransfer:transfer});
+  assert(overEv.defaultPrevented,'#statusbar 接受 dragover');
+  assert(bottomStrip.classList.contains('is-drag-over'),'悬停 #statusbar 时高亮底部落点容器');
+  fire('#statusbar','drop',{clientX:320,dataTransfer:transfer});
+
+  assert(!d.body.classList.contains('tool-dock-dragging'),'drop 后清理 tool-dock-dragging');
+  assert(!bottomStrip.classList.contains('is-drag-over'),'drop 后清理 is-drag-over');
+  assert(!q('.tool-dragging,.tool-drop-before,.tool-drop-after'),'drop 后清理全部拖拽指示类');
+  assert.deepEqual(bottomOrder(),['tool-db'],'#tool-db 已落入 #tool-strip-bottom');
+  assert(!order().includes('tool-db'),'#tool-db 已从 #tool-strip 移出');
+  assert(bottomStrip.classList.contains('has-items'),'停靠后标记 has-items');
+  assert.equal(q('#tool-db'),dbBtn,'移动原按钮节点而非重建');
+
+  // 刚结束拖拽 250ms 内不误触发点击；过后恢复正常点击
+  dbBtn.click();
+  assert.equal(calls.length,0,'拖拽落地瞬间拦截误点击');
+  await new Promise(r=>setTimeout(r,270));
+  dbBtn.click();
+  assert.equal(calls.at(-1),'click:db','冷却后底部按钮正常响应点击');
+
+  const savedBottom=w.localStorage.getItem('myide-tool-strip-bottom-order');
+  assert.equal(savedBottom,'["tool-db"]');
+  const restored=fixture({
+    'myide-tool-strip-order':w.localStorage.getItem('myide-tool-strip-order'),
+    'myide-tool-strip-bottom-order':savedBottom,
+  });
+  try{
+    assert.deepEqual(restored.bottomOrder(),['tool-db'],'重载后恢复到底部');
+    assert(!restored.order().includes('tool-db'),'重载后左侧不再重复出现');
+  }finally{restored.close();}
+
+  // 非法/重复底部配置自动过滤，缺失项补回左侧
+  const sanitized=fixture({
+    'myide-tool-strip-order':'["tool-project","@gap"]',
+    'myide-tool-strip-bottom-order':'["tool-db","tool-db","@gap","tool-sidebar","btn-strip-autohide","unknown"]',
+  });
+  try{
+    assert.deepEqual(sanitized.bottomOrder(),['tool-db']);
+    assert(sanitized.order().includes('@gap')&&sanitized.order().includes('tool-bookshelf'));
+    assert(!sanitized.order().includes('tool-db'));
+  }finally{sanitized.close();}
+ });
+ await test('底部多图标横向重排：按钮左右半区与空白处 drop 均精准落位',async f=>{
+  const {q,bottomOrder,fire}=f;
+  const transfer={setData(){}};
+  for(const name of ['db','remote','log']){
+    fire('#tool-'+name,'dragstart',{dataTransfer:transfer});
+    fire('#tool-strip-bottom','drop',{clientX:500,dataTransfer:transfer});
+  }
+  assert.deepEqual(bottomOrder(),['tool-db','tool-remote','tool-log']);
+
+  const setRectX=(el,left,width)=>{el.getBoundingClientRect=()=>({left,right:left+width,top:700,bottom:719,width,height:19});};
+  const syncRects=()=>{
+    setRectX(q('#tool-strip-bottom'),100,400);
+    bottomOrder().forEach((id,i)=>setRectX(q('#'+id),220+i*27,24));
+  };
+  syncRects();
+
+  // 1) 拖 tool-log 到第 1 个按钮左半侧 → 插到最前
+  fire('#tool-log','dragstart',{dataTransfer:transfer});
+  fire('#tool-db','dragover',{clientX:225,dataTransfer:transfer});
+  assert(q('#tool-db').classList.contains('tool-drop-before'),'命中左半侧显示左侧插入线');
+  fire('#tool-db','drop',{clientX:225,dataTransfer:transfer});
+  assert.deepEqual(bottomOrder(),['tool-log','tool-db','tool-remote']);
+  syncRects();
+
+  // 2) 拖 tool-log 到末尾按钮右半侧 → 插到最后
+  fire('#tool-log','dragstart',{dataTransfer:transfer});
+  fire('#tool-remote','dragover',{clientX:292,dataTransfer:transfer});
+  assert(q('#tool-remote').classList.contains('tool-drop-after'),'命中右半侧显示右侧插入线');
+  fire('#tool-remote','drop',{clientX:292,dataTransfer:transfer});
+  assert.deepEqual(bottomOrder(),['tool-db','tool-remote','tool-log']);
+  syncRects();
+
+  // 3) 落到左侧空白区（clientX < 首按钮 left）→ 插到最前
+  fire('#tool-remote','dragstart',{dataTransfer:transfer});
+  fire('#tool-strip-bottom','dragover',{clientX:130,dataTransfer:transfer});
+  assert(q('#tool-db').classList.contains('tool-drop-before'),'左侧空白区提示插到最前');
+  fire('#tool-strip-bottom','drop',{clientX:130,dataTransfer:transfer});
+  assert.deepEqual(bottomOrder(),['tool-remote','tool-db','tool-log']);
+  syncRects();
+
+  // 4) 落到右侧空白区（clientX > 末按钮 right）→ 插到最后
+  fire('#tool-remote','dragstart',{dataTransfer:transfer});
+  fire('#tool-strip-bottom','dragover',{clientX:460,dataTransfer:transfer});
+  assert(q('#tool-log').classList.contains('tool-drop-after'),'右侧空白区提示插到最后');
+  fire('#tool-strip-bottom','drop',{clientX:460,dataTransfer:transfer});
+  assert.deepEqual(bottomOrder(),['tool-db','tool-log','tool-remote']);
+ });
+ await test('底部图标拖回左侧顶部/底部组、自动隐藏热区呼出及右键菜单互移',async f=>{
+  const {w,d,q,order,bottomOrder,fire,menu}=f;
+  const transfer={setData(){}};
+  for(const name of ['db','remote']){
+    fire('#tool-'+name,'dragstart',{dataTransfer:transfer});
+    fire('#statusbar','drop',{clientX:300,dataTransfer:transfer});
+  }
+  assert.deepEqual(bottomOrder(),['tool-db','tool-remote']);
+
+  // 1) 从底部拖回左侧顶部组（#tool-project 之前）
+  fire('#tool-db','dragstart',{dataTransfer:transfer});
+  fire('#tool-project','dragover',{clientY:-1,dataTransfer:transfer});
+  fire('#tool-project','drop',{clientY:-1,dataTransfer:transfer});
+  assert.equal(order()[1],'tool-db','拖回顶部组首项位置');
+  assert.deepEqual(bottomOrder(),['tool-remote']);
+
+  // 2) 开启左侧自动隐藏后，拖动底部图标经过 #chrome-hot-left 主动呼出左侧工具条并拖回底部组
+  await new Promise(r=>setTimeout(r,270));
+  q('#btn-strip-autohide').click();
+  assert(d.body.classList.contains('chrome-autohide-left'));
+  assert(!d.body.classList.contains('chrome-peek-left'));
+  fire('#tool-remote','dragstart',{dataTransfer:transfer});
+  fire('#chrome-hot-left','dragover',{clientX:2,clientY:200,dataTransfer:transfer});
+  assert(d.body.classList.contains('chrome-peek-left'),'拖拽底部图标靠近左缘热区时主动呼出左侧工具条');
+  const setRect=(el,top,height)=>{el.getBoundingClientRect=()=>({top,bottom:top+height,left:0,right:36,width:36,height});};
+  setRect(q('#tool-strip'),0,820);
+  setRect(q('#tool-sidebar'),4,34);
+  const topIds=order().filter(id=>id!=='tool-sidebar'&&id!=='@gap'&&id!=='tool-log');
+  topIds.forEach((id,i)=>setRect(q('#'+id),40+i*36,34));
+  const pinTop=40+topIds.length*36+160;
+  setRect(q('#tool-log'),40+topIds.length*36+120,34);
+  setRect(q('#btn-strip-autohide'),pinTop,30);
+  fire('#btn-strip-autohide','dragover',{clientY:pinTop+15,dataTransfer:transfer});
+  fire('#btn-strip-autohide','drop',{clientY:pinTop+15,dataTransfer:transfer});
+  assert(order().indexOf('tool-remote')>order().indexOf('@gap'),'通过自动隐藏热区呼出并拖回左侧底部组');
+  assert.deepEqual(bottomOrder(),[]);
+
+  // 3) 右键菜单互移：「移至底部状态栏」与「移回左侧工具条」
+  await menu('db');
+  const toBottom=[...q('#ctx-menu').querySelectorAll('.ctx-item')].find(b=>b.textContent.includes('移至底部状态栏'));
+  assert(toBottom,'左侧工具右键菜单包含「移至底部状态栏」');
+  toBottom.click();
+  assert.deepEqual(bottomOrder(),['tool-db']);
+  assert.equal(w.localStorage.getItem('myide-tool-strip-bottom-order'),'["tool-db"]');
+
+  fire('#tool-db','contextmenu',{clientX:320,clientY:w.innerHeight-8});
+  await tick();
+  const toLeft=[...q('#ctx-menu').querySelectorAll('.ctx-item')].find(b=>b.textContent.includes('移回左侧工具条'));
+  assert(toLeft,'底部工具右键菜单包含「移回左侧工具条」');
+  toLeft.click();
+  assert.deepEqual(bottomOrder(),[]);
+  assert(order().includes('tool-db'));
+  assert.equal(w.localStorage.getItem('myide-tool-strip-bottom-order'),'[]');
+ });
+ await test('左侧可拖拽图标全移到底部时不误显示兜底眼睛按钮，底部右键可恢复隐藏',async f=>{
+  const {w,q,order,bottomOrder,fire,menu}=f;
+  const transfer={setData(){}};
+  const movable=order().filter(id=>id!=='tool-sidebar'&&id!=='btn-strip-autohide'&&id!=='@gap');
+  for(const id of movable){
+    fire('#'+id,'dragstart',{dataTransfer:transfer});
+    fire('#tool-strip-bottom','drop',{clientX:400,dataTransfer:transfer});
+  }
+  assert.deepEqual(order(),['tool-sidebar','@gap','btn-strip-autohide'],'左侧仅剩骨架节点');
+  assert.equal(bottomOrder().length,movable.length,'全部可拖拽图标已停靠到底部');
+  assert(!q('#tool-strip-restore'),'左侧全移到底部时不误显示兜底恢复按钮');
+  assert(!q('#tool-strip').classList.contains('all-hidden'),'左侧不误标记 all-hidden');
+
+  // 在底部隐藏图标并通过 #tool-strip-bottom 空白处右键菜单恢复
+  await menu('db');
+  const hideBtn=[...q('#ctx-menu').querySelectorAll('.ctx-item')].find(b=>b.textContent.includes('隐藏'));
+  hideBtn.click();
+  assert(q('#tool-db').classList.contains('tool-hidden'),'底部图标隐藏后标记 tool-hidden');
+  fire('#tool-strip-bottom','contextmenu',{clientX:240,clientY:w.innerHeight-10});
+  await tick();
+  const showBtn=[...q('#ctx-menu').querySelectorAll('.ctx-item')].find(b=>b.textContent.includes('显示「数据库」'));
+  assert(showBtn,'#tool-strip-bottom 空白处右键菜单列出被隐藏工具');
+  showBtn.click();
+  assert(!q('#tool-db').classList.contains('tool-hidden'),'从底部空白处菜单成功恢复');
+
+  // 验证多主题 CSS 规则覆盖 #tool-strip-bottom
+  const css=read('styles.css');
+  assert(/#tool-strip-bottom\s*\{[^}]*flex:\s*1 1 auto/.test(css),'#tool-strip-bottom 使用 flex: 1 1 auto 居中弹性布局');
+  assert(/body\.tool-dock-dragging\s+#tool-strip-bottom/.test(css),'拖拽态提示规则存在');
+  assert(/#tool-strip-bottom\s+\.tool-btn\.active::before/.test(css),'底部停靠图标使用水平底部激活指示条');
+  for(const family of ['theme-antigravity','style-jelly','style-construct','style-pixel','style-pop','style-atom','style-cyber']){
+   assert(css.includes(`#tool-strip-bottom .tool-btn.active`)&&new RegExp(`body\\.${family}[^\\n]*#tool-strip-bottom`).test(css),`${family} 兼容 #tool-strip-bottom`);
+  }
  });
  console.log('功能栏排序与快捷键 '+passed+' 通过 / 0 失败');
 })().catch(error=>{console.error(error);process.exitCode=1;});
