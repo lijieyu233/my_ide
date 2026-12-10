@@ -1070,11 +1070,26 @@ const App = (() => {
   // 空状态：最近打开的项目（纵向列表：名字亮 + 父路径暗，最多 6 条，其余走「还有 N 个」下拉）
   const EMPTY_RECENT_MAX = 6;
   const EMPTY_FOLDER_IC = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.8 4h4l1.2 1.6h7.2v6.9a1 1 0 0 1-1 1H2.8a1 1 0 0 1-1-1z"/></svg>';
+  const EMPTY_GO_IC = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.8 10.2 8 6 12.2"/></svg>';
+  const EMPTY_DROP_IC = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 11.8V4.2h4l1.2 1.5h6.4v6.1a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1z"/><path d="M8 7.5v3.2M6.4 9.1 8 10.7l1.6-1.6"/></svg>';
+  const EMPTY_VIDEO_IC = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3.2" width="12" height="9.6" rx="1.6"/><path d="M6.8 6.2 10.4 8 6.8 9.8z"/></svg>';
   function renderEmptyRecent() {
     const box = document.getElementById('empty-recent');
     if (!box) return;
     box.innerHTML = '';
     const isStudy = spaceMode === 'study';
+    const card = box.closest('.empty-card');
+    if (card) card.dataset.space = isStudy ? 'study' : 'dev';
+    const pill = document.getElementById('empty-space-pill');
+    if (pill) pill.textContent = isStudy ? '学习空间' : '工作区';
+    const sub = document.getElementById('empty-sub');
+    if (sub) sub.textContent = isStudy ? '绑定本地学习目录，配合左侧视频与 AI 同步记笔记' : '轻量本地工作台 · 选择或拖入项目目录开始';
+    const ctaLabel = document.querySelector('#btn-open2 .empty-cta-label');
+    if (ctaLabel) ctaLabel.textContent = isStudy ? '打开学习目录' : '打开项目';
+    const secLabel = document.querySelector('#btn-empty-new .empty-sec-label');
+    if (secLabel) secLabel.textContent = isStudy ? '新建学习目录' : '新建项目';
+    const footTip = document.getElementById('empty-foot-tip');
+    if (footTip) footTip.textContent = isStudy ? '左侧看视频 · 右侧 AI 随问随记' : '拖入文件夹即可直接打开';
     // 项目栏的顺序由用户拖动决定；不能让这个顺序冒充最近访问的先后。
     const shown = isStudy ? knownStudyProjects() : knownDevProjects();
     const openMenu = (anchorEl) => {
@@ -1103,7 +1118,12 @@ const App = (() => {
     if (!shown.length) {
       const none = document.createElement('div');
       none.className = 'empty-list-none';
-      none.textContent = isStudy ? '尚未绑定学习目录 · 可先在左侧看视频，或点击下方打开/新建学习目录' : '还没有打开过项目 · 也可以把文件夹拖进窗口';
+      none.innerHTML =
+        `<span class="empty-none-ic" aria-hidden="true">${isStudy ? EMPTY_VIDEO_IC : EMPTY_DROP_IC}</span>` +
+        `<span class="empty-none-tx">` +
+          `<span class="empty-none-title">${isStudy ? '尚未绑定学习目录' : '还没有打开过项目'}</span>` +
+          `<span class="empty-none-desc">${isStudy ? '可先在左侧看视频，或点上方按钮打开 / 新建学习目录' : '点上方按钮选择目录，或直接把文件夹拖进窗口'}</span>` +
+        `</span>`;
       box.appendChild(none);
       return;
     }
@@ -1114,15 +1134,24 @@ const App = (() => {
       row.type = 'button';
       row.className = 'empty-item' + (pr === root ? ' active' : '');
       row.title = pr;
-      row.innerHTML = EMPTY_FOLDER_IC; // 图标由常量控制，无用户输入拼接
+      const ic = document.createElement('span');
+      ic.className = 'empty-item-ic';
+      ic.setAttribute('aria-hidden', 'true');
+      ic.innerHTML = EMPTY_FOLDER_IC; // 图标由常量控制，无用户输入拼接
       const nm = document.createElement('span');
       nm.className = 'empty-item-name';
       nm.textContent = projectLabel(pr, shown);
       const dir = document.createElement('span');
       dir.className = 'empty-item-dir';
       dir.textContent = pr.replace(/[\\/][^\\/]*$/, '') || pr; // 父目录（超长自动省略）
+      const go = document.createElement('span');
+      go.className = 'empty-item-go';
+      go.setAttribute('aria-hidden', 'true');
+      go.innerHTML = EMPTY_GO_IC;
+      row.appendChild(ic);
       row.appendChild(nm);
       row.appendChild(dir);
+      row.appendChild(go);
       row.onclick = () => (isStudy ? openStudyProject(pr) : openProject(pr));
       list.appendChild(row);
     }
@@ -2216,6 +2245,8 @@ const App = (() => {
     NavigationHistory.init({capture:Viewer.captureLocation,restore:(saved,isCurrent,origin,source)=>Viewer.navigateTo({saved},{isCurrent,origin,source})});
     document.getElementById('btn-open').onclick = openFolder;
     document.getElementById('btn-open2').onclick = openFolder;
+    const emptyNewBtn = document.getElementById('btn-empty-new');
+    if (emptyNewBtn) emptyNewBtn.onclick = createProject;
     // 自绘标题栏窗口控制
     const winMinBtn = document.getElementById('win-min');
     const winMaxBtn = document.getElementById('win-max');
