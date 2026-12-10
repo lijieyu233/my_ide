@@ -258,7 +258,7 @@ const FileLocks = (() => {
         b.type = 'button';
         b.className = 'fl-btn fl-btn-ghost';
         b.disabled = true;
-        b.title = '当前 MyIDE 自身持有，请先关闭对应标签页';
+        b.title = '当前 KiraKira 自身持有，请先关闭对应标签页';
         b.textContent = '需关标签';
         acts.appendChild(b);
       } else if (!p.killable) {

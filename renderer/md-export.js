@@ -904,7 +904,7 @@ img.zoomable:hover { opacity: .88; }
     const html = '<!doctype html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n'
       + '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
       + '<title>' + esc(title) + '</title>\n'
-      + '<meta name="generator" content="MyIDE Markdown 导出">\n'
+      + '<meta name="generator" content="KiraKira Markdown 导出">\n'
       + '<style>' + exportCss + '</style>\n</head>\n<body>\n'
       + (root?.outerHTML || '<div class="md-view"><pre>' + esc(tab.content) + '</pre></div>')
       + '\n' + LIGHTBOX_JS + '\n</body>\n</html>\n';

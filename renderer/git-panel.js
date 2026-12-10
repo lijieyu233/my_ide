@@ -313,7 +313,7 @@ const GitPanel = (() => {
             <label>主机<input id="rm-host" list="rm-hosts" spellcheck="false" placeholder="git.example.com:3000" value="${attr(activeHost)}" required></label><datalist id="rm-hosts"></datalist>
             <p class="rm-cap" id="rm-auth-note" role="status"></p>
             <div class="rm-credentials" id="rm-credentials" hidden><label>用户名<input id="rm-user" spellcheck="false" autocomplete="off" placeholder="Git 服务账号"></label><label>密码 / 访问令牌<input id="rm-pass" type="password" autocomplete="off" placeholder="有仓库写入权限的令牌"></label></div>
-            <div class="rm-auth-foot"><div class="rm-form-actions"><button class="tb-btn" id="rm-edit-auth" type="button" aria-controls="rm-credentials" aria-expanded="false">填写 MyIDE 凭证</button><button class="tb-btn" id="rm-check" type="button">验证推送连接</button><button class="tb-btn primary" id="rm-save-auth" type="submit" hidden>保存认证</button></div></div>
+            <div class="rm-auth-foot"><div class="rm-form-actions"><button class="tb-btn" id="rm-edit-auth" type="button" aria-controls="rm-credentials" aria-expanded="false">填写 KiraKira 凭证</button><button class="tb-btn" id="rm-check" type="button">验证推送连接</button><button class="tb-btn primary" id="rm-save-auth" type="submit" hidden>保存认证</button></div></div>
             <div id="rm-check-result" class="rm-note" role="status" hidden></div>
           </form>
         </details>
@@ -338,11 +338,11 @@ const GitPanel = (() => {
       const saved = getGitAuthMap();
       const embedded = activeRemote && h === hostOfUrl(activeRemote.url) && splitRemote(activeRemote.url).hasCred;
       q('#rm-auth-note').textContent = saved[h]?.username
-        ? '此主机已保存 MyIDE 凭证。验证会使用这份凭证。'
-        : embedded ? '此仓库地址已带凭证，MyIDE 未单独保存。'
-          : 'MyIDE 未保存凭证，验证时会尝试匿名访问或系统 Git 凭证。';
+        ? '此主机已保存 KiraKira 凭证。验证会使用这份凭证。'
+        : embedded ? '此仓库地址已带凭证，KiraKira 未单独保存。'
+          : 'KiraKira 未保存凭证，验证时会尝试匿名访问或系统 Git 凭证。';
       q('#rm-auth-summary').textContent = saved[h] ? '已保存凭证' : '使用地址或系统认证';
-      q('#rm-edit-auth').textContent = saved[h]?.username ? '编辑 MyIDE 凭证' : '填写 MyIDE 凭证';
+      q('#rm-edit-auth').textContent = saved[h]?.username ? '编辑 KiraKira 凭证' : '填写 KiraKira 凭证';
       q('#rm-hosts').replaceChildren(...[...new Set([...(r.remotes || []).map(x => hostOfUrl(x.url)), ...Object.keys(saved)])].filter(x => x && x !== '*').map(h => { const o = document.createElement('option'); o.value = h; return o; }));
       q('#rm-check').disabled = testing || !activeRemote || !httpRemote(activeRemote.url) || h !== hostOfUrl(activeRemote.url);
     };
@@ -450,7 +450,7 @@ const GitPanel = (() => {
           renderList(r.remotes);
           loadDiagEnv(false);
         }
-        MI.toast('已将内嵌凭证迁出到 MyIDE 安全凭证并清理仓库地址', 'ok');
+        MI.toast('已将内嵌凭证迁出到 KiraKira 安全凭证并清理仓库地址', 'ok');
       } catch (e) {
         if (valid() && box.isConnected) MI.toast('迁出凭证失败：' + safeSyncText(e.message || e), 'err');
       }
@@ -831,7 +831,7 @@ const GitPanel = (() => {
         const receipt = await window.myIDE.git.checkRemote(operationRoot, { name: target.name, auth: saved });
         if (!valid() || !box.isConnected || target !== activeRemote || host !== activeHost || result.hidden) return;
         const sources = {
-          myide: 'MyIDE 保存的凭证',
+          myide: 'KiraKira 保存的凭证',
           url: '仓库地址中的凭证',
           system: '系统 Git 凭证',
           legacy: '旧版保存的凭证',

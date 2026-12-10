@@ -292,7 +292,7 @@ async function install({ geminiDir = defaultGeminiDir(), nodePath = process.exec
     ok: true,
     installed: true,
     pluginDir: paths.pluginDir,
-    note: '已安装 MyIDE 桌面联动插件（Hooks 实时监听 + Sidecar 新建会话）。如 Antigravity 桌面端正在运行，重启一次桌面端即可加载 Sidecar。',
+    note: '已安装 KiraKira 桌面联动插件（Hooks 实时监听 + Sidecar 新建会话）。如 Antigravity 桌面端正在运行，重启一次桌面端即可加载 Sidecar。',
     status: await status({ geminiDir }),
   };
 }
@@ -369,7 +369,7 @@ async function createDesktopConversation({ geminiDir = defaultGeminiDir(), works
 
   const current = await status({ geminiDir });
   if (!current.installed || !current.sidecarEnabled) {
-    return { ok: false, errorCode: 'BRIDGE_NOT_INSTALLED', error: '请先安装并启用 MyIDE 桌面联动插件（Sidecar）' };
+    return { ok: false, errorCode: 'BRIDGE_NOT_INSTALLED', error: '请先安装并启用 KiraKira 桌面联动插件（Sidecar）' };
   }
   if (!current.sidecarAlive) {
     return { ok: false, errorCode: 'SIDECAR_NOT_RUNNING', error: '桌面联动 Sidecar 尚未运行，请打开或重启一次 Antigravity 桌面端后再试' };

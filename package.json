@@ -1,7 +1,7 @@
 {
   "name": "my-ide",
   "version": "0.8.5-preview.1",
-  "description": "KiraKira (MyIDE) — Anime-friendly, AI-powered local workspace for Windows: desktop pet companion, Bilibili study dock, CBZ manga & EPUB/TXT reader, Markdown/Draw.io/code, Git, SSH & database tools",
+  "description": "KiraKira — Anime-friendly, AI-powered local workspace for Windows: desktop pet companion, Bilibili study dock, CBZ manga & EPUB/TXT reader, Markdown/Draw.io/code, Git, SSH & database tools",
   "main": "main.js",
   "private": true,
   "scripts": {
@@ -158,7 +158,7 @@
   },
   "build": {
     "appId": "local.myide.app",
-    "productName": "MyIDE",
+    "productName": "KiraKira",
     "afterPack": "./scripts/check-package.js",
     "files": [
       "main.js",
@@ -178,13 +178,13 @@
       "signExecutable": false
     },
     "portable": {
-      "artifactName": "MyIDE-${version}.exe"
+      "artifactName": "KiraKira-${version}.exe"
     },
     "directories": {
       "output": "dist"
     }
   },
-  "author": "My IDE",
+  "author": "KiraKira",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/lijieyu233/kirakira.git"

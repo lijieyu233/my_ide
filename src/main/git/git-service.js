@@ -1669,7 +1669,7 @@ async function diagnoseRemote(dir, { name, auth, probe = true } = {}) {
       desc: `提交者 ${env.userName} <${env.userEmail}>；仓库地址里直接写了密码/令牌，改密码后容易引发 401 或与新凭证冲突。`,
     });
   } else {
-    const src = !isHttp ? '系统 SSH / Git 凭证' : hasSavedAuth ? 'MyIDE 安全凭证' : '系统 Git 凭证或匿名';
+    const src = !isHttp ? '系统 SSH / Git 凭证' : hasSavedAuth ? 'KiraKira 安全凭证' : '系统 Git 凭证或匿名';
     steps.push({
       id: 'auth', state: 'ok', code: 'OK',
       title: '3. 提交身份与凭证来源正常',
@@ -1687,7 +1687,7 @@ async function diagnoseRemote(dir, { name, auth, probe = true } = {}) {
   } else if (isHttp) {
     const ck = await checkRemote(root, { name: target.remote, auth });
     if (ck.ok) {
-      const srcMap = { myide: 'MyIDE 安全凭证', url: '地址内嵌凭证', system: '系统 Git 凭证', legacy: '旧版凭证', anonymous: '匿名访问' };
+      const srcMap = { myide: 'KiraKira 安全凭证', url: '地址内嵌凭证', system: '系统 Git 凭证', legacy: '旧版凭证', anonymous: '匿名访问' };
       steps.push({
         id: 'handshake', state: 'ok', code: 'OK',
         title: '4. 推送服务握手通过',

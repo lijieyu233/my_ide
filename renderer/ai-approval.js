@@ -66,7 +66,7 @@
         line('Codex 权限：' + labels[data.before.codexPermission] + ' → ' + labels[data.after.codexPermission]);
         const full = data.after.codexPermission === 'danger-full-access';
         $('note').classList.toggle('danger', full);
-        $('note').textContent = (full ? 'Codex 可在沙箱外执行命令和修改文件，无需逐次确认。' : '') + '适用于 MyIDE 内的 Codex 会话，从下一轮起生效。';
+        $('note').textContent = (full ? 'Codex 可在沙箱外执行命令和修改文件，无需逐次确认。' : '') + '适用于 KiraKira 内的 Codex 会话，从下一轮起生效。';
       }
       if (data.antigravityChanged) {
         const agyLabels = { ask: '按操作确认', 'workspace-auto': '工作区自动', 'full-access': '完全权限' };
@@ -87,7 +87,7 @@
         if (fullWrite || fullRun) {
           const operations = [fullWrite && '清空文件', fullRun && '执行危险命令'].filter(Boolean).join('、');
           $('note').classList.add('danger');
-          const note = 'MyIDE 工具权限适用于所有项目。' + operations + '也将免确认。';
+          const note = 'KiraKira 工具权限适用于所有项目。' + operations + '也将免确认。';
           $('note').textContent = (data.modeChanged || data.antigravityChanged) ? $('note').textContent + '\n' + note : note;
         }
         line('写入路径白名单：\n' + (data.after.allowPaths.join('\n') || '无'));

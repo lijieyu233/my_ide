@@ -55,7 +55,7 @@ const CODEX=require('./src/main/codex/ai-codex').createService({
     if (!manualCodexLifecycle()) return;
     const state = await sharedCodexHost.status();
     if (state.desktopRunning && !state.desktopShared) {
-      throw Error('请关闭单独启动的 Codex 桌面端，再从 MyIDE 打开桌面端');
+      throw Error('请关闭单独启动的 Codex 桌面端，再从 KiraKira 打开桌面端');
     }
   },
   registerDesktopProject: async rootDir => {
@@ -530,7 +530,7 @@ function createWindow() {
     height: 880,
     minWidth: 960,
     minHeight: 620,
-    title: 'My IDE',
+    title: 'KiraKira',
     icon: path.join(__dirname, 'build', 'icon.png'),
     backgroundColor: '#1e1e1e',
     autoHideMenuBar: true,
@@ -660,7 +660,7 @@ const browserProxy = createBrowserProxy({
 for (const [action, handle] of [['get', browserProxy.read], ['save', browserProxy.save]]) {
   ipcMain.handle('browser:proxy-' + action, async (event, config) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
-      return { ok: false, error: '只能在 MyIDE 窗口设置浏览器代理' };
+      return { ok: false, error: '只能在 KiraKira 窗口设置浏览器代理' };
     }
     try { return { ok: true, ...await handle(config) }; }
     catch (error) { return { ok: false, error: error.message }; }
@@ -702,11 +702,11 @@ const browserColorScheme=require('./src/main/browser/browser-color-scheme').crea
 app.on('will-quit',()=>{browserColorScheme.dispose();stopStudyRootWatch();stopStudyCacheWatch();studyPopout.dispose();});
 const browserFullscreen=require('./src/main/browser/browser-fullscreen').createService({getWindow:()=>mainWindow,headless:HIDDEN_WINDOW});
 ipcMain.handle('browser:fullscreen', (e,enabled)=>{
-  try{if(!mainWindow||e.sender!==mainWindow.webContents)throw Error('只能由MyIDE窗口操作浏览器全屏');return browserFullscreen.set(enabled);}catch(error){return {error:error.message};}
+  try{if(!mainWindow||e.sender!==mainWindow.webContents)throw Error('只能由 KiraKira 窗口操作浏览器全屏');return browserFullscreen.set(enabled);}catch(error){return {error:error.message};}
 });
 ipcMain.handle('browser:open-default', async e=>{
   try{
-    if(!mainWindow||e.sender!==mainWindow.webContents)throw Error('只能由MyIDE窗口打开当前网页');
+    if(!mainWindow||e.sender!==mainWindow.webContents)throw Error('只能由 KiraKira 窗口打开当前网页');
     const view=bwView,wc=view?.webContents;
     // 导航提交前 getURL() 仍可能返回空值或上一页。
     const url=isWcAlive(wc)?(bwPendingUrls.get(view)??bwFailedUrls.get(view)??wc.getURL()):'';
@@ -1041,7 +1041,7 @@ ipcMain.handle('browser:tab-select',(event,id)=>{
 });
 ipcMain.handle('browser:tab-mute', (event, tabId, muted) => {
   if (!isMainWinAlive() || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame) {
-    return { ok: false, error: '只能在 MyIDE 窗口操作标签静音' };
+    return { ok: false, error: '只能在 KiraKira 窗口操作标签静音' };
   }
   if (typeof tabId !== 'string' || !/^[\w-]{1,100}$/.test(tabId)) {
     return { ok: false, error: '无效的浏览器标签' };
@@ -1166,23 +1166,23 @@ ipcMain.handle('browser:view-nav', (_e, cmd) => {
 // 同时设置网站原生偏好与网页专属强制深色，写死白底的站点也能响应。
 ipcMain.handle('browser:color-scheme', async(e, mode) => {
   try {
-    if(e.sender!==mainWindow?.webContents)throw Error('只能由MyIDE窗口设置网页深色');
+    if(e.sender!==mainWindow?.webContents)throw Error('只能由 KiraKira 窗口设置网页深色');
     return await browserColorScheme.set(mode);
   } catch (e) { return { error: String(e.message || e) }; }
 });
 
 const aiBrowserTools=require('./src/main/ai/ai-browser-tools').createService({getView:()=>bwView,ensureView:ensureBwView,interactions:browserInteractions,openExternal:url=>shell.openExternal(url),artifactDirectory:()=>path.join(app.getPath('userData'),'ai-browser-artifacts'),panel:async(operation,args={})=>{
-  if(!mainWindow||mainWindow.isDestroyed())throw Error('MyIDE窗口不可用');
+  if(!mainWindow||mainWindow.isDestroyed())throw Error('KiraKira 窗口不可用');
   const result=await mainWindow.webContents.executeJavaScript('Promise.resolve().then(()=>BrowserPanel.aiOperation('+JSON.stringify(operation)+','+JSON.stringify(args)+')).catch(error=>({__browserError:true,error:error.message,errorCode:error.code}))');
   if(result?.__browserError)throw Object.assign(Error(result.error),{code:result.errorCode});return result;
 }});
 const aiProjectTools=require('./src/main/ai/ai-project-tools').createService({panel:async(call,context,target)=>{
-  if(!mainWindow||mainWindow.isDestroyed())throw Error('MyIDE窗口不可用');
+  if(!mainWindow||mainWindow.isDestroyed())throw Error('KiraKira 窗口不可用');
   const result=await mainWindow.webContents.executeJavaScript('AiProjectTools.operate('+JSON.stringify(call)+','+JSON.stringify(context)+','+JSON.stringify(target||null)+').catch(error=>({__projectError:true,error:error.message,errorCode:error.code}))');
   if(result?.__projectError)throw Object.assign(Error(result.error),{code:result.errorCode});return result;
 }});
 const aiWorkbenchTools=require('./src/main/ai/ai-workbench-tools').createService({rootDirectory:()=>app.getPath('userData'),panel:async(operation,payload)=>{
-  if(!mainWindow||mainWindow.isDestroyed())throw Error('MyIDE窗口不可用');
+  if(!mainWindow||mainWindow.isDestroyed())throw Error('KiraKira 窗口不可用');
   const result=await mainWindow.webContents.executeJavaScript('AiWorkbench.dispatch('+JSON.stringify(operation)+','+JSON.stringify(payload)+').catch(error=>({__workbenchError:true,error:error.message,errorCode:error.code}))');
   if(result?.__workbenchError)throw Object.assign(Error(result.error),{code:result.errorCode});return result;
 }});
@@ -1280,7 +1280,7 @@ const editorFullscreen = (() => {
 })();
 ipcMain.handle('win:setFullscreen', (e, enabled) => {
   try {
-    if (!mainWindow || e.sender !== mainWindow.webContents) throw Error('只能由 MyIDE 窗口操作全屏');
+    if (!mainWindow || e.sender !== mainWindow.webContents) throw Error('只能由 KiraKira 窗口操作全屏');
     return editorFullscreen.set(!!enabled);
   } catch (error) { return { error: error.message }; }
 });
@@ -2764,7 +2764,7 @@ async function ownedDshInput(event,cfg,target){
 ipcMain.handle('ai:dsh-input',async(event,cfg,target,input)=>{
   try{
     const owned=await ownedDshInput(event,cfg,target);
-    if(!owned.context)throw Error('外部运行的新输入须建立独立 MyIDE 运行');
+    if(!owned.context)throw Error('外部运行的新输入须建立独立 KiraKira 运行');
     if(!input||Object.keys(input).some(key=>!['requestId','mode','messages'].includes(key)))throw Error('原生输入参数无效');
     return {ok:true,accepted:true,...await DSH.submitInput(owned.context,input.requestId,input.mode,input.messages,owned.inputPage)};
   }catch(error){return {ok:false,error:error.message,errorCode:error.code};}
@@ -2941,7 +2941,7 @@ ipcMain.handle('fs:shield-decrypt',async(event,project,target)=>{
     await checkView();
     const result=await PathJobs.withRanges([target],()=>shieldDecrypt.decrypt(project,target,async info=>{
       await checkView();
-      const decision=await dialog.showMessageBox(mainWindow,{type:'warning',title:'绿盾解密',message:'使用本机绿盾解密工具处理当前文件？',detail:'文件：'+info.path+'\n工具：'+info.tool+'\n\n工具会原地处理此文件，不递归目录。此工具未验证发布者签名，请只在信任它且已获得解密授权时继续；MyIDE 不绕过绿盾权限。',buttons:['取消','解密当前文件'],defaultId:0,cancelId:0,noLink:true});
+      const decision=await dialog.showMessageBox(mainWindow,{type:'warning',title:'绿盾解密',message:'使用本机绿盾解密工具处理当前文件？',detail:'文件：'+info.path+'\n工具：'+info.tool+'\n\n工具会原地处理此文件，不递归目录。此工具未验证发布者签名，请只在信任它且已获得解密授权时继续；KiraKira 不绕过绿盾权限。',buttons:['取消','解密当前文件'],defaultId:0,cancelId:0,noLink:true});
       if(decision.response!==1)return false;await checkView();return true;
     }));
     return result.ok?result:{...result,error:result.message||'绿盾解密未完成',errorCode:result.code||'SHIELD_FAILED'};
@@ -3111,7 +3111,7 @@ ipcMain.handle('run:code', (_e, code, lang) => {
     else if (m[0] === 'powershell') cmdStr = `powershell -ExecutionPolicy Bypass -File "${file}"`;
     else cmdStr = `${m[0]} "${file}"`;
     // start ""  → 标题占位；cmd /k → 执行后保留窗口（能看到输出与报错）
-    const child = spawn('cmd', ['/c', 'start', 'MyIDE', 'cmd', '/k', cmdStr], { cwd: dir, detached: true, stdio: 'ignore' });
+    const child = spawn('cmd', ['/c', 'start', 'KiraKira', 'cmd', '/k', cmdStr], { cwd: dir, detached: true, stdio: 'ignore' });
     child.on('error', () => {});
     child.unref();
     return { ok: true, how: m[0] };

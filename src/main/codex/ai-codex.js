@@ -392,7 +392,7 @@ function createService(options={}){
     if (stoppingBackend) throw Error('正在关闭 Codex 共享后台');
     if(disposed)throw Error('Codex 连接已关闭');const launcher=cfg.codexPath||'';
     if(starting){const conn=await starting;if(conn.launcher!==launcher)throw Error('Codex 启动路径已改变');return conn;}
-    if(connection&&!connection.rpc.closed){if(connection.launcher!==launcher)throw Error('Codex 启动路径已改变，请重启 MyIDE 后重新连接');return connection;}
+    if(connection&&!connection.rpc.closed){if(connection.launcher!==launcher)throw Error('Codex 启动路径已改变，请重启 KiraKira 后重新连接');return connection;}
     starting=(async()=>{
       await load();
       const sharedRuntime = await options.sharedRuntime?.();
@@ -646,7 +646,7 @@ function createService(options={}){
   async function catalog(conn){
     let gateway;try{gateway=await conn.rpc.request('account/gatewayOAuth/read',{},options.requestTimeoutMs||45000);}catch(error){throw Error(error.code===-32601||error.code===-32602?'本机 Codex app-server 不支持安全网关探测，请更新兼容版本；未自动登录或打开浏览器':'Codex 安全网关状态读取失败，未自动登录或打开浏览器');}
     if(typeof gateway?.required!=='boolean')throw Error('Codex 安全网关状态格式不兼容，请更新本机 app-server');
-    if(gateway.required&&gateway.status!=='succeeded')throw Error('Codex 网关需要登录，请在官方客户端显式完成登录后重试；MyIDE 不会自动打开授权窗口');
+    if(gateway.required&&gateway.status!=='succeeded')throw Error('Codex 网关需要登录，请在官方客户端显式完成登录后重试；KiraKira 不会自动打开授权窗口');
     const account=await conn.rpc.request('account/read',{refreshToken:false},options.requestTimeoutMs||45000),all=[],seen=new Set();let cursor;
     do{const result=await conn.rpc.request('model/list',{...(cursor?{cursor}:{}),limit:100,includeHidden:false},options.requestTimeoutMs||45000);if(!Array.isArray(result.data))throw Error('Codex 模型目录格式不兼容');all.push(...result.data);cursor=result.nextCursor;if(cursor){if(seen.has(cursor)||seen.size>50)throw Error('Codex 模型目录分页异常');seen.add(cursor);}}while(cursor);
     const type=account.account?(['apiKey','chatgpt','amazonBedrock','gcp'].includes(account.account.type)?account.account.type:'other'):null;
@@ -939,7 +939,7 @@ function createService(options={}){
         if (session?.attached && session.conn === conn) await locked(session.key, () => releaseIdleThread(session));
         // Unsubscribe acknowledges this connection. The runtime can still be unloading the writer.
         const loaded = await conn.rpc.request('thread/loaded/list', {}, 2000);
-        if (!Array.isArray(loaded?.data) || loaded.nextCursor) throw Error('无法核对 MyIDE 是否已释放此会话');
+        if (!Array.isArray(loaded?.data) || loaded.nextCursor) throw Error('无法核对 KiraKira 是否已释放此会话');
         if (!loaded.data.includes(threadId)) {
           await open(threadId);
           return;
@@ -947,7 +947,7 @@ function createService(options={}){
         if (Date.now() >= until) break;
         await delay(200);
       }
-      throw Error('MyIDE 尚未释放此会话，请稍后重试');
+      throw Error('KiraKira 尚未释放此会话，请稍后重试');
     } finally {
       desktopTransfers.delete(threadId);
     }

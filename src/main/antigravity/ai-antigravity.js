@@ -1666,7 +1666,7 @@ function createService(options = {}) {
       run.transportController.abort();
       settlePending(run);
     }
-    const reason = error('MyIDE 正在关闭，原生提交状态待核对', 'AGY_CLOSED');
+    const reason = error('KiraKira 正在关闭，原生提交状态待核对', 'AGY_CLOSED');
     await Promise.allSettled([
       ...[...connections.values()].map(conn => closeConnection(conn, reason, { closeWorker: false })),
       ...starting.values(),

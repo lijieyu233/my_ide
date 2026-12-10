@@ -2786,7 +2786,7 @@ const Viewer = (() => {
           tab.saveError = result.error;
           tab.saveErrorCode = result.errorCode;
           tab.dirty = true;
-          tab.diagramView?.setSaveStatus?.('保存失败，请在 MyIDE 中检查文件状态', true);
+          tab.diagramView?.setSaveStatus?.('保存失败，请在 KiraKira 中检查文件状态', true);
           renderTabs();
           MI.log('ERROR', 'viewer.save', '写入失败 ' + snapshot.path + ' → ' + result.error);
         }

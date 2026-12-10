@@ -34,7 +34,7 @@ function createService({
   let closedNotified = false;
   let state = {
     mode: 'local',
-    title: 'MyIDE 视频播放',
+    title: 'KiraKira 视频播放',
     fileUrl: '',
     sourcePath: '',
     biliUrl: '',
@@ -185,7 +185,7 @@ function createService({
       height: DEFAULT_HEIGHT,
       minWidth: MIN_WIDTH,
       minHeight: MIN_HEIGHT,
-      title: state.title || 'MyIDE 视频播放',
+      title: state.title || 'KiraKira 视频播放',
       icon: iconPath,
       backgroundColor: state.themeVars?.['--bg-title'] || '#121212',
       autoHideMenuBar: true,
@@ -289,7 +289,7 @@ function createService({
     closedNotified = false;
     closingReason = '';
 
-    try { win.setTitle?.(state.title || 'MyIDE 视频播放'); } catch {}
+    try { win.setTitle?.(state.title || 'KiraKira 视频播放'); } catch {}
     try { win.setAlwaysOnTop?.(!!state.pinned); } catch {}
 
     if (nextMode === 'bilibili' && targetView) {

@@ -358,7 +358,7 @@ const test = async (name, fn) => { await fn(); passed++; console.log('  ok ' + n
       const payload=JSON.stringify(f.calls[0].messages);
       assert(payload.includes('EXPLICIT_FILE_SENTINEL'));
       assert.equal(payload.includes('AUTO_FILE_SENTINEL'),autoIdeContext);
-      assert.equal(payload.includes('# 当前 MyIDE 页面'),autoIdeContext);
+      assert.equal(payload.includes('# 当前 KiraKira 页面'),autoIdeContext);
       assert.equal(payload.includes('USER_SYSTEM_SENTINEL'),true);
       assert.equal(payload.includes('USER_MESSAGE_SENTINEL'),true);
       const system=f.calls[0].messages.find(m=>m.role==='system').content;
@@ -1027,7 +1027,7 @@ const test = async (name, fn) => { await fn(); passed++; console.log('  ok ' + n
   await test('普通助手的SSH提示也允许独立客户端，不要求先在MyIDE建立连接',async()=>{
     const f=fixture();f.hold=true;f.send('核对SSH能力说明，不执行连接');await until(()=>f.calls.length===1);
     const system=f.calls[0].messages.find(message=>message.role==='system').content;
-    assert(system.includes('不是连接服务器的唯一方式'));assert(system.includes('通过 run_command 调用本地 SSH 客户端或使用其他 SSH 工具连接服务器'));assert(system.includes('不要求用户先在 MyIDE 页面连接'));
+    assert(system.includes('不是连接服务器的唯一方式'));assert(system.includes('通过 run_command 调用本地 SSH 客户端或使用其他 SSH 工具连接服务器'));assert(system.includes('不要求用户先在 KiraKira 页面连接'));
     assert(!system.includes('没有连接时让用户在远程服务器页面连接'));assert(system.includes('未建立远程连接的普通本地命令不能冒称远程执行'));
     assert.equal(f.commands.length,0);assert.equal(f.writes.length,0);
   });

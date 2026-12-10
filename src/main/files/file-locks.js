@@ -542,7 +542,7 @@ function inspectFileLocks(rawPath, opts = {}) {
     const exeName = exePath ? path.basename(exePath) : (proc.serviceName || '');
     const role = classifyRole(proc, exeName, selfPids);
     const appName = role === 'self'
-      ? (proc.appName ? proc.appName + '（当前 MyIDE）' : 'MyIDE（当前窗口）')
+      ? (proc.appName ? proc.appName + '（当前 KiraKira）' : 'KiraKira（当前窗口）')
       : (proc.appName || exeName || ('PID ' + proc.pid));
     processes.push({
       pid: proc.pid,
@@ -595,7 +595,7 @@ async function terminateLockProcess(rawPid, targetPath, opts = {}) {
   }
   const selfPids = new Set([process.pid, ...((opts.selfPids || []).map((n) => Number(n)).filter(Boolean))]);
   if (selfPids.has(pid)) {
-    return { ok: false, errorCode: 'SELF_PROCESS', error: '不能结束当前 MyIDE 进程，请先关闭对应标签页' };
+    return { ok: false, errorCode: 'SELF_PROCESS', error: '不能结束当前 KiraKira 进程，请先关闭对应标签页' };
   }
   const api = opts._winApi || loadWinApi();
   if (process.platform === 'win32' || opts._winApi) {

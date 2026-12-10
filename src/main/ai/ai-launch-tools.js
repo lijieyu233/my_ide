@@ -65,7 +65,7 @@ function createService({ service, notify = () => {}, canOperate = () => true, io
       const current = Files.readSnapshot(saved.file, io, 1024 * 1024);
       if (current.tooLarge || !Files.sameVersion(current.version,saved.source.version)) throw fail('LAUNCH_CONFIG_CHANGED','启动配置已变化，请重新查看并申请操作');
       verifyDirectory();
-      if (mutation && !canOperate()) throw fail('LAUNCH_SHUTTING_DOWN','MyIDE正在退出，未执行新的启动面板操作');
+      if (mutation && !canOperate()) throw fail('LAUNCH_SHUTTING_DOWN','KiraKira 正在退出，未执行新的服务进程操作');
     };
     const effect = mutation ? { application: true, kind: ['add','update'].includes(operation) ? 'write' : 'run',
       operation, label: Names.labels[call.name], target: saved.file, entryId: target.id,

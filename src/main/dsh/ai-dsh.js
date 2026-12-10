@@ -68,9 +68,9 @@ function createService(options={}){
       else if(request.method==='ping')result={};
       else if(request.method==='tools/list')result={tools:[...(session?.tools||new Map()).values()].map(tool=>({name:tool.name,description:tool.description,inputSchema:tool.parameters}))};
       else if(request.method==='tools/call'){
-        if(!run)throw Error('当前会话没有正在运行的 MyIDE 请求');live(run);
+        if(!run)throw Error('当前会话没有正在运行的 KiraKira 请求');live(run);
          // 一个输入组可跨多个宿主轮次等待；等待期间别的客户端 turn 不能借用本组 MCP 身份。
-         if(run.conn?.capabilities?.native&&run.nativeActive!==true)throw Error('当前宿主轮次不属于此 MyIDE 输入组');
+         if(run.conn?.capabilities?.native&&run.nativeActive!==true)throw Error('当前宿主轮次不属于此 KiraKira 输入组');
         if(!session.tools.has(request.params?.name))throw Error('工具未向当前页面开放');
         const call={id:run.context.requestId+':dsh:'+ ++run.sequence,name:request.params.name,args:request.params.arguments||{}};
         const response=await new Promise((resolve,reject)=>{run.tools.set(call.id,{resolve,reject});try{run.onTool({context:run.context,call});}catch(error){run.tools.delete(call.id);reject(error);}});live(run);
@@ -82,7 +82,7 @@ function createService(options={}){
   }
   async function connect(cfg){
     if(disposed)throw Error('Harness 宿主已关闭');
-    if(connection&&!connection.rpc.closed){if(connection.launcher!==(cfg.dshPath||''))throw Error('启动器已改变，请重启 MyIDE 后使用');return connection;}
+    if(connection&&!connection.rpc.closed){if(connection.launcher!==(cfg.dshPath||''))throw Error('启动器已改变，请重启 KiraKira 后使用');return connection;}
     if(starting)return starting;
     starting=(async()=>{
       await load();const runtime=await (options.resolveRuntime||resolveRuntime)(cfg.dshPath||undefined);if(disposed)throw Error('Harness 宿主已关闭');
@@ -167,7 +167,7 @@ function createService(options={}){
       const model=session.configOptions.find(option=>option.id==='model');
       if(model?.available===false)throw Error(model.unavailableReason||'原会话模型已不可用，请先选择可用模型；未发送本次请求');
       for(const [configId,value] of [['model',cfg.dshModel],['reasoning_effort',cfg.dshReasoning]])if(value!==undefined&&value!==null&&session.configOptions.some(option=>option.id===configId&&option.currentValue!==value&&(option.options||[]).flatMap(choice=>choice.options||[choice]).some(choice=>choice.value===value))){const updated=await conn.rpc.request('session/set_config_option',{sessionId:session.id,configId,value});session.configOptions=updated.configOptions;live(run);emit(run,{type:'config',configOptions:updated.configOptions});}
-      emit(run,{type:'status',text:'Harness 正在处理 · 原生工具与 MyIDE 工具已连接'});
+      emit(run,{type:'status',text:'Harness 正在处理 · 原生工具与 KiraKira 工具已连接'});
       const answer=await conn.rpc.request('session/prompt',{sessionId:session.id,prompt,...(cfg.dshInputMode!==undefined?{inputMode:cfg.dshInputMode,expectedRunId:cfg.expectedRunId}: {})},0);live(run);
       return result(answer.stopReason==='end_turn'?'completed':answer.stopReason==='cancelled'?'aborted':'incomplete',{...(answer.stopReason==='end_turn'?{}:{message:'Harness 未正常完成：'+answer.stopReason})});
     }catch(error){return result(run.controller.signal.aborted?'aborted':'failed',{error:run.controller.signal.aborted?undefined:error.message});}

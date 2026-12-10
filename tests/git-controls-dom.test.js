@@ -99,7 +99,7 @@ async function test(name, run) {
       return { ok: true, authSource: 'myide' };
     };
     await q('#rm-check').onclick();
-    assert.match(q('#rm-check-result').textContent, /本次携带MyIDE 保存的凭证/);
+    assert.match(q('#rm-check-result').textContent, /本次携带KiraKira 保存的凭证/);
     w.myIDE.git.listPushCommits = async (root, remote) => {
       assert.equal(root, 'C:/repo');
       assert.equal(remote, 'mirror');

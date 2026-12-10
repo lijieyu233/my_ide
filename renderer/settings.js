@@ -1516,13 +1516,13 @@ const Settings = (() => {
         <div class="set-group-head"><h3 class="set-group-title">上下文与规则</h3></div>
         <div class="set-card">
           ${switchRowHtml('ai-cfg-auto-context', cfg.autoIdeContext === true, '自动附带当前文件与页面状态', '关闭后仅发送你手动 @ 引用或拖拽的附件。')}
-          ${switchRowHtml('ai-cfg-inject-rules', cfg.injectMyideRules === true, '附加 MyIDE 操作规则与 MCP 说明', '关闭后不注入内置规则、项目规则或 MCP 说明，建议新建会话生效。')}
+          ${switchRowHtml('ai-cfg-inject-rules', cfg.injectMyideRules === true, '附加 KiraKira 操作规则与 MCP 说明', '关闭后不注入内置规则、项目规则或 MCP 说明，建议新建会话生效。')}
         </div>
       </div>
 
       <div id="ai-cfg-perms-wrap" class="set-group">
         <div class="set-group-head">
-          <h3 class="set-group-title">MyIDE 工具权限</h3>
+          <h3 class="set-group-title">KiraKira 工具权限</h3>
           <span class="set-group-note">与输入框下方权限菜单同步</span>
         </div>
         <div class="set-card">
