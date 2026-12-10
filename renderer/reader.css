@@ -285,3 +285,81 @@ body.theme-light-family .shelf-pin-badge{background:color-mix(in srgb,var(--bg) 
 
 /* 阅读菜单用窗口坐标，避免正文滚动或窄侧栏把操作项裁掉。 */
 .reader-context-menu{position:fixed;z-index:210;min-width:190px;overflow:auto;overscroll-behavior:contain;padding:5px;background:var(--btn-bg);border:1px solid var(--menu-border);border-radius:8px;box-shadow:0 8px 28px #0006;box-sizing:border-box;font-size:12px}.reader-context-menu .ctx-item{display:block;width:100%;text-align:left;border:0;border-radius:4px;background:transparent;color:var(--text);font:inherit;white-space:nowrap}.reader-context-menu .ctx-item:hover,.reader-context-menu .ctx-item:focus-visible{background:var(--bg-hover);outline:1px solid var(--accent);outline-offset:-1px}.reader-context-menu .ctx-item:disabled{opacity:.4;cursor:default}.reader-context-menu .ctx-item.danger{color:var(--red)}
+
+/* 阶段二：左侧专属书架导航栏 (#panel-bookshelf)、系列叠层封面、元数据编辑弹层、跨书笔记中心 */
+#panel-bookshelf{display:flex;flex-direction:column;height:100%;min-height:0;overflow:hidden}
+#panel-bookshelf.hidden{display:none}
+.bs-side-scroll{flex:1;min-height:0;overflow-y:auto;padding:8px 8px 12px;display:flex;flex-direction:column;gap:14px}
+.bs-side-sec{display:flex;flex-direction:column;gap:2px}
+.bs-side-sec-head{display:flex;align-items:center;justify-content:space-between;padding-right:2px}
+.bs-side-sec-title{padding:2px 8px 4px;font-size:11px;font-weight:600;color:var(--text-dim);letter-spacing:.03em}
+.bs-side-add{width:22px;height:22px}
+.bs-side-empty{padding:4px 8px;font-size:11.5px;color:var(--text-dim);opacity:.75}
+.bs-side-item{display:flex;align-items:center;gap:7px;width:100%;min-width:0;height:28px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:var(--text);font:inherit;font-size:12.5px;text-align:left;cursor:pointer;transition:background .12s,color .12s}
+.bs-side-item .ic{width:13.5px;height:13.5px;flex:none;opacity:.75}
+.bs-side-item:hover{background:var(--bg-hover);color:var(--text-bright)}
+.bs-side-item.active{background:var(--ui-focus);color:var(--accent);font-weight:500}
+.bs-side-item.active .ic{opacity:1}
+.bs-side-item.is-drop-target{background:color-mix(in srgb,var(--accent) 18%,transparent);box-shadow:inset 0 0 0 1px var(--accent);color:var(--text-bright)}
+.bs-side-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bs-side-count{flex:none;font-size:11px;color:var(--text-dim);font-variant-numeric:tabular-nums}
+.bs-side-item.active .bs-side-count{color:var(--accent)}
+.bs-dir-item{padding-left:calc(6px + (var(--bs-depth,1) - 1) * 12px)}
+.bs-dir-arrow,.bs-dir-pad{width:14px;height:14px;display:inline-flex;align-items:center;justify-content:center;flex:none;color:var(--text-dim)}
+.bs-dir-arrow:hover{color:var(--text-bright)}
+.bs-dir-ic{display:inline-flex;align-items:center;flex:none}
+.bs-side-foot{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:8px 10px;border-top:1px solid var(--border);background:color-mix(in srgb,var(--bg-title) 45%,var(--bg-panel));flex-shrink:0}
+.bs-side-stat{display:flex;flex-direction:column;align-items:center;gap:1px;min-width:0}
+.bs-side-stat strong{font-size:12.5px;font-weight:600;color:var(--text-bright);font-variant-numeric:tabular-nums}
+.bs-side-stat span{font-size:10px;color:var(--text-dim);white-space:nowrap}
+
+.shelf-view-switch [data-shelf-series]{height:24px;padding:0 8px;border-radius:5px}
+.shelf-view-switch [data-shelf-series][aria-pressed=true]{color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent)}
+.shelf-card.is-dragging,.shelf-list-row.is-dragging{opacity:.45}
+
+/* 系列合集叠层卡与返回条 */
+.shelf-series-bar{display:flex;align-items:center;gap:10px;margin:0 0 12px;padding:6px 10px;border-radius:8px;background:var(--bg-panel);box-shadow:inset 0 0 0 1px var(--island-ring)}
+.shelf-series-bar[hidden]{display:none}
+.shelf-series-bar-title{font-size:12.5px;font-weight:600;color:var(--text-bright);font-variant-numeric:tabular-nums}
+.shelf-series-cover{box-shadow:inset 6px 0 color-mix(in srgb,var(--bg-title) 42%,transparent),inset 0 0 0 1px var(--island-ring),4px 4px 0 -1px var(--bg-panel),4px 4px 0 0 var(--island-ring),8px 8px 0 -2px var(--bg-title),8px 8px 0 -1px var(--island-ring)}
+.shelf-series-badge{position:absolute;right:7px;bottom:7px;z-index:3;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:600;background:color-mix(in srgb,var(--bg-title) 82%,transparent);color:var(--text-bright);box-shadow:inset 0 0 0 1px var(--island-ring);font-variant-numeric:tabular-nums;backdrop-filter:blur(4px)}
+.shelf-series-pill{flex:none;font-size:11px;padding:1px 7px;border-radius:999px;background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent);font-variant-numeric:tabular-nums}
+
+/* 元数据与封面编辑弹窗 */
+.shelf-meta-modal{width:min(440px,92vw);background:var(--bg-panel);color:var(--text);border:1px solid var(--border-pane);border-radius:10px;box-shadow:0 16px 42px color-mix(in srgb,var(--bg-title) 75%,transparent);display:flex;flex-direction:column;overflow:hidden;font-size:12.5px}
+.shelf-meta-head{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--scroll-line);color:var(--text-bright)}
+.shelf-meta-body{padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+.shelf-meta-cover-row{display:flex;align-items:center;gap:14px}
+.shelf-meta-preview{flex:none}
+.shelf-meta-cover-ctrl{display:flex;flex-direction:column;gap:8px;min-width:0;flex:1}
+.shelf-meta-cover-btns{display:flex;gap:6px;flex-wrap:wrap}
+.shelf-meta-tones{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.shelf-meta-tone-lbl{font-size:11px;color:var(--text-dim);margin-right:2px}
+.shelf-tone-swatch{width:18px;height:18px;border-radius:50%;border:1px solid var(--island-ring);cursor:pointer;padding:0;background:var(--accent)}
+.shelf-tone-swatch[data-tone=teal]{background:var(--syn-op,var(--accent))}
+.shelf-tone-swatch[data-tone=indigo]{background:var(--accent)}
+.shelf-tone-swatch[data-tone=sage]{background:var(--green)}
+.shelf-tone-swatch[data-tone=terra]{background:var(--red)}
+.shelf-tone-swatch[data-tone=plum]{background:var(--syn-kw,var(--accent))}
+.shelf-tone-swatch[data-tone=amber]{background:var(--yellow)}
+.shelf-tone-swatch[aria-pressed=true]{outline:2px solid var(--text-bright);outline-offset:2px}
+.shelf-meta-field{display:flex;flex-direction:column;gap:5px;color:var(--text-dim);font-size:11.5px}
+.shelf-meta-field input{width:100%;box-sizing:border-box;padding:7px 9px;border-radius:6px;background:var(--bg-input);color:var(--text-bright);border:1px solid var(--border-pane);font:inherit;font-size:12.5px}
+.shelf-meta-field input:focus{border-color:var(--accent);outline:none}
+.shelf-meta-foot{display:flex;justify-content:flex-end;gap:8px;padding:10px 16px;border-top:1px solid var(--scroll-line)}
+
+/* 跨书笔记与摘录中心 */
+.shelf-notes-center{display:flex;flex-direction:column;gap:12px}
+.shelf-notes-center[hidden]{display:none}
+.shelf-notes-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.shelf-notes-bar .shelf-search{max-width:340px}
+.shelf-notes-list{display:flex;flex-direction:column;gap:10px}
+.shelf-note-card{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border-radius:9px;background:var(--bg-panel);box-shadow:inset 0 0 0 1px var(--island-ring)}
+.shelf-note-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.shelf-note-book{font-size:12px;font-weight:600;color:var(--text-bright)}
+.shelf-note-chap{font-size:11.5px;color:var(--text-dim)}
+.shelf-note-meta .shelf-time{margin-left:auto}
+.shelf-note-title{margin:0;font-size:13px;font-weight:600;color:var(--text-bright)}
+.shelf-note-quote{margin:0;padding:8px 12px;border-left:3px solid var(--accent);border-radius:4px;background:var(--bg);color:var(--text);font-size:12.5px;line-height:1.65;white-space:pre-wrap}
+.shelf-note-body{margin:0;font-size:12.5px;line-height:1.65;color:var(--text);white-space:pre-wrap}
+.shelf-note-acts{display:flex;justify-content:flex-end}
