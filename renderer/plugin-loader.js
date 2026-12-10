@@ -1613,10 +1613,352 @@ async function officeLoad(path) {
   return r.buffer;
 }
 
-// Word（.docx）：docx-preview 渲染（分页 + 页眉页脚 + 图片表格）
+// Word（.docx）：docx-preview 渲染 + 缺失页边距/边框补齐 + 缩放/适应宽度/目录/纸张深色切换 + 图片灯箱
 // useBase64URL：图片/字体走 data: URL（CSP 已放行），容器销毁时无 blob URL 泄漏
+const DOCX_ZOOM_KEY = 'myide-docx-zoom';
+const DOCX_THEME_KEY = 'myide-docx-theme';
+const DOCX_MIN_ZOOM = 0.5;
+const DOCX_MAX_ZOOM = 2.5;
+const DOCX_ZOOM_STEP = 0.1;
+
+function loadDocxZoomPref() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(DOCX_ZOOM_KEY) || 'null');
+    if (raw && raw.mode === 'fit') return { mode: 'fit', scale: 1 };
+    if (raw && typeof raw.scale === 'number' && Number.isFinite(raw.scale)) {
+      return { mode: 'manual', scale: Math.max(DOCX_MIN_ZOOM, Math.min(DOCX_MAX_ZOOM, raw.scale)) };
+    }
+  } catch {}
+  return { mode: 'manual', scale: 1 };
+}
+function saveDocxZoomPref(pref) {
+  try { localStorage.setItem(DOCX_ZOOM_KEY, JSON.stringify(pref)); } catch {}
+}
+function loadDocxThemePref() {
+  try {
+    const v = localStorage.getItem(DOCX_THEME_KEY);
+    if (v === 'dark' || v === 'paper') return v;
+  } catch {}
+  return 'paper';
+}
+function saveDocxThemePref(theme) {
+  try { localStorage.setItem(DOCX_THEME_KEY, theme); } catch {}
+}
+function parseRgbChannels(color) {
+  const m = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)$/i.exec(String(color || '').trim());
+  if (!m) return null;
+  const a = m[4] === undefined ? 1 : Number(m[4]);
+  return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a };
+}
+function isLightNonWhiteBg(color) {
+  const c = parseRgbChannels(color);
+  if (!c || c.a < 0.05) return false;
+  if (c.r >= 248 && c.g >= 248 && c.b >= 248) return false;
+  return (c.r + c.g + c.b) / 3 >= 185;
+}
+function isDarkInkColor(color) {
+  const c = parseRgbChannels(color);
+  if (!c || c.a < 0.1) return false;
+  const maxC = Math.max(c.r, c.g, c.b), minC = Math.min(c.r, c.g, c.b);
+  // 仅标记接近纯黑/深灰的中性文字，保留蓝色/绿色/橙色等强调色
+  return maxC <= 95 && (maxC - minC) <= 28;
+}
+
+function polishDocxDom(body, docName) {
+  const sections = [...body.querySelectorAll('section.docx')];
+  for (const sec of sections) {
+    // 飞书/Pandoc 等导出的 .docx 常省略 <w:pgMar>，docx-preview 会渲染成 0px 内边距导致文字贴边；
+    // 补齐标准 Word A4 页边距，使其与 Word/WPS 观感一致。
+    const hasInlinePad = !!(sec.style.paddingTop || sec.style.paddingRight || sec.style.paddingBottom || sec.style.paddingLeft);
+    if (!hasInlinePad) sec.classList.add('docx-default-margins');
+    else {
+      const cs = window.getComputedStyle ? getComputedStyle(sec) : null;
+      if (cs && parseFloat(cs.paddingLeft) < 6 && parseFloat(cs.paddingRight) < 6) {
+        sec.classList.add('docx-default-margins');
+      }
+    }
+  }
+
+  // 补齐省略 w:sz 导致丢失的提示框/表格边框，并给纯色块提示框补充舒适内边距
+  for (const tbl of body.querySelectorAll('table')) {
+    const rows = tbl.rows;
+    if (!rows || !rows.length) continue;
+    const csTbl = window.getComputedStyle ? getComputedStyle(tbl) : null;
+    if (rows.length === 1 && rows[0].cells.length === 1) {
+      const cell = rows[0].cells[0];
+      const csCell = window.getComputedStyle ? getComputedStyle(cell) : null;
+      const bg = cell.style.backgroundColor || csCell?.backgroundColor || '';
+      if (isLightNonWhiteBg(bg)) {
+        cell.setAttribute('data-docx-tinted', '1');
+        const noBorder = !(parseFloat(csCell?.borderTopWidth) >= 0.5) && !(parseFloat(csTbl?.borderTopWidth) >= 0.5);
+        if (noBorder) tbl.classList.add('docx-callout-box');
+        const padLeft = parseFloat(cell.style.paddingLeft || csCell?.paddingLeft);
+        const padTop = parseFloat(cell.style.paddingTop || csCell?.paddingTop);
+        if (!(padLeft >= 10) || !(padTop >= 8)) cell.classList.add('docx-callout-pad');
+      }
+    } else {
+      const firstCell = rows[0].cells[0];
+      const csCell = firstCell && window.getComputedStyle ? getComputedStyle(firstCell) : null;
+      const hasAnyBorder = (csTbl && parseFloat(csTbl.borderTopWidth) >= 0.5) || (csCell && parseFloat(csCell.borderTopWidth) >= 0.5);
+      if (!hasAnyBorder) tbl.classList.add('docx-soft-table');
+      for (const td of tbl.querySelectorAll('td, th')) {
+        const bg = td.style.backgroundColor || (window.getComputedStyle ? getComputedStyle(td).backgroundColor : '');
+        if (isLightNonWhiteBg(bg)) td.setAttribute('data-docx-tinted', '1');
+      }
+    }
+  }
+
+  // 排版呼吸感：对行高过紧（<1.38）的正文段落提供舒适行高，对深色模式下近黑文字打标以便反白适配
+  for (const p of body.querySelectorAll('section.docx p')) {
+    const text = (p.textContent || '').trim();
+    if (text && window.getComputedStyle) {
+      const cs = getComputedStyle(p);
+      const fs = parseFloat(cs.fontSize) || 14;
+      const lh = parseFloat(cs.lineHeight);
+      if (Number.isFinite(lh) && lh / fs < 1.38 && fs <= 22) p.classList.add('docx-relax-lh');
+      if (parseFloat(cs.marginBottom) < 2 && parseFloat(cs.marginTop) < 2) p.classList.add('docx-relax-gap');
+    }
+  }
+  for (const el of body.querySelectorAll('section.docx [style*="color"]')) {
+    if (isDarkInkColor(el.style.color)) el.setAttribute('data-docx-dark-ink', '1');
+  }
+
+  // 文档内嵌图片支持点击全屏灯箱缩放/拖拽查看
+  const imgs = [...body.querySelectorAll('img')];
+  for (const img of imgs) {
+    img.classList.add('docx-img');
+    img.title = img.title || '点击放大查看原图';
+    img.tabIndex = 0;
+    img.setAttribute('role', 'button');
+    const openImg = (e) => {
+      e.stopPropagation();
+      const src = img.currentSrc || img.src;
+      if (src && typeof MI.showImgLightbox === 'function') MI.showImgLightbox(src, img.alt || docName || '图片预览');
+    };
+    img.addEventListener('click', openImg);
+    img.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openImg(e); }
+    });
+  }
+
+  return { pageCount: Math.max(1, sections.length), imageCount: imgs.length };
+}
+
+function extractDocxHeadings(body) {
+  const out = [];
+  const seen = new Set();
+  const nodes = body.querySelectorAll('section.docx h1, section.docx h2, section.docx h3, section.docx h4, section.docx p');
+  for (const el of nodes) {
+    if (el.closest('table, header, footer')) continue;
+    const text = (el.textContent || '').replace(/\s+/g, ' ').trim();
+    if (!text || text.length > 70) continue;
+    const tag = el.tagName;
+    const cls = String(el.className || '');
+    let level = 0;
+    if (/^H([1-4])$/.test(tag)) level = Number(tag[1]);
+    else if (/(?:^|\s)docx[_-]?(?:heading|h)([1-4])\b/i.test(cls)) level = Number(RegExp.$1);
+    else if (/(?:^|\s)docx_([1-4])\b/.test(cls)) level = Number(RegExp.$1);
+    else {
+      const firstSpan = el.querySelector('span');
+      const cs = window.getComputedStyle ? getComputedStyle(firstSpan || el) : null;
+      const fs = cs ? parseFloat(cs.fontSize) || 0 : 0;
+      const fw = cs ? parseInt(cs.fontWeight, 10) || 400 : 400;
+      if (fs >= 20) level = 1;
+      else if (fs >= 16.5 && fw >= 600) level = 2;
+      else if (fw >= 600 && /^(\d+(\.\d+)?[、.\s]|[一二三四五六七八九十]+[、.])/.test(text) && text.length <= 42) level = 2;
+    }
+    if (!level) continue;
+    const key = level + ':' + text;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ el, text, level });
+    if (out.length >= 80) break;
+  }
+  return out;
+}
+
+function mountDocxToolbar(wrap, body, meta) {
+  wrap.querySelector('.docx-toolbar')?.remove();
+  const bar = document.createElement('div');
+  bar.className = 'docx-toolbar';
+  bar.setAttribute('role', 'toolbar');
+  bar.setAttribute('aria-label', 'Word 文档查看控制');
+
+  const headings = extractDocxHeadings(body);
+  const tocBtnHtml = headings.length
+    ? `<button type="button" class="docx-tb-btn docx-toc-btn" aria-haspopup="menu" aria-expanded="false" title="文档目录跳转"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10M3 8h7M3 12h9"/></svg><span>目录</span><span class="docx-toc-badge">${headings.length}</span></button>`
+    : '';
+  const metaParts = [meta.pageCount + ' 页'];
+  if (meta.imageCount > 0) metaParts.push(meta.imageCount + ' 张图');
+
+  bar.innerHTML =
+    `<div class="docx-tb-left">` +
+      tocBtnHtml +
+      `<span class="docx-page-meta">${metaParts.join(' · ')}</span>` +
+    `</div>` +
+    `<div class="docx-tb-right">` +
+      `<div class="docx-zoom-group" role="group" aria-label="缩放控制">` +
+        `<button type="button" class="docx-tb-icon docx-zoom-out" title="缩小 (Ctrl+- / Ctrl+滚轮)" aria-label="缩小"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9"/></svg></button>` +
+        `<button type="button" class="docx-zoom-val" title="点击重置为 100%" aria-label="重置缩放">100%</button>` +
+        `<button type="button" class="docx-tb-icon docx-zoom-in" title="放大 (Ctrl+= / Ctrl+滚轮)" aria-label="放大"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg></button>` +
+      `</div>` +
+      `<button type="button" class="docx-tb-btn docx-fit-btn" aria-pressed="false" title="自动缩放适应当前视口宽度">适应宽度</button>` +
+      `<span class="docx-tb-sep" aria-hidden="true"></span>` +
+      `<button type="button" class="docx-tb-btn docx-theme-btn" title="切换纸张 / 深色阅读底色"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M12.8 9.6A5.2 5.2 0 0 1 6.4 3.2a5.2 5.2 0 1 0 6.4 6.4z"/></svg><span class="docx-theme-label">纸张</span></button>` +
+    `</div>`;
+
+  wrap.insertBefore(bar, body);
+
+  // 主题模式（纸张 / 深色护眼）
+  let theme = loadDocxThemePref();
+  const themeBtn = bar.querySelector('.docx-theme-btn');
+  const themeLabel = bar.querySelector('.docx-theme-label');
+  const applyTheme = (next, persist = false) => {
+    theme = next === 'dark' ? 'dark' : 'paper';
+    wrap.dataset.docxTheme = theme;
+    themeBtn.classList.toggle('is-active', theme === 'dark');
+    themeBtn.setAttribute('aria-pressed', String(theme === 'dark'));
+    themeLabel.textContent = theme === 'dark' ? '深色' : '纸张';
+    if (persist) saveDocxThemePref(theme);
+  };
+  applyTheme(theme, false);
+  themeBtn.onclick = () => applyTheme(theme === 'dark' ? 'paper' : 'dark', true);
+
+  // 缩放控制（原生布局 zoom：文字矢量锐利、滚轮/按钮/适应宽度无缝联动）
+  const outBtn = bar.querySelector('.docx-zoom-out');
+  const inBtn = bar.querySelector('.docx-zoom-in');
+  const valBtn = bar.querySelector('.docx-zoom-val');
+  const fitBtn = bar.querySelector('.docx-fit-btn');
+  const firstSec = body.querySelector('section.docx');
+  let naturalWidth = 794;
+  if (firstSec) {
+    const prevZoom = body.style.zoom;
+    body.style.zoom = '1';
+    const w = firstSec.offsetWidth || parseFloat(getComputedStyle(firstSec).width);
+    body.style.zoom = prevZoom;
+    if (w && w > 240) naturalWidth = w;
+  }
+
+  let zoomPref = loadDocxZoomPref();
+  let curScale = zoomPref.scale || 1;
+  const clampZoom = v => Math.round(Math.max(DOCX_MIN_ZOOM, Math.min(DOCX_MAX_ZOOM, v)) * 100) / 100;
+
+  const computeFitScale = () => {
+    const avail = (wrap.clientWidth || 900) - 64;
+    if (!(avail > 200)) return 1;
+    return clampZoom(Math.max(0.55, Math.min(1.8, avail / naturalWidth)));
+  };
+
+  const applyZoom = (nextScale, { mode = 'manual', persist = true } = {}) => {
+    zoomPref = { mode, scale: mode === 'fit' ? computeFitScale() : clampZoom(nextScale) };
+    curScale = zoomPref.scale;
+    body.style.zoom = String(curScale);
+    wrap.dataset.docxZoom = String(Math.round(curScale * 100));
+    valBtn.textContent = Math.round(curScale * 100) + '%';
+    outBtn.disabled = curScale <= DOCX_MIN_ZOOM + 0.001;
+    inBtn.disabled = curScale >= DOCX_MAX_ZOOM - 0.001;
+    fitBtn.classList.toggle('is-active', mode === 'fit');
+    fitBtn.setAttribute('aria-pressed', String(mode === 'fit'));
+    if (persist) saveDocxZoomPref(mode === 'fit' ? { mode: 'fit' } : { mode: 'manual', scale: curScale });
+  };
+
+  applyZoom(zoomPref.scale, { mode: zoomPref.mode, persist: false });
+  outBtn.onclick = () => applyZoom(curScale - DOCX_ZOOM_STEP, { mode: 'manual' });
+  inBtn.onclick = () => applyZoom(curScale + DOCX_ZOOM_STEP, { mode: 'manual' });
+  valBtn.onclick = () => applyZoom(1, { mode: 'manual' });
+  fitBtn.onclick = () => {
+    if (zoomPref.mode === 'fit') applyZoom(1, { mode: 'manual' });
+    else applyZoom(computeFitScale(), { mode: 'fit' });
+  };
+
+  // Ctrl + 滚轮平滑缩放（围绕鼠标位置锚定滚动偏移）
+  const onWheel = (e) => {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
+    const prev = curScale;
+    const delta = e.deltaY < 0 ? DOCX_ZOOM_STEP : -DOCX_ZOOM_STEP;
+    const rect = wrap.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+    const docX = (wrap.scrollLeft + px) / prev;
+    const docY = (wrap.scrollTop + py) / prev;
+    applyZoom(prev + delta, { mode: 'manual' });
+    if (curScale !== prev) {
+      wrap.scrollLeft = Math.max(0, docX * curScale - px);
+      wrap.scrollTop = Math.max(0, docY * curScale - py);
+    }
+  };
+  const onKeydown = (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    if (e.key === '=' || e.key === '+') { e.preventDefault(); e.stopPropagation(); applyZoom(curScale + DOCX_ZOOM_STEP, { mode: 'manual' }); }
+    else if (e.key === '-') { e.preventDefault(); e.stopPropagation(); applyZoom(curScale - DOCX_ZOOM_STEP, { mode: 'manual' }); }
+    else if (e.key === '0') { e.preventDefault(); e.stopPropagation(); applyZoom(1, { mode: 'manual' }); }
+  };
+  if (wrap._docxCleanup) wrap._docxCleanup();
+  wrap.addEventListener('wheel', onWheel, { passive: false });
+  wrap.addEventListener('keydown', onKeydown);
+
+  let ro = null;
+  if (typeof ResizeObserver === 'function') {
+    ro = new ResizeObserver(() => {
+      if (!wrap.isConnected) { ro?.disconnect(); return; }
+      if (zoomPref.mode === 'fit') applyZoom(computeFitScale(), { mode: 'fit', persist: false });
+    });
+    ro.observe(wrap);
+  }
+
+  // 目录浮层跳转
+  let tocPop = null, tocOutside = null;
+  const tocBtn = bar.querySelector('.docx-toc-btn');
+  const closeToc = () => {
+    tocPop?.remove();
+    tocPop = null;
+    if (tocOutside) { document.removeEventListener('pointerdown', tocOutside); tocOutside = null; }
+    tocBtn?.setAttribute('aria-expanded', 'false');
+    tocBtn?.classList.remove('is-active');
+  };
+  if (tocBtn) {
+    tocBtn.onclick = (e) => {
+      e.stopPropagation();
+      if (tocPop) { closeToc(); return; }
+      const pop = document.createElement('div');
+      pop.className = 'docx-toc-pop';
+      pop.setAttribute('role', 'menu');
+      for (const h of headings) {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'docx-toc-item docx-toc-lv' + Math.min(3, h.level);
+        item.setAttribute('role', 'menuitem');
+        item.textContent = h.text;
+        item.title = h.text;
+        item.onclick = () => {
+          closeToc();
+          h.el.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+          h.el.classList.add('docx-jump-flash');
+          setTimeout(() => h.el.classList.remove('docx-jump-flash'), 900);
+        };
+        pop.appendChild(item);
+      }
+      bar.appendChild(pop);
+      tocPop = pop;
+      tocBtn.setAttribute('aria-expanded', 'true');
+      tocBtn.classList.add('is-active');
+      tocOutside = (ev) => { if (!pop.contains(ev.target) && !tocBtn.contains(ev.target)) closeToc(); };
+      document.addEventListener('pointerdown', tocOutside);
+    };
+  }
+
+  wrap._docxCleanup = () => {
+    closeToc();
+    wrap.removeEventListener('wheel', onWheel);
+    wrap.removeEventListener('keydown', onKeydown);
+    ro?.disconnect();
+  };
+}
+
 MI.registerRenderer(['docx'], ({ path, name, buffer }) => {
   const { wrap, status } = officeShell('docx');
+  wrap.tabIndex = -1;
   const run = async () => {
     await Promise.resolve();
     status.className = 'office-status';
@@ -1625,6 +1967,8 @@ MI.registerRenderer(['docx'], ({ path, name, buffer }) => {
       const buf = buffer || await officeLoad(path);
       if (window.VendorLoader) await VendorLoader.load('docx');
       if (!window.docxPreview) throw new Error('docx 渲染库未加载');
+      wrap._docxCleanup?.();
+      wrap.querySelector('.docx-toolbar')?.remove();
       const stale = wrap.querySelector('.docx-body');
       if (stale) stale.remove(); // 重试时清掉旧内容
       const body = document.createElement('div');
@@ -1638,6 +1982,8 @@ MI.registerRenderer(['docx'], ({ path, name, buffer }) => {
         useBase64URL: true,
       }), 500);
       status.remove();
+      const meta = polishDocxDom(body, name);
+      mountDocxToolbar(wrap, body, meta);
       return {ok:true};
     } catch (e) {
       MI.logErr('office.docx', e);
