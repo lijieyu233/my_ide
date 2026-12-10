@@ -2841,6 +2841,7 @@ const AiPanel = (() => {
     return { all, running };
   }
   async function openAntigravityDesktopSession(target, showNotice = false) {
+    dshSessionAccess = null;
     const nativeId = target?.nativeSessionId || (typeof target?.id === 'string' && target.id.startsWith('agyd:') ? target.id.slice(5) : '');
     if (!nativeId) {
       agyDesktopActiveId = '';
@@ -2848,14 +2849,18 @@ const AiPanel = (() => {
       curSessionId = target?.id || curSessionId;
       void window.myIDE?.ai?.antigravityDesktopWatch?.('');
       msgs = []; clearMessageView(); showWelcome();
+      renderCurrentSessionTitle();
       refreshModelSel(); setBusyUI(false); antigravityDesktopConnectionInfo(); refreshHistInPlace();
       return;
     }
     const ticket = ++agyDesktopLoadTicket;
+    if (agyDesktopActiveId !== nativeId) agyDesktopActiveData = null;
     curSessionId = 'agyd:' + nativeId;
     agyDesktopActiveId = nativeId;
     localStorage.removeItem(sessKey() + ':draft');
     rememberSession();
+    if (showNotice || !agyDesktopRunning(nativeId)) clearAgyDesktopUnread(nativeId, target?.rootDir || '');
+    renderCurrentSessionTitle();
     refreshHistInPlace();
     let res;
     try { res = await window.myIDE?.ai?.antigravityDesktopRead?.({ conversationId: nativeId }); }
@@ -2863,9 +2868,9 @@ const AiPanel = (() => {
     if (ticket !== agyDesktopLoadTicket || !isAgyDesktop() || agyDesktopActiveId !== nativeId) return;
     if (!res?.ok) { MI.toast(res?.error || '无法读取桌面端会话记录', 'err'); return; }
     agyDesktopActiveData = res;
+    if (showNotice || !res.running) clearAgyDesktopUnread(nativeId, target?.rootDir || '');
     msgs = agyDesktopEntriesToMsgs(res);
-    const titleEl = document.getElementById('ai-current-session');
-    if (titleEl) titleEl.textContent = res.title || target?.title || nativeId.slice(0, 8);
+    renderCurrentSessionTitle();
     clearMessageView();
     replayMsgs(false, true);
     renderAgyDesktopArtifacts();
@@ -2910,8 +2915,10 @@ const AiPanel = (() => {
       msgs = agyDesktopEntriesToMsgs(payload.data);
       replayMsgs(true, nearBottom);
       renderAgyDesktopArtifacts();
+      renderCurrentSessionTitle();
       antigravityDesktopConnectionInfo();
       syncAgyDesktopRunState();
+      if (!payload.data.running) refreshHistInPlace();
       return;
     }
     if (payload.type === 'hook' && payload.event) {
@@ -5617,8 +5624,8 @@ const AiPanel = (() => {
     return (dt.getMonth() + 1) + '-' + dt.getDate();
   }
   function persistSession() {
-    // 跨工程正文只是临时预览，不能写进当前项目历史或覆盖其 active/draft 身份。
-    if (dshSessionAccess?.foreign) return;
+    // 跨工程正文与桌面只读会话都不写进当前项目本地历史，避免污染或误触发 DSH 恢复。
+    if (dshSessionAccess?.foreign || isAgyDesktop()) return;
     const has = msgs.some((m) => m.role === 'user' || m.role === 'assistant');
     if (!has) return;
     if (!curSessionId) curSessionId = 's' + Date.now().toString(36);
@@ -5755,7 +5762,7 @@ const AiPanel = (() => {
   }
   const canSeeHistoryReply = () => !backgroundView && panel && !panel.classList.contains('hidden') &&
     !document.hidden && document.hasFocus() && !historyReplayJob &&
-    (!dshSessionAccess || dshSessionAccess.state === 'ready' || (dshSessionAccess.readOnly && dshSessionAccess.hasHistory));
+    (isAgyDesktop() || !dshSessionAccess || dshSessionAccess.state === 'ready' || (dshSessionAccess.readOnly && dshSessionAccess.hasHistory));
 
   function saveHistoryCompletion(key, turn, unread) {
     const previous = historyCompletions.get(key);
@@ -5765,6 +5772,18 @@ const AiPanel = (() => {
     if (historyCompletions.size > 1000) historyCompletions.delete(historyCompletions.keys().next().value);
     try { localStorage.setItem(historyReadKey, JSON.stringify(Object.fromEntries(historyCompletions))); } catch {}
     return true;
+  }
+
+  function clearAgyDesktopUnread(nativeId, rootDir = '') {
+    if (!nativeId || !historyCompletions.size) return;
+    const id = 'agyd:' + nativeId;
+    const itemRoot = rootDir || agyDesktopCatalog.items?.find(item => item.id === nativeId)?.roots?.[0] || '';
+    const keys = [historyAgyDesktopKey(nativeId), historyRunKey('antigravity-desktop', id, sessionRoot())];
+    if (itemRoot) keys.push(historyRunKey('antigravity-desktop', id, itemRoot));
+    for (const key of keys) {
+      const mark = historyCompletions.get(key);
+      if (mark?.unread) saveHistoryCompletion(key, mark.turn, false);
+    }
   }
 
   function markViewedHistoryReply() {
@@ -5784,7 +5803,10 @@ const AiPanel = (() => {
       if (nativeId && agyDetachedRun?.nativeSessionId !== nativeId) keys.push(historyAgyKey(nativeId));
     } else if (engine === 'antigravity-desktop') {
       const nativeId = agyDesktopActiveId || (String(curSessionId).startsWith('agyd:') ? String(curSessionId).slice(5) : '');
-      if (nativeId && !agyDesktopRunning(nativeId)) keys.push(historyAgyDesktopKey(nativeId));
+      if (nativeId && !agyDesktopRunning(nativeId)) {
+        clearAgyDesktopUnread(nativeId);
+        return;
+      }
     }
     for (const key of keys) {
       const mark = historyCompletions.get(key);
@@ -5818,6 +5840,13 @@ const AiPanel = (() => {
   let sessionTitleEdit = null;
   function currentSessionName() {
     const id = curSessionId, engine = getConfig().engine;
+    if (isAgyDesktop(engine)) {
+      const nativeId = agyDesktopActiveId || (String(id || '').startsWith('agyd:') ? String(id).slice(5) : '');
+      const desktopItem = nativeId ? agyDesktopCatalog.items?.find(item => item.id === nativeId) : null;
+      const title = (agyDesktopActiveData?.conversationId === nativeId && agyDesktopActiveData.title)
+        || desktopItem?.title || (nativeId ? nativeId.slice(0, 8) : '新建桌面会话');
+      return { title, target: null };
+    }
     const access = dshSessionAccess?.sessionId === id ? dshSessionAccess : null;
     const saved = id && !access?.foreign ? loadSessions().find(item => item.id === id) : null;
     const codex = isCodex(engine) ? codexSelectedHistoryItem() : null;
@@ -8493,6 +8522,9 @@ const AiPanel = (() => {
         if (!saved && (!preferredId || curSessionId !== preferredId || draft === preferredId)) {
           localStorage.setItem(nextKey + ':draft', curSessionId);
         }
+      } else if (isAgyDesktop()) {
+        saved = null;
+        curSessionId = active && active !== draft && active.startsWith('agyd:') ? active : (draft || null);
       } else {
         saved=all.find(item=>item.id===active)||(draft!==active||!active?all[0]:null);
         curSessionId=saved?.id||active||null;
@@ -8505,8 +8537,15 @@ const AiPanel = (() => {
     const restored=harness&&restoreBackgroundRun();
     renderBackgroundStatus();
     // 宿主恢复会立即清空消息区；先回放数千条缓存只会白建DOM，身份无法确认时仍由恢复分支回放只读缓存。
-    if(getConfig().engine==='antigravity'&&!restored&&curSessionId){void openAntigravitySession(saved || {id:curSessionId});}
-    else if(harness&&!codex&&!restored&&curSessionId&&(saved?.hostId||saved?.msgs?.length||/^(session-|myide-|host:)/.test(curSessionId)))
+    if(isAgyDesktop()){
+      dshSessionAccess=null;
+      const activeNative=curSessionId&&String(curSessionId).startsWith('agyd:')?String(curSessionId).slice(5):'';
+      if(activeNative)void openAntigravityDesktopSession({id:curSessionId,nativeSessionId:activeNative},false);
+      else showWelcome();
+      refreshDshOptions();
+    }
+    else if(getConfig().engine==='antigravity'&&!restored&&curSessionId){void openAntigravitySession(saved || {id:curSessionId});}
+    else if(getConfig().engine==='dsh'&&!restored&&curSessionId&&(saved?.hostId||saved?.msgs?.length||/^(session-|myide-|host:)/.test(curSessionId)))
       restoreDshSession(curSessionId,sessionLoadTicket);
     else {
       if(!restored){if(saved){msgs=saved.msgs||[];replayMsgs();}else showWelcome();renderUsage();}

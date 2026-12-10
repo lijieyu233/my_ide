@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
+const readline = require('node:readline');
 
 let sqlPromise = null;
 async function loadSqlJs() {
@@ -555,10 +556,100 @@ function cleanToolArgs(args) {
   return out;
 }
 
-function parseTranscriptLines(text, { maxSteps = 400, mtimeMs = 0 } = {}) {
+const TRUNCATED_MARKER_RE = /<truncated\s+\d+\s+bytes>/i;
+const TRUNCATED_MESSAGE_FIELDS = new Set(['content', 'response', 'text']);
+
+function isMessageStepTruncated(step) {
+  if (!step || typeof step !== 'object') return false;
+  const type = String(step.type || '');
+  const source = String(step.source || '');
+  if (type !== 'USER_INPUT' && source !== 'USER_EXPLICIT' && type !== 'PLANNER_RESPONSE') return false;
+  if (Array.isArray(step.truncated_fields) && step.truncated_fields.some(f => TRUNCATED_MESSAGE_FIELDS.has(String(f)))) {
+    return true;
+  }
+  return (typeof step.content === 'string' && TRUNCATED_MARKER_RE.test(step.content))
+    || (typeof step.response === 'string' && TRUNCATED_MARKER_RE.test(step.response))
+    || (typeof step.text === 'string' && TRUNCATED_MARKER_RE.test(step.text));
+}
+
+function extractStepIndexFast(line) {
+  const pos = line.indexOf('"step_index"');
+  if (pos < 0) return null;
+  const m = /"step_index"\s*:\s*(-?\d+)/.exec(line.slice(pos, pos + 40));
+  return m ? Number(m[1]) : null;
+}
+
+function collectTruncatedMessageRefs(text, { maxSteps = 400, tailTruncated = false } = {}) {
+  const stepIndices = new Set();
+  const lineIndices = new Set();
+  if (!text || (!text.includes('truncated_fields') && !text.includes('<truncated '))) {
+    return { stepIndices, lineIndices };
+  }
+  const lines = String(text).split(/\r?\n/).filter(Boolean);
+  const start = lines.length > maxSteps ? lines.length - maxSteps : 0;
+  for (let i = start; i < lines.length; i++) {
+    const rawLine = lines[i];
+    if (!rawLine.includes('truncated_fields') && !rawLine.includes('<truncated ')) continue;
+    let step;
+    try { step = JSON.parse(rawLine); }
+    catch { continue; }
+    if (!isMessageStepTruncated(step)) continue;
+    if (Number.isFinite(step.step_index)) stepIndices.add(step.step_index);
+    else if (!tailTruncated) lineIndices.add(i);
+  }
+  return { stepIndices, lineIndices };
+}
+
+async function loadFullTranscriptSteps(transcriptPath, { stepIndices, lineIndices }) {
+  const byStepIndex = new Map();
+  const byLineIndex = new Map();
+  if (!stepIndices.size && !lineIndices.size) return { byStepIndex, byLineIndex };
+  const fullPath = path.join(path.dirname(transcriptPath), 'transcript_full.jsonl');
+  if (!fs.existsSync(fullPath)) return { byStepIndex, byLineIndex };
+
+  const remainingSteps = new Set(stepIndices);
+  const remainingLines = new Set(lineIndices);
+  const stream = fs.createReadStream(fullPath, { encoding: 'utf8' });
+  const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
+  let lineIndex = 0;
+  try {
+    for await (const rawLine of rl) {
+      if (!rawLine || !rawLine.trim()) continue;
+      const idx = remainingSteps.size ? extractStepIndexFast(rawLine) : null;
+      const wantByStep = idx !== null && remainingSteps.has(idx);
+      const wantByLine = remainingLines.has(lineIndex);
+      if (wantByStep || wantByLine) {
+        try {
+          const obj = JSON.parse(rawLine);
+          if (obj && typeof obj === 'object') {
+            if (Number.isFinite(obj.step_index) && remainingSteps.has(obj.step_index)) {
+              byStepIndex.set(obj.step_index, obj);
+              remainingSteps.delete(obj.step_index);
+            }
+            if (wantByLine) {
+              byLineIndex.set(lineIndex, obj);
+              remainingLines.delete(lineIndex);
+            }
+          }
+        } catch {}
+        if (!remainingSteps.size && !remainingLines.size) break;
+      }
+      lineIndex++;
+    }
+  } catch {
+    // Fall back gracefully to compact transcript if full log cannot be read.
+  } finally {
+    rl.close();
+    stream.destroy();
+  }
+  return { byStepIndex, byLineIndex };
+}
+
+function parseTranscriptLines(text, { maxSteps = 400, mtimeMs = 0, fullByStepIndex = null, fullByLineIndex = null, baseLineIndex = 0 } = {}) {
   const lines = String(text || '').split(/\r?\n/).filter(Boolean);
   const totalLines = lines.length;
-  const sliced = totalLines > maxSteps ? lines.slice(totalLines - maxSteps) : lines;
+  const startOffset = totalLines > maxSteps ? totalLines - maxSteps : 0;
+  const sliced = startOffset > 0 ? lines.slice(startOffset) : lines;
   const entries = [];
   const pendingTools = [];
   let model = '';
@@ -567,10 +658,21 @@ function parseTranscriptLines(text, { maxSteps = 400, mtimeMs = 0 } = {}) {
   let lastHasToolCalls = false;
   let turnStartedAt = 0;
 
-  for (const rawLine of sliced) {
+  for (let i = 0; i < sliced.length; i++) {
+    const rawLine = sliced[i];
     let step;
     try { step = JSON.parse(rawLine); }
     catch { continue; }
+    if ((fullByStepIndex?.size || fullByLineIndex?.size) && isMessageStepTruncated(step)) {
+      const absLineIndex = baseLineIndex >= 0 ? baseLineIndex + startOffset + i : -1;
+      const fullStep = (Number.isFinite(step.step_index) ? fullByStepIndex?.get(step.step_index) : null)
+        || (absLineIndex >= 0 ? fullByLineIndex?.get(absLineIndex) : null);
+      if (fullStep) {
+        if (typeof fullStep.content === 'string') step.content = fullStep.content;
+        if (typeof fullStep.response === 'string') step.response = fullStep.response;
+        if (typeof fullStep.text === 'string') step.text = fullStep.text;
+      }
+    }
     if (step.model) model = String(step.model);
     const stepIndex = Number.isFinite(step.step_index) ? step.step_index : entries.length;
     const createdAt = parseTimeMs(step.created_at);
@@ -588,7 +690,7 @@ function parseTranscriptLines(text, { maxSteps = 400, mtimeMs = 0 } = {}) {
       if (createdAt) turnStartedAt = createdAt;
       const content = stripUserPromptWrappers(typeof step.content === 'string' ? step.content : '');
       if (content) {
-        entries.push({ kind: 'message', role: 'user', stepIndex, createdAt, text: clipText(content, 16000) });
+        entries.push({ kind: 'message', role: 'user', stepIndex, createdAt, text: clipText(content, 32000) });
       }
       continue;
     }
@@ -605,7 +707,7 @@ function parseTranscriptLines(text, { maxSteps = 400, mtimeMs = 0 } = {}) {
           stepIndex,
           createdAt,
           model: step.model || model || '',
-          text: clipText(assistantText, 24000),
+          text: clipText(assistantText, 120000),
         });
       }
       if (Array.isArray(step.tool_calls) && step.tool_calls.length) {
@@ -719,9 +821,11 @@ async function readConversation({ geminiDir = defaultGeminiDir(), conversationId
 
   let stat = null;
   let content = '';
+  let tailTruncated = false;
   try {
     stat = await fsp.stat(transcriptPath);
     if (stat.size > 12 * 1024 * 1024) {
+      tailTruncated = true;
       const fh = await fsp.open(transcriptPath, 'r');
       try {
         const tailSize = 4 * 1024 * 1024;
@@ -753,7 +857,15 @@ async function readConversation({ geminiDir = defaultGeminiDir(), conversationId
     return { ok: false, errorCode: 'READ_TRANSCRIPT_FAILED', error: '无法读取桌面会话记录' };
   }
 
-  const parsed = parseTranscriptLines(content, { maxSteps, mtimeMs: stat ? stat.mtimeMs : 0 });
+  const truncatedRefs = collectTruncatedMessageRefs(content, { maxSteps, tailTruncated });
+  const fullSteps = await loadFullTranscriptSteps(transcriptPath, truncatedRefs);
+  const parsed = parseTranscriptLines(content, {
+    maxSteps,
+    mtimeMs: stat ? stat.mtimeMs : 0,
+    fullByStepIndex: fullSteps.byStepIndex,
+    fullByLineIndex: fullSteps.byLineIndex,
+    baseLineIndex: tailTruncated ? -1 : 0,
+  });
   const artifacts = await listArtifacts(brainConvDir);
   const firstUser = parsed.entries.find(e => e.kind === 'message' && e.role === 'user')?.text || '';
 

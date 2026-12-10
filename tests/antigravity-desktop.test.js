@@ -489,3 +489,137 @@ test('desktop reader & AiPanel follow desktop annotations archived state with li
     w.close();
   }
 }));
+
+test('reader hydrates truncated message entries from transcript_full.jsonl and falls back cleanly when full log is absent', async () => withTempGemini(async ({ geminiDir }) => {
+  const logsDir = path.join(geminiDir, 'antigravity', 'brain', 'conv-trunc-1', '.system_generated', 'logs');
+  await fsp.mkdir(logsDir, { recursive: true });
+  const fullUser = '<USER_REQUEST>\n请输出完整表格：' + '需求明细'.repeat(200) + '\n</USER_REQUEST>';
+  const fullReply = '## 完整对比表格\n\n| 模块 | 说明 |\n| --- | --- |\n' + '| 融合管线 | 完整未截断说明 |\n'.repeat(120) + 'TAIL_MARKER_END';
+
+  await fsp.writeFile(path.join(logsDir, 'transcript.jsonl'), [
+    JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: '2026-12-10T01:00:00Z', content: '<USER_REQUEST>\n请输出完整表格：<truncated 2048 bytes>\n</USER_REQUEST>', truncated_fields: ['content'] }),
+    JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', model: 'gemini-4-neon-high', status: 'DONE', created_at: '2026-12-10T01:00:05Z', content: '## 完整对比表格\n<truncated 4087 bytes>TAIL_MARKER_END', truncated_fields: ['content'] }),
+    JSON.stringify({ step_index: 2, source: 'MODEL', type: 'PLANNER_RESPONSE', model: 'gemini-4-neon-high', status: 'DONE', created_at: '2026-12-10T01:00:06Z', content: '普通短回复' }),
+  ].join('\n') + '\n');
+
+  // Without transcript_full.jsonl, falls back gracefully to compact transcript
+  const fallback = await reader.readConversation({ geminiDir, conversationId: 'conv-trunc-1' });
+  assert.equal(fallback.ok, true);
+  assert.match(fallback.entries[1].text, /<truncated 4087 bytes>/);
+
+  // With transcript_full.jsonl present, truncated USER_INPUT and PLANNER_RESPONSE are fully hydrated
+  await fsp.writeFile(path.join(logsDir, 'transcript_full.jsonl'), [
+    JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', created_at: '2026-12-10T01:00:00Z', content: fullUser }),
+    JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', model: 'gemini-4-neon-high', status: 'DONE', created_at: '2026-12-10T01:00:05Z', content: fullReply }),
+    JSON.stringify({ step_index: 2, source: 'MODEL', type: 'PLANNER_RESPONSE', model: 'gemini-4-neon-high', status: 'DONE', created_at: '2026-12-10T01:00:06Z', content: '普通短回复' }),
+  ].join('\n') + '\n');
+
+  const hydrated = await reader.readConversation({ geminiDir, conversationId: 'conv-trunc-1' });
+  assert.equal(hydrated.ok, true);
+  assert.equal(hydrated.entries.length, 3);
+  assert.equal(hydrated.entries[0].text.includes('<truncated'), false);
+  assert.match(hydrated.entries[0].text, /需求明细/);
+  assert.equal(hydrated.entries[1].text.includes('<truncated'), false);
+  assert.match(hydrated.entries[1].text, /融合管线/);
+  assert.match(hydrated.entries[1].text, /TAIL_MARKER_END/);
+  assert.equal(hydrated.entries[2].text, '普通短回复');
+}));
+
+test('desktop sidebar clears unread green dot immediately on click even with legacy cached sessions or unfocused window and keeps header title synced', async () => {
+  const html = fs.readFileSync(path.join(__dirname, '../renderer/index.html'), 'utf8');
+  const source = fs.readFileSync(path.join(__dirname, '../renderer/ai-panel.js'), 'utf8');
+  const dom = new JSDOM(html, { runScripts: 'outside-only', pretendToBeVisual: true, url: 'http://fixture.test' });
+  const w = dom.window;
+  let desktopListener = null;
+  let listTick = 0;
+
+  // Seed legacy persisted antigravity-desktop session (which previously triggered restoreDshSession and stuck dshSessionAccess='loading')
+  // and seed an unread completion mark for 司令部2.
+  const sessKey = 'myide-ai-sessions:C:/fixture/A:antigravity-desktop';
+  w.localStorage.setItem('myide-ai-cfg', JSON.stringify({ engine: 'antigravity-desktop' }));
+  w.localStorage.setItem(sessKey, JSON.stringify([
+    { id: 'agyd:desk-1', title: '旧缓存标题', ts: Date.now() - 5000, msgs: [{ role: 'user', content: '旧问题' }] },
+  ]));
+  w.localStorage.setItem(sessKey + ':active', 'agyd:desk-1');
+  w.localStorage.setItem('myide-history-completions', JSON.stringify({
+    'agyd:desk-2': { turn: 'ts:1796799184070', unread: true },
+  }));
+
+  // Simulate unfocused renderer (e.g. clicking directly while another window/webview held focus)
+  Object.defineProperty(w.document, 'hasFocus', { value: () => false, configurable: true });
+
+  w.App = { root: 'C:/fixture/A', getPageContext: () => ({ id: 'project', name: '项目', projectContext: true }), showAi: () => w.document.getElementById('ai-panel').classList.remove('hidden'), getProjects: () => [], knownProjects: () => [], showTool() {}, refreshAll() {} };
+  w.Viewer = { activeTab: null };
+  w.MI = { toast() {}, log() {} };
+  w.Settings = { open() {} };
+  w.Modal = { show() {}, hide() {}, confirm: async () => true };
+  w.myIDE = {
+    fs: { readFile: async () => ({ error: 'missing' }), readDir: async () => [] },
+    ai: {
+      permissions: async root => ({ ok: true, root, config: { permWrite: 'ask', permRun: 'ask' }, revision: 0 }),
+      onPermissionsChanged() {}, onStopped() {}, onChunk() {}, onDone() {},
+      finish: async () => ({ ok: true }), clearSession: async () => ({ ok: true }),
+      antigravityDesktopList: async () => {
+        listTick++;
+        return {
+          ok: true, scope: 'all', projectCount: 1, totalCount: 2,
+          projects: [{ id: 'p-1', name: '心理项目', roots: ['C:/fixture/B'] }],
+          items: [
+            { id: 'desk-1', title: '司令部3', preview: '运行中', projectName: '心理项目', roots: ['C:/fixture/B'], inCurrentProject: false, running: true, stepCount: 5, updatedAt: Date.now(), hasTranscript: true },
+            { id: 'desk-2', title: '司令部2', preview: '已完成', projectName: '心理项目', roots: ['C:/fixture/B'], inCurrentProject: false, running: false, stepCount: 8, updatedAt: Date.now() - 1000 + listTick * 10, hasTranscript: true },
+          ],
+        };
+      },
+      antigravityDesktopRead: async ({ conversationId }) => ({
+        ok: true,
+        conversationId,
+        title: conversationId === 'desk-2' ? '司令部2' : '司令部3',
+        model: 'gemini-4-neon-high',
+        hasTranscript: true,
+        running: conversationId === 'desk-1',
+        entries: [
+          { kind: 'message', role: 'user', text: '给出本轮验证页面链接', createdAt: Date.now() - 5000 },
+          { kind: 'message', role: 'assistant', text: '已按新划分调整项目总入口页', createdAt: Date.now() - 2000 },
+        ],
+        artifacts: [],
+      }),
+      antigravityDesktopWatch: async () => ({ ok: true }),
+      antigravityDesktopBridgeStatus: async () => ({ ok: true, installed: false, sidecarAlive: false }),
+      onAntigravityDesktopEvent: fn => { desktopListener = fn; return () => {}; },
+    },
+  };
+
+  try {
+    w.eval(source);
+    w.AiPanel.init();
+    w.App.showAi();
+    w.AiPanel.onProjectChange();
+    w.AiPanel.syncSessionSidebar(true);
+    await new Promise(r => setTimeout(r, 60));
+
+    // Before clicking 司令部2, its row shows the green unread dot
+    const rowBefore = w.document.querySelector('.ai-hist-row[data-id="agyd:desk-2"]');
+    assert.ok(rowBefore, 'expected 司令部2 row in sidebar');
+    assert.equal(rowBefore.classList.contains('unread'), true);
+    assert.ok(rowBefore.querySelector('.ai-hist-unread'));
+
+    // Click 司令部2: unread green dot must clear immediately AND header title must show 司令部2
+    rowBefore.querySelector('.ai-hist-open').click();
+    await new Promise(r => setTimeout(r, 60));
+
+    const rowAfter = w.document.querySelector('.ai-hist-row[data-id="agyd:desk-2"]');
+    assert.equal(rowAfter.classList.contains('cur'), true);
+    assert.equal(rowAfter.classList.contains('unread'), false, 'unread class must clear after clicking desktop session');
+    assert.equal(rowAfter.querySelector('.ai-hist-unread'), null, 'green dot must disappear after clicking desktop session');
+    assert.equal(w.document.getElementById('ai-current-session').textContent, '司令部2');
+
+    // Focus restored + background catalog refresh with newer timestamp while viewing 司令部2 must NOT re-light its dot
+    Object.defineProperty(w.document, 'hasFocus', { value: () => true, configurable: true });
+    desktopListener({ type: 'catalog', source: 'db' });
+    await new Promise(r => setTimeout(r, 60));
+    const rowAfterPoll = w.document.querySelector('.ai-hist-row[data-id="agyd:desk-2"]');
+    assert.equal(rowAfterPoll.classList.contains('unread'), false, 'currently viewed desktop session must not re-light unread dot');
+  } finally {
+    w.close();
+  }
+});
