@@ -234,13 +234,13 @@ const App = (() => {
   // sideTool：browser/log 激活期间侧栏保留的面板（project/outline/git/tasks 四选一）
   // aiOpen：AI 右侧面板独立开关——不与左侧任何工具互斥（可边看项目树边对话）
   const ALL_TOOLS = ['project', 'sessions', 'outline', 'git', 'launch', 'db', 'remote', 'clipboard', 'browser', 'study', 'log', 'quick-launch', 'bookshelf'];
-  const SIDE_TOOLS = ['project', 'sessions', 'outline', 'git', 'launch', 'study'];
+  const SIDE_TOOLS = ['project', 'sessions', 'outline', 'git', 'launch', 'study', 'bookshelf'];
   // 纯侧边栏工具（只弹出左侧 #sidebar，不占用主编辑区；在主区开着浏览器/剪贴板/Git 日志等时点击它们不会挤掉主区工具）
   const PURE_SIDE_TOOLS = ['project', 'sessions', 'outline', 'git', 'study'];
   // 只在主编辑区弹出、不占用左侧 #sidebar 的工具（与侧栏工具激活显示及切换均互不冲突）
   const MAIN_ONLY_TOOLS = ['clipboard', 'browser', 'log', 'quick-launch', 'bookshelf'];
   const DUAL_TOOLS = ['launch', 'db', 'remote'];
-  const SIDE_PANELS = ['project', 'sessions', 'outline', 'git', 'launch', 'study', 'db', 'remote'];
+  const SIDE_PANELS = ['project', 'sessions', 'outline', 'git', 'launch', 'study', 'db', 'remote', 'bookshelf'];
   let activeTool = 'project';
   let sideTool = 'project';
   let sideCollapsed = false; // 侧栏面板是否收起（project/outline 再点收起时置位）
@@ -305,9 +305,13 @@ const App = (() => {
     if (!ALL_TOOLS.includes(name)) return;
     if (name === 'bookshelf') {
       if (spaceMode !== 'bookshelf') { void enterBookshelfSpace(); return; }
+      if (document.body.classList.contains('sidebar-collapsed')) toggleSidebar(false);
+      sideTool = 'bookshelf';
+      sideCollapsed = false;
       if (activeTool !== 'bookshelf') {
-        sideCollapsed = true;
         setToolState('bookshelf', { preserveSidebar: true });
+      } else {
+        renderToolStrip();
       }
       return;
     }
@@ -400,9 +404,13 @@ const App = (() => {
     if (!ALL_TOOLS.includes(name)) return;
     if (name === 'bookshelf') {
       if (spaceMode !== 'bookshelf') { void enterBookshelfSpace(); return; }
+      if (document.body.classList.contains('sidebar-collapsed')) toggleSidebar(false);
+      sideTool = 'bookshelf';
+      sideCollapsed = false;
       if (activeTool !== 'bookshelf') {
-        sideCollapsed = true;
         setToolState('bookshelf', { preserveSidebar: true });
+      } else {
+        renderToolStrip();
       }
       return;
     }
@@ -548,9 +556,9 @@ const App = (() => {
       if (!b) continue;
       const isMainOnly = MAIN_ONLY_TOOLS.includes(t);
       const isDual = DUAL_TOOLS.includes(t);
-      const isSideActive = !isMainOnly && activeSideTool === t;
+      const isSideActive = (t === 'bookshelf' ? spaceMode === 'bookshelf' && activeSideTool === 'bookshelf' : !isMainOnly && activeSideTool === t);
       const isMainActive = isMainOnly && activeTool === t;
-      const isActive = isMainOnly ? isMainActive : (isDual ? (activeTool === t || isSideActive) : isSideActive);
+      const isActive = isMainOnly ? (isMainActive || isSideActive) : (isDual ? (activeTool === t || isSideActive) : isSideActive);
       b.classList.toggle('active', isActive);
       b.classList.toggle('tool-side-active', isSideActive);
       b.classList.toggle('tool-main-active', isMainActive);
@@ -563,8 +571,14 @@ const App = (() => {
       const p = document.getElementById('panel-' + t);
       if (p) p.classList.toggle('hidden', sideCollapsed || sidePanel !== t);
     }
+    const hasSidePanel = sidebarVisible && SIDE_PANELS.some((t) => {
+      const p = document.getElementById('panel-' + t);
+      return sidePanel === t && !!p && !p.classList.contains('hidden');
+    });
+    document.body.classList.toggle('side-panel-empty', !hasSidePanel);
     syncSidebarScrollHint();
     window.StudyPanel?.syncVisible?.(!sideCollapsed && sidePanel === 'study' && !document.body.classList.contains('sidebar-collapsed'));
+    window.Bookshelf?.syncSidebarVisible?.(!sideCollapsed && sidePanel === 'bookshelf' && !document.body.classList.contains('sidebar-collapsed'));
     const projectPanelVisible = !sideCollapsed && sidePanel === 'project' && !document.body.classList.contains('sidebar-collapsed');
     if (projectPanelVisible && !lastProjectPanelVisible) requestAnimationFrame(() => window.Tree?.scrollSelectedIntoView?.());
     lastProjectPanelVisible = projectPanelVisible;
@@ -664,7 +678,7 @@ const App = (() => {
 
   function syncEditorLayout() {
     const body = document.body;
-    const left = !sideCollapsed && !body.classList.contains('sidebar-collapsed');
+    const left = !sideCollapsed && !body.classList.contains('sidebar-collapsed') && !body.classList.contains('side-panel-empty');
     const right = isAiVisible();
     for (const [id, expanded, label] of [['tool-sidebar', left, '左侧栏'], ['tool-sidebar-r', right, '右侧栏']]) {
       const button = document.getElementById(id);
@@ -2025,7 +2039,7 @@ const App = (() => {
           const snapSide = lastDevSnapshot.sideTool || 'project';
           if (snapTool && ALL_TOOLS.includes(snapTool) && snapTool !== 'study') {
             activeTool = snapTool;
-            sideTool = SIDE_TOOLS.includes(snapSide) && snapSide !== 'study' ? snapSide : 'project';
+            sideTool = SIDE_TOOLS.includes(snapSide) && snapSide !== 'study' && snapSide !== 'bookshelf' ? snapSide : 'project';
             sideCollapsed = !!lastDevSnapshot.sideCollapsed;
           } else {
             activeTool = 'project';
@@ -2050,7 +2064,7 @@ const App = (() => {
         await rememberActiveProject(null);
         const fallbackTool = targetTool || (lastDevSnapshot.activeTool !== 'study' ? lastDevSnapshot.activeTool : 'project');
         activeTool = fallbackTool || 'project';
-        sideTool = fallbackTool && SIDE_TOOLS.includes(fallbackTool) ? fallbackTool : (lastDevSnapshot.sideTool !== 'study' ? lastDevSnapshot.sideTool : 'project');
+        sideTool = fallbackTool && SIDE_TOOLS.includes(fallbackTool) && fallbackTool !== 'bookshelf' ? fallbackTool : (lastDevSnapshot.sideTool !== 'study' && lastDevSnapshot.sideTool !== 'bookshelf' ? lastDevSnapshot.sideTool : 'project');
         sideCollapsed = targetTool ? false : !!lastDevSnapshot.sideCollapsed;
         if (targetTool) showTool(targetTool);
         else {
@@ -2068,8 +2082,10 @@ const App = (() => {
     projectIntent++;
     return queueProjectChange(async () => {
       if (spaceMode === 'bookshelf') {
+        if (document.body.classList.contains('sidebar-collapsed')) toggleSidebar(false);
+        sideTool = 'bookshelf';
+        sideCollapsed = false;
         if (activeTool !== 'bookshelf') {
-          sideCollapsed = true;
           setToolState('bookshelf', { preserveSidebar: true });
         }
         renderProjectBar();
@@ -2095,13 +2111,16 @@ const App = (() => {
       if (prevTool && prevTool !== 'bookshelf') applyToolChange(prevTool, null);
       spaceMode = 'bookshelf';
       document.body.dataset.appSpace = 'bookshelf';
+      if (document.body.classList.contains('sidebar-collapsed')) {
+        document.body.classList.remove('sidebar-collapsed');
+      }
       root = null;
       MI.activeRoot = null;
       browserReturn = null;
       loadBookshelfLibraries();
       activeTool = 'bookshelf';
-      sideTool = 'outline';
-      sideCollapsed = true;
+      sideTool = 'bookshelf';
+      sideCollapsed = false;
       window.BrowserPanel?.setProject?.(null);
       NavigationHistory.reset(null);
       window.Shortcuts?.invalidateContext?.();
@@ -2154,7 +2173,7 @@ const App = (() => {
           const snapSide = lastDevSnapshot.sideTool || 'project';
           if (snapTool && ALL_TOOLS.includes(snapTool) && snapTool !== 'bookshelf' && snapTool !== 'study') {
             activeTool = snapTool;
-            sideTool = SIDE_TOOLS.includes(snapSide) && snapSide !== 'study' ? snapSide : 'project';
+            sideTool = SIDE_TOOLS.includes(snapSide) && snapSide !== 'study' && snapSide !== 'bookshelf' ? snapSide : 'project';
             sideCollapsed = !!lastDevSnapshot.sideCollapsed;
           } else {
             activeTool = 'project';
@@ -2179,7 +2198,7 @@ const App = (() => {
         await rememberActiveProject(null);
         const fallbackTool = targetTool || (lastDevSnapshot.activeTool !== 'bookshelf' && lastDevSnapshot.activeTool !== 'study' ? lastDevSnapshot.activeTool : 'project');
         activeTool = fallbackTool || 'project';
-        sideTool = fallbackTool && SIDE_TOOLS.includes(fallbackTool) ? fallbackTool : (lastDevSnapshot.sideTool !== 'study' ? lastDevSnapshot.sideTool : 'project');
+        sideTool = fallbackTool && SIDE_TOOLS.includes(fallbackTool) && fallbackTool !== 'bookshelf' ? fallbackTool : (lastDevSnapshot.sideTool !== 'study' && lastDevSnapshot.sideTool !== 'bookshelf' ? lastDevSnapshot.sideTool : 'project');
         sideCollapsed = targetTool ? false : !!lastDevSnapshot.sideCollapsed;
         if (targetTool) showTool(targetTool);
         else {
@@ -2203,9 +2222,15 @@ const App = (() => {
     }
     if (spaceMode !== 'bookshelf') {
       await enterBookshelfSpace();
-    } else if (activeTool !== 'bookshelf') {
-      sideCollapsed = true;
-      setToolState('bookshelf', { preserveSidebar: true });
+    } else {
+      if (document.body.classList.contains('sidebar-collapsed')) toggleSidebar(false);
+      sideTool = 'bookshelf';
+      sideCollapsed = false;
+      if (activeTool !== 'bookshelf') {
+        setToolState('bookshelf', { preserveSidebar: true });
+      } else {
+        renderToolStrip();
+      }
     }
     renderProjectBar();
     await window.Bookshelf?.onLibraryChanged?.(p);

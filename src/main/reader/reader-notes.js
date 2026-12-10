@@ -37,4 +37,26 @@ async function save(root,book,notes,expectedVersion){
  const result=FileWrite.atomicWrite(loc.file,bytes,{expectedVersion,requireVersion:true});
  return {version:result.version};
 }
-module.exports={read,save,validate};
+async function listAll(root){
+ const loc=await workspace.location(root,false),{data}=workspace.read(loc),bookMap=new Map((data.books||[]).map(b=>[b.id,b])),booksDir=path.join(loc.dir,'books'),items=[];
+ let entries=[];
+ try{const st=await fs.promises.lstat(booksDir);if(st.isSymbolicLink()||!st.isDirectory())return {items:[]};entries=await fs.promises.readdir(booksDir,{withFileTypes:true});}
+ catch(e){if(e.code==='ENOENT')return {items:[]};throw e;}
+ for(const entry of entries){
+  if(!entry.isDirectory()||!/^[a-zA-Z0-9-]{1,80}$/.test(entry.name))continue;
+  const file=path.join(booksDir,entry.name,'notes.json');
+  try{if((await fs.promises.lstat(file)).isSymbolicLink())continue;}catch{continue;}
+  const snapshot=FileWrite.readSnapshot(file,fs,MAX_BYTES);
+  if(snapshot.absent||snapshot.tooLarge)continue;
+  let parsed;try{parsed=JSON.parse(snapshot.bytes.toString('utf8'));}catch{continue;}
+  if(!parsed||parsed.schema!==1||parsed.book!==entry.name||!Array.isArray(parsed.notes))continue;
+  let validNotes;try{validNotes=validate(parsed.notes);}catch{continue;}
+  const book=bookMap.get(entry.name),relPath=book?.path||null,ext=relPath?path.extname(relPath).slice(1).toUpperCase():'';
+  const format=ext==='MARKDOWN'?'MD':ext,bookTitle=book?.title||(relPath?path.basename(relPath,path.extname(relPath)):entry.name);
+  const bookKind=book?.kind||(relPath?workspace.inferKind(relPath):'text'),bookPath=relPath?path.join(loc.root,relPath):null;
+  for(const n of validNotes)items.push({...n,bookId:entry.name,bookTitle,relativePath:relPath,bookPath,bookKind,format});
+ }
+ items.sort((a,b)=>(b.updated||0)-(a.updated||0)||(b.created||0)-(a.created||0));
+ return {items};
+}
+module.exports={read,save,validate,listAll};

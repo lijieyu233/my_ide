@@ -33,15 +33,15 @@ function splitText(text){const lines=text.replace(/\r\n?/g,'\n').split('\n');let
  }flush();if(!chapters.length)chapters.push({title:'正文',text:''});segmentation={mode:headings?'headings':chapters.length>1?'chunks':'single',headings};}
 async function open(){source=await fs.promises.realpath(workerData.path);const st=await fs.promises.stat(source);if(!st.isFile())throw fail('READER_NOT_FILE','请打开书籍文件');if(st.size>512*1024*1024)throw fail('READER_SIZE_LIMIT','首版支持512MB以内书籍');stamp=statStamp(st);title=path.basename(source);const ext=path.extname(source).toLowerCase();
  if(ext==='.txt'||ext==='.md'||ext==='.markdown'){kind=ext==='.txt'?'text':'markdown';if(st.size>MAX_TEXT)throw fail('READER_SIZE_LIMIT','文本书籍支持32MB以内');const bytes=await fs.promises.readFile(source);if(bytes.subarray(0,16).toString().startsWith('%TSD-Header'))throw fail('TSD_ENCRYPTED','书籍尚未解密，请使用绿盾解密工具处理后重试');splitText(Text.decodeText(bytes).content);}
- else if(ext==='.cbz'||ext==='.epub'){await archive(source);
-  if(ext==='.cbz'){kind='comic';chapters=[...entries.keys()].filter(n=>images.test(n)&&!n.startsWith('__MACOSX/')).sort((a,b)=>a.localeCompare(b,'zh-CN',{numeric:true})).map(n=>({title:path.posix.basename(n),resource:n}));}
+ else if(ext==='.cbz'||ext==='.epub'||ext==='.zip'){await archive(source);
+  if(ext==='.cbz'||ext==='.zip'){kind='comic';chapters=[...entries.keys()].filter(n=>images.test(n)&&!n.startsWith('__MACOSX/')).sort((a,b)=>a.localeCompare(b,'zh-CN',{numeric:true})).map(n=>({title:path.posix.basename(n),resource:n}));}
   else{kind='epub';if(entries.has('META-INF/encryption.xml'))throw fail('READER_ENCRYPTED','此EPUB含加密资源，首版暂不支持');const container=xml(await readEntry('META-INF/container.xml',1024*1024)),opf=safeName(nodes(container,'rootfile')[0]?.getAttribute('full-path')||'');const doc=xml(await readEntry(opf,4*1024*1024));title=nodes(doc,'title')[0]?.textContent?.trim()||title;
    const manifest=new Map(nodes(doc,'item').map(n=>[n.getAttribute('id'),{href:resolve(opf,n.getAttribute('href')),type:n.getAttribute('media-type'),properties:n.getAttribute('properties')}]));
    chapters=nodes(doc,'itemref').filter(n=>n.getAttribute('linear')!=='no').map(n=>manifest.get(n.getAttribute('idref'))).filter(n=>n&&['application/xhtml+xml','text/html'].includes(n.type)).map(n=>({title:path.posix.basename(n.href),resource:n.href}));
    const nav=[...manifest.values()].find(n=>n.properties.split(/\s+/).includes('nav'));
    if(nav){const navDoc=xml(await readEntry(nav.href,4*1024*1024));for(const link of nodes(navDoc,'a')){const href=link.getAttribute('href');if(!href)continue;const target=resolve(nav.href,href),chapter=chapters.find(n=>n.resource===target);if(chapter)chapter.title=link.textContent.trim().slice(0,300)||chapter.title;}}
   }
- }else throw fail('READER_FORMAT_UNSUPPORTED','支持TXT、MD、EPUB、CBZ');
+ }else throw fail('READER_FORMAT_UNSUPPORTED','支持TXT、MD、EPUB、CBZ、ZIP');
  if(!chapters.length)throw fail('READER_EMPTY','书籍没有可阅读的章节或图片');
  await verify();return {title:title.slice(0,300),kind,segmentation,version:crypto.createHash('sha256').update(source+'|'+stamp).digest('hex'),chapters:chapters.map((c,i)=>({id:i,title:c.title.slice(0,300)}))};
 }

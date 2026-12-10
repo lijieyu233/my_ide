@@ -18,7 +18,7 @@ ipcMain.handle('html-preview:close',(event,id)=>{if(event.sender===mainWindow?.w
 const readerService=require('./src/main/reader/reader-service').createService();
 const readerWorkspace=require('./src/main/reader/reader-workspace');
 const readerNotes=require('./src/main/reader/reader-notes');
-for(const [op,method]of [['workspace',readerWorkspace.scan],['workspaceSave',readerWorkspace.save],['notesRead',readerNotes.read],['notesSave',readerNotes.save],['cover',readerWorkspace.extractCover],['importFile',readerWorkspace.importFile]])ipcMain.handle('reader:'+op,async(event,...args)=>{
+for(const [op,method]of [['workspace',readerWorkspace.scan],['workspaceSave',readerWorkspace.save],['notesRead',readerNotes.read],['notesSave',readerNotes.save],['notesAll',readerNotes.listAll],['cover',readerWorkspace.extractCover],['setCover',readerWorkspace.setCover],['importFile',readerWorkspace.importFile]])ipcMain.handle('reader:'+op,async(event,...args)=>{
  try{if(event.sender!==mainWindow?.webContents||event.senderFrame!==event.sender.mainFrame)throw Error('无效的阅读来源');return {ok:true,...await method(...args)};}
  catch(error){return {ok:false,error:error.message,errorCode:error.code};}
 });

@@ -8,13 +8,15 @@ const yauzl = require('yauzl');
 const { DOMParser } = require('@xmldom/xmldom');
 const FileWrite = require('../files/file-write');
 
-const CORE_EXT_RE = /\.(txt|epub|cbz)$/i;
-const ALL_EXT_RE = /\.(txt|epub|cbz|pdf|md|markdown)$/i;
+const CORE_EXT_RE = /\.(txt|epub|cbz|zip)$/i;
+const ALL_EXT_RE = /\.(txt|epub|cbz|zip|pdf|md|markdown)$/i;
 const COVER_IMG_RE = /\.(png|jpe?g|webp|gif|bmp)$/i;
+const COVER_TONE_SET = new Set(['teal', 'indigo', 'sage', 'terra', 'plum', 'amber']);
 const CODE_LIKE_TXT_RE = /\.(?:vue|ts|tsx|js|jsx|mjs|cjs|py|java|go|rs|cpp|c|h|cs|php|rb|css|scss|less|html|htm|json|yaml|yml|toml|xml|sql|sh|bat|ps1|log|lock|map|d\.ts)\.txt$/i;
 const TEMP_TXT_NAME_RE = /^(?:temp|tmp|test|debug|log|stdout|stderr|requirements|package-lock|yarn\.lock|license|copying|readme|changelog|todo|scratch|untitled|新建文本文档)\.txt$/i;
 const DEFAULT_SKIP = new Set(['node_modules', '.git', '.myide', '.ui-check-trash', 'dist', 'build', '.obsidian', '__pycache__', '.venv', 'venv']);
 const MAX_COVER_BYTES = 6 * 1024 * 1024;
+const COVER_EXTS = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp'];
 
 function supported(file, opts = null) {
   if (typeof file !== 'string') return false;
@@ -26,7 +28,7 @@ function supported(file, opts = null) {
 }
 
 function inferKind(file) {
-  if (/\.cbz$/i.test(file)) return 'comic';
+  if (/\.(cbz|zip)$/i.test(file)) return 'comic';
   if (/\.epub$/i.test(file)) return 'epub';
   if (/\.pdf$/i.test(file)) return 'pdf';
   if (/\.(md|markdown)$/i.test(file)) return 'markdown';
@@ -124,20 +126,61 @@ function sanitizeShelves(list) {
   return out;
 }
 
+function sanitizeTags(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of list) {
+    const tag = String(item || '').trim().slice(0, 24);
+    if (!tag || seen.has(tag)) continue;
+    seen.add(tag);
+    out.push(tag);
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+
+function sanitizeAuthor(value) {
+  return typeof value === 'string' ? value.trim().slice(0, 120) : '';
+}
+
+function sanitizeTitle(value) {
+  return typeof value === 'string' ? value.trim().slice(0, 300) : '';
+}
+
+function sanitizeCoverTone(value) {
+  const clean = typeof value === 'string' ? value.trim() : '';
+  return COVER_TONE_SET.has(clean) ? clean : '';
+}
+
 function output(loc, data, version, extra = {}) {
   return {
     root: loc.root,
     directory: loc.dir,
     version,
     preferences: data.preferences || {},
-    books: data.books.map(b => ({
-      ...b,
-      relativePath: b.path,
-      path: path.join(loc.root, b.path),
-      dataDirectory: path.join(loc.dir, 'books', b.id),
-      coverUrl: findCachedCoverUrl(loc.dir, b.id),
-      noteCount: readBookNoteCount(loc.dir, b.id),
-    })),
+    books: data.books.map(b => {
+      const item = {
+        ...b,
+        relativePath: b.path,
+        path: path.join(loc.root, b.path),
+        dataDirectory: path.join(loc.dir, 'books', b.id),
+        coverUrl: findCachedCoverUrl(loc.dir, b.id),
+        noteCount: readBookNoteCount(loc.dir, b.id),
+      };
+      if (b.title !== undefined) {
+        const cleanTitle = sanitizeTitle(b.title);
+        if (cleanTitle) item.title = cleanTitle;
+      }
+      if (b.author !== undefined) item.author = sanitizeAuthor(b.author);
+      if (b.tags !== undefined) item.tags = sanitizeTags(b.tags);
+      if (b.customCoverTone !== undefined) {
+        const tone = sanitizeCoverTone(b.customCoverTone);
+        if (tone) item.customCoverTone = tone;
+        else delete item.customCoverTone;
+      }
+      return item;
+    }),
     ...extra,
   };
 }
@@ -159,6 +202,26 @@ function normalized(books, root, requestedRoot = root) {
     if (copy.shelves !== undefined) copy.shelves = sanitizeShelves(copy.shelves);
     if (copy.pinned !== undefined) copy.pinned = Boolean(copy.pinned);
     if (copy.completed !== undefined) copy.completed = Boolean(copy.completed);
+    if (copy.title !== undefined) {
+      const cleanTitle = sanitizeTitle(copy.title);
+      if (cleanTitle) copy.title = cleanTitle;
+      else delete copy.title;
+    }
+    if (copy.author !== undefined) {
+      const cleanAuthor = sanitizeAuthor(copy.author);
+      if (cleanAuthor) copy.author = cleanAuthor;
+      else delete copy.author;
+    }
+    if (copy.tags !== undefined) {
+      const cleanTags = sanitizeTags(copy.tags);
+      if (cleanTags.length) copy.tags = cleanTags;
+      else delete copy.tags;
+    }
+    if (copy.customCoverTone !== undefined) {
+      const cleanTone = sanitizeCoverTone(copy.customCoverTone);
+      if (cleanTone) copy.customCoverTone = cleanTone;
+      else delete copy.customCoverTone;
+    }
     delete copy.relativePath;
     delete copy.dataDirectory;
     delete copy.present;
@@ -232,6 +295,11 @@ async function scan(root, legacy = [], scanOpts = null) {
         }
         if (!fileSize) {
           try { fileSize = (await p.stat(file)).size; } catch {}
+        }
+        if (/\.zip$/i.test(entry.name)) {
+          if (fileSize > 512 * 1024 * 1024 || !(await hasComicImagesInZip(file))) {
+            continue;
+          }
         }
         found.set(k, rel);
         sizes.set(k, fileSize);
@@ -313,7 +381,46 @@ async function bookLocation(root, id, create = false) {
   return { root: loc.root, dir, book };
 }
 
-// ---------- EPUB / CBZ 真实封面按需提取与本地缓存 ----------
+// ---------- EPUB / CBZ / ZIP 真实封面按需提取与本地缓存 ----------
+async function hasComicImagesInZip(filePath) {
+  let zip;
+  try {
+    const st = await p.stat(filePath);
+    if (!st.isFile() || st.size <= 0 || st.size > 512 * 1024 * 1024) return false;
+    zip = await new Promise((resolve, reject) => {
+      yauzl.open(filePath, { lazyEntries: true, autoClose: false, validateEntrySizes: true }, (err, z) => (err ? reject(err) : resolve(z)));
+    });
+    return await new Promise((resolve) => {
+      let count = 0;
+      let total = 0;
+      let hasImg = false;
+      let settled = false;
+      const finish = (val) => {
+        if (settled) return;
+        settled = true;
+        try { zip.close(); } catch {}
+        resolve(val);
+      };
+      zip.on('error', () => finish(false));
+      zip.on('end', () => finish(hasImg));
+      zip.on('entry', (entry) => {
+        const name = entry.fileName;
+        if (!name || name.includes('\\') || name.startsWith('/') || /[\x00-\x1f:]/.test(name) || name.split('/').includes('..')) {
+          return finish(false);
+        }
+        if (++count > 10000 || (total += entry.uncompressedSize) > 1024 * 1024 * 1024) return finish(false);
+        if (entry.generalPurposeBitFlag & 1) return finish(false);
+        if (COVER_IMG_RE.test(name) && !name.startsWith('__MACOSX/')) hasImg = true;
+        zip.readEntry();
+      });
+      zip.readEntry();
+    });
+  } catch {
+    try { zip?.close(); } catch {}
+    return false;
+  }
+}
+
 function openZipEntries(filePath) {
   return new Promise((resolve, reject) => {
     yauzl.open(filePath, { lazyEntries: true, autoClose: false, validateEntrySizes: true }, (err, zip) => {
@@ -379,7 +486,7 @@ async function extractCover(root, bookId) {
   if (!book) throw Error('书籍不属于此工作区');
   const fullPath = path.join(loc.root, book.path);
   const ext = path.extname(fullPath).toLowerCase();
-  if (ext !== '.epub' && ext !== '.cbz') return { url: null };
+  if (ext !== '.epub' && ext !== '.cbz' && ext !== '.zip') return { url: null };
 
   let bookStat;
   try { bookStat = await p.stat(fullPath); } catch { return { url: null }; }
@@ -401,7 +508,7 @@ async function extractCover(root, bookId) {
   const { zip, entries } = opened;
   try {
     let coverName = '';
-    if (ext === '.cbz') {
+    if (ext === '.cbz' || ext === '.zip') {
       const imgs = [...entries.keys()]
         .filter(n => COVER_IMG_RE.test(n) && !n.startsWith('__MACOSX/'))
         .sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true }));
@@ -455,13 +562,55 @@ async function extractCover(root, bookId) {
   }
 }
 
+async function clearCoversForBook(coversDir, bookId) {
+  for (const ext of COVER_EXTS) {
+    const target = path.join(coversDir, bookId + ext);
+    try {
+      const st = await p.lstat(target);
+      if (st.isSymbolicLink() || st.isFile()) await p.unlink(target);
+    } catch (e) {
+      if (e.code !== 'ENOENT') throw e;
+    }
+  }
+}
+
+async function setCover(root, bookId, imagePath) {
+  if (typeof bookId !== 'string' || !/^[a-zA-Z0-9-]{1,80}$/.test(bookId)) throw Error('无效的书籍标识');
+  const loc = await location(root, true);
+  const book = read(loc).data.books.find(b => b.id === bookId);
+  if (!book) throw Error('书籍不属于此工作区');
+  const coversDir = path.join(loc.dir, 'covers');
+  await p.mkdir(coversDir, { recursive: true }).catch(e => { if (e.code !== 'EEXIST') throw e; });
+  const dirStat = await p.lstat(coversDir);
+  if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) throw Error('封面目录不能是链接或普通文件');
+
+  if (!imagePath) {
+    await clearCoversForBook(coversDir, bookId);
+    return { coverUrl: null };
+  }
+  if (typeof imagePath !== 'string' || !path.isAbsolute(imagePath)) throw Error('无效的封面图片路径');
+  const realSrc = await p.realpath(imagePath);
+  const st = await p.stat(realSrc);
+  if (!st.isFile()) throw Error('请选择本地图片文件');
+  if (st.size <= 0 || st.size > MAX_COVER_BYTES) throw Error('封面图片大小需在 6MB 以内');
+  const ext = path.extname(realSrc).toLowerCase();
+  if (!COVER_EXTS.includes(ext)) throw Error('仅支持 png、jpg、webp、gif、bmp 格式图片');
+  await clearCoversForBook(coversDir, bookId);
+  const dest = path.join(coversDir, bookId + ext);
+  await p.copyFile(realSrc, dest);
+  return { coverUrl: pathToFileURL(dest).href };
+}
+
 async function importFile(root, sourcePath) {
   if (typeof sourcePath !== 'string' || !path.isAbsolute(sourcePath)) throw Error('无效的书籍文件路径');
   const loc = await location(root, true);
   const realSource = await p.realpath(sourcePath);
   const st = await p.stat(realSource);
   if (!st.isFile()) throw Error('请选择书籍文件');
-  if (!ALL_EXT_RE.test(realSource)) throw Error('仅支持导入 TXT、EPUB、CBZ、PDF、MD 格式');
+  if (!ALL_EXT_RE.test(realSource)) throw Error('仅支持导入 TXT、EPUB、CBZ、ZIP、PDF、MD 格式');
+  if (/\.zip$/i.test(realSource) && !(await hasComicImagesInZip(realSource))) {
+    throw Error('该 ZIP 压缩包中不包含可阅读的漫画图片');
+  }
   try {
     relative(loc.root, realSource);
     return { path: realSource, copied: false };
@@ -477,4 +626,4 @@ async function importFile(root, sourcePath) {
   return { path: dest, copied: true };
 }
 
-module.exports = { scan, save, supported, bookLocation, extractCover, importFile };
+module.exports = { scan, save, supported, inferKind, location, read, bookLocation, extractCover, setCover, importFile, hasComicImagesInZip };

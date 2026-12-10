@@ -2,7 +2,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('myIDE', {
-  reader: Object.fromEntries(['open','page','resource','close','workspace','workspaceSave','notesRead','notesSave','cover','importFile'].map(op=>[op,(...args)=>ipcRenderer.invoke('reader:'+op,...args)])),
+  reader: Object.fromEntries(['open','page','resource','close','workspace','workspaceSave','notesRead','notesSave','notesAll','cover','setCover','importFile'].map(op=>[op,(...args)=>ipcRenderer.invoke('reader:'+op,...args)])),
   study: {
     pickVideo: () => ipcRenderer.invoke('study:pick-video'),
     pickSubtitle: () => ipcRenderer.invoke('study:pick-subtitle'),
