@@ -22,4 +22,84 @@ function fixture(ctx){const dom=new JSDOM('<div id="toolbar"></div><div id="body
  const fourth=await book('摘录后立即切标签');f.setContext(fourth);let finishRead;f.gate(new Promise(r=>{finishRead=r;}));const delayedView=w.ReaderNotes.mount({ctx:fourth},w.document.getElementById('body'),w.document.getElementById('toolbar'));[...w.document.querySelectorAll('[data-selection-excerpt]')].at(-1).click();await new Promise(r=>setTimeout(r,0));w.ReaderNotes.detach(delayedView);f.setContext(b);finishRead();await w.ReaderNotes.flushAll();assert((await notes.read(fourth.root,fourth.book)).notes.some(n=>n.quote==='测试摘录原文'));assert.deepEqual((await notes.read(b.root,b.book)).notes,[]);console.log('PASS 摘录载入期间切标签，仍保存到原书且不抢新页面焦点');
 
  f.dom.window.close();f=null;const moved=path.join(temp,'搬迁后');assert.equal(path.dirname(moved),temp);fs.renameSync(a.root,moved);const after=await notes.read(moved,a.book);assert(after.notes.some(n=>n.body==='换项目之前的输入'));console.log('PASS 整个工作区搬迁后笔记与总结仍按稳定书籍ID读取');
+
+ // 阶段三：漫画三布局切换、PDF 页码记忆联动、TTS 安全边界与 AI 伴读入口
+ const dom3=new JSDOM('<div id="viewer"></div><div id="statusbar"><div id="sb-tts" hidden><span id="sb-tts-title"></span><button id="sb-tts-toggle"></button><button id="sb-tts-stop"></button><button id="sb-tts-return"></button></div></div>',{url:'https://reader-stage3.test',runScripts:'outside-only',pretendToBeVisual:true});
+ const w3=dom3.window;
+ Object.defineProperty(w3,'crypto',{value:webcrypto});
+ w3.IntersectionObserver=class{observe(){}unobserve(){}disconnect(){}};
+ w3.requestAnimationFrame=fn=>fn();
+ const toasts=[],aiCalls=[];
+ w3.MI={toast:(m,t)=>toasts.push({m,t}),log(){}};
+ w3.App={root:moved,getTool:()=>'reader',showTool(){},backToEditor(){},refreshOutline(){},isSidePanelVisible:()=>false,getSpaceMode:()=>'bookshelf',getPageContext:()=>({id:'reader'})};
+ w3.AiPanel={askWithReaderContext:(payload)=>{aiCalls.push(payload);return true;}};
+ w3.Viewer={activeTab:null,openFile:async()=>({ok:true}),renderActive(){}};
+ w3.myIDE={fs:{pickFile:async()=>null},reader:{
+   workspace:async(...args)=>({ok:true,...await workspace.scan(...args)}),
+   workspaceSave:async(...args)=>({ok:true,...await workspace.save(...args)}),
+   notesRead:async(...args)=>({ok:true,...await notes.read(...args)}),
+   notesSave:async(...args)=>({ok:true,...await notes.save(...args)}),
+   open:async(file)=>({ok:true,session:'s-comic',title:path.basename(file),kind:/\.cbz$/i.test(file)?'comic':'text',version:'v1',chapters:[{id:0,title:'p1'},{id:1,title:'p2'},{id:2,title:'p3'}]}),
+   page:async(_s,i)=>({ok:true,blocks:/\.cbz$/i.test(w3.Viewer.activeTab?.path||'')?[{type:'image',resource:'p'+i+'.png'}]:[{type:'text',text:'第一段\n\n第二段'}]}),
+   resource:async()=>({ok:true,bytes:new Uint8Array([137,80,78,71]),mime:'image/png'}),
+   close:async()=>({ok:true}),
+ }};
+ w3.eval(fs.readFileSync(path.join(__dirname,'../renderer/reader.js'),'utf8'));
+ try{
+   await w3.Reader.ensureWorkspace(moved);
+   // 1. 无 speechSynthesis 环境安全兜底不报错
+   const txtTab={id:'t-txt',path:path.join(moved,'小说.txt'),name:'小说.txt',reader:true};
+   w3.Viewer.activeTab=txtTab;
+   await w3.Reader.load(txtTab);
+   w3.Reader.mount(txtTab,w3.document.getElementById('viewer'));
+   await new Promise(r=>setTimeout(r,20));
+   const ttsRes=w3.Reader.startTts(txtTab);
+   assert.equal(ttsRes.unsupported,true);
+   assert(toasts.some(x=>/不支持/.test(x.m)));
+
+   // 2. 有 speechSynthesis 时支持朗读、暂停、切回阅读条 #sb-tts 及 AI 伴读上下文
+   const spoken=[];
+   w3.SpeechSynthesisUtterance=class{constructor(t){this.text=t;this.rate=1;} };
+   w3.speechSynthesis={speak(u){spoken.push(u);},cancel(){}};
+   w3.Reader.startTts(txtTab);
+   assert.equal(w3.Reader.ttsState().active,true);
+   assert.equal(w3.document.getElementById('sb-tts').hidden,false);
+   w3.Reader.setTtsRate(1.5);
+   assert.equal(w3.Reader.ttsState().rate,1.5);
+   w3.Reader.toggleTtsPause();
+   assert.equal(w3.Reader.ttsState().paused,true);
+   w3.Reader.stopTts();
+   assert.equal(w3.document.getElementById('sb-tts').hidden,true);
+   w3.Reader.askAiWithContext('summary','重点片段');
+   assert.equal(aiCalls.length,1);
+   assert.equal(aiCalls[0].excerpt,'重点片段');
+
+   // 3. 漫画三布局切换与持久化
+   const comicFile=path.join(moved,'漫画.cbz');fs.writeFileSync(comicFile,'dummy');
+   await w3.Reader.ensureWorkspace(moved,true);
+   const comicTab={id:'t-comic',path:comicFile,name:'漫画.cbz',reader:true};
+   w3.Viewer.activeTab=comicTab;
+   await w3.Reader.load(comicTab);
+   w3.document.getElementById('viewer').innerHTML='';
+   w3.Reader.mount(comicTab,w3.document.getElementById('viewer'));
+   await new Promise(r=>setTimeout(r,20));
+   w3.Reader.setComicLayout('double');
+   await new Promise(r=>setTimeout(r,20));
+   assert.equal(w3.localStorage.getItem('myide-reader-comic-layout'),'double');
+   assert(w3.document.querySelector('.reader-article.is-comic-double'));
+   w3.Reader.setComicLayout('strip');
+   await new Promise(r=>setTimeout(r,20));
+   assert.equal(w3.document.querySelectorAll('.reader-comic-slot').length,3);
+
+   // 4. PDF 页码记忆、书签与笔记上下文
+   const pdfFile=path.join(moved,'手册.pdf');fs.writeFileSync(pdfFile,'%PDF-1.4\n');
+   await w3.Reader.ensureWorkspace(moved,true,{includePdf:true});
+   w3.Reader.syncPdfProgress(pdfFile,4,12);
+   w3.Reader.addPdfBookmark(pdfFile,4);
+   const pdfSt=w3.Reader.getPdfState(pdfFile);
+   assert.equal(pdfSt.index,4);assert.equal(pdfSt.total,12);assert.equal(pdfSt.bookmarks.length,1);
+   const pdfCtx=w3.Reader.notesContext({path:pdfFile});
+   assert.equal(pdfCtx.index,4);assert.equal(pdfCtx.chapterTitle,'第 5 页');
+   console.log('PASS 漫画三布局、PDF 页码书签记忆、TTS 安全边界与 AI 伴读上下文');
+ }finally{dom3.window.close();}
  }finally{f?.dom.window.close();assert.equal(path.dirname(temp),fs.realpathSync.native(os.tmpdir()));assert(path.basename(temp).startsWith('myide-reader-notes-'));fs.rmSync(temp,{recursive:true,force:true});}})().catch(e=>{console.error(e);process.exitCode=1;});

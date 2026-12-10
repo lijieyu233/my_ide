@@ -363,3 +363,42 @@ body.theme-light-family .shelf-pin-badge{background:color-mix(in srgb,var(--bg) 
 .shelf-note-quote{margin:0;padding:8px 12px;border-left:3px solid var(--accent);border-radius:4px;background:var(--bg);color:var(--text);font-size:12.5px;line-height:1.65;white-space:pre-wrap}
 .shelf-note-body{margin:0;font-size:12.5px;line-height:1.65;color:var(--text);white-space:pre-wrap}
 .shelf-note-acts{display:flex;justify-content:flex-end}
+
+/* 阶段三：漫画三布局、TTS 段落高亮、AI 伴读弹层与 PDF 工具条 */
+.reader-comic-layout{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:7px;background:var(--bg-panel);box-shadow:inset 0 0 0 1px var(--island-ring)}
+.reader-comic-seg{padding:4px 8px;border-radius:5px;font-size:11.5px;color:var(--text-dim)}
+.reader-comic-seg[aria-pressed=true]{background:var(--bg);color:var(--accent);font-weight:500}
+.reader-article.is-comic-double{display:flex;flex-direction:row;align-items:center;justify-content:center;gap:12px;max-width:min(1400px,100%)}
+.reader-article.is-comic-double.is-rtl{flex-direction:row-reverse}
+.reader-article.is-comic-double img{max-width:calc(50% - 6px);max-height:calc(100vh - 140px);width:auto;object-fit:contain;margin:0}
+.reader-article.is-comic-strip{display:flex;flex-direction:column;align-items:center;gap:8px;max-width:min(960px,100%)}
+.reader-comic-slot{width:100%;min-height:420px;display:flex;align-items:center;justify-content:center}
+.reader-comic-slot img{max-width:100%;height:auto;display:block}
+.reader-comic-placeholder{padding:36px 16px;color:var(--text-dim);font-size:12px;font-variant-numeric:tabular-nums}
+
+.reader-tts-rate{padding:4px 6px;border-radius:6px;background:var(--bg-input);color:var(--text);border:1px solid var(--border);font:inherit;font-variant-numeric:tabular-nums}
+.reader-button[data-reader-tts][aria-pressed=true]{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 45%,transparent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.reader-tts-active{background:color-mix(in srgb,var(--accent) 16%,transparent);border-radius:6px;padding:4px 8px;margin-inline:-8px;box-shadow:inset 3px 0 0 var(--accent)}
+
+.reader-ai-menu{position:static}
+.reader-ai-menu summary{list-style:none;cursor:pointer;padding:6px 9px;border-radius:6px;border:1px solid transparent;color:var(--accent)}
+.reader-ai-menu summary:hover{background:var(--bg-hover);border-color:var(--border)}
+.reader-ai-menu summary::-webkit-details-marker{display:none}
+.reader-ai-popover{position:absolute;z-index:30;min-width:210px;background:var(--bg-panel);border:1px solid var(--border-pane);border-radius:9px;padding:6px;box-shadow:0 10px 28px #0006;display:flex;flex-direction:column;gap:2px}
+.reader-ai-popover .reader-button{text-align:left;white-space:nowrap}
+
+.pdf-reader-shell{display:flex;flex-direction:column;width:100%;height:100%;min-height:0;min-width:0;position:relative;background:var(--bg)}
+.pdf-reader-bar{display:flex;align-items:center;gap:6px;padding:6px 12px;border-bottom:1px solid var(--border);background:var(--bg-panel);font-size:12px;flex-shrink:0}
+.pdf-page-input{width:56px;padding:3px 6px;border-radius:5px;border:1px solid var(--border);background:var(--bg-input);color:var(--text-bright);font:inherit;font-variant-numeric:tabular-nums;text-align:center}
+.pdf-page-total{color:var(--text-dim);font-variant-numeric:tabular-nums}
+.pdf-bar-spacer{flex:1}
+.pdf-frame-wrap{flex:1;min-height:0;display:flex}
+.pdf-frame-wrap .html-frame{width:100%;height:100%;border:0}
+.pdf-note-drawer{position:absolute;top:40px;right:0;bottom:0;width:min(340px,100%);background:var(--bg-panel);border-left:1px solid var(--border);display:flex;flex-direction:column;gap:10px;padding:12px;z-index:20;box-sizing:border-box}
+.pdf-note-drawer[hidden]{display:none}
+.pdf-note-head{display:flex;align-items:center;justify-content:space-between;font-size:13px;color:var(--text-bright)}
+.pdf-note-list{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:8px;font-size:12px;color:var(--text-dim)}
+.pdf-note-item{padding:8px 10px;border-radius:7px;background:var(--bg);border:1px solid var(--border);display:flex;flex-direction:column;gap:4px}
+.pdf-note-item p{margin:0;color:var(--text);white-space:pre-wrap}
+.pdf-note-compose{display:flex;flex-direction:column;gap:6px}
+.pdf-note-compose textarea{width:100%;box-sizing:border-box;padding:8px;border-radius:6px;border:1px solid var(--border);background:var(--bg-input);color:var(--text);font:inherit;resize:vertical}

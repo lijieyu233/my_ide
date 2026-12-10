@@ -493,6 +493,7 @@ const Outline = (() => {
     headings = [];
     owner=tab?{documentId:tab.id,revision:tab.editRevision,path:tab.path}:null;
     if(tab?.reader){owner=null;const title=document.querySelector('#panel-outline .panel-title');if(title?.firstChild?.nodeType===3)title.firstChild.textContent='阅读目录';setHeaderMeta('',false);document.querySelector('#outline-filter')?.setAttribute('hidden','');window.Reader?.renderOutline(el,tab);return;}
+    if(tab&&/\.pdf$/i.test(tab.name||'')&&window.Reader?.renderPdfOutline&&window.Reader?.getPdfState?.(tab.path)?.bookId){owner=null;const title=document.querySelector('#panel-outline .panel-title');if(title?.firstChild?.nodeType===3)title.firstChild.textContent='PDF 书签';setHeaderMeta('',false);document.querySelector('#outline-filter')?.setAttribute('hidden','');window.Reader.renderPdfOutline(el,tab);return;}
     const readerTitle=document.querySelector('#panel-outline .panel-title');if(readerTitle?.firstChild?.nodeType===3)readerTitle.firstChild.textContent='大纲';
     loadCollapsed();
     const filter = mountFilter();

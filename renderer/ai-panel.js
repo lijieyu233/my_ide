@@ -626,7 +626,8 @@ const AiPanel = (() => {
       name:window.App?.root ? '项目' : '欢迎页', projectContext:!!window.App?.root };
   }
   const usesProjectContext = () => currentPage().projectContext === true;
-  const effectiveCtxFiles = () => (usesProjectContext() ? ctxFiles : ctxFiles.filter(f => f.special === 'clip')).filter(f=>!f.auto || getConfig().autoIdeContext===true);
+  const isReaderContextAllowed = (entry) => entry?.special === 'reader' && ['reader', 'bookshelf'].includes(currentPage().id);
+  const effectiveCtxFiles = () => (usesProjectContext() ? ctxFiles : ctxFiles.filter(f => f.special === 'clip' || isReaderContextAllowed(f))).filter(f=>!f.auto || getConfig().autoIdeContext===true);
   function contextUnavailable() {
     MI.toast('当前页面不附带项目文件，回到项目页面后可引用', 'err');
   }
@@ -4082,7 +4083,34 @@ const AiPanel = (() => {
       acts.appendChild(eb);
       row.appendChild(acts);
     } else {
-      row.appendChild(cp);
+      const acts = document.createElement('div');
+      acts.className = 'ai-msg-acts';
+      acts.appendChild(cp);
+      if (['reader', 'bookshelf'].includes(currentPage().id) && window.ReaderNotes?.write && window.Reader?.notesContext?.()) {
+        const saveNote = document.createElement('button');
+        saveNote.className = 'ai-act-btn ai-save-reader-note';
+        saveNote.title = '存入本书笔记';
+        saveNote.setAttribute('aria-label', '存入本书笔记');
+        saveNote.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h8a1 1 0 0 1 1 1v10l-5-3-5 3v-10a1 1 0 0 1 1-1z"/></svg>';
+        saveNote.onclick = async () => {
+          try {
+            const body = (pre.innerText || pre.textContent || String(text ?? '')).trim();
+            if (!body) return;
+            const ctx = window.Reader?.notesContext?.();
+            if (!ctx) throw Error('请先打开工作区内的书籍');
+            await window.ReaderNotes.write({
+              operation: 'save',
+              kind: 'summary',
+              title: 'AI 伴读 · ' + (ctx.chapterTitle || '笔记'),
+              body: body.slice(0, 10000),
+            });
+            saveNote.classList.add('saved');
+            saveNote.title = '已存入本书笔记';
+          } catch (e) { MI.toast('存入笔记失败：' + (e?.message || e), 'err'); }
+        };
+        acts.appendChild(saveNote);
+      }
+      row.appendChild(acts);
       decorateCodeBlocks(row);
     }
     msgsEl.appendChild(row);
@@ -8879,7 +8907,7 @@ const AiPanel = (() => {
     renderFollow();
   }
   function addCtx(entry) {
-    if (!usesProjectContext() && entry.special !== 'clip') { contextUnavailable(); return; }
+    if (!usesProjectContext() && entry.special !== 'clip' && !isReaderContextAllowed(entry)) { contextUnavailable(); return; }
     followMuted.delete(entry.path); // 用户手动加回来的，撤销之前「不跟随」的决定
     if (ctxFiles.some((f) => f.path === entry.path)) return;
     ctxFiles.push(entry);
@@ -10367,6 +10395,34 @@ const AiPanel = (() => {
     return true;
   }
 
+  // 阅读器伴读联动：展开右侧 AI 面板，在不破坏阅读页独立会话隔离的前提下附带当前书名/章节/正文片段
+  function askWithReaderContext({ prompt, bookTitle = '', chapterTitle = '', excerpt = '', bookPath = '', autoSend = true } = {}) {
+    const v = String(prompt || '').trim();
+    if (!v) return false;
+    if (window.App && App.showAi) App.showAi();
+    ctxFiles = ctxFiles.filter((f) => f.special !== 'reader');
+    const parts = [];
+    if (bookTitle) parts.push('书籍：《' + bookTitle + '》');
+    if (chapterTitle) parts.push('章节：' + chapterTitle);
+    if (excerpt) parts.push('\n正文片段：\n' + String(excerpt).slice(0, 6000));
+    if (parts.length) {
+      try {
+        const label = (bookTitle ? '《' + bookTitle + '》' : '当前书籍') + (chapterTitle ? ' · ' + chapterTitle : '');
+        addCtx({ path: bookPath ? bookPath + '#reader-context' : label, name: label, content: parts.join('\n').slice(0, MAX_CTX), isDir: false, special: 'reader' });
+      } catch {}
+    }
+    const el2 = document.getElementById('ai-input');
+    if (el2) {
+      el2.value = v;
+      try { autoGrowInput(); } catch {}
+      el2.focus();
+    }
+    if (autoSend && !busy && !rejectDshSend()) {
+      send();
+    }
+    return true;
+  }
+
   // 自我切换必须等工具结果已记录/回送；否则主进程会撤销发起这次操作的任务。
   async function aiAfterResult(call,context,perform){
     const run=currentRun,own=run?.status==='active'&&run.identity.requestId===context.requestId;
@@ -10438,6 +10494,6 @@ const AiPanel = (() => {
   };
   const __testParked = () => ({ backgroundRuns: backgroundRuns.size, currentRun: currentRun ? currentRun.status : null });
 
-  return {aiAfterResult,aiState,aiInspect,aiControl,dshView,syncSessionSidebar,onProjectsChange:refreshHistInPlace, init, syncVisible, getConfig, setConfig, ENGINE_META, getVisibleEngines, setVisibleEngines, renderEngineSwitcher, PROVIDERS, providerOf, ask, askWithStudyContext, followActive, unfollowActive, pathsMoved, loadPerms, savePerms, sessionPerm, fromEditor, loadProjectRules, showCtxBreakdown, runNeedsConfirm, writeNeedsConfirm, dangerousCmd, pathAllowed, permWrite, permRun, syncPermBtn, beforeProjectChange, onEditorProjectChange, onProjectChange, onPageChange, __testBeginRun, __testRun, __testFinish, __testInjectDshRun, __testParked };
+  return {aiAfterResult,aiState,aiInspect,aiControl,dshView,syncSessionSidebar,onProjectsChange:refreshHistInPlace, init, syncVisible, getConfig, setConfig, ENGINE_META, getVisibleEngines, setVisibleEngines, renderEngineSwitcher, PROVIDERS, providerOf, ask, askWithStudyContext, askWithReaderContext, followActive, unfollowActive, pathsMoved, loadPerms, savePerms, sessionPerm, fromEditor, loadProjectRules, showCtxBreakdown, runNeedsConfirm, writeNeedsConfirm, dangerousCmd, pathAllowed, permWrite, permRun, syncPermBtn, beforeProjectChange, onEditorProjectChange, onProjectChange, onPageChange, __testBeginRun, __testRun, __testFinish, __testInjectDshRun, __testParked };
 })();
 window.AiPanel = AiPanel;

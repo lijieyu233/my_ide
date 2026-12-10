@@ -5181,6 +5181,8 @@ assert_(panel, 'CM6 搜索面板出现');
   });
 
   await okAsync('Bug10：目录区宽度拖拽调整并持久化', async () => {
+    await g(dom, 'App.showTool("project")');
+    await tick();
     const sidebar = $(dom, '#sidebar');
     const resizer = $(dom, '#sidebar-resizer');
     assert_(resizer, 'resizer 存在');

@@ -1,6 +1,8 @@
 // 真实ZIP和后台线程验证，重点覆盖只读、资源边界和失效会话；不接触用户profile。
 const fs=require('fs'),os=require('os'),path=require('path'),assert=require('assert/strict'),JSZip=require('jszip');
 const {createService}=require('../src/main/reader/reader-service');
+const workspace=require('../src/main/reader/reader-workspace');
+const readerNotes=require('../src/main/reader/reader-notes');
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'myide-reader-test-')),service=createService(),owner=1;
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jK1sAAAAASUVORK5CYII=','base64');
 async function zip(name,entries){const z=new JSZip();for(const[k,v]of Object.entries(entries))z.file(k,v);const file=path.join(temp,name);fs.writeFileSync(file,await z.generateAsync({type:'nodebuffer'}));return file;}
@@ -21,7 +23,20 @@ async function zip(name,entries){const z=new JSZip();for(const[k,v]of Object.ent
  const longFile=path.join(temp,'无标题长文.txt');fs.writeFileSync(longFile,'连续正文。'.repeat(9000));const long=await service.open(owner,longFile);assert(long.chapters.length>1);assert.equal(long.segmentation.mode,'chunks');assert.equal(long.segmentation.headings,0);service.close(owner,long.session);console.log('PASS 无标题长文明确标记为分块，不冒充已识别章节');
 
  assert.throws(()=>service.page(2,book.session,0),/不属于/);await assert.rejects(service.page(owner,book.session,99),/无效/);await assert.rejects(service.resource(owner,book.session,'../secret.png'),/无效/);console.log('PASS 窗口会话隔离、越界页码与路径穿越');
- const comic=await zip('漫画.cbz',{'pages/10.png':png,'pages/2.png':png,'pages/1.png':png,'notes.txt':'不属于漫画页'}),c=await service.open(owner,comic);assert.equal(c.kind,'comic');assert.deepEqual(c.chapters.map(c=>c.title),['1.png','2.png','10.png']);const page=await service.page(owner,c.session,1),img=await service.resource(owner,c.session,page.blocks[0].resource);assert.deepEqual(Buffer.from(img.bytes),png);assert.equal(img.mime,'image/png');await assert.rejects(service.resource(owner,c.session,'notes.txt'),/图片/);console.log('PASS CBZ自然页序、逐页图片与资源类型约束');
+ const comic=await zip('漫画.cbz',{'pages/10.png':png,'pages/2.png':png,'pages/1.png':png,'notes.txt':'不属于漫画页'}),c=await service.open(owner,comic);assert.equal(c.kind,'comic');assert.deepEqual(c.chapters.map(c=>c.title),['1.png','2.png','10.png']);const page=await service.page(owner,c.session,1),img=await service.resource(owner,c.session,page.blocks[0].resource);assert.deepEqual(Buffer.from(img.bytes),png);assert.equal(img.mime,'image/png');await assert.rejects(service.resource(owner,c.session,'notes.txt'),/图片/);service.close(owner,c.session);console.log('PASS CBZ自然页序、逐页图片与资源类型约束');
+ const zipComic=await zip('图包.zip',{'02.png':png,'01.png':png}),zc=await service.open(owner,zipComic);assert.equal(zc.kind,'comic');assert.deepEqual(zc.chapters.map(x=>x.title),['01.png','02.png']);service.close(owner,zc.session);
+ const plainZip=await zip('代码压缩包.zip',{'index.js':'console.log(1);'});await assert.rejects(service.open(owner,plainZip),/没有可阅读/);
+ const scanDir=path.join(temp,'书库扫描');fs.mkdirSync(scanDir,{recursive:true});fs.copyFileSync(zipComic,path.join(scanDir,'图包.zip'));fs.copyFileSync(plainZip,path.join(scanDir,'代码压缩包.zip'));
+ const scanned=await workspace.scan(scanDir);assert.equal(scanned.books.length,1);assert.equal(scanned.books[0].kind,'comic');assert(scanned.books[0].path.endsWith('图包.zip'));
+ await workspace.save(scanDir,scanned.books.map(b=>({...b,author:'尾田荣一郎',tags:['热血','连载'],customCoverTone:'amber'})),{},scanned.version);
+ const customImg=path.join(temp,'cover.png');fs.writeFileSync(customImg,png);
+ const setRes=await workspace.setCover(scanDir,scanned.books[0].id,customImg);assert(setRes.coverUrl.startsWith('file://'));
+ const rescanned=await workspace.scan(scanDir);assert.equal(rescanned.books[0].author,'尾田荣一郎');assert.deepEqual(rescanned.books[0].tags,['热血','连载']);assert.equal(rescanned.books[0].customCoverTone,'amber');assert(rescanned.books[0].coverUrl);
+ const cleared=await workspace.setCover(scanDir,scanned.books[0].id,null);assert.equal(cleared.coverUrl,null);
+ const nState=await readerNotes.read(scanDir,scanned.books[0].id);
+ await readerNotes.save(scanDir,scanned.books[0].id,[{id:'11111111-1111-4111-8111-111111111111',kind:'note',title:'第一话',body:'好燃',quote:'',source:{index:0,chapterTitle:'01.png',version:'v1',anchor:{block:0,fraction:0}},created:10,updated:50}],nState.version);
+ const allNotes=await readerNotes.listAll(scanDir);assert.equal(allNotes.items.length,1);assert.equal(allNotes.items[0].bookTitle,'图包');assert.equal(allNotes.items[0].format,'ZIP');
+ console.log('PASS ZIP漫画扫描/阅读、自定义元数据/封面设置与跨书notesAll汇总');
  const epub=await zip('小说.epub',{'mimetype':'application/epub+zip','META-INF/container.xml':'<?xml version="1.0"?><container><rootfiles><rootfile full-path="OEBPS/book.opf"/></rootfiles></container>',
  'OEBPS/book.opf':'<package><metadata><title>测试小说</title></metadata><manifest><item id="one" href="one.xhtml" media-type="application/xhtml+xml"/><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/></manifest><spine><itemref idref="one"/></spine></package>',
  'OEBPS/nav.xhtml':'<html><body><nav><a href="one.xhtml#chapter">第一章</a></nav></body></html>',
