@@ -44,6 +44,7 @@ function createFixture(options = {}) {
   const shellCalls = [];
   const openProjectCalls = [];
   const popoutCalls = [];
+  const promptCalls = [];
   const promptQueue = [];
   const confirmQueue = [];
   const fsChangedCbs = [];
@@ -121,9 +122,10 @@ function createFixture(options = {}) {
   w.MI = { toast: (...args) => toasts.push(args) };
   w.Modal = {
     stack: [],
-    prompt: async (title, label, val) => {
+    prompt: async (title, label, val, opts) => {
+      promptCalls.push({ title, label, val, opts });
       if (promptQueue.length) return promptQueue.shift();
-      return options.onPrompt ? options.onPrompt(title, label, val) : null;
+      return options.onPrompt ? options.onPrompt(title, label, val, opts) : null;
     },
     confirm: async (title, msg, opts) => {
       confirmQueue.push({ title, msg, opts });
@@ -185,6 +187,8 @@ function createFixture(options = {}) {
     go(url) { browserCalls.push({ op: 'go', url }); },
     newTab(url) { browserCalls.push({ op: 'newTab', url }); },
     activateTab(id) { browserCalls.push({ op: 'activateTab', id }); },
+    ensureBackgroundTab(url) { browserCalls.push({ op: 'ensureBackgroundTab', url }); return { id: 'tab-bg-hack' }; },
+    closeTabs(ids) { browserCalls.push({ op: 'closeTabs', ids }); },
   };
   w.Viewer = {
     activeTab: null,
@@ -332,9 +336,9 @@ function createFixture(options = {}) {
         return ['D:\\courses\\lecture1.mp4'];
       },
       pickSubtitle: async () => options.pickSubtitle ?? 'D:\\courses\\lecture1.srt',
-      biliState: async (targetUrl) => {
+      biliState: async (targetUrl, opts) => {
         biliStateCalls++;
-        if (options.biliStateOverride) return options.biliStateOverride(biliStateCalls, targetUrl);
+        if (options.biliStateOverride) return options.biliStateOverride(biliStateCalls, targetUrl, opts);
         return {
           ok: true,
           url: 'https://www.bilibili.com/video/BV1Test123456/?p=1',
@@ -483,7 +487,7 @@ function createFixture(options = {}) {
   return {
     w, d, files, dirs, binaryFiles, cacheStore, cacheWrites, getScopeInfo, openedFiles, toasts, aiCalls,
     biliSeeks, biliRates, biliSubCalls, biliDockCalls, popoutCalls, browserCalls, shellCalls, openProjectCalls,
-    promptQueue, confirmQueue,
+    promptCalls, promptQueue, confirmQueue,
     getBiliStateCalls: () => biliStateCalls,
     triggerFsChanged: (info) => fsChangedCbs.forEach((cb) => cb(info)),
     triggerStudyFsChanged: (info) => studyFsChangedCbs.forEach((cb) => cb(info)),
@@ -568,9 +572,10 @@ async function runTest(name, fn, options) {
     frameBtn.click();
     assert.equal(w.StudyPanel.getState().withFrame, false);
 
-    // 第 3 段：视频(0) | 字幕(0) | 大纲(0) | 文件(0) 四 Tab + 原位展开添加条
+    // 第 3 段：文件(0) | 视频(0) | 大纲(0) | 字幕(0) 四 Tab + 原位展开添加条
     const tabs = [...d.querySelectorAll('.study-sub-tab')].map((el) => el.dataset.subView);
-    assert.deepEqual(tabs, ['videos', 'cues', 'outline', 'files']);
+    assert.deepEqual(tabs, ['files', 'videos', 'outline', 'cues']);
+    assert(d.getElementById('study-file-new-note').textContent.includes('文件'), '文件栏新建按钮文案为「+ 文件」');
     const addBar = d.getElementById('study-playlist-add-bar');
     assert(!addBar.classList.contains('is-open'));
     assert.equal(addBar.getAttribute('aria-hidden'), 'true');
@@ -1300,7 +1305,185 @@ async function runTest(name, fn, options) {
     { initialRoot: '' }
   );
 
-  console.log(`\n全部通过 (${passed}/12)`);
+  await runTest(
+    '13. 解耦 B 站独立视图 + 防黑屏 CSS + 暂停及切内置浏览器时小窗不塌陷',
+    async ({ w, d, browserCalls }) => {
+      w.StudyPanel.syncVisible(true);
+      browserCalls.length = 0;
+
+      // 打开/同步/挂载/寻址/截图 B 站视频，绝不新增/改写/激活/关闭 BrowserPanel.tabs
+      await w.StudyPanel.openVideoInput('https://www.bilibili.com/video/BV1Decouple88/?p=1');
+      await tick(25);
+      await w.StudyPanel.seek(95, { pause: true });
+      await w.StudyPanel.captureFrame({ save: false });
+      assert.equal(w.BrowserPanel.tabs.length, 1);
+      assert.equal(w.BrowserPanel.activeTabId, 'tab-bing');
+      assert.equal(browserCalls.length, 0, '学习台播放 B 站全程绝不触碰 BrowserPanel');
+
+      // 暂停态与中栏切换到内置浏览器时，左侧小窗槽位不塌陷不隐藏
+      const slot = d.getElementById('study-bili-mini-slot');
+      assert(slot && !slot.classList.contains('hidden'), '暂停态下小窗槽位保持可见不塌陷');
+      assert.equal(w.StudyPanel.getState().biliDockMounted, true);
+
+      w.App.showTool('browser');
+      w.StudyPanel.syncVisible(true);
+      await w.StudyPanel.syncDock();
+      await tick(20);
+      assert(!slot.classList.contains('hidden'), '中栏打开内置浏览器时左栏小窗槽位仍可见');
+      assert.equal(w.StudyPanel.getState().biliDockMounted, true, '左栏小窗不因内置浏览器打开而被强制卸载');
+
+      // 只有显式点「打开原网页」才调用内置浏览器
+      w.StudyPanel.openBuiltinBrowser();
+      assert(browserCalls.some((c) => c.op === 'newTab' || c.op === 'go'), '仅用户显式打开原网页时操作内置浏览器');
+
+      // 静态检查 main.js / study.css / preload.js 契约
+      const mainSrc = readRoot('main.js');
+      const cssSrc = readRenderer('study.css');
+      const preloadSrc = readRoot('preload.js');
+      assert(mainSrc.includes('function ensureStudyBiliView()'), 'main.js 定义独立 ensureStudyBiliView');
+      assert(!mainSrc.includes('studyMiniView'), 'main.js 已将 studyMiniView 统一收口为 studyBiliView');
+      assert(mainSrc.includes('bpx_player_profile') && mainSrc.includes('codecHint'), 'main.js 含编码偏好与黑屏检测提示');
+      assert(/bwp-video\s+canvas/.test(mainSrc) && /\.bpx-player-video-wrap\s+canvas/.test(mainSrc), 'STUDY_BILI_MINI_CSS 覆盖 bwp-video 与 canvas');
+      const zMatches = mainSrc.match(/z-index\s*:\s*2147483640/g) || [];
+      assert.equal(zMatches.length, 1, 'STUDY_BILI_MINI_CSS 仅容器使用最高 z-index，避免多层同级遮黑');
+      assert(/\.study-bili-mini-slot\s*\{[^}]*aspect-ratio:\s*16\s*\/\s*9[^}]*flex-shrink:\s*0/s.test(cssSrc), 'study.css 保证小窗槽位固定 16:9 不塌陷');
+      assert(/biliState:\s*\(targetUrl,\s*opts\)/.test(preloadSrc), 'preload.js 支持 biliState(targetUrl, opts)');
+    }
+  );
+
+  await runTest(
+    '14. 新建任意后缀文件 + 根目录不套娃 + 子目录内创建 + 无永久加载中 + 过滤 .myide',
+    async ({ w, d, files, dirs, promptQueue, promptCalls }) => {
+      const studyDir = 'D:\\study_files_v2';
+      dirs.add((studyDir + '\\.myide').toLowerCase());
+      files.set((studyDir + '\\.myide\\study\\playlist.json').toLowerCase(), '{}');
+      files.set((studyDir + '\\已有笔记.md').toLowerCase(), '# 已有');
+
+      await w.StudyPanel.onStudyScopeChange(studyDir);
+      w.StudyPanel.setSubView('files');
+      await tick(20);
+
+      // 1) 文件计数排除 .myide
+      assert.equal(d.getElementById('study-sub-files-count').textContent, '1', '文件计数排除隐藏目录 .myide');
+      assert.equal(d.querySelector('.study-file-row[data-path*=".myide"]'), null, '文件树不显示 .myide');
+
+      // 2) 创建任意后缀文件（.drawio / .html / .py / .js / 无后缀补 .md）
+      promptQueue.push('arch.drawio', 'demo.html', 'script.py', 'helper.js', '纯笔记');
+      for (let i = 0; i < 5; i++) {
+        d.getElementById('study-file-new-note').click();
+        await tick(20);
+      }
+      assert.equal(promptCalls[0].title, '新建文件');
+      assert(promptCalls[0].label.includes('位置：根目录'));
+      assert(promptCalls[0].opts?.placeholder?.includes('notes.md'));
+      assert(files.get((studyDir + '\\arch.drawio').toLowerCase()).includes('<mxfile'));
+      assert(!files.get((studyDir + '\\arch.drawio').toLowerCase()).includes('# arch'));
+      assert(files.get((studyDir + '\\demo.html').toLowerCase()).includes('<!doctype html>'));
+      assert.equal(files.get((studyDir + '\\script.py').toLowerCase()), '', '.py 文件不写入 # 标题');
+      assert.equal(files.get((studyDir + '\\helper.js').toLowerCase()), '', '.js 文件不写入 # 标题');
+      assert(files.get((studyDir + '\\纯笔记.md').toLowerCase()).includes('# 纯笔记'), '无后缀自动补 .md 并写标题');
+
+      // 3) 连续新建两个目录，均建在根目录不套娃，且不卡在「加载中...」
+      promptQueue.push('目录1', '目录2');
+      d.getElementById('study-file-new-dir').click();
+      await tick(20);
+      d.getElementById('study-file-new-dir').click();
+      await tick(20);
+      assert(dirs.has((studyDir + '\\目录1').toLowerCase()));
+      assert(dirs.has((studyDir + '\\目录2').toLowerCase()), '第二次点顶栏 + 目录仍在根目录，不套进 目录1');
+      assert(!dirs.has((studyDir + '\\目录1\\目录2').toLowerCase()));
+      assert.equal(d.querySelector('.study-file-loading'), null, '新建目录刷新后绝不出现加载中...');
+
+      // 4) 展开空目录显示「空目录」，并可在目录行悬停按钮新建子目录与子文件
+      const dir1Row = [...d.querySelectorAll('.study-file-row')].find((el) => el.querySelector('.study-file-name').textContent === '目录1');
+      dir1Row.click();
+      await tick(15);
+      assert(d.querySelector('.study-file-empty-hint')?.textContent.includes('空目录'), '展开空目录显示轻量空目录提示');
+
+      promptCalls.length = 0;
+      promptQueue.push('sub.py', '子目录A');
+      dir1Row.querySelector('[data-action="new-file"]').click();
+      await tick(20);
+      dir1Row.querySelector('[data-action="new-dir"]').click();
+      await tick(20);
+      assert(promptCalls[0].label.includes('位置：目录1/'));
+      assert(files.has((studyDir + '\\目录1\\sub.py').toLowerCase()));
+      assert(dirs.has((studyDir + '\\目录1\\子目录A').toLowerCase()));
+
+      // 5) 手动触发刷新文件树后已展开的 目录1 正常恢复子项且绝不卡在加载中
+      await w.StudyPanel.refreshFileTree();
+      await tick(20);
+      assert.equal(d.querySelector('.study-file-loading'), null, '刷新目录树后绝不卡在加载中');
+      assert(d.querySelector('.study-file-row[data-path*="sub.py"]'), '已展开目录的子文件在刷新后正常保留');
+
+      // 6) 点击文件树空白区域清除选中态
+      const treeEl = d.querySelector('.study-file-tree');
+      treeEl.click();
+      assert.equal(d.querySelector('.study-file-row.selected'), null, '点击文件树空白处清除选中态');
+    },
+    { initialRoot: '' }
+  );
+
+  await runTest(
+    '15. 真实元数据路径 <projectRoot>/.myide/study/ 与旧缓存无感迁移及 global 回退',
+    async ({ w, d }) => {
+      const os = require('os');
+      const { createService: createStudyCacheService } = require('../src/main/study/study-cache');
+      const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'kirakira-study-cache-'));
+      try {
+        const userDataDir = path.join(tmpBase, 'userData');
+        const projDir = path.join(tmpBase, 'my-study-project');
+        fs.mkdirSync(userDataDir, { recursive: true });
+        fs.mkdirSync(projDir, { recursive: true });
+
+        const svc = createStudyCacheService({ fs, path, crypto, getUserDataDir: () => userDataDir });
+
+        // 1) 未绑定项目回退 userData/study-cache/global
+        const globalInfo = svc.getStudyCacheInfo('');
+        assert.equal(globalInfo.isProjectScoped, false);
+        assert.equal(globalInfo.scopeDir, path.join(userDataDir, 'study-cache', 'global'));
+
+        // 2) 绑定项目指向 <projectRoot>/.myide/study
+        const projInfo = svc.getStudyCacheInfo(projDir);
+        assert.equal(projInfo.isProjectScoped, true);
+        assert.equal(projInfo.scopeDir, path.join(projDir, '.myide', 'study'));
+
+        // 3) 构造旧版 userData/study-cache/<hash> 缓存并验证无感迁移（不覆盖已有文件、保留旧备份）
+        fs.mkdirSync(path.join(projInfo.legacyScopeDir, 'frames'), { recursive: true });
+        fs.writeFileSync(path.join(projInfo.legacyScopeDir, 'playlist.json'), '{"version":2,"videos":[{"id":"v1"}]}', 'utf8');
+        fs.writeFileSync(path.join(projInfo.legacyScopeDir, 'transcript-v1.json'), '{"cues":[]}', 'utf8');
+        fs.writeFileSync(path.join(projInfo.legacyScopeDir, 'frames', 'f1.png'), 'png', 'utf8');
+
+        const mig = svc.migrateLegacyStudyCache(projDir);
+        assert.equal(mig.migrated, true);
+        assert.equal(mig.copied, 3);
+        assert.equal(
+          fs.readFileSync(path.join(projDir, '.myide', 'study', 'playlist.json'), 'utf8'),
+          '{"version":2,"videos":[{"id":"v1"}]}'
+        );
+        assert(fs.existsSync(path.join(projDir, '.myide', 'study', 'frames', 'f1.png')));
+        assert(fs.existsSync(path.join(projInfo.legacyScopeDir, 'playlist.json')), '保留旧目录作只读备份');
+
+        // 已有新文件时绝不被旧缓存覆盖
+        fs.writeFileSync(path.join(projDir, '.myide', 'study', 'playlist.json'), '{"version":2,"videos":[{"id":"v2"}]}', 'utf8');
+        svc.migrateLegacyStudyCache(projDir, { forceCheck: true });
+        assert.equal(
+          fs.readFileSync(path.join(projDir, '.myide', 'study', 'playlist.json'), 'utf8'),
+          '{"version":2,"videos":[{"id":"v2"}]}'
+        );
+
+        // 4) ⋯ 更多菜单包含「打开元数据目录 (.myide/study)」
+        d.getElementById('study-more-btn').click();
+        await tick(10);
+        const openMetaItem = [...d.querySelectorAll('#ctx-menu .ctx-item')].find((el) => el.textContent.includes('打开元数据目录 (.myide/study)'));
+        assert(openMetaItem, '更多菜单包含「打开元数据目录 (.myide/study)」');
+      } finally {
+        fs.rmSync(tmpBase, { recursive: true, force: true });
+      }
+    }
+  );
+
+  console.log(`\n全部通过 (${passed}/15)`);
 })().catch((err) => {
   console.error(err);
   process.exit(1);

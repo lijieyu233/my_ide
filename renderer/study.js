@@ -73,6 +73,8 @@ const StudyPanel = (() => {
     chevronRight: IC('<path d="M6 3.5 10.5 8 6 12.5"/>'),
     external: IC('<path d="M9.5 2.5h4v4M13.5 2.5L7.5 8.5"/><path d="M12.5 9v4a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h4"/>'),
     file: IC('<path d="M4 2.5h5.2l2.8 2.8v8.2H4z"/><path d="M9.2 2.5v2.8H12"/>'),
+    filePlus: IC('<path d="M4 2.5h5.2l2.8 2.8v8.2H4z"/><path d="M9.2 2.5v2.8H12"/><path d="M8 7.5v3.6M6.2 9.3h3.6"/>'),
+    folderPlus: IC('<path d="M2 4.2h4l1.2 1.4h6.8v6.2a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/><path d="M8 7.4v3.4M6.3 9.1h3.4"/>'),
     diagram: IC('<rect x="2.5" y="3" width="4.5" height="3.2" rx=".7"/><rect x="9" y="9.8" width="4.5" height="3.2" rx=".7"/><path d="M7 4.6h4.2v5.2"/>'),
     expand: IC('<path d="M5.5 2.8H2.8v2.7M10.5 2.8h2.7v2.7M2.8 10.5v2.7h2.7M13.2 10.5v2.7h-2.7"/>'),
     shrink: IC('<path d="M2.8 5.5h2.7V2.8M13.2 5.5h-2.7V2.8M5.5 13.2v-2.7H2.8M10.5 13.2v-2.7h2.7"/>'),
@@ -150,6 +152,7 @@ const StudyPanel = (() => {
   let lastDockRectKey = '';
   let lastDockTargetKey = '';
   let dockObserversAttached = false;
+  let dockRectRetryCount = 0;
   let fsChangeTimer = null;
 
   let autoFollow = true;
@@ -166,6 +169,7 @@ const StudyPanel = (() => {
   let undoTimer = null;
 
   let loadedScopeRoot = '';
+  let lastWatchedScopeRoot = '';
   let suppressingVideoEvents = false;
   let cacheScopeInfo = { cacheBase: '', scopeId: 'global', scopeDir: '' };
   const selfCacheWrites = new Map();
@@ -827,9 +831,16 @@ const StudyPanel = (() => {
     } catch {}
   }
 
-  /* ---------- 应用内隐藏缓存读写（userData/study-cache/<scopeHash>/） ---------- */
+  /* ---------- 元数据存储（绑定项目时存于 <projectRoot>/.myide/study/，否则 userData/study-cache/global/） ---------- */
   async function ensureCacheScope(scopeRoot = projectRoot()) {
     const cleanRoot = normalizeRootDir(scopeRoot);
+    if (cleanRoot && normPath(cleanRoot) !== normPath(lastWatchedScopeRoot) && window.myIDE?.study?.watchRoot) {
+      lastWatchedScopeRoot = cleanRoot;
+      try { void window.myIDE.study.watchRoot(cleanRoot); } catch {}
+    } else if (!cleanRoot && lastWatchedScopeRoot && window.myIDE?.study?.watchRoot) {
+      lastWatchedScopeRoot = '';
+      try { void window.myIDE.study.watchRoot(''); } catch {}
+    }
     if (window.myIDE?.study?.cacheRoot) {
       try {
         const res = await window.myIDE.study.cacheRoot(cleanRoot);
@@ -1221,7 +1232,11 @@ const StudyPanel = (() => {
     clearTimeout(fsChangeTimer);
     fsChangeTimer = setTimeout(() => {
       fsChangeTimer = null;
-      if (info.source !== 'cache') {
+      const isInternalMyIdeOnly = info.source !== 'cache'
+        && Array.isArray(info.dirs)
+        && info.dirs.length > 0
+        && info.dirs.every((d) => /[\\/]\.myide(?:[\\/]|$)/i.test(String(d || '')));
+      if (info.source !== 'cache' && !isInternalMyIdeOnly) {
         void refreshStudyFileTree({ silent: true, invalidateAll: true });
       }
       void reloadCurrentCacheOnFsChange();
@@ -1786,11 +1801,6 @@ const StudyPanel = (() => {
 
     if (state.mode === 'bilibili' && state.biliUrl) {
       const targetKey = biliVideoKey(state.biliUrl);
-      const tabs = Array.isArray(window.BrowserPanel?.tabs) ? window.BrowserPanel.tabs : [];
-      const matchedTab = targetKey
-        ? tabs.find((t) => biliVideoKey(t.url) === targetKey)
-        : tabs.find((t) => t.url === state.biliUrl);
-
       let live = null;
       if (window.myIDE?.study?.biliState) {
         live = await window.myIDE.study.biliState(state.biliUrl).catch(() => null);
@@ -1799,10 +1809,7 @@ const StudyPanel = (() => {
 
       const liveKey = live?.ok ? biliVideoKey(live.url) : '';
       if (live?.ok && (!targetKey || liveKey === targetKey)) {
-        if (matchedTab && matchedTab.id !== window.BrowserPanel?.activeTabId) {
-          window.BrowserPanel?.activateTab?.(matchedTab.id);
-        }
-        biliConnState = live.paused ? 'paused' : 'linked';
+        biliConnState = live.loading ? 'idle' : (live.paused ? 'paused' : 'linked');
         if (Number.isFinite(live.duration) && live.duration > 0) state.duration = live.duration;
         if (window.myIDE?.study?.biliSeek && (state.currentTime > 0 || hasExplicitSeek || typeof pause === 'boolean')) {
           const seekPause = typeof pause === 'boolean' ? pause : undefined;
@@ -1811,18 +1818,8 @@ const StudyPanel = (() => {
         }
       } else {
         biliConnState = 'idle';
-        let tabId = matchedTab?.id;
-        if (window.BrowserPanel?.ensureBackgroundTab) {
-          const ensured = window.BrowserPanel.ensureBackgroundTab(state.biliUrl, { activate: true, markMounted: true });
-          if (ensured?.id) tabId = ensured.id;
-        } else if (matchedTab) {
-          window.BrowserPanel?.activateTab?.(matchedTab.id);
-        } else if (window.BrowserPanel?.newTab) {
-          const created = window.BrowserPanel.newTab(state.biliUrl, '', null, null, { focusPage: false });
-          if (created?.id) tabId = created.id;
-        }
         if (window.myIDE?.study?.biliOpenBackground) {
-          await window.myIDE.study.biliOpenBackground(state.biliUrl, tabId, state.currentTime).catch(() => {});
+          await window.myIDE.study.biliOpenBackground(state.biliUrl, undefined, state.currentTime).catch(() => {});
           if (seq !== projectLoadSeq || revAtStart !== stateRevision) return { ok: false, stale: true };
         }
       }
@@ -2435,7 +2432,7 @@ const StudyPanel = (() => {
     }
     if (!visible) return false;
     if (state.biliDock !== 'mini') return false;
-    if (isBrowserMainActive() || hasBlockingOverlay({ targetSlot: biliMiniSlotEl })) return false;
+    if (hasBlockingOverlay({ targetSlot: biliMiniSlotEl })) return false;
     return !!(rootEl && rootEl.isConnected && biliMiniSlotEl && !biliMiniSlotEl.classList.contains('hidden'));
   }
 
@@ -2454,11 +2451,8 @@ const StudyPanel = (() => {
     }
     dockSyncInFlight = true;
     try {
-      if (biliMiniSlotEl) {
-        const showSlot = visible && state.mode === 'bilibili' && state.biliDock === 'mini' && !isBrowserMainActive() && !centerStageMode && !popoutMode;
-        biliMiniSlotEl.classList.toggle('hidden', !showSlot);
-      }
       if (!shouldMountMiniDock()) {
+        dockRectRetryCount = 0;
         await hideDockNow();
         return;
       }
@@ -2467,8 +2461,13 @@ const StudyPanel = (() => {
       const rect = r ? { x: r.left, y: r.top, width: r.width, height: r.height } : null;
       if (!rect || !Number.isFinite(rect.width) || !Number.isFinite(rect.height) || rect.width < 40 || rect.height < 30) {
         await hideDockNow();
+        if (dockRectRetryCount < 2) {
+          dockRectRetryCount++;
+          dockSyncDirty = true;
+        }
         return;
       }
+      dockRectRetryCount = 0;
       const prefix = centerStageMode ? 'center:' : 'mini:';
       const targetKey = biliVideoKey(state.biliUrl) || state.biliUrl || '';
       const rectKey = `${prefix}${targetKey}|${Math.round(rect.x)},${Math.round(rect.y)},${Math.round(rect.width)},${Math.round(rect.height)}`;
@@ -2971,9 +2970,8 @@ const StudyPanel = (() => {
     if (videoCornerEl) videoCornerEl.classList.toggle('hidden', !showLocal);
     if (muteBtn) muteBtn.classList.toggle('hidden', !showLocal);
 
-    const browserActive = isBrowserMainActive();
     if (biliMiniSlotEl) {
-      const showSlot = showBili && state.biliDock === 'mini' && !browserActive && !centerStageMode && !popoutMode;
+      const showSlot = showBili && state.biliDock === 'mini' && !centerStageMode && !popoutMode;
       biliMiniSlotEl.classList.toggle('hidden', !showSlot);
     }
     if (biliMiniHintEl) {
@@ -3144,6 +3142,8 @@ const StudyPanel = (() => {
     return '…/' + parts.slice(-2).join('/');
   }
 
+  const STUDY_FILE_TREE_IGNORE = new Set(['.myide', '.git', 'node_modules', '__pycache__', '.obsidian', '.cache', '.turbo']);
+
   function sortFileTreeItems(items) {
     return (Array.isArray(items) ? items : [])
       .map((item) => {
@@ -3151,6 +3151,7 @@ const StudyPanel = (() => {
         const name = String(item.name || baseName(item.path || '')).trim();
         const itemPath = String(item.path || '').trim();
         if (!name || !itemPath || name === '.' || name === '..') return null;
+        if (STUDY_FILE_TREE_IGNORE.has(name.toLowerCase())) return null;
         const type = item.type === 'dir' || item.isDir ? 'dir' : 'file';
         return { name, path: itemPath, type };
       })
@@ -3197,26 +3198,33 @@ const StudyPanel = (() => {
     const studyRoot = getStudyRoot();
     if (!studyRoot) {
       fileTreeCache.clear();
+      fileTreeErrors.clear();
       if (subFilesCountEl) subFilesCountEl.textContent = '0';
       if (state.subView === 'files') renderFileTree();
       return { ok: true, count: 0 };
     }
-    const expandedDirs = [studyRoot];
     if (invalidateAll) {
-      for (const dirKey of fileTreeExpanded) {
-        const match = [...fileTreeCache.keys()].find((k) => k === dirKey);
-        if (match) {
-          // 保留原始大小写路径以便 readDir
-          const parentItems = [...fileTreeCache.values()].flat();
-          const found = parentItems.find((it) => it.type === 'dir' && normPath(it.path) === dirKey);
-          if (found?.path) expandedDirs.push(found.path);
-        }
-      }
       fileTreeCache.clear();
+      fileTreeErrors.clear();
     }
     await ensureFileDirLoaded(studyRoot, { force: true });
-    for (const d of expandedDirs.slice(1)) {
-      await ensureFileDirLoaded(d, { force: true });
+    const visited = new Set([normPath(studyRoot)]);
+    const validExpanded = new Set();
+    const loadExpandedChildren = async (parentPath) => {
+      const items = fileTreeCache.get(normPath(parentPath)) || [];
+      for (const item of items) {
+        if (item.type !== 'dir') continue;
+        const dKey = normPath(item.path);
+        if (!fileTreeExpanded.has(dKey) || visited.has(dKey)) continue;
+        visited.add(dKey);
+        validExpanded.add(dKey);
+        await ensureFileDirLoaded(item.path, { force: true });
+        await loadExpandedChildren(item.path);
+      }
+    };
+    await loadExpandedChildren(studyRoot);
+    for (const dirKey of [...fileTreeExpanded]) {
+      if (!validExpanded.has(dirKey)) fileTreeExpanded.delete(dirKey);
     }
     syncUi();
     if (state.subView === 'files') renderFileTree();
@@ -3227,17 +3235,15 @@ const StudyPanel = (() => {
   function resolveStudyTargetDir(explicitDir = '') {
     const studyRoot = getStudyRoot();
     if (!studyRoot) return '';
-    if (explicitDir) return explicitDir;
-    if (fileTreeSelectedPath) {
-      const selKey = normPath(fileTreeSelectedPath);
-      if (selKey === normPath(studyRoot) || fileTreeCache.has(selKey)) return fileTreeSelectedPath;
-      for (const items of fileTreeCache.values()) {
-        const hit = items.find((it) => normPath(it.path) === selKey);
-        if (hit) return hit.type === 'dir' ? hit.path : dirOfPath(hit.path);
-      }
-      return dirOfPath(fileTreeSelectedPath) || studyRoot;
-    }
+    const cleanExplicit = String(explicitDir || '').trim();
+    if (cleanExplicit) return cleanExplicit;
+    // 顶栏新建按钮始终创建在学习项目根目录，避免选中前一次新建的目录而套娃
     return studyRoot;
+  }
+
+  function formatCreateLocationLabel(targetDir, studyRoot) {
+    const rel = normPath(targetDir) === normPath(studyRoot) ? '' : toRelPath(targetDir);
+    return rel ? `位置：${rel}/` : '位置：根目录';
   }
 
   function studyFileIcon(item) {
@@ -3248,21 +3254,44 @@ const StudyPanel = (() => {
     return SVG.file;
   }
 
-  async function createStudyNote(targetDirOverride = '') {
+  async function createStudyFile(targetDirOverride = '') {
     const studyRoot = getStudyRoot();
     if (!studyRoot) {
       setStatus('请先绑定学习目录');
       return { ok: false, error: '请先绑定学习目录' };
     }
-    const rawName = (await window.Modal?.prompt?.('新建学习笔记', '文件名（自动补全 .md）', ''))?.trim();
-    if (!rawName) return { ok: false, cancelled: true };
-    const finalName = !/\.[^\\/]+$/.test(rawName) && !rawName.startsWith('.') ? `${rawName}.md` : rawName;
     const targetDir = resolveStudyTargetDir(targetDirOverride);
+    const locLabel = formatCreateLocationLabel(targetDir, studyRoot);
+    const rawName = (await window.Modal?.prompt?.(
+      '新建文件',
+      locLabel,
+      '',
+      { placeholder: '输入文件名（如 notes.md、arch.drawio、demo.html、script.py；无后缀默认 .md）' }
+    ))?.trim();
+    if (!rawName) return { ok: false, cancelled: true };
+    const cleanInput = rawName.replace(/[\\/]+$/, '').trim();
+    if (!cleanInput || cleanInput === '.' || cleanInput === '..') {
+      return { ok: false, cancelled: true };
+    }
+    // 仅当文件名不含 '.' 时默认补 '.md'，其余完整保留用户指定的任意扩展名
+    const finalName = cleanInput.includes('.') ? cleanInput : `${cleanInput}.md`;
+    const extMatch = /\.([^.]+)$/.exec(finalName);
+    const ext = extMatch ? extMatch[1].toLowerCase() : '';
+    const stem = finalName.replace(/\.[^.]+$/, '') || '未命名';
+    let initialContent = '';
+    if (ext === 'md' || ext === 'markdown') {
+      initialContent = `# ${stem}\n\n`;
+    } else if (ext === 'drawio') {
+      initialContent = STARTER_DRAWIO;
+    } else if (ext === 'html' || ext === 'htm') {
+      initialContent = STARTER_DEMO_HTML;
+    }
+
     let createdPath = '';
     if (window.myIDE?.fs?.createItem) {
       const res = await window.myIDE.fs.createItem(studyRoot, targetDir, finalName, 'file');
       if (!res?.ok) {
-        const msg = res?.error || '创建笔记失败';
+        const msg = res?.error || '创建文件失败';
         MI.toast(msg, 'err');
         return { ok: false, error: msg };
       }
@@ -3270,9 +3299,8 @@ const StudyPanel = (() => {
     } else if (window.myIDE?.fs?.writeFile) {
       createdPath = joinPath(targetDir, finalName);
     }
-    if (createdPath && window.myIDE?.fs?.writeFile) {
-      const stem = finalName.replace(/\.[^.]+$/, '') || '学习笔记';
-      try { await window.myIDE.fs.writeFile(createdPath, `# ${stem}\n\n`, 'utf8'); } catch {}
+    if (createdPath && window.myIDE?.fs?.writeFile && (initialContent !== '' || !window.myIDE?.fs?.createItem)) {
+      try { await window.myIDE.fs.writeFile(createdPath, initialContent, 'utf8'); } catch {}
     }
     if (normPath(targetDir) !== normPath(studyRoot)) {
       fileTreeExpanded.add(normPath(targetDir));
@@ -3284,9 +3312,10 @@ const StudyPanel = (() => {
       syncUi();
       scheduleDockSync();
     }
-    setStatus(`已创建笔记：${finalName}`);
-    return { ok: true, path: createdPath };
+    setStatus(`已创建文件：${finalName}`);
+    return { ok: true, path: createdPath, name: finalName };
   }
+  const createStudyNote = createStudyFile;
 
   async function createStudyDir(targetDirOverride = '') {
     const studyRoot = getStudyRoot();
@@ -3294,9 +3323,10 @@ const StudyPanel = (() => {
       setStatus('请先绑定学习目录');
       return { ok: false, error: '请先绑定学习目录' };
     }
-    const name = (await window.Modal?.prompt?.('新建目录', '文件夹名称', ''))?.trim();
-    if (!name) return { ok: false, cancelled: true };
     const targetDir = resolveStudyTargetDir(targetDirOverride);
+    const locLabel = formatCreateLocationLabel(targetDir, studyRoot);
+    const name = (await window.Modal?.prompt?.('新建目录', locLabel, '', { placeholder: '输入文件夹名称' }))?.trim();
+    if (!name) return { ok: false, cancelled: true };
     if (!window.myIDE?.fs?.createItem) return { ok: false, error: '目录创建接口不可用' };
     const res = await window.myIDE.fs.createItem(studyRoot, targetDir, name, 'dir');
     if (!res?.ok) {
@@ -3308,8 +3338,8 @@ const StudyPanel = (() => {
       fileTreeExpanded.add(normPath(targetDir));
     }
     if (res.path) {
-      fileTreeExpanded.add(normPath(res.path));
-      fileTreeSelectedPath = res.path;
+      // 不将刚建好的空目录强制展开，并立即预设空缓存避免刷新时卡在「加载中...」
+      fileTreeCache.set(normPath(res.path), []);
     }
     await refreshStudyFileTree({ silent: true, invalidateAll: true });
     setStatus(`已创建目录：${name}`);
@@ -3377,8 +3407,8 @@ const StudyPanel = (() => {
     const items = [];
     if (item?.type === 'dir') {
       items.push(
-        { label: '📝 新建学习笔记', act: () => { void createStudyNote(item.path); } },
-        { label: '📁 新建子目录', act: () => { void createStudyDir(item.path); } },
+        { label: '📄 在此新建文件', act: () => { void createStudyFile(item.path); } },
+        { label: '📁 在此新建子目录', act: () => { void createStudyDir(item.path); } },
         { sep: true }
       );
     }
@@ -3391,7 +3421,7 @@ const StudyPanel = (() => {
       );
     } else {
       items.push(
-        { label: '📝 新建学习笔记', act: () => { void createStudyNote(); } },
+        { label: '📄 新建文件', act: () => { void createStudyFile(); } },
         { label: '📁 新建目录', act: () => { void createStudyDir(); } },
         { sep: true },
         { label: '🔄 刷新目录', act: () => { void refreshStudyFileTree({ silent: false, invalidateAll: true }); } }
@@ -3516,8 +3546,8 @@ const StudyPanel = (() => {
       const newNoteBtn = document.createElement('button');
       newNoteBtn.type = 'button';
       newNoteBtn.className = 'study-mini-btn';
-      newNoteBtn.textContent = '+ 新建笔记';
-      newNoteBtn.onclick = () => { void createStudyNote(); };
+      newNoteBtn.textContent = '+ 新建文件';
+      newNoteBtn.onclick = () => { void createStudyFile(); };
       acts.appendChild(newNoteBtn);
       empty.append(title, desc, acts);
       subListEl.appendChild(empty);
@@ -3541,6 +3571,19 @@ const StudyPanel = (() => {
         loadingRow.style.paddingLeft = `${10 + depth * 14}px`;
         loadingRow.textContent = fileTreeErrors.get(dKey) || '加载中…';
         treeWrap.appendChild(loadingRow);
+        if (!fileTreeLoading.has(dKey) && !fileTreeErrors.has(dKey)) {
+          void ensureFileDirLoaded(dirPath).then(() => {
+            if (state.subView === 'files') renderSubList();
+          });
+        }
+        return;
+      }
+      if (!items.length && depth > 0) {
+        const emptyRow = document.createElement('div');
+        emptyRow.className = 'study-file-empty-hint';
+        emptyRow.style.paddingLeft = `${10 + depth * 14}px`;
+        emptyRow.textContent = '空目录';
+        treeWrap.appendChild(emptyRow);
         return;
       }
       for (const item of items) {
@@ -3586,7 +3629,35 @@ const StudyPanel = (() => {
           openStudyItemMenu(item, e.currentTarget);
         };
 
-        row.append(caret, icon, name, more);
+        if (isDir) {
+          const addFileBtn = document.createElement('button');
+          addFileBtn.type = 'button';
+          addFileBtn.className = 'study-file-act';
+          addFileBtn.dataset.action = 'new-file';
+          addFileBtn.title = `在「${item.name}」内新建文件`;
+          addFileBtn.setAttribute('aria-label', `在 ${item.name} 内新建文件`);
+          addFileBtn.innerHTML = SVG.filePlus;
+          addFileBtn.onclick = (e) => {
+            e.stopPropagation();
+            void createStudyFile(item.path);
+          };
+
+          const addDirBtn = document.createElement('button');
+          addDirBtn.type = 'button';
+          addDirBtn.className = 'study-file-act';
+          addDirBtn.dataset.action = 'new-dir';
+          addDirBtn.title = `在「${item.name}」内新建子目录`;
+          addDirBtn.setAttribute('aria-label', `在 ${item.name} 内新建子目录`);
+          addDirBtn.innerHTML = SVG.folderPlus;
+          addDirBtn.onclick = (e) => {
+            e.stopPropagation();
+            void createStudyDir(item.path);
+          };
+
+          row.append(caret, icon, name, addFileBtn, addDirBtn, more);
+        } else {
+          row.append(caret, icon, name, more);
+        }
         row.onclick = () => {
           fileTreeSelectedPath = item.path;
           if (isDir) {
@@ -3632,6 +3703,13 @@ const StudyPanel = (() => {
     };
 
     renderDirNodes(studyRoot, 0);
+    treeWrap.onclick = (e) => {
+      if (e.target.closest('.study-file-row')) return;
+      if (fileTreeSelectedPath) {
+        fileTreeSelectedPath = '';
+        syncFileTreeActiveHighlight();
+      }
+    };
     treeWrap.oncontextmenu = (e) => {
       if (e.target.closest('.study-file-row')) return;
       e.preventDefault();
@@ -4291,7 +4369,10 @@ const StudyPanel = (() => {
       return { ok: false, error: 'B 站同步接口未就绪' };
     }
     const revAtStart = stateRevision;
-    const res = await window.myIDE.study.biliState(silent ? (state.biliUrl || undefined) : undefined);
+    const res = await window.myIDE.study.biliState(
+      silent ? (state.biliUrl || undefined) : undefined,
+      silent ? undefined : { fromBrowser: true }
+    );
     if (silent && (state.mode !== 'bilibili' || stateRevision !== revAtStart)) {
       return { ok: false, stale: true };
     }
@@ -4458,7 +4539,6 @@ const StudyPanel = (() => {
     state.mode = 'bilibili';
     if (explicit || !state.biliUrl) state.biliUrl = fullUrl;
     lastSubError = null;
-    void hideDockNow();
     saveLocalMeta();
     if (window.App?.showTool) {
       window.App.showTool('browser', { preserveSidebar: true });
@@ -5281,6 +5361,21 @@ const StudyPanel = (() => {
       items.push({ label: '导入外部字幕…', act: () => importSubtitleFile() });
       items.push({ sep: true });
     }
+    items.push({
+      label: '打开元数据目录 (.myide/study)',
+      act: async () => {
+        await ensureCacheScope(projectRoot());
+        const dir = cacheScopeInfo.scopeDir;
+        if (!dir || !window.myIDE?.shell?.showInFolder) {
+          setStatus('当前环境不支持打开元数据目录');
+          return;
+        }
+        try { await window.myIDE?.fs?.mkdir?.(dir); } catch {}
+        window.myIDE.shell.showInFolder(dir);
+        setStatus('已打开元数据目录');
+      },
+    });
+    items.push({ sep: true });
 
     const curLayout = window.App?.getWorkbenchLayout?.() || document.body.dataset.workbenchLayout || 'default';
     items.push({ header: '三栏布局' });
@@ -5557,11 +5652,11 @@ const StudyPanel = (() => {
 
       <div class="study-sub-section" id="study-sub-section">
         <div class="study-sub-head">
-          <div class="study-seg" role="tablist" aria-label="视频清单、字幕、章节大纲与文件">
-            <button type="button" class="study-sub-tab active" data-sub-view="videos" role="tab" aria-selected="true">视频(<span class="study-sub-tab-cnt" id="study-sub-videos-count">0</span>)</button>
-            <button type="button" class="study-sub-tab" data-sub-view="cues" role="tab" aria-selected="false">字幕(<span class="study-sub-tab-cnt" id="study-sub-cues-count">0</span>)</button>
-            <button type="button" class="study-sub-tab" data-sub-view="outline" role="tab" aria-selected="false">大纲(<span class="study-sub-tab-cnt" id="study-sub-outline-count">0</span>)</button>
+          <div class="study-seg" role="tablist" aria-label="文件、视频清单、章节大纲与字幕">
             <button type="button" class="study-sub-tab" data-sub-view="files" role="tab" aria-selected="false">文件(<span class="study-sub-tab-cnt" id="study-sub-files-count">0</span>)</button>
+            <button type="button" class="study-sub-tab active" data-sub-view="videos" role="tab" aria-selected="true">视频(<span class="study-sub-tab-cnt" id="study-sub-videos-count">0</span>)</button>
+            <button type="button" class="study-sub-tab" data-sub-view="outline" role="tab" aria-selected="false">大纲(<span class="study-sub-tab-cnt" id="study-sub-outline-count">0</span>)</button>
+            <button type="button" class="study-sub-tab" data-sub-view="cues" role="tab" aria-selected="false">字幕(<span class="study-sub-tab-cnt" id="study-sub-cues-count">0</span>)</button>
           </div>
           <div class="study-sub-head-acts">
             <button type="button" class="study-ic-btn" id="study-playlist-add-btn" title="添加视频到专题清单" aria-label="添加视频" aria-expanded="false">${SVG.plus}</button>
@@ -5572,7 +5667,7 @@ const StudyPanel = (() => {
         <div class="study-file-bar hidden" id="study-file-bar">
           <span class="study-file-root-path" id="study-file-root-path"></span>
           <div class="study-file-bar-acts">
-            <button type="button" class="study-mini-btn study-file-act-btn" id="study-file-new-note" title="新建学习笔记">${SVG.plus}<span>笔记</span></button>
+            <button type="button" class="study-mini-btn study-file-act-btn" id="study-file-new-note" title="新建文件">${SVG.plus}<span>文件</span></button>
             <button type="button" class="study-mini-btn study-file-act-btn" id="study-file-new-dir" title="新建子目录">${SVG.folder}<span>目录</span></button>
             <button type="button" class="study-ic-btn" id="study-file-refresh" title="刷新目录" aria-label="刷新目录">${SVG.sync}</button>
             <button type="button" class="study-ic-btn" id="study-file-reveal" title="在资源管理器中打开目录" aria-label="在资源管理器中打开目录">${SVG.external}</button>
@@ -5811,7 +5906,7 @@ const StudyPanel = (() => {
     addBiliSyncBtn.onclick = () => { toggleAddBar(false); void syncFromBilibili(); };
 
     outlineRefreshBtn.onclick = () => { void refreshOutlineNow({ silent: false }); };
-    fileNewNoteBtn.onclick = () => { void createStudyNote(); };
+    fileNewNoteBtn.onclick = () => { void createStudyFile(); };
     fileNewDirBtn.onclick = () => { void createStudyDir(); };
     fileRefreshBtn.onclick = () => { void refreshStudyFileTree({ silent: false, invalidateAll: true }); };
     fileRevealBtn.onclick = () => {
@@ -5838,6 +5933,14 @@ const StudyPanel = (() => {
     followPillEl.onclick = () => { resumeAutoFollow(); };
     undoBtnEl.onclick = () => { void undoRemoveVideo(); };
 
+    subListEl.addEventListener('click', (e) => {
+      if (state.subView === 'files' && !e.target.closest('.study-file-row')) {
+        if (fileTreeSelectedPath) {
+          fileTreeSelectedPath = '';
+          syncFileTreeActiveHighlight();
+        }
+      }
+    });
     const clearProgrammatic = () => {
       programmaticScrollUntil = 0;
       programmaticTargetTop = null;
@@ -6152,6 +6255,7 @@ const StudyPanel = (() => {
     getStudyRoot,
     flushPersistence,
     refreshFileTree: () => refreshStudyFileTree({ silent: true, invalidateAll: true }),
+    createStudyFile,
     createStudyNote,
     createStudyDir,
     renameStudyItem,

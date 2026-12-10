@@ -6,7 +6,7 @@ contextBridge.exposeInMainWorld('myIDE', {
   study: {
     pickVideo: () => ipcRenderer.invoke('study:pick-video'),
     pickSubtitle: () => ipcRenderer.invoke('study:pick-subtitle'),
-    biliState: (targetUrl) => ipcRenderer.invoke('study:bili-state', targetUrl),
+    biliState: (targetUrl, opts) => ipcRenderer.invoke('study:bili-state', targetUrl, opts),
     biliSeek: (seconds, pause, rate, targetUrl) => ipcRenderer.invoke('study:bili-seek', seconds, pause, rate, targetUrl),
     biliRate: (rate, targetUrl) => ipcRenderer.invoke('study:bili-rate', rate, targetUrl),
     biliSubtitles: (url, language) => ipcRenderer.invoke('study:bili-subtitles', url, language),

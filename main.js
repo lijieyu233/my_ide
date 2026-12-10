@@ -639,7 +639,7 @@ function createWindow() {
     clearPendingWindowRestores();
     lastWindowState = null;
     try { studyPopout.dispose(); } catch {}
-    studyMiniView = null;
+    disposeStudyBiliView();
     bwMutedTabs.clear();
     try { browserTabViews.dispose(); } catch {}
     mainWindow = null;
@@ -699,7 +699,7 @@ ipcMain.handle('browser:translation-keys',(event,keys)=>{
 const browserInteractions=require('./src/main/browser/browser-interactions').createService({directory:()=>path.join(app.getPath('userData'),'ai-browser-artifacts')});
 const browserFavicon=require('./src/main/browser/browser-favicon').createService();
 const browserColorScheme=require('./src/main/browser/browser-color-scheme').createService({nativeTheme,onError:error=>sendBrowserState({colorSchemeError:String(error.message||error)})});
-app.on('will-quit',()=>{browserColorScheme.dispose();stopStudyRootWatch();stopStudyCacheWatch();studyPopout.dispose();});
+app.on('will-quit',()=>{browserColorScheme.dispose();stopStudyRootWatch();stopStudyCacheWatch();studyPopout.dispose();disposeStudyBiliView();});
 const browserFullscreen=require('./src/main/browser/browser-fullscreen').createService({getWindow:()=>mainWindow,headless:HIDDEN_WINDOW});
 ipcMain.handle('browser:fullscreen', (e,enabled)=>{
   try{if(!mainWindow||e.sender!==mainWindow.webContents)throw Error('只能由 KiraKira 窗口操作浏览器全屏');return browserFullscreen.set(enabled);}catch(error){return {error:error.message};}
@@ -767,10 +767,6 @@ function createBwView(tabId) {
     else if (k === 'f11' && !input.control && !input.alt && !input.shift) cmd = 'fullscreen';
     else if (k === 'f10' && !input.control && !input.alt && !input.shift) cmd = 'immersive';
     else if (k === 'escape' && browserFullscreen.active) cmd = 'exit-fullscreen';
-    else if (k === 'escape' && !input.control && !input.alt && !input.meta && !input.shift && view === studyMiniView && !studyPopout.isHostingView(view)) {
-      if (isMainWinAlive()) try { mainWindow.webContents.send('study:bili-dock-key', 'escape'); } catch {}
-      return;
-    }
     if (cmd) {
       ev.preventDefault();
       if (isMainWinAlive()) try { mainWindow.webContents.send('browser:cmd', cmd); } catch {}
@@ -819,12 +815,6 @@ function createBwView(tabId) {
     bwCrashedViews.delete(view);
     bwPendingUrls.delete(view);
     bwFailedUrls.delete(view);
-    studyMiniCssKeys.delete(wc);
-    if (view === studyMiniView) {
-      void ensureStudyMiniCss(view, { isValid: () => studyMiniView === view && isWcAlive(wc) }).then(applied => {
-        if (applied) wakeStudyMiniView(view);
-      });
-    }
     const nextOrigin = originOf(url);
     const originChanged = nextOrigin !== lastFaviconOrigin;
     if (originChanged) {
@@ -834,19 +824,7 @@ function createBwView(tabId) {
     push(originChanged ? { navigated: true, url, favicon: '', favicons: [] } : { navigated: true, url });
   });
   wc.on('did-navigate-in-page', (_e, url) => {
-    if (view === studyMiniView) {
-      void ensureStudyMiniCss(view, { isValid: () => studyMiniView === view && isWcAlive(wc) }).then(applied => {
-        if (applied) wakeStudyMiniView(view);
-      });
-    }
     push({ navigated: true, inPage: true, url });
-  });
-  wc.on('dom-ready', () => {
-    if (view === studyMiniView) {
-      void ensureStudyMiniCss(view, { isValid: () => studyMiniView === view && isWcAlive(wc) }).then(applied => {
-        if (applied) wakeStudyMiniView(view);
-      });
-    }
   });
   wc.on('page-title-updated', (_e, title) => push({ title }));
   wc.on('page-favicon-updated', (_e, icons) => {
@@ -892,10 +870,6 @@ function createBwView(tabId) {
     const crashedUrl = bwPendingUrls.get(view) || bwFailedUrls.get(view) || (isWcAlive(wc) ? wc.getURL() : '') || '';
     bwPendingUrls.delete(view);
     if (crashedUrl) bwFailedUrls.set(view, crashedUrl);
-    if (studyPopout.isHostingView(view)) {
-      try { studyPopout.close({ reason: 'close' }); } catch {}
-    }
-    if (studyMiniView === view) releaseStudyMiniDock();
     if (bwView === view) {
       bwView = null;
       detachBrowserExceptMiniDock();
@@ -914,12 +888,7 @@ function createBwView(tabId) {
     bwCrashedViews.delete(view);
     bwPendingUrls.delete(view);
     bwFailedUrls.delete(view);
-    studyMiniCssKeys.delete(wc);
     if (bwView === view) bwView = null;
-    if (studyMiniView === view) studyMiniView = null;
-    if (studyPopout.isHostingView(view)) {
-      try { studyPopout.close({ reason: 'close' }); } catch {}
-    }
     try {
       if (browserTabViews.get(tabId) === view) browserTabViews.remove(tabId);
     } catch {}
@@ -947,8 +916,6 @@ ipcMain.handle('browser:view-open', (_e, url, tabId, bounds) => {
     bwVisibilityRevision++;
     bwHideDesired = false;
     const v = tabId ? browserTabViews.activate(tabId) : ensureBwView();
-    if (studyPopout.isHostingView(v)) studyPopout.close({ reason: 'browser' });
-    releaseStudyMiniDock({ keepView: v });
     const cv = mainWindow.contentView;
     if (Array.isArray(cv.children)) {
       for (const child of [...cv.children]) {
@@ -1084,10 +1051,6 @@ ipcMain.handle('browser:tab-close', (event, ids) => {
   for (const id of ids) bwMutedTabs.delete(id);
   browserTabViews.close(ids);
   bwView=browserTabViews.active;
-  if (studyMiniView && (!browserTabViews.owns(studyMiniView) || !isWcAlive(studyMiniView.webContents))) {
-    if (studyPopout.isHostingView(studyMiniView)) studyPopout.close({ reason: 'close' });
-    studyMiniView = null;
-  }
   return {ok:true};
 });
 ipcMain.handle('browser:view-bounds', (_e, rect) => {
@@ -1319,11 +1282,21 @@ ipcMain.handle('fs:pickImage', async () => {
   return r.filePaths[0];
 });
 
-// ---------- 学习工作台 IPC（本地视频/字幕选择 + B 站内置浏览器联动 + 左上角小窗停靠）----------
+// ---------- 学习工作台 IPC（独立 studyBiliView 解耦播放 + .myide/study 元数据存储 + 左上角小窗/中栏/浮窗）----------
 const studyBiliSubtitles = require('./src/main/browser/browser-subtitles').createService();
-let studyMiniView = null;
+const studyCache = require('./src/main/study/study-cache').createService({
+  fs,
+  path,
+  crypto: require('crypto'),
+  getUserDataDir: () => app.getPath('userData'),
+});
+let studyBiliView = null;
+let studyBiliPendingUrl = '';
+let studyBiliNavRevision = 0;
+let studyBiliDockMounted = false;
 let studyMiniDockSeq = 0;
 const studyMiniCssKeys = new WeakMap();
+const BILI_MEDIA_SELECTOR = '.bpx-player-video-wrap video, .bpx-player-video-wrap bwp-video, video, bwp-video';
 const STUDY_BILI_MINI_CSS = `
 html, body {
   overflow: hidden !important;
@@ -1336,8 +1309,9 @@ html, body {
 #biliMainHeader, .bili-header, .right-container, .bpx-player-sending-area,
 #comment, #commentapp, .video-toolbar-container, .video-info-container,
 .left-container-under-player, .ad-report, .pop-live-small-mode,
-.bpx-player-auxiliary-area, .bpx-player-mini-warp, .fixed-sidenav-storage { display: none !important; }
-#bilibili-player, .bpx-player-container, .bpx-player-primary-area, .player-wrap, #playerWrap {
+.bpx-player-auxiliary-area, .bpx-player-mini-warp, .fixed-sidenav-storage,
+.bili-mini-mask, .login-tip, .bpx-player-toast-wrap { display: none !important; }
+#bilibili-player, .bpx-player-container {
   position: fixed !important; inset: 0 !important;
   width: 100vw !important; height: 100vh !important;
   min-width: 100vw !important; min-height: 100vh !important;
@@ -1346,19 +1320,17 @@ html, body {
   z-index: 2147483640 !important;
   background: #000 !important;
 }
-.bpx-player-video-area {
-  position: fixed !important; inset: 0 !important;
-  width: 100vw !important; height: 100vh !important;
-  visibility: visible !important; opacity: 1 !important;
-}
-.bpx-player-video-wrap, .bpx-player-video-perch {
+.bpx-player-primary-area, .bpx-player-video-area,
+.bpx-player-video-perch, .bpx-player-video-wrap {
   position: absolute !important; inset: 0 !important;
   width: 100% !important; height: 100% !important;
+  min-width: 0 !important; min-height: 0 !important;
   max-width: none !important; max-height: none !important;
+  z-index: 2 !important;
+  background: transparent !important;
   visibility: visible !important; opacity: 1 !important;
 }
-.bpx-player-video-wrap video, .bpx-player-video-area video, .bpx-player-video-perch video,
-#bilibili-player video, .bpx-player-container video, bwp-video {
+video, bwp-video, bwp-video canvas, .bpx-player-video-wrap canvas {
   width: 100% !important; height: 100% !important;
   max-width: none !important; max-height: none !important;
   object-fit: contain !important;
@@ -1401,9 +1373,32 @@ function wakeStudyMiniView(view) {
   } catch {}
   try {
     const p = wc.executeJavaScript(
-      "try{window.dispatchEvent(new Event('resize'));const v=document.querySelector('video');if(v){v.style.transform='translateZ(0)';requestAnimationFrame(()=>{v.style.transform='';});}}catch{}",
+      "try{window.dispatchEvent(new Event('resize'));document.querySelectorAll('video, bwp-video, bwp-video canvas, .bpx-player-video-wrap canvas').forEach(el=>{el.style.transform='translateZ(0)';requestAnimationFrame(()=>{el.style.transform='';});});}catch{}",
       false
     );
+    if (p && typeof p.catch === 'function') p.catch(() => {});
+  } catch {}
+}
+function applyBiliCodecPreference(wc) {
+  if (!isWcAlive(wc)) return;
+  try {
+    const url = wc.getURL() || '';
+    if (!/^https?:\/\/([^/]+\.)?bilibili\.com\b/i.test(url)) return;
+    const p = wc.executeJavaScript(`(() => {
+      try {
+        if (!/bilibili\\.com$/i.test(location.hostname || '')) return false;
+        let prof = {};
+        try { prof = JSON.parse(localStorage.getItem('bpx_player_profile') || '{}') || {}; } catch { prof = {}; }
+        if (!prof.media || typeof prof.media !== 'object') prof.media = {};
+        // 开源 Electron Chromium 无专有 H.264 解码器，AVC(7) 易黑屏；偏好 AV1(13)/Wasm
+        if (!prof.media.videoCodec || prof.media.videoCodec === 7) {
+          prof.media.videoCodec = 13;
+          localStorage.setItem('bpx_player_profile', JSON.stringify(prof));
+          return true;
+        }
+      } catch {}
+      return false;
+    })()`, false);
     if (p && typeof p.catch === 'function') p.catch(() => {});
   } catch {}
 }
@@ -1440,6 +1435,114 @@ function isSafeBiliNavUrl(rawUrl) {
       && ['www.bilibili.com', 'bilibili.com', 'm.bilibili.com', 'b23.tv'].includes(u.hostname);
   } catch { return false; }
 }
+function getAliveStudyBiliView() {
+  if (studyBiliView && isWcAlive(studyBiliView.webContents)) return studyBiliView;
+  if (studyBiliView) {
+    studyBiliView = null;
+    studyBiliDockMounted = false;
+    studyBiliPendingUrl = '';
+  }
+  return null;
+}
+function disposeStudyBiliView() {
+  studyMiniDockSeq++;
+  studyBiliNavRevision++;
+  studyBiliDockMounted = false;
+  studyBiliPendingUrl = '';
+  const view = studyBiliView;
+  studyBiliView = null;
+  if (!view) return;
+  try {
+    const cv = isMainWinAlive() ? mainWindow.contentView : null;
+    if (cv && Array.isArray(cv.children) && cv.children.includes(view)) {
+      cv.removeChildView(view);
+    }
+  } catch {}
+  try {
+    if (isWcAlive(view.webContents)) {
+      studyMiniCssKeys.delete(view.webContents);
+      view.webContents.close();
+    }
+  } catch {}
+}
+function ensureStudyBiliView() {
+  const existing = getAliveStudyBiliView();
+  if (existing) return existing;
+  const view = new WebContentsView({
+    webPreferences: {
+      partition: BROWSER_PARTITION,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+    },
+  });
+  // 初始化非零尺寸避免 B 站播放器画布在 0x0 下塌陷
+  try { view.setBounds({ x: 0, y: 0, width: 640, height: 360 }); } catch {}
+  try { view.setBackgroundColor?.('#000000'); } catch {}
+  const wc = view.webContents;
+  try { if (typeof wc.setBackgroundThrottling === 'function') wc.setBackgroundThrottling(false); } catch {}
+  wc.setWindowOpenHandler?.(() => ({ action: 'deny' }));
+  wc.on('before-input-event', (_ev, input) => {
+    if (!isWcAlive(wc) || input.type !== 'keyDown') return;
+    const k = (input.key || '').toLowerCase();
+    if (k === 'escape' && !input.control && !input.alt && !input.meta && !input.shift && !studyPopout.isHostingView(view)) {
+      if (isMainWinAlive()) try { mainWindow.webContents.send('study:bili-dock-key', 'escape'); } catch {}
+    }
+  });
+  const trackStudyNav = (_e, url, inPlace, mainFrame) => {
+    if (mainFrame && !inPlace && url) {
+      studyBiliPendingUrl = url;
+    }
+  };
+  wc.on('did-start-navigation', trackStudyNav);
+  wc.on('did-redirect-navigation', trackStudyNav);
+  const refreshStudyViewCss = ({ clearKey = false, applyCodec = false } = {}) => {
+    if (studyBiliView !== view || !isWcAlive(wc)) return;
+    if (clearKey) studyMiniCssKeys.delete(wc);
+    if (applyCodec) applyBiliCodecPreference(wc);
+    void ensureStudyMiniCss(view, { isValid: () => studyBiliView === view && isWcAlive(wc) }).then((applied) => {
+      if (applied) wakeStudyMiniView(view);
+    });
+  };
+  wc.on('did-navigate', () => {
+    studyBiliPendingUrl = '';
+    refreshStudyViewCss({ clearKey: true, applyCodec: true });
+  });
+  wc.on('did-navigate-in-page', () => {
+    refreshStudyViewCss();
+  });
+  wc.on('dom-ready', () => {
+    refreshStudyViewCss({ applyCodec: true });
+  });
+  wc.on('did-finish-load', () => {
+    refreshStudyViewCss();
+  });
+  wc.on('did-stop-loading', () => {
+    studyBiliPendingUrl = '';
+  });
+  wc.on('render-process-gone', (_e, details) => {
+    const reason = String(details?.reason || 'crashed');
+    if (reason === 'clean-exit') return;
+    if (studyPopout.isHostingView(view)) {
+      try { studyPopout.close({ reason: 'close' }); } catch {}
+    }
+    if (studyBiliView === view) disposeStudyBiliView();
+  });
+  wc.once('destroyed', () => {
+    studyMiniCssKeys.delete(wc);
+    if (studyBiliView === view) {
+      studyBiliView = null;
+      studyBiliDockMounted = false;
+      studyBiliPendingUrl = '';
+    }
+    if (studyPopout.isHostingView(view)) {
+      try { studyPopout.close({ reason: 'close' }); } catch {}
+    }
+  });
+  studyBiliView = view;
+  return view;
+}
 function collectBrowserViews() {
   const views = [];
   const push = (view) => {
@@ -1454,7 +1557,7 @@ function collectBrowserViews() {
   }
   return views;
 }
-function findBiliView(targetUrl = '', { strict = false } = {}) {
+function findBrowserBiliView(targetUrl = '', { strict = false } = {}) {
   const views = collectBrowserViews();
   const targetKey = targetUrl ? biliVideoKeyMain(targetUrl) : '';
   if (targetKey) {
@@ -1469,11 +1572,15 @@ function findBiliView(targetUrl = '', { strict = false } = {}) {
     || views.find((v) => isBiliWebContents(v.webContents))
     || null;
 }
-function findBiliWebContents({ allowAnyFallback = false, targetUrl = '', strict = false } = {}) {
-  const matched = findBiliView(targetUrl, { strict });
-  if (matched) return matched.webContents;
-  if (!allowAnyFallback) return null;
-  return collectBrowserViews()[0]?.webContents || null;
+function isStudyViewMatchingUrl(view, targetUrl) {
+  if (!view || !isWcAlive(view.webContents)) return false;
+  const targetKey = biliVideoKeyMain(targetUrl);
+  const curUrl = view.webContents.getURL() || '';
+  const pendUrl = view === studyBiliView ? studyBiliPendingUrl : '';
+  if (targetKey) {
+    return biliVideoKeyMain(curUrl) === targetKey || biliVideoKeyMain(pendUrl) === targetKey;
+  }
+  return curUrl === targetUrl || pendUrl === targetUrl;
 }
 function detachBrowserExceptMiniDock() {
   if (!isMainWinAlive()) return;
@@ -1481,25 +1588,17 @@ function detachBrowserExceptMiniDock() {
     const cv = mainWindow.contentView;
     if (!cv || !Array.isArray(cv.children)) return;
     for (const child of [...cv.children]) {
-      if (child !== studyMiniView && browserTabViews.owns(child)) {
+      if (child !== studyBiliView && browserTabViews.owns(child)) {
         try { cv.removeChildView(child); } catch {}
       }
     }
   } catch {}
 }
-function releaseStudyMiniDock({ keepView = null } = {}) {
+function releaseStudyMiniDock() {
   studyMiniDockSeq++;
-  const target = studyMiniView;
-  studyMiniView = null;
-  const restoreTarget = keepView || target;
-  if (restoreTarget && isWcAlive(restoreTarget.webContents)) {
-    const cssKey = studyMiniCssKeys.get(restoreTarget.webContents);
-    if (cssKey) {
-      studyMiniCssKeys.delete(restoreTarget.webContents);
-      restoreTarget.webContents.removeInsertedCSS(cssKey).catch(() => {});
-    }
-  }
-  if (target && target !== keepView && target !== bwView && isMainWinAlive()) {
+  studyBiliDockMounted = false;
+  const target = studyBiliView;
+  if (target && isMainWinAlive()) {
     try {
       const cv = mainWindow.contentView;
       if (cv && Array.isArray(cv.children) && cv.children.includes(target)) {
@@ -1508,28 +1607,36 @@ function releaseStudyMiniDock({ keepView = null } = {}) {
     } catch {}
   }
 }
+function loadStudyBiliUrl(view, targetUrl, seekSec = 0) {
+  const revision = ++studyBiliNavRevision;
+  studyBiliPendingUrl = targetUrl;
+  applyBiliCodecPreference(view.webContents);
+  if (Number.isFinite(Number(seekSec)) && Number(seekSec) > 0) {
+    scheduleBiliInitialSeek(view, targetUrl, Number(seekSec), revision);
+  }
+  view.webContents.loadURL(targetUrl).catch((e) => {
+    if (studyBiliNavRevision !== revision || !isWcAlive(view.webContents)) return;
+    if (e.code === 'ERR_ABORTED' || e.errno === -3) return;
+    if (studyBiliPendingUrl === targetUrl) studyBiliPendingUrl = '';
+  });
+}
 ipcMain.handle('study:bili-dock-mount', async (event, rect, targetUrl) => {
   if (!isMainWinAlive() || event.sender !== mainWindow.webContents) return { ok: false, error: '窗口不可用' };
   if (!rect || !Number.isFinite(rect.width) || !Number.isFinite(rect.height) || rect.width < 40 || rect.height < 30) {
     return { ok: false, error: '小窗容器尺寸无效' };
   }
-  const view = findBiliView(targetUrl || '', { strict: !!targetUrl });
-  if (!view || (!isBiliWebContents(view.webContents) && !isSafeBiliNavUrl(bwPendingUrls.get(view) || ''))) {
-    return { ok: false, errorCode: 'BILI_NOT_OPEN', error: '未找到存活的 B 站视频标签页' };
+  const cleanTarget = typeof targetUrl === 'string' ? targetUrl.trim() : '';
+  let view = getAliveStudyBiliView();
+  if (cleanTarget && isSafeBiliNavUrl(cleanTarget)) {
+    view = ensureStudyBiliView();
+    if (!isStudyViewMatchingUrl(view, cleanTarget)) {
+      loadStudyBiliUrl(view, cleanTarget, 0);
+    }
+  } else if (!view || (!isBiliWebContents(view.webContents) && !isSafeBiliNavUrl(studyBiliPendingUrl))) {
+    return { ok: false, errorCode: 'BILI_NOT_OPEN', error: '学习台尚未打开 B 站视频' };
   }
-  if (studyMiniView && studyMiniView !== view) {
-    releaseStudyMiniDock();
-  }
-  if (bwView === view) bwView = null;
   const seq = ++studyMiniDockSeq;
   const cv = mainWindow.contentView;
-  if (cv && Array.isArray(cv.children)) {
-    for (const child of [...cv.children]) {
-      if (child !== view && browserTabViews.owns(child)) {
-        try { cv.removeChildView(child); } catch {}
-      }
-    }
-  }
   try {
     if (typeof view.webContents.setBackgroundThrottling === 'function') view.webContents.setBackgroundThrottling(false);
   } catch {}
@@ -1542,41 +1649,42 @@ ipcMain.handle('study:bili-dock-mount', async (event, rect, targetUrl) => {
       try { cv.addChildView(aiApprovalView); } catch {}
     }
   }
-  studyMiniView = view;
+  studyBiliDockMounted = true;
   const cssApplied = await ensureStudyMiniCss(view, {
-    isValid: () => seq === studyMiniDockSeq && studyMiniView === view && isWcAlive(view.webContents),
+    isValid: () => seq === studyMiniDockSeq && studyBiliView === view && studyBiliDockMounted && isWcAlive(view.webContents),
   });
-  if (!cssApplied || seq !== studyMiniDockSeq || studyMiniView !== view || !isWcAlive(view.webContents)) {
+  if (!cssApplied || seq !== studyMiniDockSeq || studyBiliView !== view || !isWcAlive(view.webContents)) {
     return { ok: false, stale: true };
   }
   wakeStudyMiniView(view);
-  return { ok: true, url: view.webContents.getURL(), title: view.webContents.getTitle() || '' };
+  return { ok: true, url: view.webContents.getURL() || studyBiliPendingUrl, title: view.webContents.getTitle() || '' };
 });
 ipcMain.handle('study:bili-dock-bounds', (event, rect) => {
   if (!isMainWinAlive() || event.sender !== mainWindow.webContents) return { ok: false, error: '窗口不可用' };
-  if (!studyMiniView || !isWcAlive(studyMiniView.webContents)) {
-    studyMiniView = null;
+  const view = getAliveStudyBiliView();
+  if (!view || !studyBiliDockMounted) {
+    studyBiliDockMounted = false;
     return { ok: false, error: '小窗尚未挂载' };
   }
   if (!rect || !Number.isFinite(rect.width) || !Number.isFinite(rect.height) || rect.width < 40 || rect.height < 30) {
     return { ok: false, error: '小窗容器尺寸无效' };
   }
-  applyBwBounds(studyMiniView, rect);
-  wakeStudyMiniView(studyMiniView);
+  applyBwBounds(view, rect);
+  wakeStudyMiniView(view);
   return { ok: true };
 });
 ipcMain.handle('study:bili-dock-refresh', async (event) => {
   if (!isMainWinAlive() || event.sender !== mainWindow.webContents) return { ok: false, error: '窗口不可用' };
-  if (!studyMiniView || !isWcAlive(studyMiniView.webContents)) {
-    studyMiniView = null;
+  const targetView = getAliveStudyBiliView();
+  if (!targetView || !studyBiliDockMounted) {
+    studyBiliDockMounted = false;
     return { ok: false, error: '小窗尚未挂载' };
   }
-  const targetView = studyMiniView;
   await ensureStudyMiniCss(targetView, {
     force: true,
-    isValid: () => studyMiniView === targetView && isWcAlive(targetView.webContents),
+    isValid: () => studyBiliView === targetView && studyBiliDockMounted && isWcAlive(targetView.webContents),
   });
-  if (studyMiniView !== targetView || !isWcAlive(targetView.webContents)) return { ok: false, stale: true };
+  if (studyBiliView !== targetView || !isWcAlive(targetView.webContents)) return { ok: false, stale: true };
   wakeStudyMiniView(targetView);
   return { ok: true };
 });
@@ -1592,29 +1700,21 @@ const studyPopout = require('./src/main/study/study-popout').createService({
   iconPath: path.join(__dirname, 'build', 'icon.png'),
   headless: HIDDEN_WINDOW,
   getMainWindow: () => mainWindow,
-  getStudyMiniView: () => studyMiniView,
-  setStudyMiniView: (view) => { studyMiniView = view; },
-  findBiliView,
+  getStudyMiniView: () => getAliveStudyBiliView(),
+  setStudyMiniView: (view) => { if (view) studyBiliView = view; },
+  findBiliView: () => getAliveStudyBiliView(),
   isBiliWebContents,
   isSafeBiliNavUrl,
-  getPendingUrl: (view) => bwPendingUrls.get(view) || '',
+  getPendingUrl: (view) => (view === studyBiliView ? studyBiliPendingUrl : ''),
   ensureStudyMiniCss,
   wakeStudyMiniView,
   onReturnBiliView: (view) => {
+    studyBiliDockMounted = false;
     if (!view || view.webContents?.isDestroyed?.()) {
-      if (studyMiniView === view) studyMiniView = null;
+      if (studyBiliView === view) studyBiliView = null;
       return;
     }
-    studyMiniView = view;
-    const cv = mainWindow && !mainWindow.isDestroyed() ? mainWindow.contentView : null;
-    if (cv) {
-      try {
-        if (!Array.isArray(cv.children) || !cv.children.includes(view)) {
-          cv.addChildView(view);
-        }
-        view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
-      } catch {}
-    }
+    studyBiliView = view;
   },
 });
 ipcMain.handle('study:popout-open', async (event, payload) => {
@@ -1643,16 +1743,22 @@ ipcMain.handle('study:popout-sync', (event, payload) => {
 });
 async function controlBiliPlayer(event, { seconds, pause, rate, targetUrl } = {}) {
   if (event.sender !== mainWindow?.webContents) return { ok: false, error: '窗口不可用' };
-  const wc = findBiliWebContents({ targetUrl: targetUrl || '', strict: !!targetUrl });
-  if (!isBiliWebContents(wc)) return { ok: false, errorCode: 'BILI_NOT_OPEN', error: '内置浏览器当前未打开 B 站视频页' };
+  const view = getAliveStudyBiliView();
+  const wc = view?.webContents;
+  if (!view || (!isBiliWebContents(wc) && !isSafeBiliNavUrl(studyBiliPendingUrl))) {
+    return { ok: false, errorCode: 'BILI_NOT_OPEN', error: '学习台当前未打开 B 站视频' };
+  }
+  if (targetUrl && !isStudyViewMatchingUrl(view, targetUrl)) {
+    return { ok: false, errorCode: 'BILI_NOT_OPEN', error: '学习台当前未加载目标 B 站视频' };
+  }
   const hasSec = seconds !== undefined && seconds !== null && Number.isFinite(Number(seconds));
   const target = hasSec ? Math.max(0, Number(seconds)) : null;
   const pauseArg = typeof pause === 'boolean' ? pause : null;
   const hasRate = rate !== undefined && rate !== null && Number.isFinite(Number(rate));
   const rateArg = hasRate ? Math.max(0.25, Math.min(4, Number(rate))) : null;
   try {
-    return await wc.executeJavaScript(`((sec, p, r) => {
-      const v = document.querySelector('video');
+    const res = await wc.executeJavaScript(`((sec, p, r) => {
+      const v = document.querySelector(${JSON.stringify(BILI_MEDIA_SELECTOR)});
       if (!v) return { ok: false, error: '页面中未检测到播放器' };
       const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : (sec ?? 0);
       if (sec !== null) v.currentTime = Math.max(0, Math.min(dur, sec));
@@ -1667,6 +1773,8 @@ async function controlBiliPlayer(event, { seconds, pause, rate, targetUrl } = {}
         playbackRate: Number.isFinite(v.playbackRate) ? v.playbackRate : 1,
       };
     })(${JSON.stringify(target)}, ${JSON.stringify(pauseArg)}, ${JSON.stringify(rateArg)})`, true);
+    if (res?.ok) wakeStudyMiniView(view);
+    return res;
   } catch (e) {
     return { ok: false, error: '控制 B 站播放器失败：' + (e?.message || e) };
   }
@@ -1678,58 +1786,43 @@ function scheduleBiliInitialSeek(view, targetUrl, seekSec, revision) {
   const sec = Math.max(0, Number(seekSec) || 0);
   let tries = 0;
   const attempt = async () => {
-    if (wc.isDestroyed() || bwNavigationRevision.get(view) !== revision) return;
-    const curUrl = wc.getURL() || bwPendingUrls.get(view) || '';
+    if (wc.isDestroyed() || studyBiliView !== view || studyBiliNavRevision !== revision) return;
+    const curUrl = wc.getURL() || studyBiliPendingUrl || '';
     if (targetKey && biliVideoKeyMain(curUrl) && biliVideoKeyMain(curUrl) !== targetKey) return;
     try {
       const res = await wc.executeJavaScript(`((s) => {
-        const v = document.querySelector('video');
+        const v = document.querySelector(${JSON.stringify(BILI_MEDIA_SELECTOR)});
         if (!v || v.readyState < 1) return { ready: false };
         const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : s;
         v.currentTime = Math.max(0, Math.min(dur, s));
         v.pause();
         return { ready: true };
       })(${JSON.stringify(sec)})`, true);
-      if (res?.ready) return;
+      if (res?.ready) {
+        wakeStudyMiniView(view);
+        return;
+      }
     } catch {}
     if (++tries < 15) setTimeout(attempt, 400);
   };
   wc.once('did-stop-loading', () => { setTimeout(attempt, 250); });
 }
-ipcMain.handle('study:bili-open-background', async (event, url, tabId, seekSec) => {
+ipcMain.handle('study:bili-open-background', async (event, url, _tabId, seekSec) => {
   if (event.sender !== mainWindow?.webContents) return { ok: false, error: '窗口不可用' };
   const targetUrl = String(url || '').trim();
   if (!isSafeBiliNavUrl(targetUrl)) return { ok: false, error: '不支持的 B 站链接' };
-  const targetKey = biliVideoKeyMain(targetUrl);
-  const existing = findBiliView(targetUrl, { strict: true });
-  if (existing && !existing.webContents?.isDestroyed?.()) {
-    bwView = existing;
-    if (studyMiniView && studyMiniView !== existing) releaseStudyMiniDock();
+  const view = ensureStudyBiliView();
+  if (isStudyViewMatchingUrl(view, targetUrl) && (isBiliWebContents(view.webContents) || studyBiliPendingUrl)) {
+    applyBiliCodecPreference(view.webContents);
     if (Number.isFinite(Number(seekSec)) && Number(seekSec) > 0) {
       await controlBiliPlayer(event, { seconds: Number(seekSec), pause: true, targetUrl }).catch(() => {});
     }
-    return { ok: true, reused: true, url: existing.webContents.getURL() || targetUrl };
+    void ensureStudyMiniCss(view, { isValid: () => studyBiliView === view && isWcAlive(view.webContents) }).then((applied) => {
+      if (applied) wakeStudyMiniView(view);
+    });
+    return { ok: true, reused: true, url: view.webContents.getURL() || targetUrl };
   }
-  const view = (typeof tabId === 'string' && /^[\w-]{1,100}$/.test(tabId))
-    ? browserTabViews.activate(tabId)
-    : ensureBwView();
-  if (studyMiniView && studyMiniView !== view) releaseStudyMiniDock();
-  bwView = view;
-  const revision = (bwNavigationRevision.get(view) || 0) + 1;
-  bwNavigationRevision.set(view, revision);
-  bwPendingUrls.set(view, targetUrl);
-  bwFailedUrls.delete(view);
-  if (Number.isFinite(Number(seekSec)) && Number(seekSec) > 0) {
-    scheduleBiliInitialSeek(view, targetUrl, Number(seekSec), revision);
-  }
-  view.webContents.loadURL(targetUrl).catch((e) => {
-    if (bwNavigationRevision.get(view) !== revision || view.webContents.isDestroyed()) return;
-    if (e.code === 'ERR_ABORTED' || e.errno === -3) return;
-    if (bwPendingUrls.get(view) === targetUrl) bwPendingUrls.delete(view);
-    if (targetKey && mainWindow) {
-      mainWindow.webContents.send('browser:state', { tabId, err: String(e.code || e.message || e), failedUrl: targetUrl, loading: false });
-    }
-  });
+  loadStudyBiliUrl(view, targetUrl, seekSec);
   return { ok: true, loading: true, url: targetUrl };
 });
 ipcMain.handle('study:pick-video', async () => {
@@ -1750,19 +1843,67 @@ ipcMain.handle('study:pick-subtitle', async () => {
   if (r.canceled || !r.filePaths.length) return null;
   return r.filePaths[0];
 });
-ipcMain.handle('study:bili-state', async (event, targetUrl) => {
+ipcMain.handle('study:bili-state', async (event, targetUrl, opts) => {
   if (event.sender !== mainWindow?.webContents) return { ok: false, error: '窗口不可用' };
-  const wc = findBiliWebContents({ targetUrl: targetUrl || '', strict: !!targetUrl });
-  if (!isBiliWebContents(wc)) return { ok: false, errorCode: 'BILI_NOT_OPEN', error: '内置浏览器当前未打开 B 站视频页' };
+  const fromBrowser = opts?.fromBrowser === true;
+  let targetView = null;
+  if (fromBrowser) {
+    targetView = findBrowserBiliView(targetUrl || '', { strict: !!targetUrl }) || getAliveStudyBiliView();
+  } else {
+    targetView = getAliveStudyBiliView();
+    if (targetView && targetUrl && !isStudyViewMatchingUrl(targetView, targetUrl)) {
+      targetView = null;
+    }
+  }
+  const wc = targetView?.webContents;
+  const pendingUrl = targetView === studyBiliView ? studyBiliPendingUrl : '';
+  if (!targetView || !isWcAlive(wc)) {
+    return { ok: false, errorCode: 'BILI_NOT_OPEN', error: fromBrowser ? '内置浏览器当前未打开 B 站视频页' : '学习台当前未打开 B 站视频' };
+  }
+  if (!isBiliWebContents(wc)) {
+    if (!fromBrowser && isSafeBiliNavUrl(pendingUrl)) {
+      return {
+        ok: true,
+        url: pendingUrl,
+        title: '',
+        currentTime: 0,
+        duration: 0,
+        paused: true,
+        playbackRate: 1,
+        hasVideo: false,
+        videoWidth: 0,
+        videoHeight: 0,
+        hasCanvas: false,
+        readyState: 0,
+        loading: true,
+      };
+    }
+    return { ok: false, errorCode: 'BILI_NOT_OPEN', error: fromBrowser ? '内置浏览器当前未打开 B 站视频页' : '学习台当前未打开 B 站视频' };
+  }
   try {
     const info = await wc.executeJavaScript(`(() => {
-      const v = document.querySelector('video');
+      const v = document.querySelector(${JSON.stringify(BILI_MEDIA_SELECTOR)});
+      const c = document.querySelector('.bpx-player-video-wrap canvas, bwp-video canvas');
+      const isBwp = !!(v && v.tagName && v.tagName.toLowerCase() === 'bwp-video');
+      const videoWidth = v && Number.isFinite(v.videoWidth) ? v.videoWidth : (c ? (c.width || 0) : 0);
+      const videoHeight = v && Number.isFinite(v.videoHeight) ? v.videoHeight : (c ? (c.height || 0) : 0);
+      const hasCanvas = !!(c && (c.width > 0 || c.height > 0));
+      const readyState = v && Number.isFinite(v.readyState) ? v.readyState : 0;
+      const paused = v ? !!v.paused : true;
+      const codecHint = (v && !paused && videoWidth === 0 && !hasCanvas && !isBwp)
+        ? '当前视频可能使用了开源 Electron 不支持的 H.264 编码，请在 B 站播放器设置切换为 AV1 或 Wasm 编码'
+        : '';
       return {
         currentTime: v && Number.isFinite(v.currentTime) ? v.currentTime : 0,
         duration: v && Number.isFinite(v.duration) ? v.duration : 0,
-        paused: v ? !!v.paused : true,
+        paused,
         playbackRate: v && Number.isFinite(v.playbackRate) ? v.playbackRate : 1,
         hasVideo: !!v,
+        videoWidth,
+        videoHeight,
+        hasCanvas,
+        readyState,
+        codecHint,
       };
     })()`, true);
     return { ok: true, url: wc.getURL(), title: wc.getTitle() || '', ...info };
@@ -1781,9 +1922,21 @@ ipcMain.handle('study:bili-rate', (event, rate, targetUrl) => {
 ipcMain.handle('study:bili-subtitles', async (event, url, language) => {
   if (event.sender !== mainWindow?.webContents) return { ok: false, error: '窗口不可用' };
   const cleanUrl = typeof url === 'string' ? url.trim() : '';
-  const wc = findBiliWebContents({ allowAnyFallback: !!cleanUrl, targetUrl: cleanUrl });
+  let targetView = getAliveStudyBiliView();
+  if (cleanUrl) {
+    if (!targetView || (targetView.webContents.isLoading?.() && !isStudyViewMatchingUrl(targetView, cleanUrl))) {
+      targetView = findBrowserBiliView(cleanUrl, { strict: false })
+        || collectBrowserViews().find((v) => !v.webContents.isLoading?.())
+        || ensureStudyBiliView();
+    }
+  } else {
+    if (!targetView || !isBiliVideoWebContents(targetView.webContents)) {
+      targetView = findBrowserBiliView('', { strict: false });
+    }
+  }
+  const wc = targetView?.webContents;
   if (!wc || wc.isDestroyed()) {
-    return { ok: false, errorCode: 'BROWSER_NOT_OPEN', error: '请先打开内置浏览器并登录 B 站' };
+    return { ok: false, errorCode: 'BROWSER_NOT_OPEN', error: '请先打开 B 站视频并登录 B 站' };
   }
   const verify = () => {
     if (!mainWindow || mainWindow.isDestroyed() || wc.isDestroyed()) throw Error('浏览器页面已关闭');
@@ -1817,11 +1970,14 @@ ipcMain.handle('study:bili-subtitles', async (event, url, language) => {
 });
 ipcMain.handle('study:bili-capture', async (event, targetUrl) => {
   if (event.sender !== mainWindow?.webContents) return { ok: false, error: '窗口不可用' };
-  const wc = findBiliWebContents({ targetUrl: targetUrl || '', strict: !!targetUrl });
-  if (!isBiliWebContents(wc)) return { ok: false, errorCode: 'BILI_NOT_OPEN', error: '内置浏览器当前未打开 B 站视频页' };
+  const view = getAliveStudyBiliView();
+  const wc = view?.webContents;
+  if (!view || !isBiliWebContents(wc) || (targetUrl && !isStudyViewMatchingUrl(view, targetUrl))) {
+    return { ok: false, errorCode: 'BILI_NOT_OPEN', error: '学习台当前未打开 B 站视频' };
+  }
   try {
     const img = await wc.capturePage(undefined, { stayHidden: true, stayAwake: true });
-    if (!img || img.isEmpty()) return { ok: false, error: '未捕获到 B 站画面，请先在内置浏览器显示视频页' };
+    if (!img || img.isEmpty()) return { ok: false, error: '未捕获到 B 站画面，请确保小窗或浮窗处于可见状态' };
     const size = img.getSize();
     return { ok: true, dataUrl: img.toDataURL(), width: size.width, height: size.height };
   } catch (e) {
@@ -1832,43 +1988,78 @@ ipcMain.handle('study:bili-capture', async (event, targetUrl) => {
 let studyRootWatcher = null;
 let studyRootWatchTimer = null;
 let studyWatchedRoot = '';
+const studyRootPendingCache = new Set();
+let studyRootPendingFile = '';
 function stopStudyRootWatch() {
   if (studyRootWatchTimer) {
     clearTimeout(studyRootWatchTimer);
     studyRootWatchTimer = null;
   }
+  studyRootPendingCache.clear();
+  studyRootPendingFile = '';
   if (studyRootWatcher) {
     try { studyRootWatcher.close(); } catch {}
     studyRootWatcher = null;
   }
   studyWatchedRoot = '';
 }
-ipcMain.handle('study:watch-root', (event, rootPath) => {
-  if (mainWindow && event.sender !== mainWindow.webContents) {
-    return { ok: false, watching: '', error: '窗口不可用' };
+function ensureStudyRootWatch(rootPath) {
+  const raw = typeof rootPath === 'string' ? rootPath.trim() : '';
+  if (!raw) {
+    stopStudyRootWatch();
+    return { ok: true, watching: '' };
+  }
+  const target = path.resolve(raw);
+  const cmp = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+  if (studyRootWatcher && cmp(studyWatchedRoot) === cmp(target)) {
+    return { ok: true, watching: target };
   }
   stopStudyRootWatch();
-  const raw = typeof rootPath === 'string' ? rootPath.trim() : '';
-  if (!raw) return { ok: true, watching: '' };
-  const target = path.resolve(raw);
   try {
     if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) {
       return { ok: false, watching: '', error: '学习库目录不存在' };
     }
     const WATCH_IGNORE = new Set(['.git', 'node_modules', '.obsidian', '.cache', '__pycache__', '.turbo']);
+    const info = studyCache.getStudyCacheInfo(target);
     studyWatchedRoot = target;
     studyRootWatcher = fs.watch(target, { recursive: true }, (_evt, filename) => {
-      const rel = String(filename || '').replace(/\\/g, '/');
+      const rel = String(filename || '').replace(/\\/g, '/').replace(/^\/+/, '');
+      if (!rel || /\.myide-write-.*\.tmp$/i.test(rel)) return;
       const segs = rel.split('/');
       if (segs.some((s) => WATCH_IGNORE.has(s))) return;
+      const isMyIde = segs[0]?.toLowerCase() === '.myide';
+      if (isMyIde) {
+        if (segs[1]?.toLowerCase() !== 'study') return;
+        const subPath = segs.slice(2).join('/');
+        if (subPath) studyRootPendingCache.add(subPath);
+      } else {
+        studyRootPendingFile = rel;
+      }
       clearTimeout(studyRootWatchTimer);
       studyRootWatchTimer = setTimeout(() => {
         studyRootWatchTimer = null;
-        if (studyWatchedRoot !== target) return;
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('study:fs-changed', { root: target, path: rel });
+        if (cmp(studyWatchedRoot) !== cmp(target)) return;
+        const cacheList = [...studyRootPendingCache];
+        const lastFile = studyRootPendingFile;
+        studyRootPendingCache.clear();
+        studyRootPendingFile = '';
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        if (cacheList.length) {
+          const first = cacheList[0] || '';
+          mainWindow.webContents.send('study:fs-changed', {
+            source: 'cache',
+            root: target,
+            scopeId: info.scopeId,
+            scopeDir: info.scopeDir,
+            path: first,
+            paths: cacheList,
+            absPath: first ? path.join(info.scopeDir, first) : '',
+          });
         }
-      }, 260);
+        if (lastFile) {
+          mainWindow.webContents.send('study:fs-changed', { root: target, path: lastFile });
+        }
+      }, 240);
     });
     studyRootWatcher.on('error', () => {}); // 防目录被删或权限变更导致未捕获异常
     return { ok: true, watching: target };
@@ -1876,40 +2067,15 @@ ipcMain.handle('study:watch-root', (event, rootPath) => {
     stopStudyRootWatch();
     return { ok: false, watching: '', error: e?.message || '监听学习库失败' };
   }
+}
+ipcMain.handle('study:watch-root', (event, rootPath) => {
+  if (mainWindow && event.sender !== mainWindow.webContents) {
+    return { ok: false, watching: '', error: '窗口不可用' };
+  }
+  return ensureStudyRootWatch(rootPath);
 });
 
-// 零配置应用内隐藏学习缓存：按项目路径哈希隔离专题作用域，不向用户项目乱建目录
-const STUDY_CACHE_DIR = 'study-cache';
-function getStudyCacheInfo(projectRoot) {
-  const cacheBase = path.join(app.getPath('userData'), STUDY_CACHE_DIR);
-  const raw = typeof projectRoot === 'string' ? projectRoot.trim() : '';
-  let scopeId = 'global';
-  if (raw) {
-    const resolved = path.resolve(raw).replace(/[\\/]+$/, '');
-    const norm = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-    scopeId = require('crypto').createHash('sha256').update(norm).digest('hex').slice(0, 16);
-  }
-  return { cacheBase, scopeId, scopeDir: path.join(cacheBase, scopeId), projectRoot: raw };
-}
-function resolveStudyCacheFile(projectRoot, relPath) {
-  const info = getStudyCacheInfo(projectRoot);
-  const cleanRel = String(relPath || '').replace(/\\/g, '/').replace(/^\/+/, '').trim();
-  if (!cleanRel || cleanRel.includes('\0') || path.isAbsolute(cleanRel)) {
-    throw Error('无效的缓存相对路径');
-  }
-  const segs = cleanRel.split('/');
-  if (segs.some((s) => !s || s === '.' || s === '..')) {
-    throw Error('缓存路径不允许越界');
-  }
-  const absPath = path.resolve(info.scopeDir, ...segs);
-  const basePrefix = info.scopeDir.endsWith(path.sep) ? info.scopeDir : info.scopeDir + path.sep;
-  const cmpAbs = process.platform === 'win32' ? absPath.toLowerCase() : absPath;
-  const cmpBase = process.platform === 'win32' ? basePrefix.toLowerCase() : basePrefix;
-  if (!cmpAbs.startsWith(cmpBase)) {
-    throw Error('缓存路径超出作用域目录');
-  }
-  return { ...info, relPath: cleanRel, absPath };
-}
+// 学习元数据存储：绑定项目时存于 <projectRoot>/.myide/study/，无项目时回退 userData/study-cache/global/
 let studyCacheWatcher = null;
 let studyCacheWatchTimer = null;
 let studyCacheWatchedBase = '';
@@ -1927,7 +2093,7 @@ function stopStudyCacheWatch() {
   studyCacheWatchedBase = '';
 }
 function ensureStudyCacheWatch() {
-  const cacheBase = path.join(app.getPath('userData'), STUDY_CACHE_DIR);
+  const cacheBase = path.join(app.getPath('userData'), studyCache.STUDY_CACHE_DIR);
   if (studyCacheWatcher && studyCacheWatchedBase === cacheBase) return { ok: true, watching: cacheBase };
   stopStudyCacheWatch();
   try {
@@ -1980,17 +2146,24 @@ ipcMain.handle('study:cache-root', (event, projectRoot) => {
   if (mainWindow && event.sender !== mainWindow.webContents) {
     return { ok: false, error: '窗口不可用' };
   }
-  const info = getStudyCacheInfo(projectRoot);
-  ensureStudyCacheWatch();
-  return { ok: true, cacheBase: info.cacheBase, scopeId: info.scopeId, scopeDir: info.scopeDir };
+  const { info } = studyCache.migrateLegacyStudyCache(projectRoot);
+  if (info.isProjectScoped) ensureStudyRootWatch(info.projectRoot);
+  else ensureStudyCacheWatch();
+  return { ok: true, cacheBase: info.cacheBase, scopeId: info.scopeId, scopeDir: info.scopeDir, isProjectScoped: info.isProjectScoped };
 });
 ipcMain.handle('study:cache-read', async (event, projectRoot, relPath) => {
   if (mainWindow && event.sender !== mainWindow.webContents) {
     return { ok: false, error: '窗口不可用' };
   }
   try {
-    const target = resolveStudyCacheFile(projectRoot, relPath);
-    const snapshot = await FileRead.readSnapshot(target.absPath, undefined, 16 * 1024 * 1024);
+    const target = studyCache.resolveStudyCacheFile(projectRoot, relPath);
+    let snapshot = await FileRead.readSnapshot(target.absPath, undefined, 16 * 1024 * 1024);
+    if (snapshot.absent && target.isProjectScoped) {
+      const mig = studyCache.migrateLegacyStudyCache(projectRoot, { forceCheck: true });
+      if (mig.migrated) {
+        snapshot = await FileRead.readSnapshot(target.absPath, undefined, 16 * 1024 * 1024);
+      }
+    }
     if (snapshot.absent) {
       return { ok: false, errorCode: 'ENOENT', absPath: target.absPath, scopeId: target.scopeId, scopeDir: target.scopeDir };
     }
@@ -2005,8 +2178,9 @@ ipcMain.handle('study:cache-write', (event, projectRoot, relPath, content) => {
     return { ok: false, error: '窗口不可用' };
   }
   try {
-    const target = resolveStudyCacheFile(projectRoot, relPath);
-    ensureStudyCacheWatch();
+    const target = studyCache.resolveStudyCacheFile(projectRoot, relPath);
+    if (target.isProjectScoped) ensureStudyRootWatch(target.projectRoot);
+    else ensureStudyCacheWatch();
     fs.mkdirSync(path.dirname(target.absPath), { recursive: true });
     const res = FileWrite.atomicWrite(target.absPath, Buffer.from(String(content ?? ''), 'utf8'));
     if (res && res.error) return { ok: false, error: res.error, errorCode: res.errorCode };
@@ -2020,7 +2194,7 @@ ipcMain.handle('study:cache-delete', (event, projectRoot, relPath) => {
     return { ok: false, error: '窗口不可用' };
   }
   try {
-    const target = resolveStudyCacheFile(projectRoot, relPath);
+    const target = studyCache.resolveStudyCacheFile(projectRoot, relPath);
     if (fs.existsSync(target.absPath)) fs.unlinkSync(target.absPath);
     return { ok: true, absPath: target.absPath };
   } catch (e) {

@@ -141,7 +141,7 @@ const App = (() => {
         box.querySelector('#cf-x').onclick = () => finish(false);
       });
     },
-    prompt(title, label, value, { splitExtension = false } = {}) {
+    prompt(title, label, value, { splitExtension = false, placeholder = '' } = {}) {
       return new Promise((resolve) => {
         const box = document.createElement('div');
         box.classList.add('modal-compact');
@@ -166,6 +166,7 @@ const App = (() => {
         Modal.show(box);
         const input = box.querySelector('#pf-input');
         const suffix = box.querySelector('#pf-extension');
+        if (placeholder) input.placeholder = String(placeholder);
         input.value = hasSuffix ? name.slice(0, dot) : name;
         if (suffix) {
           suffix.value = hasSuffix ? name.slice(dot + 1) : '';
@@ -329,7 +330,7 @@ const App = (() => {
         return;
       }
       if (wasCollapsed) toggleSidebar(false);
-      if (sideCollapsed || activeTool !== 'study') setToolState('study');
+      if (sideCollapsed || sideTool !== 'study' || activeTool !== 'study') setToolState('study');
       return;
     }
     if (spaceMode === 'study' && DEV_SPACE_TOOLS.has(name)) {
@@ -1941,10 +1942,12 @@ const App = (() => {
       sideCollapsed = false;
     }
     window.AiPanel?.onEditorProjectChange?.();
+    renderToolStrip();
     if (reloadStudy) await window.StudyPanel?.onStudyScopeChange?.(root || '');
     renderProjectBar();
     renderToolStrip();
     renderEmptyRecent();
+    requestAnimationFrame(() => window.StudyPanel?.syncDockBounds?.());
   }
 
   function enterStudySpace() {
