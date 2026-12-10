@@ -904,77 +904,73 @@ window.Bookshelf = (() => {
     shelfHead.append(addShelfBtn);
     shelfSec.append(shelfHead);
 
-    if (!shelves.length) {
-      shelfSec.append(text('div', '暂无书单，点击 + 新建', 'bs-side-empty'));
-    } else {
-      for (const s of shelves) {
-        const cnt = activeBooks.filter(b => (b.shelves || []).includes(s)).length;
-        const row = document.createElement('button');
-        row.type = 'button';
-        row.className = 'bs-side-item' + (activeShelf === s && smartView !== 'notes' ? ' active' : '');
-        row.dataset.shelfDrop = s;
-        row.title = '点击筛选书单，拖入书籍归类，右键重命名/删除';
-        row.innerHTML = svg('shelf');
-        row.append(text('span', s, 'bs-side-label'), text('span', String(cnt), 'bs-side-count'));
-        row.onclick = () => {
-          if (smartView === 'notes' || smartView === 'hidden') smartView = 'all';
-          activeShelf = activeShelf === s ? '' : s;
-          activeSeries = '';
-          if (!visible() && inBookshelfSpace()) App.showTool('bookshelf');
-          refresh();
-        };
-        row.oncontextmenu = e => {
-          e.preventDefault();
+    for (const s of shelves) {
+      const cnt = activeBooks.filter(b => (b.shelves || []).includes(s)).length;
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'bs-side-item' + (activeShelf === s && smartView !== 'notes' ? ' active' : '');
+      row.dataset.shelfDrop = s;
+      row.title = '点击筛选书单，拖入书籍归类，右键重命名/删除';
+      row.innerHTML = svg('shelf');
+      row.append(text('span', s, 'bs-side-label'), text('span', String(cnt), 'bs-side-count'));
+      row.onclick = () => {
+        if (smartView === 'notes' || smartView === 'hidden') smartView = 'all';
+        activeShelf = activeShelf === s ? '' : s;
+        activeSeries = '';
+        if (!visible() && inBookshelfSpace()) App.showTool('bookshelf');
+        refresh();
+      };
+      row.oncontextmenu = e => {
+        e.preventDefault();
+        closeContextMenu();
+        const menu = document.createElement('div');
+        menu.className = 'reader-context-menu shelf-ctx-menu';
+        const ren = document.createElement('button');
+        ren.type = 'button';
+        ren.className = 'ctx-item';
+        ren.textContent = '✏️ 重命名书单…';
+        ren.onclick = () => { closeContextMenu(); void promptRenameShelf(s); };
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'ctx-item danger';
+        del.textContent = `🗑 删除书单「${s}」（不删书籍）`;
+        del.onclick = () => {
           closeContextMenu();
-          const menu = document.createElement('div');
-          menu.className = 'reader-context-menu shelf-ctx-menu';
-          const ren = document.createElement('button');
-          ren.type = 'button';
-          ren.className = 'ctx-item';
-          ren.textContent = '✏️ 重命名书单…';
-          ren.onclick = () => { closeContextMenu(); void promptRenameShelf(s); };
-          const del = document.createElement('button');
-          del.type = 'button';
-          del.className = 'ctx-item danger';
-          del.textContent = `🗑 删除书单「${s}」（不删书籍）`;
-          del.onclick = () => {
-            closeContextMenu();
-            if (activeShelf === s) activeShelf = '';
-            Reader.deleteShelf(s);
-            refresh();
-          };
-          menu.append(ren, del);
-          document.body.append(menu);
-          menu.style.left = Math.max(8, Math.min(window.innerWidth - menu.offsetWidth - 8, e.clientX)) + 'px';
-          menu.style.top = Math.max(8, Math.min(window.innerHeight - menu.offsetHeight - 8, e.clientY)) + 'px';
-          menuEl = menu;
-        };
-        row.addEventListener('dragover', e => {
-          e.preventDefault();
-          row.classList.add('is-drop-target');
-        });
-        row.addEventListener('dragleave', () => row.classList.remove('is-drop-target'));
-        row.addEventListener('drop', e => {
-          e.preventDefault();
-          row.classList.remove('is-drop-target');
-          let ids = draggingBookIds.slice();
-          try {
-            const raw = e.dataTransfer?.getData('application/x-myide-book');
-            if (raw) {
-              const parsed = JSON.parse(raw);
-              if (Array.isArray(parsed) && parsed.length) ids = parsed;
-            } else {
-              const plain = e.dataTransfer?.getData('text/plain');
-              if (plain && !ids.length) ids = [plain];
-            }
-          } catch {}
-          draggingBookIds = [];
-          if (!ids.length) return;
-          Reader.setBatchShelf(ids, s, true);
+          if (activeShelf === s) activeShelf = '';
+          Reader.deleteShelf(s);
           refresh();
-        });
-        shelfSec.append(row);
-      }
+        };
+        menu.append(ren, del);
+        document.body.append(menu);
+        menu.style.left = Math.max(8, Math.min(window.innerWidth - menu.offsetWidth - 8, e.clientX)) + 'px';
+        menu.style.top = Math.max(8, Math.min(window.innerHeight - menu.offsetHeight - 8, e.clientY)) + 'px';
+        menuEl = menu;
+      };
+      row.addEventListener('dragover', e => {
+        e.preventDefault();
+        row.classList.add('is-drop-target');
+      });
+      row.addEventListener('dragleave', () => row.classList.remove('is-drop-target'));
+      row.addEventListener('drop', e => {
+        e.preventDefault();
+        row.classList.remove('is-drop-target');
+        let ids = draggingBookIds.slice();
+        try {
+          const raw = e.dataTransfer?.getData('application/x-myide-book');
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed) && parsed.length) ids = parsed;
+          } else {
+            const plain = e.dataTransfer?.getData('text/plain');
+            if (plain && !ids.length) ids = [plain];
+          }
+        } catch {}
+        draggingBookIds = [];
+        if (!ids.length) return;
+        Reader.setBatchShelf(ids, s, true);
+        refresh();
+      });
+      shelfSec.append(row);
     }
     scroll.append(shelfSec);
 
@@ -1647,7 +1643,6 @@ window.Bookshelf = (() => {
 
     const controlsEl = host.querySelector('.shelf-controls');
     const continueEl = host.querySelector('.shelf-continue');
-    const resultsEl = host.querySelector('.shelf-results');
     const grid = host.querySelector('.shelf-grid');
     const seriesBar = host.querySelector('.shelf-series-bar');
     renderSettingsPopover();
@@ -1656,7 +1651,6 @@ window.Bookshelf = (() => {
       if (controlsEl) controlsEl.hidden = true;
       if (continueEl) continueEl.hidden = true;
       if (seriesBar) seriesBar.hidden = true;
-      if (resultsEl) resultsEl.hidden = true;
       if (grid) grid.hidden = true;
       renderBatchBar([]);
       renderNotesCenter();
@@ -1728,12 +1722,6 @@ window.Bookshelf = (() => {
     }
 
     const isFiltering = !!(needle || filter !== 'all' || smartView !== 'all' || activeShelf || activeDir || activeSeries);
-    resultsEl.textContent = smartView === 'hidden'
-      ? `已移出 · ${displayBooks.length} 本`
-      : isFiltering
-        ? `匹配 ${displayBooks.length} 本` + (activeShelf ? ` · ${activeShelf}` : '') + (activeDir ? ` · ${activeDir}` : '')
-        : '全部书籍';
-    resultsEl.hidden = !displayBooks.length && !isFiltering;
 
     for (const b of host.querySelectorAll('[data-shelf-filter]')) {
       b.setAttribute('aria-pressed', String(b.dataset.shelfFilter === filter));
@@ -1852,7 +1840,6 @@ window.Bookshelf = (() => {
           '</div>' +
           '<div class="shelf-series-bar" hidden></div>' +
           '<div class="shelf-batch-bar" hidden></div>' +
-          '<p class="shelf-results"></p>' +
           '<div class="shelf-grid"></div>' +
           '<div class="shelf-notes-center" hidden></div>' +
         '</div>' +
