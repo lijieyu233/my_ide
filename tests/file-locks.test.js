@@ -101,6 +101,65 @@ async function test(name, fn) {
         try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
       }
     });
+
+    await test('Windows 实测：精准检测子目录 CWD 句柄占用（Restart Manager 盲区）与资源管理器窗口联动', async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'myide-dir-lock-test-'));
+      const subDir = path.join(dir, '12-10');
+      fs.mkdirSync(subDir, { recursive: true });
+
+      // 子进程仅把工作目录停在 subDir，不打开任何文件 —— Restart Manager 查不到，必须靠句柄扫描 + 独占探测命中
+      const child = cp.spawn(process.execPath, ['-e', 'process.stdout.write("READY\\n"); setInterval(() => {}, 5000);'], {
+        cwd: subDir,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      try {
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(Error('子进程未就绪')), 5000);
+          child.stdout.once('data', () => { clearTimeout(timer); resolve(); });
+          child.once('error', reject);
+        });
+
+        const res = FileLocks.inspectFileLocks(dir);
+        assert.equal(res.ok, true);
+        assert.equal(res.kind, 'dir');
+        const hit = res.processes.find((p) => p.pid === child.pid);
+        assert.ok(hit, '应通过目录句柄扫描命中驻留子目录 CWD 的进程 PID ' + child.pid);
+        assert.ok(hit.files.includes('12-10'), '命中子路径应包含 12-10，实际: ' + JSON.stringify(hit.files));
+        assert.ok(res.lockedPaths.some((item) => item.relPath === '12-10'), '独占探测应定位到被占子目录 12-10');
+
+        // inspectFileLocksFull 在探测到目录句柄占用时汇总资源管理器窗口
+        const full = await FileLocks.inspectFileLocksFull(dir, {
+          _queryExplorerWindows: async () => [{
+            hwnd: 123456,
+            name: '12-10',
+            url: 'file:///' + subDir.replace(/\\/g, '/'),
+            path: subDir,
+            relPath: '12-10',
+          }],
+        });
+        assert.equal(full.explorerWindows.length, 1);
+        assert.equal(full.explorerWindows[0].relPath, '12-10');
+
+        // closeExplorerWindow 校验非法参数并支持关闭窗口
+        assert.equal((await FileLocks.closeExplorerWindow(0, 'http://bad')).errorCode, 'INVALID_WINDOW');
+        const closed = await FileLocks.closeExplorerWindow(123456, 'file:///D:/test', {
+          _closeWindow: async (hwnd, url) => ({ ok: true, hwnd, url, closed: 1 }),
+        });
+        assert.equal(closed.ok, true);
+        assert.equal(closed.closed, 1);
+
+        // 结束驻留子进程后句柄与 lockedPaths 全部释放
+        const killed = await FileLocks.terminateLockProcess(child.pid, dir);
+        assert.equal(killed.ok, true);
+        const after = FileLocks.inspectFileLocks(dir);
+        assert.equal(after.processes.some((p) => p.pid === child.pid), false);
+        assert.equal(after.lockedPaths.length, 0);
+      } finally {
+        try { child.kill(); } catch {}
+        await new Promise((r) => setTimeout(r, 150));
+        try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+      }
+    });
   }
 
   console.log('结果: ' + passed + ' 通过, 0 失败');

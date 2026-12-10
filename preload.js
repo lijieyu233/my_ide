@@ -93,6 +93,7 @@ contextBridge.exposeInMainWorld('myIDE', {
     onShieldProgress: cb => { const listener = (_e, state) => cb(state); ipcRenderer.on('fs:shield-progress', listener); return () => ipcRenderer.removeListener('fs:shield-progress', listener); },
     checkLocks: (p) => ipcRenderer.invoke('fs:check-locks', p),
     killLockProcess: (pid, targetPath) => ipcRenderer.invoke('fs:kill-lock-process', pid, targetPath),
+    closeExplorerWindow: (hwnd, url) => ipcRenderer.invoke('fs:close-explorer-window', hwnd, url),
     writeFile: (p, c, enc, condition) => ipcRenderer.invoke('fs:writeFile', p, c, enc, condition),
     writeBinary: (p, b64) => ipcRenderer.invoke('fs:writeBinary', p, b64),
     mkdir: (p) => ipcRenderer.invoke('fs:mkdir', p),

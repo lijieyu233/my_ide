@@ -5005,6 +5005,9 @@ body.theme-light-family .fl-box { box-shadow: 0 16px 40px rgba(15, 23, 42, .14);
 }
 .fl-tag-self { color: var(--accent); background: color-mix(in srgb, var(--accent) 13%, transparent); }
 .fl-tag-sys { color: var(--yellow, #e3bb77); background: color-mix(in srgb, var(--yellow, #e3bb77) 13%, transparent); }
+.fl-tag-exp { color: var(--yellow, #e3bb77); background: color-mix(in srgb, var(--yellow, #e3bb77) 15%, transparent); }
+.fl-empty-ic.is-warn { color: var(--yellow, #e3bb77); background: color-mix(in srgb, var(--yellow, #e3bb77) 14%, transparent); }
+.fl-locked-list { margin: 10px auto 0; max-width: 440px; width: 100%; text-align: left; }
 .fl-row-acts { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .fl-row-sub {
   display: flex; align-items: center; gap: 8px; padding-left: 15px;

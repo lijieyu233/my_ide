@@ -9722,7 +9722,10 @@ assert_(panel, 'CM6 搜索面板出现');
         { pid: 4120, appName: 'MyIDE（当前窗口）', exeName: 'electron.exe', exePath: 'D:\\myide\\electron.exe', role: 'self', killable: false, files: ['notes.txt'] },
       ];
       const killedPids = [];
+      const closedWindows = [];
       let lastKind = 'file';
+      let explorerWindows = [];
+      let lockedPaths = [];
       f.window.myIDE.fs.checkLocks = async (targetPath) => ({
         ok: true,
         targetPath,
@@ -9731,11 +9734,19 @@ assert_(panel, 'CM6 搜索面板出现');
         truncated: false,
         durationMs: 42,
         processes: procs.map((p) => ({ ...p, files: [...p.files] })),
+        explorerWindows: explorerWindows.map((w) => ({ ...w })),
+        lockedPaths: lockedPaths.map((x) => ({ ...x })),
       });
       f.window.myIDE.fs.killLockProcess = async (pid) => {
         killedPids.push(pid);
         procs = procs.filter((p) => p.pid !== pid);
         return { ok: true, pid };
+      };
+      f.window.myIDE.fs.closeExplorerWindow = async (hwnd, url) => {
+        closedWindows.push({ hwnd, url });
+        explorerWindows = explorerWindows.filter((w) => !(w.hwnd === hwnd && w.url === url));
+        lockedPaths = [];
+        return { ok: true, hwnd, closed: 1 };
       };
 
       // 1. 文件树右键菜单：本地文件/目录显示「查看文件占用」，远程不显示
@@ -9784,6 +9795,27 @@ assert_(panel, 'CM6 搜索面板出现');
       click(modal.querySelector('#fl-refresh'));
       await tick(); await tick();
       assert_(modal.querySelector('.fl-subfiles')?.textContent.includes('logs/a.log'), '目录单进程默认展开占用子文件');
+
+      // 资源管理器打开子目录窗口：展示文件夹窗口条目，一键关闭后自动重检释放
+      procs = [];
+      explorerWindows = [{ hwnd: 2495650, name: '12-10', url: 'file:///D:/proj/12-10', path: 'D:\\proj\\12-10', relPath: '12-10' }];
+      lockedPaths = [{ path: 'D:\\proj\\12-10', relPath: '12-10', kind: 'dir', win32Code: 32 }];
+      click(modal.querySelector('#fl-refresh'));
+      await tick(); await tick();
+      assert_(modal.querySelector('.fl-row[data-explorer-hwnd="2495650"]') !== null, '展示资源管理器文件夹窗口占用行');
+      assert_(modal.querySelector('#fl-summary').textContent.includes('1 个文件夹窗口'), '顶部摘要显示文件夹窗口数量');
+      click(modal.querySelector('[data-action="close-explorer"]'));
+      await tick(); await tick(); await tick();
+      assert_(closedWindows.length === 1 && closedWindows[0].hwnd === 2495650, '点击关闭窗口调用 closeExplorerWindow');
+      assert_(modal.querySelector('.fl-empty-title')?.textContent.includes('未被用户态进程占用'), '关闭资源管理器窗口后自动重检确认释放');
+
+      // 高权限句柄占用（无进程/无资源管理器命中，但独占探测命中子目录）：绝不误报已释放
+      lockedPaths = [{ path: 'D:\\proj\\12-10', relPath: '12-10', kind: 'dir', win32Code: 32 }];
+      click(modal.querySelector('#fl-refresh'));
+      await tick(); await tick();
+      assert_(modal.querySelector('#fl-summary').textContent.includes('1 处句柄占用'), '高权限句柄占用时顶部显示警告而非未发现占用');
+      assert_(modal.querySelector('.fl-locked-list')?.textContent.includes('12-10'), '高权限句柄占用时列出具体被占子目录');
+      lockedPaths = [];
 
       // Esc 关闭弹窗
       modal.dispatchEvent(new f.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));

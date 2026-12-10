@@ -2960,9 +2960,19 @@ ipcMain.handle('fs:check-locks', async (event, targetPath) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
       return { ok: false, errorCode: 'FORBIDDEN_SENDER', error: '无效的文件操作来源' };
     }
-    return FileLocks.inspectFileLocks(targetPath, { selfPids: ownAppPids() });
+    return await FileLocks.inspectFileLocksFull(targetPath, { selfPids: ownAppPids() });
   } catch (error) {
     return { ok: false, errorCode: error.code || 'CHECK_LOCKS_FAILED', error: String(error.message || error) };
+  }
+});
+ipcMain.handle('fs:close-explorer-window', async (event, hwnd, url) => {
+  try {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
+      return { ok: false, errorCode: 'FORBIDDEN_SENDER', error: '无效的文件操作来源' };
+    }
+    return await FileLocks.closeExplorerWindow(hwnd, url);
+  } catch (error) {
+    return { ok: false, errorCode: error.code || 'CLOSE_EXPLORER_FAILED', error: String(error.message || error) };
   }
 });
 ipcMain.handle('fs:kill-lock-process', async (event, pid, targetPath) => {

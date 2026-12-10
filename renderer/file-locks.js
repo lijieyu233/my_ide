@@ -51,18 +51,33 @@ const FileLocks = (() => {
   function buildSummaryText() {
     if (!state || !state.result || !state.result.ok) return state?.path || '';
     const r = state.result;
+    const procs = r.processes || [];
+    const wins = r.explorerWindows || [];
+    const locked = r.lockedPaths || [];
     const lines = [`目标路径：${r.targetPath}`];
-    if (!r.processes.length) {
+    if (!procs.length && !wins.length && !locked.length) {
       lines.push('占用状态：当前未被用户态进程占用');
       return lines.join('\n');
     }
-    lines.push(`占用进程（${r.processes.length}）：`);
-    for (const p of r.processes) {
-      const tag = p.role === 'self' ? ' [本窗口]' : p.role === 'system' ? ' [系统保护]' : '';
-      lines.push(`- ${p.appName} (${p.exeName} · PID ${p.pid})${tag}${p.exePath ? ' — ' + p.exePath : ''}`);
-      if (r.kind === 'dir' && p.files?.length) {
-        lines.push('  文件：' + p.files.join(', '));
+    if (wins.length) {
+      lines.push(`资源管理器打开的文件夹窗口（${wins.length}）：`);
+      for (const w of wins) {
+        lines.push(`- ${w.name} — ${w.path}`);
       }
+    }
+    if (procs.length) {
+      lines.push(`占用进程（${procs.length}）：`);
+      for (const p of procs) {
+        const tag = p.role === 'self' ? ' [本窗口]' : p.role === 'system' ? ' [系统保护]' : '';
+        lines.push(`- ${p.appName} (${p.exeName} · PID ${p.pid})${tag}${p.exePath ? ' — ' + p.exePath : ''}`);
+        if (r.kind === 'dir' && p.files?.length) {
+          lines.push('  路径：' + p.files.join(', '));
+        }
+      }
+    }
+    if (!procs.length && !wins.length && locked.length) {
+      lines.push(`检测到未识别进程的句柄占用（${locked.length} 处）：`);
+      for (const item of locked) lines.push(`- ${item.path} (Win32 ${item.win32Code})`);
     }
     return lines.join('\n');
   }
@@ -110,28 +125,101 @@ const FileLocks = (() => {
     }
 
     const procs = res.processes || [];
+    const wins = res.explorerWindows || [];
+    const locked = res.lockedPaths || [];
     const count = procs.length;
+    const totalBlockers = count + wins.length;
+    const hasUnidentifiedLock = totalBlockers === 0 && locked.length > 0;
     copyBtn.disabled = false;
     const extraMeta = res.kind === 'dir'
       ? ` · 已扫 ${res.scannedFiles} 个文件${res.truncated ? '（已达上限）' : ''}`
       : '';
+    const engineName = res.kind === 'dir' ? 'Restart Manager + 句柄扫描' : 'Restart Manager';
+    let summaryText;
+    if (totalBlockers > 0) {
+      const parts = [];
+      if (wins.length) parts.push(`<strong>${wins.length} 个文件夹窗口</strong>`);
+      if (count) parts.push(`<strong>${count} 个进程</strong>`);
+      summaryText = `发现 ${parts.join('、')} 正在占用`;
+    } else if (hasUnidentifiedLock) {
+      summaryText = `检测到 <strong>${locked.length} 处句柄占用</strong>（持有进程权限受限）`;
+    } else {
+      summaryText = '<strong>未发现占用</strong>，文件已释放';
+    }
     summaryEl.innerHTML = `
-      <span class="fl-dot ${count ? 'fl-dot-warn' : 'fl-dot-ok'}"></span>
-      <span>${count ? `发现 <strong>${count} 个进程</strong> 正在占用` : '<strong>未发现占用</strong>，文件已释放'}</span>
-      <span class="fl-ms">Restart Manager · ${res.durationMs || 0}ms${extraMeta}</span>`;
-    tipEl.textContent = count ? '结束普通进程后会自动重检确认释放' : '可直接返回原操作重试';
+      <span class="fl-dot ${totalBlockers || hasUnidentifiedLock ? 'fl-dot-warn' : 'fl-dot-ok'}"></span>
+      <span>${summaryText}</span>
+      <span class="fl-ms">${engineName} · ${res.durationMs || 0}ms${extraMeta}</span>`;
+    tipEl.textContent = totalBlockers
+      ? (wins.length && !count ? '关闭对应的资源管理器窗口后会自动重检确认释放' : '处理占用项后会自动重检确认释放')
+      : (hasUnidentifiedLock ? '可先关闭可能打开此目录的管理员终端或杀软/加密软件后重检' : '可直接返回原操作重试');
 
-    if (!count) {
+    if (!totalBlockers) {
+      if (hasUnidentifiedLock) {
+        const itemsHtml = locked.slice(0, 12).map((item) => `<div>${esc(item.relPath || item.path)}</div>`).join('');
+        const moreHtml = locked.length > 12 ? `<div>… 其余 ${locked.length - 12} 处</div>` : '';
+        listEl.innerHTML = `
+          <div class="fl-empty">
+            <div class="fl-empty-ic is-warn">${IC.stop}</div>
+            <div class="fl-empty-title">以下目录/文件仍被高权限或系统进程持有句柄</div>
+            <div class="fl-empty-sub">当前用户权限无法枚举该进程 PID（常见原因：管理员终端工作目录、杀软 / 加密驱动内核句柄或系统索引服务）。</div>
+            <div class="fl-subfiles fl-locked-list">${itemsHtml}${moreHtml}</div>
+          </div>`;
+        return;
+      }
       listEl.innerHTML = `
         <div class="fl-empty">
           <div class="fl-empty-ic">${IC.check}</div>
           <div class="fl-empty-title">当前未被用户态进程占用</div>
-          <div class="fl-empty-sub">文件可正常读写、重命名或删除。若系统仍报占用，可能是杀软 / 加密驱动等高权限服务持有内核句柄，或某个终端工作目录停留在当前文件夹。</div>
+          <div class="fl-empty-sub">文件可正常读写、重命名或删除。若系统仍报占用，可能是杀软 / 加密驱动等高权限服务持有内核句柄。</div>
         </div>`;
       return;
     }
 
     listEl.replaceChildren();
+    for (const w of wins) {
+      const row = document.createElement('div');
+      row.className = 'fl-row';
+      row.dataset.explorerHwnd = String(w.hwnd);
+      const winKey = `${w.hwnd}|${w.url}`;
+      const top = document.createElement('div');
+      top.className = 'fl-row-top';
+      top.innerHTML = `
+        <span class="fl-dot fl-dot-warn"></span>
+        <span class="fl-app" title="Windows 资源管理器">Windows 资源管理器</span>
+        <span class="fl-exe" title="${esc(w.path)}">explorer.exe · ${esc(w.name)}</span>
+        <span class="fl-tag fl-tag-exp">文件夹窗口</span>`;
+      const acts = document.createElement('div');
+      acts.className = 'fl-row-acts';
+      if (state.closingWindow === winKey) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'fl-btn fl-btn-ghost';
+        b.disabled = true;
+        b.textContent = '关闭中…';
+        acts.appendChild(b);
+      } else {
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'fl-btn fl-btn-danger';
+        closeBtn.dataset.action = 'close-explorer';
+        closeBtn.title = '仅关闭这个打开了该目录的文件夹窗口（不影响桌面和其他窗口）';
+        closeBtn.innerHTML = IC.close + '<span>关闭窗口</span>';
+        closeBtn.onclick = () => executeCloseExplorer(w);
+        acts.appendChild(closeBtn);
+      }
+      top.appendChild(acts);
+      row.appendChild(top);
+      const sub = document.createElement('div');
+      sub.className = 'fl-row-sub';
+      const pathSpan = document.createElement('span');
+      pathSpan.className = 'fl-proc-path';
+      pathSpan.textContent = '正打开目录：' + (w.relPath && w.relPath !== w.path ? w.relPath + '（' + w.path + '）' : w.path);
+      pathSpan.title = w.path;
+      sub.appendChild(pathSpan);
+      row.appendChild(sub);
+      listEl.appendChild(row);
+    }
     for (const p of procs) {
       const row = document.createElement('div');
       row.className = 'fl-row';
@@ -297,6 +385,27 @@ const FileLocks = (() => {
     renderBody();
   }
 
+  async function executeCloseExplorer(win) {
+    if (!box || !state || state.closingWindow) return;
+    const winKey = `${win.hwnd}|${win.url}`;
+    state.closingWindow = winKey;
+    renderBody();
+    let res;
+    try {
+      res = await window.myIDE?.fs?.closeExplorerWindow?.(win.hwnd, win.url);
+    } catch (e) {
+      res = { ok: false, error: String(e?.message || e) };
+    }
+    if (!box || !state) return;
+    state.closingWindow = null;
+    if (!res?.ok) {
+      MI.toast(res?.error || '未能关闭该资源管理器窗口', 'err');
+      renderBody();
+      return;
+    }
+    await runCheck(state.path);
+  }
+
   async function executeKill(pid) {
     if (!box || !state || state.killingPid) return;
     state.killingPid = pid;
@@ -327,6 +436,7 @@ const FileLocks = (() => {
       result: null,
       confirmPid: null,
       killingPid: null,
+      closingWindow: null,
       expandedPids: new Set(),
     };
     box = document.createElement('div');
