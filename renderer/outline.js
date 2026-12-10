@@ -134,20 +134,29 @@ const Outline = (() => {
       d.className = 'ctx-sep';
       menu.appendChild(d);
     };
-    const json=h.key?.startsWith('json:');
-    mk(json?'📋 复制此项 JSON':'📋 复制本章节（含子章节）', () => copySection(i,'full'));
-    if(!json)mk('📋 只复制本节正文',()=>copySection(i,'body'));
-    mk(json?'📋 复制字段文本':'📋 复制标题文本',()=>copySection(i,'title'));
-    if(!json||h.fold&&h.fold.to>h.fold.from){
-      sep();
-      mk('▾ 折叠本级（Ctrl+NumPad −）',()=>foldItem(i,true,false));
-      mk('▸ 展开本级（Ctrl+NumPad +）',()=>foldItem(i,false,false));
-      mk('▾ 折叠本级及内部（Ctrl+Alt+NumPad −）',()=>foldItem(i,true,true));
-      mk('▸ 展开本级及内部（Ctrl+Alt+NumPad +）',()=>foldItem(i,false,true));
+    const json = h.key?.startsWith('json:');
+    const docx = h.key?.startsWith('docx:');
+    if (docx) {
+      mk('📋 复制标题文本', () => copySection(i, 'title'));
+      if (hasKids) {
+        sep();
+        mk(isCol ? '▸ 大纲列表：展开子级' : '▾ 大纲列表：折叠子级', () => toggleCollapse(i));
+      }
+    } else {
+      mk(json?'📋 复制此项 JSON':'📋 复制本章节（含子章节）', () => copySection(i,'full'));
+      if(!json)mk('📋 只复制本节正文',()=>copySection(i,'body'));
+      mk(json?'📋 复制字段文本':'📋 复制标题文本',()=>copySection(i,'title'));
+      if(!json||h.fold&&h.fold.to>h.fold.from){
+        sep();
+        mk('▾ 折叠本级（Ctrl+NumPad −）',()=>foldItem(i,true,false));
+        mk('▸ 展开本级（Ctrl+NumPad +）',()=>foldItem(i,false,false));
+        mk('▾ 折叠本级及内部（Ctrl+Alt+NumPad −）',()=>foldItem(i,true,true));
+        mk('▸ 展开本级及内部（Ctrl+Alt+NumPad +）',()=>foldItem(i,false,true));
+      }
+      if(hasKids||!json)sep();
+      if(hasKids)mk(isCol?'▸ 大纲列表：展开子级':'▾ 大纲列表：折叠子级',()=>toggleCollapse(i));
+      if(!json){mk('⇥ 在编辑器中折叠到此层级（H'+h.level+'）',()=>applyFold(h.level));mk('⇤ 展开编辑器中全部标题节',()=>applyFold(0));}
     }
-    if(hasKids||!json)sep();
-    if(hasKids)mk(isCol?'▸ 大纲列表：展开子级':'▾ 大纲列表：折叠子级',()=>toggleCollapse(i));
-    if(!json){mk('⇥ 在编辑器中折叠到此层级（H'+h.level+'）',()=>applyFold(h.level));mk('⇤ 展开编辑器中全部标题节',()=>applyFold(0));}
     menu.classList.remove('hidden');
     const w = menu.offsetWidth, hh = menu.offsetHeight;
     menu.style.left = Math.min(e.clientX, Math.max(0, window.innerWidth - w - 8)) + 'px';
@@ -390,7 +399,7 @@ const Outline = (() => {
         r.classList.toggle('ol-hidden', isHidden(i));
         const txt = r.querySelector('.ol-text');
         if (txt && txt.querySelector('mark.ol-hl') && headings[i]) {
-          txt.innerHTML = formatOutlineText(headings[i].text, !headings[i].key?.startsWith('json:'), '');
+          txt.innerHTML = formatOutlineText(headings[i].text, !headings[i].key?.startsWith('json:') && !headings[i].key?.startsWith('docx:'), '');
         }
       });
       if (headings.length) setHeaderMeta(String(headings.length), true);
@@ -414,7 +423,7 @@ const Outline = (() => {
       r.classList.toggle('ol-hidden', !hit);
       if (hit && headings[i]) {
         const txt = r.querySelector('.ol-text');
-        if (txt) txt.innerHTML = formatOutlineText(headings[i].text, !headings[i].key?.startsWith('json:'), qRaw);
+        if (txt) txt.innerHTML = formatOutlineText(headings[i].text, !headings[i].key?.startsWith('json:') && !headings[i].key?.startsWith('docx:'), qRaw);
       }
     });
     setHeaderMeta(directHits + '/' + headings.length, true);
@@ -466,7 +475,7 @@ const Outline = (() => {
     d.className = 'git-empty sb-empty';
     const ic = '<svg class="ic sb-empty-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.8 4.2h10.4M2.8 8h10.4M2.8 11.8h6.4"/></svg>';
     const title = '<div class="sb-empty-title"></div>';
-    const sub = '<div class="sb-empty-sub">支持 Markdown 标题与 JSON 层级结构</div>';
+    const sub = '<div class="sb-empty-sub">支持 Markdown、Word (.docx) 与 JSON 结构</div>';
     d.innerHTML = ic + title + sub;
     d.querySelector('.sb-empty-title').textContent = msg;
     el.appendChild(d);
@@ -487,22 +496,30 @@ const Outline = (() => {
     const readerTitle=document.querySelector('#panel-outline .panel-title');if(readerTitle?.firstChild?.nodeType===3)readerTitle.firstChild.textContent='大纲';
     loadCollapsed();
     const filter = mountFilter();
-    const isMd = tab && /\.(md|markdown)$/i.test(tab.name || ''),isJson=tab&&/\.json$/i.test(tab.name||'');
-    if (!isMd&&!isJson) {
+    const isMd = tab && /\.(md|markdown)$/i.test(tab.name || ''), isJson = tab && /\.json$/i.test(tab.name || ''), isDocx = tab && /\.docx$/i.test(tab.name || '');
+    if (!isMd && !isJson && !isDocx) {
       selIdx = -1; selKey = '';
       setHeaderMeta('', false);
       filter?.setAttribute('hidden','');
-      renderEmpty(tab ? '当前文件没有大纲' : '打开 Markdown 或 JSON 文件查看大纲');
+      renderEmpty(tab ? '当前文件没有大纲' : '打开 Markdown、Word 或 JSON 文件查看大纲');
       return;
     }
-    headings = isJson?(window.CodeEditor?.parseJsonOutline(tab.content)||[]):parse(tab.content);
+    let docxLoading = false;
+    if (isDocx) {
+      const views = [...document.querySelectorAll('.office-view.office-docx')];
+      const match = views.find(v => v.dataset.docxPath === (tab.path || '')) || views.find(v => v.closest('#viewer')) || views[0];
+      docxLoading = !!(match && match.querySelector('.office-status:not(.office-err)'));
+      headings = Array.isArray(match?._docxHeadings) ? match._docxHeadings.slice() : [];
+    } else {
+      headings = isJson ? (window.CodeEditor?.parseJsonOutline(tab.content) || []) : parse(tab.content);
+    }
     if(isJson&&ownsDocument()&&Viewer.cm?.__tab===tab)readEditorFolds(Viewer.cm.view);
     if (!headings.length) {
       selIdx = -1; selKey = '';
       setFilter('');
       setHeaderMeta('', false);
       filter?.setAttribute('hidden','');
-      renderEmpty(isJson?'未找到可识别的 JSON 结构':'未找到标题');
+      renderEmpty(docxLoading ? '正在解析文档目录…' : isJson ? '未找到可识别的 JSON 结构' : '未找到标题');
       return;
     }
     setHeaderMeta(String(headings.length), true);
@@ -530,7 +547,9 @@ const Outline = (() => {
       row.className = 'outline-item ol-lv-' + Math.min(Math.max(1, h.level || 1), 3) + (toggleable ? ' ol-branch' : '');
       row.style.setProperty('--outline-depth', String(depth));
       if (!isJson && h.level) row.dataset.olLevel = 'H' + h.level;
-      row.title = h.text + '\n右键：复制 / 折叠本级或本级及内部 · 双击：'+(leafFold(i)?'折叠/展开本级':'大纲列表折叠展开');
+      row.title = isDocx
+        ? (h.text + '\n点击跳转 · 右键：复制标题' + (toggleable ? ' · 双击：折叠/展开子级' : ''))
+        : (h.text + '\n右键：复制 / 折叠本级或本级及内部 · 双击：'+(leafFold(i)?'折叠/展开本级':'大纲列表折叠展开'));
       row.dataset.idx = String(i);
       row.id = 'outline-heading-' + i;
       row.setAttribute('role', 'treeitem');
@@ -549,7 +568,7 @@ const Outline = (() => {
       }
       const txt = document.createElement('span');
       txt.className = 'ol-text';
-      txt.innerHTML = formatOutlineText(h.text, !isJson, qRaw);
+      txt.innerHTML = formatOutlineText(h.text, isMd, qRaw);
 
       row.appendChild(arrow);
       row.appendChild(txt);
@@ -593,12 +612,24 @@ const Outline = (() => {
     refresh(Viewer.activeTab);
   }
 
+  function jumpDocxHeading(h) {
+    const target = h?.docxEl;
+    if (!target || !target.isConnected) return false;
+    target.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    target.classList.remove('docx-jump-flash');
+    void target.offsetWidth;
+    target.classList.add('docx-jump-flash');
+    setTimeout(() => target.classList.remove('docx-jump-flash'), 900);
+    return true;
+  }
+
   // 点击大纲项 → 按当前模式定位标题
-  // live/source：CM 编辑器跳行；preview：滚动渲染标题；split：滚动预览面板里的标题
+  // live/source：CM 编辑器跳行；preview：滚动渲染标题；split：滚动预览面板里的标题；docx：滚动到对应 Word 标题
   function jump(i) {
     const tab = Viewer.activeTab;
     const h = headings[i];
     if (!tab || !h || !owner) return;
+    if (h.key?.startsWith('docx:')) { jumpDocxHeading(h); return; }
     Viewer.navigateTo({...owner,line:h.line,headingIndex:i,...(h.key?{offset:h.from}:{})});
   }
 
@@ -678,7 +709,7 @@ const Outline = (() => {
   return {
     refresh, parse, copySection, sectionText, setAllCollapsed, foldItem, foldAll, setSync, syncFromEditor, controlFold, controlState, followCursor,
     async controlExpand(index,value){if(index==null){if(syncActive())controlFold(null,value,'all');else setAllCollapsed(!value);return;}if(!headings[index])throw Error('章节不存在');if(isJson()&&!canToggle(index))throw Object.assign(Error('此项没有可折叠的内部内容'),{code:'OUTLINE_NOT_FOLDABLE'});if(syncActive()||leafFold(index)){controlFold(index,value);return;}const k=hKey(headings[index]);if(value)collapsed.delete(k);else collapsed.add(k);saveCollapsed();await refresh(Viewer.activeTab);},
-    async controlJump(index){const h=headings[index];if(!h||!owner)return {ok:false,error:'章节已失效'};for(let k=index-1,lv=h.level;k>=0;k--)if(headings[k].level<lv){collapsed.delete(hKey(headings[k]));lv=headings[k].level;}saveCollapsed();await refresh(Viewer.activeTab);select(index);return await Viewer.navigateTo({...owner,line:h.line,headingIndex:index,...(h.key?{offset:h.from}:{})});},
+    async controlJump(index){const h=headings[index];if(!h||!owner)return {ok:false,error:'章节已失效'};for(let k=index-1,lv=h.level;k>=0;k--)if(headings[k].level<lv){collapsed.delete(hKey(headings[k]));lv=headings[k].level;}saveCollapsed();await refresh(Viewer.activeTab);select(index);if(h.key?.startsWith('docx:'))return {ok:jumpDocxHeading(h)};return await Viewer.navigateTo({...owner,line:h.line,headingIndex:index,...(h.key?{offset:h.from}:{})});},
     get headings() { return headings; },
   };
 })();

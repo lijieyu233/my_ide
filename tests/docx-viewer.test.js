@@ -4,27 +4,40 @@ const assert = require('assert/strict');
 const { JSDOM } = require('jsdom');
 
 const pluginSrc = fs.readFileSync(path.join(__dirname, '../renderer/plugin-loader.js'), 'utf8');
+const outlineSrc = fs.readFileSync(path.join(__dirname, '../renderer/outline.js'), 'utf8');
 const idx = pluginSrc.indexOf('// ---------- Office 预览（docx / xlsx / pptx，只读）----------');
 const end = pluginSrc.indexOf('// Excel（.xlsx）');
 const docxSrc = pluginSrc.slice(idx, end);
 
 (async () => {
-  const dom = new JSDOM('<!doctype html><html><body><div id="viewer"></div></body></html>', {
-    runScripts: 'outside-only',
-    pretendToBeVisual: true,
-    url: 'http://docx-viewer.test',
-  });
+  const dom = new JSDOM(
+    '<!doctype html><html><body>' +
+      '<div id="panel-outline"><div class="panel-title">大纲</div><div id="outline"></div></div>' +
+      '<div id="ctx-menu" class="hidden"></div>' +
+      '<div id="viewer"></div>' +
+    '</body></html>',
+    {
+      runScripts: 'outside-only',
+      pretendToBeVisual: true,
+      url: 'http://docx-viewer.test',
+    }
+  );
   const w = dom.window;
   const doc = w.document;
   const lightboxCalls = [];
+  const copied = [];
   const renderers = {};
+  const activeTab = { id: 'tab-docx-1', path: 'C:/doc.docx', name: '架构图册.docx', editRevision: 0 };
 
   w.myIDE = { fs: { readBuffer: async () => ({ buffer: new Uint8Array([80, 75, 3, 4]).buffer }) } };
+  w.Viewer = { activeTab, navigateTo() {} };
   w.MI = {
     registerRenderer(exts, fn) { for (const e of exts) renderers[e] = fn; },
     perf: async (_k, fn) => fn(),
     logErr(_k, e) { throw e; },
     showImgLightbox(src, alt) { lightboxCalls.push({ src, alt }); },
+    copyText(t) { copied.push(t); },
+    toast() {},
   };
   w.docxPreview = {
     async renderAsync(_buf, body) {
@@ -43,8 +56,9 @@ const docxSrc = pluginSrc.slice(idx, end);
   };
 
   try {
+    w.eval(outlineSrc);
     w.eval(docxSrc);
-    const wrap = renderers.docx({ path: 'C:/doc.docx', name: '架构图册.docx' });
+    const wrap = renderers.docx({ path: activeTab.path, name: activeTab.name });
     doc.getElementById('viewer').appendChild(wrap);
     Object.defineProperty(wrap, 'clientWidth', { configurable: true, value: 960 });
     const res = await wrap.previewReady;
@@ -95,17 +109,29 @@ const docxSrc = pluginSrc.slice(idx, end);
     assert.equal(wrap.dataset.docxTheme, 'dark');
     assert.equal(w.localStorage.getItem('myide-docx-theme'), 'dark');
 
-    // 5) 文档目录浮层提取与点击关闭
-    const tocBtn = wrap.querySelector('.docx-toc-btn');
-    assert(tocBtn, '含标题的文档应显示目录入口');
-    tocBtn.click();
-    const items = [...wrap.querySelectorAll('.docx-toc-item')];
-    assert.equal(items.length, 2);
-    assert.equal(items[0].textContent, '1. 系统架构拓扑图');
-    items[0].click();
-    assert.equal(wrap.querySelector('.docx-toc-pop'), null, '点击目录跳转后应关闭浮层');
+    // 5) 顶栏不再放独立目录弹窗，目录统一接入左侧大纲面板并支持跳转/折叠/复制标题
+    assert.equal(wrap.querySelector('.docx-toc-btn'), null, '顶栏不应保留独立目录按钮');
+    const olItems = [...doc.querySelectorAll('#outline .outline-item')];
+    assert.equal(olItems.length, 2, '左侧大纲应自动呈现 2 个 Word 标题');
+    assert.equal(olItems[0].querySelector('.ol-text').textContent, '1. 系统架构拓扑图');
+    assert.equal(olItems[1].querySelector('.ol-text').textContent, '1.1 核心能力');
+    assert.equal(olItems[0].getAttribute('aria-level'), '1');
+    assert.equal(olItems[1].getAttribute('aria-level'), '2');
 
-    console.log('docx 查看器增强测试：全部 5 组通过');
+    let scrolledTo = null;
+    wrap.querySelector('.docx_2').scrollIntoView = (opts) => { scrolledTo = opts; };
+    olItems[1].click();
+    assert(scrolledTo && scrolledTo.block === 'start', '点击左侧大纲项应滚动定位到对应 Word 标题');
+    assert(wrap.querySelector('.docx_2').classList.contains('docx-jump-flash'), '跳转目标应有高亮提示');
+
+    // 右键大纲项复制标题
+    olItems[0].dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }));
+    const copyItem = [...doc.querySelectorAll('#ctx-menu .ctx-item')].find(el => el.textContent.includes('复制标题'));
+    assert(copyItem, 'docx 大纲右键应提供复制标题');
+    copyItem.click();
+    assert.deepEqual(copied, ['1. 系统架构拓扑图']);
+
+    console.log('docx 查看器与左侧大纲联动测试：全部 5 组通过');
   } finally {
     w.close();
   }

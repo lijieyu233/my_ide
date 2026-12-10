@@ -1785,15 +1785,15 @@ function mountDocxToolbar(wrap, body, meta) {
   bar.setAttribute('aria-label', 'Word 文档查看控制');
 
   const headings = extractDocxHeadings(body);
-  const tocBtnHtml = headings.length
-    ? `<button type="button" class="docx-tb-btn docx-toc-btn" aria-haspopup="menu" aria-expanded="false" title="文档目录跳转"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10M3 8h7M3 12h9"/></svg><span>目录</span><span class="docx-toc-badge">${headings.length}</span></button>`
-    : '';
+  wrap._docxHeadings = headings.map((h, idx) => {
+    h.el.classList.add('docx-heading-anchor');
+    return { level: h.level, text: h.text, line: idx + 1, key: 'docx:' + idx + ':' + h.text, docxEl: h.el };
+  });
   const metaParts = [meta.pageCount + ' 页'];
   if (meta.imageCount > 0) metaParts.push(meta.imageCount + ' 张图');
 
   bar.innerHTML =
     `<div class="docx-tb-left">` +
-      tocBtnHtml +
       `<span class="docx-page-meta">${metaParts.join(' · ')}</span>` +
     `</div>` +
     `<div class="docx-tb-right">` +
@@ -1894,9 +1894,27 @@ function mountDocxToolbar(wrap, body, meta) {
     else if (e.key === '-') { e.preventDefault(); e.stopPropagation(); applyZoom(curScale - DOCX_ZOOM_STEP, { mode: 'manual' }); }
     else if (e.key === '0') { e.preventDefault(); e.stopPropagation(); applyZoom(1, { mode: 'manual' }); }
   };
+  // 滚动时同步高亮左侧大纲当前所在章节
+  let scrollRaf = 0;
+  const onScroll = () => {
+    if (scrollRaf || !wrap._docxHeadings?.length) return;
+    scrollRaf = requestAnimationFrame(() => {
+      scrollRaf = 0;
+      if (!wrap.isConnected) return;
+      const topEdge = wrap.getBoundingClientRect().top + 68;
+      let activeLine = 1;
+      for (const h of wrap._docxHeadings) {
+        const r = h.docxEl?.getBoundingClientRect?.();
+        if (r && r.top <= topEdge) activeLine = h.line;
+        else if (r && r.top > topEdge) break;
+      }
+      window.Outline?.followCursor?.(activeLine);
+    });
+  };
   if (wrap._docxCleanup) wrap._docxCleanup();
   wrap.addEventListener('wheel', onWheel, { passive: false });
   wrap.addEventListener('keydown', onKeydown);
+  wrap.addEventListener('scroll', onScroll, { passive: true });
 
   let ro = null;
   if (typeof ResizeObserver === 'function') {
@@ -1907,51 +1925,11 @@ function mountDocxToolbar(wrap, body, meta) {
     ro.observe(wrap);
   }
 
-  // 目录浮层跳转
-  let tocPop = null, tocOutside = null;
-  const tocBtn = bar.querySelector('.docx-toc-btn');
-  const closeToc = () => {
-    tocPop?.remove();
-    tocPop = null;
-    if (tocOutside) { document.removeEventListener('pointerdown', tocOutside); tocOutside = null; }
-    tocBtn?.setAttribute('aria-expanded', 'false');
-    tocBtn?.classList.remove('is-active');
-  };
-  if (tocBtn) {
-    tocBtn.onclick = (e) => {
-      e.stopPropagation();
-      if (tocPop) { closeToc(); return; }
-      const pop = document.createElement('div');
-      pop.className = 'docx-toc-pop';
-      pop.setAttribute('role', 'menu');
-      for (const h of headings) {
-        const item = document.createElement('button');
-        item.type = 'button';
-        item.className = 'docx-toc-item docx-toc-lv' + Math.min(3, h.level);
-        item.setAttribute('role', 'menuitem');
-        item.textContent = h.text;
-        item.title = h.text;
-        item.onclick = () => {
-          closeToc();
-          h.el.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
-          h.el.classList.add('docx-jump-flash');
-          setTimeout(() => h.el.classList.remove('docx-jump-flash'), 900);
-        };
-        pop.appendChild(item);
-      }
-      bar.appendChild(pop);
-      tocPop = pop;
-      tocBtn.setAttribute('aria-expanded', 'true');
-      tocBtn.classList.add('is-active');
-      tocOutside = (ev) => { if (!pop.contains(ev.target) && !tocBtn.contains(ev.target)) closeToc(); };
-      document.addEventListener('pointerdown', tocOutside);
-    };
-  }
-
   wrap._docxCleanup = () => {
-    closeToc();
+    if (scrollRaf) { cancelAnimationFrame(scrollRaf); scrollRaf = 0; }
     wrap.removeEventListener('wheel', onWheel);
     wrap.removeEventListener('keydown', onKeydown);
+    wrap.removeEventListener('scroll', onScroll);
     ro?.disconnect();
   };
 }
@@ -1959,6 +1937,7 @@ function mountDocxToolbar(wrap, body, meta) {
 MI.registerRenderer(['docx'], ({ path, name, buffer }) => {
   const { wrap, status } = officeShell('docx');
   wrap.tabIndex = -1;
+  wrap.dataset.docxPath = path || '';
   const run = async () => {
     await Promise.resolve();
     status.className = 'office-status';
@@ -1984,6 +1963,9 @@ MI.registerRenderer(['docx'], ({ path, name, buffer }) => {
       status.remove();
       const meta = polishDocxDom(body, name);
       mountDocxToolbar(wrap, body, meta);
+      if (window.Outline?.refresh && window.Viewer?.activeTab?.path === path) {
+        window.Outline.refresh(window.Viewer.activeTab);
+      }
       return {ok:true};
     } catch (e) {
       MI.logErr('office.docx', e);

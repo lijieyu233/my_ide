@@ -2060,15 +2060,6 @@ body.theme-light-family .svg-fs-card {
 }
 .docx-tb-btn svg.ic,
 .docx-tb-icon svg.ic { width: 13px; height: 13px; flex: none; }
-.docx-toc-badge {
-  font-size: 10px; line-height: 1; padding: 1.5px 5px; border-radius: 99px;
-  background: color-mix(in srgb, var(--text) 9%, transparent);
-  color: var(--text-dim); font-variant-numeric: tabular-nums;
-}
-.docx-tb-btn.is-active .docx-toc-badge {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
-  color: var(--accent);
-}
 .docx-zoom-group {
   display: inline-flex; align-items: center; gap: 1px; padding: 1px;
   border-radius: 7px;
@@ -2082,25 +2073,7 @@ body.theme-light-family .svg-fs-card {
   font-variant-numeric: tabular-nums; font-weight: 500; color: var(--text-bright);
 }
 .docx-tb-sep { width: 1px; height: 14px; background: color-mix(in srgb, var(--text) 12%, transparent); margin: 0 2px; }
-.docx-toc-pop {
-  position: absolute; top: calc(100% + 6px); left: 14px; z-index: 20;
-  width: min(320px, calc(100vw - 40px)); max-height: min(62vh, 420px); overflow-y: auto;
-  padding: 6px; border-radius: 10px;
-  background: var(--bg-panel); border: 1px solid var(--ui-line);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, .42);
-  display: flex; flex-direction: column; gap: 2px;
-}
-.docx-toc-item {
-  flex: none; width: 100%; border: 0; border-radius: 6px; padding: 6px 9px; min-height: 28px;
-  background: transparent; color: var(--text); text-align: left;
-  font: inherit; font-size: 12px; line-height: 1.4; cursor: pointer;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  transition: background-color .12s, color .12s;
-}
-.docx-toc-item:hover { background: var(--bg-hover); color: var(--text-bright); }
-.docx-toc-lv1 { font-weight: 600; color: var(--text-bright); }
-.docx-toc-lv2 { padding-left: 18px; }
-.docx-toc-lv3 { padding-left: 30px; font-size: 11.5px; color: var(--text-dim); }
+.docx-heading-anchor { scroll-margin-top: 52px; }
 @keyframes docx-jump-pulse {
   0% { background-color: color-mix(in srgb, var(--accent) 26%, transparent); }
   100% { background-color: transparent; }
