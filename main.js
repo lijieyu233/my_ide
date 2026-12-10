@@ -3020,13 +3020,18 @@ ipcMain.handle('fs:trashCommit',(e,project,plan)=>pathResult(()=>PathJobs.withRa
   const checked=await copyRun(e.sender,'','validateTrash',project,plan),changedPaths=[],uncertainPaths=[];let failure;
   // 系统回收站按「项」走，项数少但每项可能是整个目录，同样要有进度。
   let done=0;const total=checked.targets.length;report({phase:'trash',done,total});
-  for(const p of checked.targets)try{
-    const entry=checked.versions.find(v=>v.path===p),current=await copyRun(e.sender,'','trashPlan',project,[p]);
-    if(JSON.stringify(current.versions[0])!==JSON.stringify(entry)||JSON.stringify(current.projectIdentity)!==JSON.stringify(checked.projectIdentity))throw Object.assign(Error('回收站提交前对象已变化'),{code:'STALE_OPERATION'});
-    // 系统可能移动部分后代后才拒绝；提交一旦开始，编辑器按整个目录核对，不能把拒绝等同零副作用。
-    uncertainPaths.push(p);await shell.trashItem(path.resolve(p));changedPaths.push(p);uncertainPaths.pop();
-    report({phase:'trash',done:++done,total});
-  }catch(e){failure=e;break;}
+  for(let i=0;i<checked.targets.length;i++){
+    const p=checked.targets[i];
+    try{
+      if(i>0){
+        const entry=checked.versions.find(v=>v.path===p),current=await copyRun(e.sender,'','trashPlan',project,[p]);
+        if(JSON.stringify(current.versions[0])!==JSON.stringify(entry)||JSON.stringify(current.projectIdentity)!==JSON.stringify(checked.projectIdentity))throw Object.assign(Error('回收站提交前对象已变化'),{code:'STALE_OPERATION'});
+      }
+      // 系统可能移动部分后代后才拒绝；提交一旦开始，编辑器按整个目录核对，不能把拒绝等同零副作用。
+      uncertainPaths.push(p);await shell.trashItem(path.resolve(p));changedPaths.push(p);uncertainPaths.pop();
+      report({phase:'trash',done:++done,total});
+    }catch(e){failure=e;break;}
+  }
   return {ok:!failure,partial:!!failure,changedPaths:[...changedPaths,...uncertainPaths],completedPaths:changedPaths,uncertainPaths,targets:checked.targets,error:failure&&String(failure.message||failure),errorCode:failure?.code|| (failure?'TRASH_FAILED':undefined)};
 })));
 ipcMain.handle('fs:copyList',(e,project)=>pathResult(()=>copySerial(async()=>({ok:true,...(await copyRun(e.sender,'','listOverview',project))}))));
@@ -3144,16 +3149,35 @@ let dirWatcher = null;
 let dirWatchTimer = null;
 ipcMain.handle('fs:watch', (_e, rootPath) => {
   if (dirWatcher) { try { dirWatcher.close(); } catch {} dirWatcher = null; }
+  clearTimeout(dirWatchTimer);
   if (!rootPath || !fs.existsSync(rootPath)) return false;
   try {
-    // Windows/macOS 支持递归监听；事件防抖聚合后通知渲染进程
+    // Windows/macOS 支持递归监听；事件防抖聚合后携带受影响父目录列表通知渲染进程，避免整棵展开树全量失效重读
     const WATCH_IGNORE = new Set(['.git', 'node_modules', '.obsidian', '.next', '.nuxt', '.cache', '.pytest_cache', '__pycache__', '.turbo']);
+    let dirtyDirs = new Set();
+    let fullRefresh = false;
     dirWatcher = fs.watch(rootPath, { recursive: true }, (_evt, filename) => {
-      const segs = String(filename || '').replace(/\\/g, '/').split('/');
-      if (segs.some((s) => WATCH_IGNORE.has(s))) return; // git / 缓存 / 编辑器内部噪声不刷树和 Git
+      if (!filename) {
+        fullRefresh = true;
+      } else {
+        const clean = String(filename).replace(/\\/g, '/');
+        const segs = clean.split('/');
+        if (segs.some((s) => WATCH_IGNORE.has(s))) return; // git / 缓存 / 编辑器内部噪声不刷树和 Git
+        if (!fullRefresh) {
+          const full = path.join(rootPath, String(filename));
+          dirtyDirs.add(path.dirname(full));
+          dirtyDirs.add(full); // 若变更项本身是目录（改名/删空/新建），其自身缓存也要清
+          if (dirtyDirs.size > 64) fullRefresh = true;
+        }
+      }
       clearTimeout(dirWatchTimer);
       dirWatchTimer = setTimeout(() => {
-        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('fs:changed', { root: rootPath });
+        const dirs = fullRefresh ? null : [...dirtyDirs];
+        dirtyDirs = new Set();
+        fullRefresh = false;
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('fs:changed', dirs ? { root: rootPath, dirs } : { root: rootPath });
+        }
       }, 300);
     });
     dirWatcher.on('error', () => {});
@@ -3254,103 +3278,38 @@ ipcMain.handle('clip:pasteImageTo', (event, target) => {
   } catch (e) { return { ok: false, error: String(e.message || e) }; }
 });
 
-// 文件复制：写系统剪贴板双轨
-// 1) Electron 同步写 text + FileNameW（应用内直读快路径，立即生效）
-// 2) PowerShell .NET DataObject 异步覆盖写标准格式（SetFileDropList 自动写 FileDrop(CF_HDROP) + FileNameW + FileName）
-//    —— 资源管理器/桌面粘贴只认标准 CF_HDROP；Electron writeBuffer 走 RegisterClipboardFormat 是同名自定义格式，
-//       写不进标准 CF_HDROP（与读取端读不出是同一根因）→ 只能借 PowerShell。
-//    fire-and-forget：失败静默（Electron 兜底写入已在，应用内不受影响）
+// 文件复制：Windows 走原生 Win32 CF_HDROP（一次 OpenClipboard 原子写齐标准 CF_HDROP + Text + FileNameW + Preferred DropEffect + MyIDE_CopyMark，耗时 <1ms）；
+// 非 Windows 或原生打开剪贴板失败时回退 Electron clipboard 写入。
+const ClipboardWin = require('./src/main/files/clipboard-win');
 let lastOwnCopy = null; // 本应用最近一次写入的文件列表（区分"应用内复制"与"外部复制"）
 let lastOwnMark = null; // 配套私有剪贴板标记（外部复制清空剪贴板后失效，防快路径误命中）
-function psWriteFileClipboard(arr, move) {
-  const q = (s) => "'" + String(s).replace(/'/g, "''") + "'";
-  const list = arr.map(q).join(',');
-  const script = [
-    'Add-Type -AssemblyName System.Windows.Forms',
-    '$sc = New-Object System.Collections.Specialized.StringCollection',
-    `$sc.AddRange([string[]]@(${list}))`,
-    '$do = New-Object System.Windows.Forms.DataObject',
-    '$do.SetFileDropList($sc)',
-    // Preferred DropEffect：剪切(2=Move)时外部资源管理器粘贴执行移动而非复制；
-    // 复制则不写该格式（shell 默认按复制处理）
-    ...(move ? [
-      '$ms = New-Object System.IO.MemoryStream',
-      '[void]$ms.Write([BitConverter]::GetBytes([Int32]2), 0, 4)',
-      '[void]$ms.Seek(0, [System.IO.SeekOrigin]::Begin)',
-      "[void]$do.SetData('Preferred DropEffect', $ms)",
-    ] : []),
-    `$do.SetText([string]::Join([char]10, @(${list})))`,
-    '[System.Windows.Forms.Clipboard]::SetDataObject($do, $true)',
-  ].join('; ');
-  const b64 = Buffer.from(script, 'utf16le').toString('base64');
-  // 超时给足 8s：Add-Type 冷加载 System.Windows.Forms 在慢盘/杀软环境下常超 1.5s，
-  // 之前 1.5s 把进程杀掉 → 标准 CF_HDROP 从未写入 → 外部应用（只认标准格式）粘贴无效。
-  // fire-and-forget 不阻塞主进程；失败自动重试一次（首次冷加载、二次命中 .NET 程序集缓存）
-  const run = (cb) => {
-    try {
-      exec(`powershell.exe -NoProfile -STA -EncodedCommand ${b64}`,
-        { encoding: 'utf8', timeout: 8000, windowsHide: true }, cb);
-    } catch { if (cb) cb(new Error('spawn')); }
-  };
-  run((err) => { if (err) run(() => {}); });
-}
 ipcMain.handle('clip:copyFiles', (_e, paths, move) => {
   const arr = (Array.isArray(paths) ? paths : [paths]).filter(Boolean);
   if (!arr.length) return false;
   lastOwnCopy = arr.slice();
   lastOwnMark = String(Date.now());
+  if (process.platform === 'win32') {
+    const wroteNative = ClipboardWin.writeFileDropList(arr, {
+      move: !!move,
+      mark: lastOwnMark,
+      text: arr.join('\n'),
+    });
+    if (wroteNative) return true;
+  }
   try { clipboard.writeText(arr.join('\n')); } catch {}
   try {
     clipboard.writeBuffer('FileNameW', Buffer.from(arr.join('\0') + '\0', 'utf16le'));
-    // 私有标记（应用内复制会话识别）：外部程序复制会清空重写剪贴板 → 标记消失。
-    // 没有它，残留的 lastOwnCopy 会与外部复制后 shell 写的单文件 FileNameW 撞车，
-    // 误命中快路径导致"外部复制多文件，粘贴只得第一个"
     clipboard.writeBuffer('MyIDE_CopyMark', Buffer.from(lastOwnMark, 'utf8'));
   } catch {}
-  if (process.platform === 'win32') psWriteFileClipboard(arr, move);
   return true;
 });
-// PowerShell 读 CF_HDROP 完整列表（资源管理器复制的标准格式）
-// 背景：Electron readBuffer('CF_HDROP') 走 RegisterClipboardFormat 注册的是自定义格式，
-// 与标准 CF_HDROP(15) 不是同一个 → 恒读空；而 shell 写的 FileNameW 兼容格式只含第一个文件。
-// 外部复制的完整多文件列表只能读标准 CF_HDROP（FileDropList）。
-// 注意：不能用 Get-Clipboard -Format FileDropList cmdlet —— 实测部分环境下它静默返回空
-// （剪贴板明明含 FileDropList、.NET 原生 API 可正常读回），导致外部多文件粘贴被截断成
-// FileNameW 兜底的第一个文件。改用原生 [Clipboard]::GetDataObject().GetFileDropList()。
-// -STA 必需（剪贴板 API 要求 STA 线程）；exec + timeout + windowsHide：异常环境绝不阻塞主进程。
-function psReadFileDropList() {
-  return new Promise((resolve) => {
-    const script = [
-      'Add-Type -AssemblyName System.Windows.Forms',
-      '[Console]::OutputEncoding=[Text.Encoding]::UTF8',
-      '$d = [System.Windows.Forms.Clipboard]::GetDataObject()',
-      'if ($d -and $d.ContainsFileDropList()) { $d.GetFileDropList() -join [char]10 }',
-    ].join('; ');
-    const b64 = Buffer.from(script, 'utf16le').toString('base64');
-    try {
-      exec(`powershell.exe -NoProfile -STA -EncodedCommand ${b64}`,
-        { encoding: 'utf8', timeout: 3000, windowsHide: true }, (err, stdout) => {
-          if (err || !stdout) return resolve([]);
-          const list = String(stdout).trim().split('\n')
-            .map((s) => s.trim())
-            .filter((s) => s && fs.existsSync(s));
-          resolve(list);
-        });
-    } catch { resolve([]); }
-  });
-}
 
-let isClipboardFormatAvailable;
 function hasWindowsFileDrop() {
-  try {
-    isClipboardFormatAvailable ||= require('koffi').load('user32.dll')
-      .func('__stdcall', 'IsClipboardFormatAvailable', 'int', ['uint32_t']);
-    return isClipboardFormatAvailable(15) !== 0; // CF_HDROP
-  } catch { return true; } // 原生探测不可用时仍尝试读取完整文件列表。
+  return process.platform === 'win32' && ClipboardWin.hasFileDrop();
 }
 
 // 读取系统剪贴板中的文件路径（多文件）
-// 顺序：应用内复制直读 → PowerShell 完整 CF_HDROP → CF_HDROP 原始解析（防御）→ FileNameW（外部时仅第一个，兜底）→ 文本按行拆
+// 顺序：应用内复制直读 → 原生 Win32 CF_HDROP（<5ms，支持资源管理器多文件）→ CF_HDROP 原始解析（防御）→ 文本按行拆 → FileNameW 兜底
 ipcMain.handle('clip:getFiles', async () => {
   const readFileNameW = () => {
     try {
@@ -3365,28 +3324,29 @@ ipcMain.handle('clip:getFiles', async () => {
     return [];
   };
   // 0) 应用内复制会话判定：私有标记仍在剪贴板（外部复制会清空重写剪贴板 → 标记消失）。
-  //    只有标记在，快路径才可信；否则按外部剪贴板处理。
+  //    注意 Win32 GlobalSize 会按对齐补零，读取后剔除尾部 \0。
   let isOwnSession = false;
   if (lastOwnCopy && lastOwnMark) {
     try {
-      isOwnSession = clipboard.readBuffer('MyIDE_CopyMark').toString('utf8') === lastOwnMark;
+      const rawMark = clipboard.readBuffer('MyIDE_CopyMark').toString('utf8').replace(/\0+$/, '');
+      isOwnSession = rawMark === lastOwnMark;
     } catch {}
   }
-  // 1) 应用内复制：FileNameW 读回与最近写入一致 → 免 PowerShell 直接返回（完整列表）
-  const own = readFileNameW();
-  if (isOwnSession && own.length && JSON.stringify(own) === JSON.stringify(lastOwnCopy)) return own;
-  // 1.5) 应用内复制（PowerShell 写入路径）：FileNameW 只含第一个文件 → 用文本完整列表比对
-  //      （Electron 兜底写与 PowerShell SetText 都写了完整路径列表文本，此快路径两态皆命中）
-  try {
-    const t = clipboard.readText();
-    if (isOwnSession && t) {
-      const list = t.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-      if (list.length && JSON.stringify(list) === JSON.stringify(lastOwnCopy)) return list;
-    }
-  } catch {}
-  // 2) 只有文件列表才需要启动 PowerShell，普通截图跳过冷加载。
-  if (process.platform === 'win32' && hasWindowsFileDrop()) {
-    const ext = await psReadFileDropList();
+  // 1) 应用内复制快路径：校验文本或 FileNameW 与最近写入一致，直接返回（零磁盘/外部进程开销）
+  if (isOwnSession) {
+    try {
+      const t = clipboard.readText();
+      if (t) {
+        const list = t.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+        if (list.length && JSON.stringify(list) === JSON.stringify(lastOwnCopy)) {
+          return list.filter((s) => fs.existsSync(s));
+        }
+      }
+    } catch {}
+  }
+  // 2) Windows 原生读取标准 CF_HDROP（DragQueryFileW，不启动 PowerShell，支持资源管理器多文件）
+  if (hasWindowsFileDrop()) {
+    const ext = ClipboardWin.readFileDropList().filter((s) => s && fs.existsSync(s));
     if (ext.length) return ext;
   }
   // 3) CF_HDROP 原始解析（防御：未来 Electron 若支持标准格式名）
@@ -3405,8 +3365,7 @@ ipcMain.handle('clip:getFiles', async () => {
       }
     }
   } catch {}
-  // 4) 纯文本按行拆（每行都是存在的路径才算；PowerShell 写入的 FileNameW 仅含第一个文件，
-  //    完整列表在文本里 → 文本优先于 FileNameW，防多文件被截断）
+  // 4) 纯文本按行拆（每行都是存在的路径才算）
   try {
     const t = clipboard.readText();
     if (t) {
@@ -3416,7 +3375,8 @@ ipcMain.handle('clip:getFiles', async () => {
       if (list.length) return list;
     }
   } catch {}
-  // 5) FileNameW（应用内复制在 1) 未命中时：文件可能已被删除；外部复制：仅第一个文件）
+  // 5) FileNameW 兜底
+  const own = readFileNameW();
   if (own.length) return own;
   return [];
 });
@@ -3629,6 +3589,11 @@ app.whenReady().then(async () => {
     { label: 'View', submenu: [{ role: 'toggleDevTools' }, { role: 'resetZoom' }] },
   ]));
   const win = createWindow();
+  // 窗口就绪后异步预热常驻路径 worker 与恢复记录摘要缓存，让首次复制/删除/新建也无冷启动卡顿。
+  if (!SMOKE) {
+    const journalDir = path.join(app.getPath('userData'), 'file-operations');
+    setTimeout(() => { try { PathJobs.warmup(journalDir); } catch {} }, 1500);
+  }
 
   if (SMOKE) {
     const errors = [];

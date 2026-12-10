@@ -66,7 +66,7 @@ function snapshot(file,limit=1024*1024*1024){
 const legacyTransientDirOnly=(legacy,clean)=>clean.hash===EMPTY_HASH&&(!clean.streams||!clean.streams.length)&&Array.isArray(legacy.streams)&&legacy.streams.length>0&&legacy.streams.every(isTransientDriverStream);
 const same=(a,b,dir=false)=>!!a&&!!b&&a.kind===b.kind&&a.identity===b.identity&&(a.hash===b.hash||dir&&(legacyTransientDirOnly(a,b)||legacyTransientDirOnly(b,a)))&&a.attributes===b.attributes&&a.security===b.security&&(dir||a.stamp===b.stamp);
 const contentSame=(a,b)=>a.kind===b.kind&&a.hash===b.hash&&a.bytes===b.bytes;
-function setMetadata(file,meta,protect){const a=api();applySecurity(file,meta.security,protect);retryWin(()=>a.setAttrs(path.toNamespacedPath(file),meta.attributes),'属性恢复失败');
+function setMetadata(file,meta,protect,skipSecurity=false){const a=api();if(!skipSecurity)applySecurity(file,meta.security,protect);retryWin(()=>a.setAttrs(path.toNamespacedPath(file),meta.attributes),'属性恢复失败');
   let h=null;const openRes=withRetry(()=>{h=a.open(path.toNamespacedPath(file),0x100,7,null,3,0x02000000,null);return valid(h)?{ok:true,code:0}:{ok:false,code:a.error()};});
   if(!openRes.ok)throw error('无法恢复时间',openRes.code);
   const time=ms=>{const b=Buffer.alloc(8);b.writeBigUInt64LE(BigInt(Math.round(ms*10000))+116444736000000000n);return b;};
@@ -90,7 +90,9 @@ function clone(source,target,meta,permissionMeta=meta,protect=true){
     retryWin(()=>a.setAttrs(path.toNamespacedPath(target),(meta.attributes&~1)||128),'暂存属性准备失败');
     for(const suffix of ['',...meta.streams]){const fd=fs.openSync(target+suffix,'r+');try{fs.fsyncSync(fd);}finally{fs.closeSync(fd);}}
   }
-  setMetadata(target,{...meta,security:permissionMeta.security},protect);
+  // protect===true 且已在写入前以 protect=true 施加同一 permissionMeta.security，避免重复调用耗时的 SetNamedSecurityInfoW。
+  const wantProtected=protect===undefined?/D:P/.test(permissionMeta.security):!!protect;
+  setMetadata(target,{...meta,security:permissionMeta.security},protect,wantProtected===true);
   const result=snapshot(target);if(!contentSame(meta,result)||result.attributes!==meta.attributes||Math.abs(result.mtime-meta.mtime)>1||Math.abs(result.birth-meta.birth)>1)throw fail('COPY_CORRUPT','原字节或元数据副本不一致，未发布');return result;
   }finally{if(valid(handle))a.close(handle);if(fd!==undefined)fs.closeSync(fd);}
 }

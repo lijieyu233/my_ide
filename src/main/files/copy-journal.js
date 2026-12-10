@@ -5,9 +5,61 @@ const fail=(code,message)=>Object.assign(Error(message),{code});
 const key=p=>process.platform==='win32'?path.resolve(p).toLowerCase():path.resolve(p);
 const inside=(a,b)=>key(a)===key(b)||key(b).startsWith(key(a)+path.sep);
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SETTLED_PHASES=new Set(['complete','undone','prepare-failed']);
+const TRANSITIONAL_STATES=new Set(['publishing','undoing','deleting','restoring']);
+// 按恢复目录隔离的已校验摘要缓存（常驻 worker 进程内共享）。
+// 每次命中前都核对 manifest.json 与 events.jsonl 的 bigint stat（dev/ino/size/mtimeNs/ctimeNs，NTFS 100ns 精度），
+// 任何落盘篡改、截断或替换都会立即失效并重跑完整 SHA-256 校验；commit/undo/clear 仍始终执行非缓存全量 load()。
+const verifiedCache=new Map();
+function cacheFor(rootPath){
+  const k=key(rootPath);
+  let map=verifiedCache.get(k);
+  if(!map){map=new Map();verifiedCache.set(k,map);}
+  return map;
+}
+function fileStatSig(p,optional=false){
+  try{
+    const s=fs.statSync(p,{bigint:true});
+    return `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
+  }catch(e){
+    if(optional&&e.code==='ENOENT')return 'ENOENT';
+    throw e;
+  }
+}
+function isSettledWithoutTemp(m){
+  return !m.truncated&&SETTLED_PHASES.has(m.phase)&&!m.items.some(r=>TRANSITIONAL_STATES.has(r.state));
+}
+const NEEDS_BUDGET_PHASES=new Set(['preparing','prepared','copying','deleting','undoing','restoring','partial','undo-partial','uncertain']);
+function tempCandidatesOf(m){
+  if(isSettledWithoutTemp(m))return [];
+  if(!m.truncated){
+    if(m.kind==='delete'){
+      // -restore.tmp 仅在 undoDelete 阶段创建；准备/删除中断（preparing/prepared/deleting/partial）从未生成过 -restore.tmp
+      const mayHaveRestoreTmp=m.phase==='undo-partial'||m.phase==='restoring'||m.items.some(r=>r.state==='restoring');
+      if(!mayHaveRestoreTmp)return [];
+      return m.items.filter(r=>r.state==='restoring'||m.phase==='undo-partial').map(r=>path.join(path.dirname(r.target),'.myide-copy-'+m.id+'-'+r.index+'-restore.tmp'));
+    }
+    if(m.phase==='preparing'||m.phase==='prepared')return [];
+  }
+  const suffixes=m.kind==='delete'?['-restore.tmp']:['.tmp','-undo.tmp'];
+  return m.items.flatMap(r=>suffixes.map(suffix=>path.join(path.dirname(r.target),'.myide-copy-'+m.id+'-'+r.index+suffix)));
+}
+function buildMeta(m){
+  const pendingStates=m.kind==='delete'?['deleting','deleted','restoring']:['published','undoing','publishing'];
+  const published=m.items.filter(r=>pendingStates.includes(r.state)).length;
+  const remaining=m.items.filter(r=>!['undone','merge','restored'].includes(r.state)).length;
+  return {
+    id:m.id,kind:m.kind,project:m.project,destDir:m.destDir,targets:m.targets,sources:m.sources,
+    createdAt:m.createdAt,reservedBytes:m.reservedBytes,phase:m.phase,truncated:!!m.truncated,
+    published,remaining,tempCandidates:tempCandidatesOf(m),
+    label:(m.kind==='delete'?'删除 ':'')+m.targets.map(p=>path.basename(p)).slice(0,3).join('、'),
+  };
+}
 function createService(root,native=Native,options={}){
   // 预算上限放宽到 1GiB（原 256MiB 遇大素材/跨项目残留极易误拦，见 2026-12-03 实测）
   root=path.resolve(root);const maxBytes=1024*1024*1024,maxCount=50;
+  const cache=cacheFor(root);
+  const invalidateMeta=id=>{cache.delete(id);};
   const fmtMiB=n=>n>=1024*1024?(n/(1024*1024)).toFixed(1)+'MiB':Math.max(1,Math.round(n/1024))+'KiB';
   // 进度上报：只在「每完成一项」和「阶段切换」时调，节流放在这里而不是调用方，
   // 避免 4078 项 × 两轮 = 8000+ 次 IPC。见开发文档-243。
@@ -34,7 +86,7 @@ function createService(root,native=Native,options={}){
   function exists(p){try{fs.lstatSync(p);return true;}catch(e){if(e.code==='ENOENT')return false;throw e;}}
   function check(p,expected,dir=false){const now=observed(p);if(expected?!native.same(expected,now,dir):!!now)throw fail('STALE_OPERATION','复制/恢复对象已经变化：'+path.basename(p));return now;}
   function home(id){if(!uuid.test(String(id)))throw fail('INVALID_OPERATION','无效恢复记录');const folder=path.join(root,id);real(folder,true);return folder;}
-  function append(id,event){const fd=fs.openSync(path.join(home(id),'events.jsonl'),'a');try{const b=Buffer.from(JSON.stringify({event,checksum:digest(event)})+'\n');for(let off=0;off<b.length;){const n=fs.writeSync(fd,b,off,b.length-off,null);if(!n)throw fail('EIO','恢复日志写入未推进');off+=n;}fs.fsyncSync(fd);}finally{fs.closeSync(fd);}}
+  function append(id,event){invalidateMeta(id);const fd=fs.openSync(path.join(home(id),'events.jsonl'),'a');try{const b=Buffer.from(JSON.stringify({event,checksum:digest(event)})+'\n');for(let off=0;off<b.length;){const n=fs.writeSync(fd,b,off,b.length-off,null);if(!n)throw fail('EIO','恢复日志写入未推进');off+=n;}fs.fsyncSync(fd);}finally{fs.closeSync(fd);}}
   function load(id){const folder=home(id),file=path.join(folder,'manifest.json');if(fs.statSync(file).size>32*1024*1024)throw fail('RECOVERY_CORRUPT','恢复记录超限');const m=JSON.parse(fs.readFileSync(file,'utf8'));
     const {checksum,...body}=m;if(digest(body)!==checksum)throw fail('RECOVERY_CORRUPT','恢复清单校验不一致');
     if(m.schema!==1||m.id!==id||!['copy','delete'].includes(m.kind)||!Array.isArray(m.items)||m.items.length>10000||!Number.isFinite(m.reservedBytes)||m.reservedBytes<0||m.reservedBytes>maxBytes||!path.isAbsolute(m.project)||!inside(m.project,m.destDir))throw fail('RECOVERY_CORRUPT','恢复记录不可用');
@@ -45,14 +97,39 @@ function createService(root,native=Native,options={}){
       else if(e.phase)m.phase=e.phase;
     }return m;
   }
+  function loadMeta(id){
+    if(!uuid.test(String(id)))throw fail('INVALID_OPERATION','无效恢复记录');
+    const folder=path.join(root,id);
+    const dirStat=fs.lstatSync(folder);
+    if(dirStat.isSymbolicLink()||!dirStat.isDirectory())throw fail('LINK_PATH','链接或目录别名暂不能安全复制/恢复');
+    const mSig=fileStatSig(path.join(folder,'manifest.json'),false);
+    const eSig=fileStatSig(path.join(folder,'events.jsonl'),true);
+    const hit=cache.get(id);
+    if(hit&&hit.mSig===mSig&&hit.eSig===eSig)return hit.meta;
+    const m=load(id);
+    const meta=buildMeta(m);
+    cache.set(id,{mSig,eSig,meta});
+    return meta;
+  }
+  function summaryFromMeta(meta){
+    const temporaryPaths=meta.tempCandidates.length?meta.tempCandidates.filter(p=>fs.existsSync(p)):[];
+    return {operationId:meta.id,kind:meta.kind,projectRoot:meta.project,targets:meta.targets,createdAt:meta.createdAt,phase:meta.truncated?'uncertain':meta.phase,bytes:meta.reservedBytes,published:meta.published,remaining:meta.remaining,temporaryPaths,label:meta.label,hasChanges:meta.published>0||temporaryPaths.length>0||['copying','deleting','partial','undo-partial'].includes(meta.phase)};
+  }
+  function stillNeedsBudgetSummary(phase,s){
+    if(s.temporaryPaths.length)return true;
+    if(phase==='undo-partial'||phase==='partial'||phase==='uncertain'||s.phase==='uncertain')return true;
+    if(['preparing','prepared','copying','deleting','undoing','restoring'].includes(phase))return true;
+    return false;
+  }
   const ref=(id,i,kind)=>path.join(home(id),i+'.'+kind);
   function stored(id,r,kind){const file=ref(id,r.index,kind),expected=kind==='before'?r.storedBefore:r.storedPayload;const now=native.snapshot(real(file));if(!native.same(expected,now))throw fail('RECOVERY_CORRUPT','恢复副本已改变，未写入目标');return {file,version:now};}
   function event(m,r,data){append(m.id,{row:r.index,state:r.state,...data});Object.assign(r,data);}
   function validateProject(m,project){if(key(project)!==key(m.project))throw fail('PROJECT_CHANGED','恢复记录属于另一项目');real(project,true);real(m.destDir,true);}
-  function summary(m){const pendingStates=m.kind==='delete'?['deleting','deleted','restoring']:['published','undoing','publishing'];const published=m.items.filter(r=>pendingStates.includes(r.state)).length,remaining=m.items.filter(r=>!['undone','merge','restored'].includes(r.state)).length;
-    const temporaryPaths=m.items.flatMap(r=>(m.kind==='delete'?['-restore.tmp']:['.tmp','-undo.tmp']).map(suffix=>path.join(path.dirname(r.target),'.myide-copy-'+m.id+'-'+r.index+suffix))).filter(p=>fs.existsSync(p));
+  function summary(m,opts){const pendingStates=m.kind==='delete'?['deleting','deleted','restoring']:['published','undoing','publishing'];const published=m.items.filter(r=>pendingStates.includes(r.state)).length,remaining=m.items.filter(r=>!['undone','merge','restored'].includes(r.state)).length;
+    const checkTemp=opts?.checkTemp||!isSettledWithoutTemp(m);
+    const temporaryPaths=checkTemp?m.items.flatMap(r=>(m.kind==='delete'?['-restore.tmp']:['.tmp','-undo.tmp']).map(suffix=>path.join(path.dirname(r.target),'.myide-copy-'+m.id+'-'+r.index+suffix))).filter(p=>fs.existsSync(p)):[];
     return {operationId:m.id,kind:m.kind,projectRoot:m.project,targets:m.targets,createdAt:m.createdAt,phase:m.truncated?'uncertain':m.phase,bytes:m.reservedBytes,published,remaining,temporaryPaths,label:(m.kind==='delete'?'删除 ':'')+m.targets.map(p=>path.basename(p)).slice(0,3).join('、'),hasChanges:published>0||temporaryPaths.length>0||['copying','deleting','partial','undo-partial'].includes(m.phase)};}
-  function list(project){if(!fs.existsSync(root))return [];real(root,true);const entries=[];for(const id of fs.readdirSync(root).filter(n=>uuid.test(n))){try{const m=load(id);if(key(m.project)===key(project))entries.push(summary(m));}catch(e){entries.push({operationId:id,phase:'corrupt',label:'不可读取的恢复记录',error:String(e.message||e),projectRoot:project,remaining:1});}}return entries.sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));}
+  function list(project){if(!fs.existsSync(root))return [];real(root,true);const ids=fs.readdirSync(root).filter(n=>uuid.test(n));const present=new Set(ids);for(const k of cache.keys())if(!present.has(k))cache.delete(k);const entries=[];for(const id of ids){try{const meta=loadMeta(id);if(key(meta.project)===key(project))entries.push(summaryFromMeta(meta));}catch(e){entries.push({operationId:id,phase:'corrupt',label:'不可读取的恢复记录',error:String(e.message||e),projectRoot:project,remaining:1});}}return entries.sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));}
   /**
    * 供「恢复文件操作」弹窗使用：返回当前项目记录 + 其它项目仍占用全局预算的未完成记录 + 实时预算占用。
    * 2026-12-03 实测：begin() 跨项目汇总未完成预算，而 list(project) 只看当前项目，
@@ -61,14 +138,16 @@ function createService(root,native=Native,options={}){
   function listOverview(project){
     if(!fs.existsSync(root))return {records:[],otherUnfinished:[],budget:{count:0,maxCount,bytes:0,maxBytes,finishedCount:0,finishedBytes:0}};
     real(root,true);
+    const ids=fs.readdirSync(root).filter(n=>uuid.test(n));
+    const present=new Set(ids);for(const k of cache.keys())if(!present.has(k))cache.delete(k);
     const records=[],otherUnfinished=[];
     let count=0,bytes=0,finishedCount=0,finishedBytes=0;
     const want=project?key(project):null;
-    for(const id of fs.readdirSync(root).filter(n=>uuid.test(n))){
+    for(const id of ids){
       try{
-        const m=load(id),s=summary(m),needs=stillNeedsBudget(m),sameProject=want&&key(m.project)===want;
-        if(needs){count++;bytes+=m.reservedBytes||0;}
-        else{finishedCount++;finishedBytes+=m.reservedBytes||0;}
+        const meta=loadMeta(id),s=summaryFromMeta(meta),needs=stillNeedsBudgetSummary(meta.phase,s),sameProject=want&&key(meta.project)===want;
+        if(needs){count++;bytes+=meta.reservedBytes||0;}
+        else{finishedCount++;finishedBytes+=meta.reservedBytes||0;}
         if(sameProject)records.push(s);
         else if(needs)otherUnfinished.push({...s,otherProject:true});
       }catch(e){
@@ -93,25 +172,22 @@ function createService(root,native=Native,options={}){
    */
   function stillNeedsBudget(m){
     const s=summary(m);
-    // 有暂存项残留 → 必须留着让用户核对，不能当垃圾清掉
-    if(s.temporaryPaths.length)return true;
-    if(m.phase==='undo-partial'||m.phase==='partial'||m.phase==='uncertain')return true;
-    // 这些状态说明操作还没收尾，原字节还有用
-    if(['preparing','prepared','copying','deleting','undoing','restoring'].includes(m.phase))return true;
-    // 已完成 / 已撤销 / 已恢复：不再需要备份
-    return false;
+    return stillNeedsBudgetSummary(m.phase,s);
   }
   function begin(m){
     fs.mkdirSync(root,{recursive:true});real(root,true);
-    const old=fs.readdirSync(root).filter(n=>uuid.test(n));let used=0,count=0,otherCount=0,otherBytes=0;
+    const old=fs.readdirSync(root).filter(n=>uuid.test(n));
+    const present=new Set(old);for(const k of cache.keys())if(!present.has(k))cache.delete(k);
+    let used=0,count=0,otherCount=0,otherBytes=0;
     for(const id of old){
-      let loaded;
-      try{loaded=load(id);}catch{throw fail('RECOVERY_CORRUPT','已有恢复记录不可读取，请先导出或处理');}
+      let meta;
+      try{meta=loadMeta(id);}catch{throw fail('RECOVERY_CORRUPT','已有恢复记录不可读取，请先导出或处理');}
       // 已完成的记录不计入预算，也不计入条数上限 —— 它们只是「撤销历史」，
-      // 和「还能不能开始新操作」无关。
-      if(!stillNeedsBudget(loaded))continue;
-      used+=loaded.reservedBytes;count++;
-      if(key(loaded.project)!==key(m.project)){otherCount++;otherBytes+=loaded.reservedBytes;}
+      // 和「还能不能开始新操作」无关。若阶段本身已明确属于未完成，直接计入，免去多余磁盘探测。
+      const needs=meta.truncated||NEEDS_BUDGET_PHASES.has(meta.phase)||(meta.tempCandidates.length>0&&meta.tempCandidates.some(p=>fs.existsSync(p)));
+      if(!needs)continue;
+      used+=meta.reservedBytes;count++;
+      if(key(meta.project)!==key(m.project)){otherCount++;otherBytes+=meta.reservedBytes;}
     }
     if(count>=maxCount||used+m.reservedBytes>maxBytes){
       const otherHint=otherCount?`（含其它项目 ${otherCount} 条 / ${fmtMiB(otherBytes)}）`:'';
@@ -119,6 +195,7 @@ function createService(root,native=Native,options={}){
     }
     const serialized=JSON.stringify({...m,checksum:digest(m)});if(Buffer.byteLength(serialized)>32*1024*1024)throw fail('COPY_LIMIT','操作清单超过32MiB预算');
     const folder=path.join(root,m.id);fs.mkdirSync(folder);const fd=fs.openSync(path.join(folder,'manifest.json'),'wx',0o600);try{fs.writeFileSync(fd,serialized);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
+    invalidateMeta(m.id);
   }
   function prepare(project,sources,destDir){
     project=real(project,true);destDir=real(destDir,true);if(!inside(project,destDir))throw fail('OUTSIDE_PROJECT','粘贴目标不属于该项目');
@@ -155,8 +232,9 @@ function createService(root,native=Native,options={}){
       let done=0;progress('backup',0,total,true);
       for(const r of items){
         if(r.state==='merge')continue;
-        if(r.before){check(r.target,r.before);const storedBefore=native.clone(r.target,ref(id,r.index,'before'),r.before);check(r.target,r.before);event(m,r,{storedBefore});}
-        check(r.source,r.sourceVersion,r.sourceVersion.kind==='dir');const storedPayload=native.clone(r.source,ref(id,r.index,'payload'),r.sourceVersion);check(r.source,r.sourceVersion,r.sourceVersion.kind==='dir');event(m,r,{storedPayload});
+        if(r.before){if(items.length>1)check(r.target,r.before);const storedBefore=native.clone(r.target,ref(id,r.index,'before'),r.before);check(r.target,r.before);event(m,r,{storedBefore});}
+        if(items.length>1||r.before)check(r.source,r.sourceVersion,r.sourceVersion.kind==='dir');
+        const storedPayload=native.clone(r.source,ref(id,r.index,'payload'),r.sourceVersion);check(r.source,r.sourceVersion,r.sourceVersion.kind==='dir');event(m,r,{storedPayload});
         progress('backup',++done,total);
       }
       append(id,{phase:'prepared'});m.phase='prepared';return {...summary(m),ok:true,conflicts:items.filter(r=>r.before?.kind==='file').map(r=>path.relative(destDir,r.target)),items:items.length};
@@ -193,17 +271,24 @@ function createService(root,native=Native,options={}){
     if(m.phase!=='prepared')throw fail('INVALID_OPERATION','此记录不能继续复制，请撤销已完成部分或导出');
     if(!overwrite&&m.items.some(r=>r.before?.kind==='file'))return {...summary(m),conflict:true,error:'存在同名文件，尚未批准覆盖',errorCode:'DEST_CONFLICT'};
     // 全部预条件和备份先核对，确认等待中源/目标变化不会变成新的覆盖授权。
-    for(const r of m.items){check(r.source,r.sourceVersion,r.sourceVersion.kind==='dir');if(r.children&&JSON.stringify(fs.readdirSync(r.source).sort())!==JSON.stringify(r.children))throw fail('STALE_OPERATION','源目录后代已变化');check(r.target,r.before,r.before?.kind==='dir');if(r.state!=='merge'){stored(id,r,'payload');if(r.before)stored(id,r,'before');}}
+    let firstPayload=null;
+    for(let i=0;i<m.items.length;i++){const r=m.items[i];check(r.source,r.sourceVersion,r.sourceVersion.kind==='dir');if(r.children&&JSON.stringify(fs.readdirSync(r.source).sort())!==JSON.stringify(r.children))throw fail('STALE_OPERATION','源目录后代已变化');check(r.target,r.before,r.before?.kind==='dir');if(r.state!=='merge'){const p=stored(id,r,'payload');if(i===0)firstPayload=p;if(r.before)stored(id,r,'before');}}
     append(id,{phase:'copying'});m.phase='copying';let failure;
     const publishTotal=m.items.filter(r=>r.state!=='merge').length;let publishDone=0;
     progress('copy',0,publishTotal,true);
-    for(const r of m.items){if(r.state==='merge')continue;const temporary=path.join(path.dirname(r.target),'.myide-copy-'+id+'-'+r.index+'.tmp');
+    for(let i=0;i<m.items.length;i++){const r=m.items[i];if(r.state==='merge')continue;const temporary=path.join(path.dirname(r.target),'.myide-copy-'+id+'-'+r.index+'.tmp');
       try{
-        real(path.dirname(r.target),true);check(r.target,r.before);const payload=stored(id,r,'payload');
+        real(path.dirname(r.target),true);if(i>0)check(r.target,r.before);const payload=(i===0&&firstPayload)?firstPayload:stored(id,r,'payload');
         const meta={...r.sourceVersion,security:r.before?.security||r.sourceVersion.security,birth:r.before?.birth||r.sourceVersion.birth};
-        native.clone(payload.file,temporary,payload.version,meta);
-        native.setMetadata(temporary,meta);
-        const pending=native.snapshot(temporary);check(r.target,r.before);event(m,r,{state:'publishing',pending});
+        let pending;
+        if(!r.before){
+          pending=native.clone(payload.file,temporary,payload.version,meta,undefined);
+        }else{
+          native.clone(payload.file,temporary,payload.version,meta);
+          native.setMetadata(temporary,meta);
+          pending=native.snapshot(temporary);
+        }
+        check(r.target,r.before);event(m,r,{state:'publishing',pending});
         native.publish(temporary,r.target,!!r.before);event(m,r,{state:'published',after:native.snapshot(r.target)});
       }catch(e){failure=e;break;}
       progress('copy',++publishDone,publishTotal);
@@ -228,7 +313,7 @@ function createService(root,native=Native,options={}){
         event(m,r,{state:'undone'});changedPaths.push(r.target);
       }catch(e){errors.push(path.basename(r.target)+'：'+String(e.message||e));}
     }
-    const residual=summary(m).temporaryPaths;
+    const residual=summary(m,{checkTemp:true}).temporaryPaths;
     if(residual.length)errors.push('暂存项无法确认安全删除，已保留：'+residual.join('、'));
     const remaining=m.items.some(r=>['published','publishing','undoing'].includes(r.state))||residual.length>0||m.uncertain.length>0;append(id,{phase:remaining?'undo-partial':'undone'});m.phase=remaining?'undo-partial':'undone';
     return {...summary(m),ok:!remaining,partial:remaining,changedPaths,error:errors.join('；'),errorCode:remaining?'STALE_OPERATION':undefined};
@@ -339,7 +424,7 @@ function createService(root,native=Native,options={}){
       }catch(e){if(r.state==='restoring')changedPaths.push(r.target);errors.push(path.basename(r.target)+'：'+String(e.message||e));}
       progress('restore',++restoreDone,restoreTotal);
     }
-    const residual=summary(m).temporaryPaths;if(residual.length)errors.push('暂存项已保留：'+residual.join('、'));
+    const residual=summary(m,{checkTemp:true}).temporaryPaths;if(residual.length)errors.push('暂存项已保留：'+residual.join('、'));
     let remaining=m.items.some(r=>['deleted','deleting','restoring'].includes(r.state))||m.uncertain.length>0||residual.length>0;
     try{append(id,{phase:remaining?'undo-partial':'undone'});}catch(e){remaining=true;errors.push('恢复阶段日志未确认：'+String(e.message||e));}
     m.phase=remaining?'undo-partial':'undone';return {...summary(m),ok:!remaining,partial:remaining,changedPaths,error:errors.join('；'),errorCode:remaining?'STALE_OPERATION':undefined};}
@@ -363,6 +448,7 @@ function createService(root,native=Native,options={}){
   }
   function clear(project,id){
     const folder=home(id);
+    invalidateMeta(id);
     let m;
     try{m=load(id);}
     catch(e){
@@ -374,7 +460,7 @@ function createService(root,native=Native,options={}){
       throw e;
     }
     if(key(project)!==key(m.project))throw fail('PROJECT_CHANGED','清理归属不匹配');
-    if(summary(m).temporaryPaths.length)throw fail('RECOVERY_UNCERTAIN','项目中仍有保留的暂存项，请先按记录中的完整路径核对处理；恢复来源未清理');
+    if(summary(m,{checkTemp:true}).temporaryPaths.length)throw fail('RECOVERY_UNCERTAIN','项目中仍有保留的暂存项，请先按记录中的完整路径核对处理；恢复来源未清理');
     removeJournalFolder(folder);
     return {ok:true};
   }
@@ -394,14 +480,18 @@ function createService(root,native=Native,options={}){
     const want=project?key(project):null;
     let cleared=0,kept=0,freed=0;
     for(const id of fs.readdirSync(root).filter(n=>uuid.test(n))){
-      let m;try{m=load(id);}catch{kept++;continue;}
-      if(want&&key(m.project)!==want){kept++;continue;}
-      if(stillNeedsBudget(m)){kept++;continue;}
-      try{const r=clear(m.project,id);if(r?.ok){cleared++;freed+=m.reservedBytes;}}catch{kept++;}
+      let meta;try{meta=loadMeta(id);}catch{kept++;continue;}
+      if(want&&key(meta.project)!==want){kept++;continue;}
+      if(stillNeedsBudgetSummary(meta.phase,summaryFromMeta(meta))){kept++;continue;}
+      try{const r=clear(meta.project,id);if(r?.ok){cleared++;freed+=meta.reservedBytes;}}catch{kept++;}
     }
     return {ok:true,cleared,kept,freedBytes:freed};
   }
-  function ranges(project,id){const m=load(id);validateProject(m,project);return [m.destDir,...m.sources];}
+  function ranges(project,id){const meta=loadMeta(id);validateProject(meta,project);return [meta.destDir,...meta.sources];}
   return {prepare,commit,undo,prepareDelete,commitDelete,undoDelete,trashPlan,validateTrash,list,listOverview,exportRecovery,clear,clearFinished,stillNeedsBudget,ranges,location:home};
 }
-module.exports={createService};
+function warmup(root){
+  if(!root||!fs.existsSync(root))return;
+  try{createService(root).listOverview(null);}catch{}
+}
+module.exports={createService,warmup};

@@ -371,6 +371,34 @@ const Tree = (() => {
     fileIndex = null;
     if (searchState) { searchState.files = null; searchState.loading = false; searchState.request = null; searchState.error = ''; }
   }
+  // 精准失效受影响目录缓存：
+  //   · exactDirs：仅直接子项列表变化（如在父目录粘贴/新建/删掉单个文件），不影响其它已展开兄弟子目录；
+  //   · subtreeDirs：目录本身可能被改名/移动/删除/合并，连同其已缓存后代一并失效。
+  function invalidateDirs(exactDirs, subtreeDirs) {
+    const exactKeys = new Set((Array.isArray(exactDirs) ? exactDirs : [exactDirs]).filter(Boolean).map((d) => DocumentPaths.key(d)));
+    const subKeys = (Array.isArray(subtreeDirs) ? subtreeDirs : []).filter(Boolean).map((d) => DocumentPaths.key(d));
+    if (!exactKeys.size && !subKeys.length) return;
+    for (const cached of Object.keys(nodeCache)) {
+      const ck = DocumentPaths.key(cached);
+      if (exactKeys.has(ck) || subKeys.some((k) => ck === k || ck.startsWith(k + '/'))) {
+        delete nodeCache[cached];
+      }
+    }
+    fileIndex = null;
+    if (searchState) { searchState.files = null; searchState.loading = false; searchState.request = null; searchState.error = ''; }
+  }
+  function invalidateForPaths(paths, extraExactDirs = []) {
+    const exact = new Set((Array.isArray(extraExactDirs) ? extraExactDirs : [extraExactDirs]).filter(Boolean));
+    const sub = new Set();
+    for (const p of (Array.isArray(paths) ? paths : [paths])) {
+      if (!p) continue;
+      sub.add(p);
+      const parent = parentDirOf(p);
+      if (parent) exact.add(parent);
+    }
+    if (exact.size || sub.size) invalidateDirs([...exact], [...sub]);
+    else invalidateAll();
+  }
 
   // 可见行（扁平）：根行 + DFS 展开目录。
   // 「只看 Git 文件」是**视图层过滤**（在这里做，不进目录缓存）：开关切换零 IPC、即刻生效；
@@ -419,11 +447,11 @@ const Tree = (() => {
     //   原来这里第一行就是 `el.innerHTML = ''`，然后 `await loadDir(...)` 一串异步 ——
     //   中间浏览器会把**空树**绘制一帧，看起来就是"切换文件时闪一下"。
     const renderingRoot = rootPath;
-    await loadDir(renderingRoot);
+    // 缓存失效后并发重载缺失的展开目录（避免串行 IPC 逐层等待）
+    const dirsToLoad = new Set([renderingRoot, ...expanded]);
+    const missing = [...dirsToLoad].filter((d) => !nodeCache[d]);
+    if (missing.length) await Promise.all(missing.map((d) => loadDir(d)));
     if (rootPath !== renderingRoot || searchState || isOpenView()) return;
-    // 缓存失效后重载所有展开目录（否则展开态显示 ▼ 但无子行）
-    const expandedDirs = [...expanded];
-    for (const d of expandedDirs) { await loadDir(d); if (rootPath !== renderingRoot || searchState || isOpenView()) return; }
     const rows = buildRows();
     visibleRows = rows; // 键盘导航用（↑↓ 移动选中）
     // 重画会移除获得焦点的旧行，须按路径恢复，以免 Delete 落到页面正文。
@@ -1039,7 +1067,7 @@ const Tree = (() => {
     const result=await (window.PathProgress?PathProgress.track(runOperation):runOperation());
     if(result?.operationId&&result.published)pushUndo({type:'copy',operationId:result.operationId,projectRoot:operationRoot,targets:result.targets,label:actionLabel+' '+result.targets.length+' 项'});
     if(result?.cancelled)return 0;
-    if(result?.changedPaths?.length&&rootPath===operationRoot){invalidateAll();render();App.refreshGit();}
+    if(result?.changedPaths?.length&&rootPath===operationRoot){invalidateForPaths(result.changedPaths,[destDir]);render();App.refreshGit();}
     if(!result?.ok){
       if(result?.errorCode==='RECOVERY_LIMIT'){
         if(await Modal.confirm('恢复预算不足',(result.error||'未完成的恢复记录已达预算上限')+'\n\n是否现在打开「恢复文件操作」查看并清理？'))showCopyRecovery();
@@ -1061,7 +1089,7 @@ const Tree = (() => {
     };
     const runOperation=()=>window.Viewer?.withCopyChange?Viewer.withCopyChange([],record.targets||[],perform,'恢复'):perform();
     const r=await (window.PathProgress?PathProgress.track(runOperation):runOperation());
-    if(r?.changedPaths?.length&&rootPath===operationRoot){invalidateAll();render();App.refreshGit();}
+    if(r?.changedPaths?.length&&rootPath===operationRoot){invalidateForPaths(r.changedPaths);render();App.refreshGit();}
     if(r?.ok){for(let i=undoStack.length-1;i>=0;i--)if(undoStack[i].operationId===record.operationId)undoStack.splice(i,1);}
     else if(!r?.cancelled){
       const lockTarget=(record.targets||[]).find((p)=>!/^remote:\/\//i.test(p));
@@ -1191,7 +1219,7 @@ const Tree = (() => {
       const w = await window.myIDE.clip.pasteImageTo(target);
       if (w?.empty) return false;
       if (!w?.ok) { MI.toast('粘贴截图失败: ' + (w?.error || '写入未确认'), 'err'); return true; }
-      invalidateAll(); render(); App.refreshGit();
+      invalidateDirs([destDir]); render(); App.refreshGit();
       return true;
     } catch (e) {
       MI.toast('粘贴截图失败: ' + String((e && e.message) || e), 'err');
@@ -1247,7 +1275,7 @@ const Tree = (() => {
       }
     } finally { for (const src of srcs) markBusy(src, false); }
     if (ok) {
-      invalidateAll();
+      invalidateForPaths(srcs, [destDir]);
       render();
       App.refreshGit();
       MI.log('INFO', 'tree', 'move ' + ok + ' item(s) → ' + destDir);
@@ -1263,7 +1291,7 @@ const Tree = (() => {
     selectedPath=selectedPath?map(selectedPath):selectedPath;anchorPath=anchorPath?map(anchorPath):anchorPath;
     for(const set of [selectedPaths,hiddenSet]) {const list=[...set].map(map);set.clear();list.forEach(p=>set.add(norm(p)));}
     const dirs=[...expanded].map(map);expanded.clear();dirs.forEach(p=>expanded.add(p));
-    copiedPaths=copiedPaths.map(map);saveHidden();invalidateAll();
+    copiedPaths=copiedPaths.map(map);saveHidden();invalidateForPaths([from,to]);
   }
   async function performPathChange(source,targetRange,operation,expectedSource,options) {
     const operationRoot=rootPath;
@@ -1386,7 +1414,7 @@ const Tree = (() => {
     pushUndo({type:'create',path:r.path,projectRoot:operationRoot,after:r.after,label:'新建 '+name});
     if(r.warning)MI.toast(r.warning+'；撤销记录已保留','err');
     if(rootPath===operationRoot){
-      invalidateAll();render();App.refreshGit();
+      invalidateForPaths([r.path],[baseDir]);render();App.refreshGit();
       try{if(type==='file')await Viewer.openFile(r.path);}
       catch(e){MI.toast('文件已创建并保留，但无法打开：'+String(e.message||e),'err');}
     }
@@ -1695,7 +1723,7 @@ const Tree = (() => {
     } finally { markBusy(item.path, false); }
     if (r.ok) {
       if(!r.noop)pushUndo({ type: 'rename', oldPath: item.path, newPath: r.path, after:r.after, oldName: item.name, label: item.name + ' 的重命名' });
-      invalidateAll(); render(); App.refreshGit();
+      invalidateForPaths([item.path, r.path]); render(); App.refreshGit();
     }
     else {
       MI.toast('重命名失败: ' + r.error, 'err', busyToastOpts(r, item.path));
@@ -1825,7 +1853,7 @@ const Tree = (() => {
     try{r=await (window.PathProgress?PathProgress.track(runOperation):runOperation());}
     finally{setTargetsBusy(false);}
     if(r?.operationId&&r.published)pushUndo({type:'delete',kind:'delete',operationId:r.operationId,targets:r.targets,projectRoot:operationRoot,label:'删除 '+r.targets.length+' 项'});
-    if(r?.changedPaths?.length&&rootPath===operationRoot){invalidateAll();render();App.refreshGit();}
+    if(r?.changedPaths?.length&&rootPath===operationRoot){invalidateForPaths(r.changedPaths);render();App.refreshGit();}
     if(r?.cancelled)return r;
     if(!r?.ok){
       const lockTarget = paths.find((p) => !/^remote:\/\//i.test(p));
@@ -1865,7 +1893,8 @@ const Tree = (() => {
     window.myIDE.fs.onChanged((info) => {
       if (!rootPath || !info || !info.root) return;
       if (norm(info.root) !== norm(rootPath)) return; // 非当前项目
-      invalidateAll();
+      if (Array.isArray(info.dirs) && info.dirs.length) invalidateDirs(info.dirs);
+      else invalidateAll();
       clearTimeout(fsRenderTimer);
       fsRenderTimer = setTimeout(() => {
         render();
