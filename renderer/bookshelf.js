@@ -1,4 +1,5 @@
-// 书架：支持独立书库与跟随项目切换、杂项过滤、真实封面懒加载、网格/列表双视图、书单/置顶/状态筛选、笔记角标与批量管理。
+// 书架空间：独立书库与多库切换、杂项过滤、真实封面懒加载、网格/列表双视图、书单/置顶/状态筛选、笔记角标与批量管理。
+// 遵循 docs/UI设计规范.md：极简克制（Calm UI）、明度分层无重框、常规成功静默、移出轻撤销、键盘优先。
 window.Bookshelf = (() => {
   const VIEW_KEY = 'myide-bookshelf-view';
   const COVER_TONES = ['teal', 'indigo', 'sage', 'terra', 'plum', 'amber'];
@@ -8,6 +9,7 @@ window.Bookshelf = (() => {
     plus: '<path d="M8 3v10M3 8h10"/>',
     back: '<path d="M13 8H3m4-4L3 8l4 4"/>',
     search: '<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5l3 3"/>',
+    clear: '<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>',
     remove: '<path d="M3 4.5h10M6 4.5V2.7h4v1.8M4.5 4.5l.6 9h5.8l.6-9M6.8 7v4M9.2 7v4"/>',
     folder: '<path d="M2 5V3.5h4l1.5 1.5H14v7.5H2z"/>',
     sliders: '<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="5.5" cy="4.5" r="1.4"/><circle cx="10.5" cy="8" r="1.4"/><circle cx="6.5" cy="11.5" r="1.4"/>',
@@ -16,7 +18,6 @@ window.Bookshelf = (() => {
     pin: '<path d="M5.5 2.5h5l-.8 4.2 2 1.8v1H4.3v-1l2-1.8zM8 9.5v4.3"/>',
     more: '<circle cx="3.5" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="12.5" cy="8" r="1"/>',
     check: '<path d="M3 8.2l3.2 3.2L13 4.5"/>',
-    note: '<path d="M3.2 2.5h9.6v11H3.2zM5.5 5.8h5M5.5 8.5h5M5.5 11.2h3"/>',
     import: '<path d="M8 2.5v7.5m-3-3L8 10l3-3M2.8 11.5v1.8h10.4v-1.8"/>',
     restore: '<path d="M3 8a5 5 0 1 0 1.4-3.5L3 6V2.5M3 6h3.5"/>',
   };
@@ -29,13 +30,14 @@ window.Bookshelf = (() => {
     if (savedView === 'list' || savedView === 'grid') viewMode = savedView;
   } catch {}
   let adding = false, scanningRoot = null, removed = null, origin = null, search = null;
-  let batchMode = false, settingsOpen = false, menuEl = null;
+  let batchMode = false, settingsOpen = false, menuEl = null, feedbackTimer = null;
   let coverObserver = null;
   const selectedIds = new Set();
   const opening = new Set();
   const inert = new Map();
 
   const visible = () => !!host && !host.classList.contains('hidden');
+  const inBookshelfSpace = () => window.App?.getSpaceMode?.() === 'bookshelf';
   const text = (tag, value, cls) => {
     const el = document.createElement(tag);
     el.textContent = value;
@@ -96,14 +98,14 @@ window.Bookshelf = (() => {
     if (book.kind === 'pdf') return book.completed ? '已读完' : (book.updated ? '已阅读' : '尚未阅读');
     if (book.completed) return '已读完';
     const unit = book.kind === 'comic' ? '页' : '章';
-    return book.total ? '第 ' + (book.index + 1) + ' / ' + book.total + ' ' + unit : '第 ' + (book.index + 1) + ' ' + unit + ' · 总数待读取';
+    return book.total ? '第 ' + (book.index + 1) + ' / ' + book.total + ' ' + unit : '第 ' + (book.index + 1) + ' ' + unit;
   }
 
   function timeLabel(value) {
-    if (!value) return '尚未阅读';
+    if (!value) return '未读';
     const date = new Date(value);
     return Number.isNaN(date.getTime())
-      ? '尚未阅读'
+      ? '未读'
       : new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(date);
   }
 
@@ -115,11 +117,32 @@ window.Bookshelf = (() => {
     return line;
   }
 
-  function feedback(message, error = false, undo = false) {
+  // 克制反馈：常规成功静默处理；仅错误、可撤销移出或明确加载态短暂浮现，不常驻底部占空间。
+  function clearFeedback() {
+    clearTimeout(feedbackTimer);
+    feedbackTimer = null;
+    const box = host?.querySelector('.shelf-feedback');
+    if (box) {
+      box.replaceChildren();
+      box.classList.remove('is-visible', 'error');
+    }
+  }
+
+  function feedback(message, error = false, undo = false, { autoHideMs = 0 } = {}) {
     if (!host) return;
+    if (error) {
+      clearFeedback();
+      MI.toast(message, 'err');
+      return;
+    }
     const box = host.querySelector('.shelf-feedback');
+    if (!box) return;
+    clearTimeout(feedbackTimer);
     box.replaceChildren();
-    if (error) { MI.toast(message, 'err'); return; }
+    if (!message && !undo) {
+      box.classList.remove('is-visible', 'error');
+      return;
+    }
     if (message) box.append(text('span', message));
     if (undo) {
       box.append(button('撤销', () => {
@@ -127,9 +150,15 @@ window.Bookshelf = (() => {
         if (Array.isArray(removed)) Reader.setBatchListed(removed, true);
         else Reader.setListed(removed, true);
         removed = null;
-        feedback('已恢复到书架');
-      }));
+        clearFeedback();
+      }, null, 'shelf-sm shelf-primary'));
     }
+    const dismiss = button('', clearFeedback, 'clear', 'shelf-icon-btn shelf-feedback-close');
+    dismiss.setAttribute('aria-label', '关闭提示');
+    box.append(dismiss);
+    box.classList.add('is-visible');
+    const delay = autoHideMs || (undo ? 6500 : 0);
+    if (delay > 0) feedbackTimer = setTimeout(clearFeedback, delay);
   }
 
   function closeContextMenu() {
@@ -137,20 +166,33 @@ window.Bookshelf = (() => {
   }
 
   async function pickLibraryFolder() {
+    if (window.App?.openBookshelfFolder && inBookshelfSpace()) {
+      settingsOpen = false;
+      renderSettingsPopover();
+      await App.openBookshelfFolder();
+      return;
+    }
     const folder = await myIDE.fs?.openFolder?.();
     if (!folder) return;
-    Reader.setLibraryRoot(folder);
     settingsOpen = false;
+    if (window.App?.openBookshelfLibrary && inBookshelfSpace()) {
+      await App.openBookshelfLibrary(folder);
+      return;
+    }
+    Reader.setLibraryRoot(folder);
     await add();
-    feedback('已切换至独立书库：' + folder);
   }
 
   async function useProjectLibrary() {
-    Reader.setLibraryRoot('');
+    const devRoot = App.root || window.App?.getLastDevRoot?.() || '';
     settingsOpen = false;
+    if (inBookshelfSpace() && devRoot && window.App?.openBookshelfLibrary) {
+      await App.openBookshelfLibrary(devRoot);
+      return;
+    }
+    Reader.setLibraryRoot('');
     if (App.root) await add();
     else refresh();
-    feedback('已切回跟随当前项目工作区');
   }
 
   async function importBooks(files = null) {
@@ -158,7 +200,11 @@ window.Bookshelf = (() => {
     if (!info.root) {
       const folder = await myIDE.fs?.openFolder?.();
       if (!folder) return;
-      Reader.setLibraryRoot(folder);
+      if (window.App?.openBookshelfLibrary && inBookshelfSpace()) {
+        await App.openBookshelfLibrary(folder);
+      } else {
+        Reader.setLibraryRoot(folder);
+      }
     }
     const list = Array.isArray(files) && files.length ? files : [null];
     let okCount = 0;
@@ -169,7 +215,6 @@ window.Bookshelf = (() => {
     }
     if (okCount) {
       await add();
-      feedback(`已导入 ${okCount} 本书到书架`);
     }
   }
 
@@ -177,31 +222,24 @@ window.Bookshelf = (() => {
     const info = Reader.workspaceInfo();
     const targetRoot = info.root;
     if (!targetRoot) {
-      const root = await myIDE.fs.openFolder();
-      if (root) {
-        Reader.setLibraryRoot(root);
-        await add();
-      }
+      await pickLibraryFolder();
       return;
     }
     if (adding && scanningRoot === targetRoot) return;
     scanningRoot = targetRoot;
     adding = true;
     syncAdd();
-    feedback('正在扫描书库…');
     try {
       await Reader.retrySave();
       await Reader.ensureWorkspace(targetRoot, true, Reader.getScanOptions());
       if (Reader.workspaceInfo().root !== targetRoot) return;
       refresh();
       const latest = Reader.workspaceInfo();
-      const filteredHint = latest.filteredCount ? ` · 已自动过滤 ${latest.filteredCount} 个杂项 TXT` : '';
-      feedback(
-        latest.truncated ? '书籍较多，已达到本次扫描上限；可拆分书库目录。'
-          : latest.warnings.length ? '部分目录无法读取：' + latest.warnings.join('；')
-            : '书库数据保存于 ' + latest.directory + filteredHint,
-        !!latest.warnings.length
-      );
+      if (latest.warnings.length) {
+        feedback('部分目录无法读取：' + latest.warnings.join('；'), true);
+      } else if (latest.truncated) {
+        feedback('书籍较多，已达单次扫描上限，可拆分为多个书库目录', false, false, { autoHideMs: 5000 });
+      }
     } catch (error) {
       if (Reader.workspaceInfo().root === targetRoot) feedback(error.message, true);
     } finally {
@@ -218,10 +256,11 @@ window.Bookshelf = (() => {
     const hasRoot = !!Reader.workspaceInfo().root;
     for (const b of host.querySelectorAll('[data-shelf-add]')) {
       b.disabled = adding;
+      b.classList.toggle('is-spinning', adding);
       const icon = b.querySelector('svg');
-      if (icon) icon.innerHTML = icons[hasRoot ? 'refresh' : 'plus'];
+      if (icon) icon.innerHTML = icons[hasRoot ? 'refresh' : 'folder'];
       const label = b.querySelector('span');
-      if (label) label.textContent = adding ? '正在扫描…' : hasRoot ? '刷新书架' : '选择书库';
+      if (label) label.textContent = adding ? '扫描中…' : hasRoot ? '刷新' : '选择书库';
     }
   }
 
@@ -230,14 +269,13 @@ window.Bookshelf = (() => {
     if (!book) throw Error('书籍已移出书架，请刷新后重试');
     if (opening.has(id)) return { ok: false, error: '书籍正在打开' };
     opening.add(id);
-    feedback('正在打开「' + book.title + '」…');
     refresh();
     const root = Reader.workspaceInfo().root;
     try {
       const result = await Reader.open(book.path);
       if (result?.ok === false && Reader.workspaceInfo().root === root && Viewer.activeTab?.path === book.path && App.getTool() == null) {
         App.showTool('bookshelf');
-        feedback('无法打开「' + book.title + '」：' + (result.error || '请检查文件是否仍在原位置') + '。书架记录已保留。', true);
+        feedback('无法打开「' + book.title + '」：' + (result.error || '请检查文件是否仍在原位置') + '，书架记录已保留。', true);
       }
       return result;
     } finally {
@@ -253,7 +291,7 @@ window.Bookshelf = (() => {
     removed = id;
     Reader.setListed(id, false);
     selectedIds.delete(id);
-    feedback('已移出「' + book.title + '」，原文件和阅读记录保留（可在状态「已移出」中随时恢复）。', false, true);
+    feedback('已移出「' + book.title + '」，原文件与进度保留', false, true);
     return { ok: true, removed: id };
   }
 
@@ -262,18 +300,16 @@ window.Bookshelf = (() => {
     if (!book) throw Error('找不到该书籍记录');
     Reader.setListed(id, true);
     selectedIds.delete(id);
-    feedback('已恢复「' + book.title + '」到书架');
+    clearFeedback();
     return { ok: true, restored: id };
   }
 
   function togglePin(book) {
     Reader.updateBookMeta(book.id, { pinned: !book.pinned });
-    feedback(book.pinned ? '已取消置顶「' + book.title + '」' : '已置顶「' + book.title + '」');
   }
 
   function toggleCompleted(book) {
     Reader.updateBookMeta(book.id, { completed: !book.completed });
-    feedback(book.completed ? '已恢复为在读状态' : '已标记「' + book.title + '」为已读完');
   }
 
   async function promptCreateShelf(assignBookIds = null) {
@@ -285,10 +321,8 @@ window.Bookshelf = (() => {
     Reader.createShelf(clean);
     if (Array.isArray(assignBookIds) && assignBookIds.length) {
       Reader.setBatchShelf(assignBookIds, clean, true);
-      feedback(`已创建书单「${clean}」并加入 ${assignBookIds.length} 本书`);
     } else {
       activeShelf = clean;
-      feedback(`已创建书单「${clean}」`);
     }
     refresh();
   }
@@ -308,7 +342,7 @@ window.Bookshelf = (() => {
           applyCoverImage(el, url, el.dataset.coverTitle || '');
         }).catch(() => {});
       }
-    }, { root: host?.querySelector('.shelf-body'), rootMargin: '200px' });
+    }, { root: host?.querySelector('.shelf-body'), rootMargin: '240px' });
     return coverObserver;
   }
 
@@ -389,7 +423,6 @@ window.Bookshelf = (() => {
           addItem((inS ? '✓ 移出书单：' : '+ 加入书单：') + s, () => {
             const next = inS ? book.shelves.filter(item => item !== s) : [...(book.shelves || []), s];
             Reader.updateBookMeta(book.id, { shelves: next });
-            feedback(inS ? `已从书单「${s}」移出` : `已加入书单「${s}」`);
           });
         }
       }
@@ -413,6 +446,8 @@ window.Bookshelf = (() => {
 
   function renderSettingsPopover() {
     const pop = host?.querySelector('.shelf-settings-pop');
+    const cfgBtn = host?.querySelector('[data-shelf-settings]');
+    if (cfgBtn) cfgBtn.setAttribute('aria-expanded', String(settingsOpen));
     if (!pop) return;
     pop.hidden = !settingsOpen;
     if (!settingsOpen) return;
@@ -423,18 +458,21 @@ window.Bookshelf = (() => {
     const head = document.createElement('div');
     head.className = 'shelf-pop-head';
     head.append(text('strong', '书库与扫描过滤'));
+    const closeBtn = button('', () => { settingsOpen = false; renderSettingsPopover(); }, 'clear', 'shelf-icon-btn');
+    closeBtn.setAttribute('aria-label', '关闭设置');
+    head.append(closeBtn);
     pop.append(head);
 
     // 独立书库 / 跟随项目
     const libSec = document.createElement('div');
     libSec.className = 'shelf-pop-sec';
-    libSec.append(text('div', info.followingProject ? '当前模式：跟随项目工作区' : '当前模式：独立书库（切项目不变）', 'shelf-pop-label'));
+    libSec.append(text('div', info.root ? (info.followingProject ? '当前书库（跟随项目）' : '当前独立书库') : '尚未指定书库', 'shelf-pop-label'));
     const libPath = text('div', info.root || '未指定目录', 'shelf-pop-path');
     libPath.title = info.root || '';
     const libBtns = document.createElement('div');
     libBtns.className = 'shelf-pop-row';
-    libBtns.append(button('指定独立书库…', pickLibraryFolder, 'folder', 'shelf-primary'));
-    if (!info.followingProject) libBtns.append(button('切回跟随项目', useProjectLibrary));
+    libBtns.append(button(inBookshelfSpace() ? '添加 / 切换书库…' : '指定独立书库…', pickLibraryFolder, 'folder', 'shelf-primary shelf-sm'));
+    if (!info.followingProject && !inBookshelfSpace()) libBtns.append(button('切回跟随项目', useProjectLibrary, null, 'shelf-sm'));
     libSec.append(libPath, libBtns);
     pop.append(libSec);
 
@@ -452,14 +490,14 @@ window.Bookshelf = (() => {
       return row;
     };
     filtSec.append(
-      makeCheck('自动过滤杂项代码/临时 TXT（如 *.vue.txt、temp.txt）', opts.filterNoiseTxt, v => Reader.setScanOptions({ filterNoiseTxt: v })),
+      makeCheck('自动过滤代码/临时 TXT（如 *.vue.txt、temp.txt）', opts.filterNoiseTxt, v => Reader.setScanOptions({ filterNoiseTxt: v })),
       makeCheck('包含 PDF 文档', opts.includePdf, v => Reader.setScanOptions({ includePdf: v })),
       makeCheck('包含 Markdown 长文档（沉浸阅读）', opts.includeMd, v => Reader.setScanOptions({ includeMd: v }))
     );
 
     const minRow = document.createElement('label');
     minRow.className = 'shelf-pop-field';
-    minRow.append(text('span', '忽略小于此体积的 TXT'));
+    minRow.append(text('span', '忽略过小的 TXT'));
     const minSel = document.createElement('select');
     for (const [val, lbl] of [[0, '不限'], [2048, '2 KB'], [10240, '10 KB'], [51200, '50 KB']]) {
       const o = document.createElement('option');
@@ -474,7 +512,7 @@ window.Bookshelf = (() => {
 
     const ignRow = document.createElement('label');
     ignRow.className = 'shelf-pop-field';
-    ignRow.append(text('span', '忽略子目录名（逗号分隔）'));
+    ignRow.append(text('span', '忽略子目录'));
     const ignInput = document.createElement('input');
     ignInput.type = 'text';
     ignInput.value = String(opts.ignoreDirs || '');
@@ -483,6 +521,12 @@ window.Bookshelf = (() => {
     ignRow.append(ignInput);
     filtSec.append(ignRow);
     pop.append(filtSec);
+
+    if (info.directory) {
+      const meta = text('div', '索引位置：' + info.directory, 'shelf-pop-meta');
+      meta.title = info.directory;
+      pop.append(meta);
+    }
   }
 
   function renderContinue(books) {
@@ -500,19 +544,26 @@ window.Bookshelf = (() => {
     for (const book of list) {
       const item = document.createElement('div');
       item.className = 'shelf-continue-item';
+      item.onclick = e => {
+        if (e.target.closest('button')) return;
+        if (!opening.has(book.id)) void openBook(book.id).catch(err => feedback(err.message, true));
+      };
       const body = document.createElement('div');
       body.className = 'shelf-continue-body';
       const titleEl = text('h2', book.title);
       titleEl.title = book.title;
-      body.append(
-        titleEl,
-        text('p', position(book) + (book.chapterTitle ? ' · ' + book.chapterTitle : ''), 'shelf-position'),
-        progress(book)
-      );
+      const pct = Math.round(progressRatio(book) * 100);
+      const subRow = document.createElement('div');
+      subRow.className = 'shelf-continue-sub';
+      subRow.append(text('p', position(book) + (book.chapterTitle ? ' · ' + book.chapterTitle : ''), 'shelf-position'));
+      if (book.completed || (book.total && book.updated)) {
+        subRow.append(text('span', pct + '%', 'shelf-pct'));
+      }
+      body.append(titleEl, subRow, progress(book));
       const foot = document.createElement('div');
       foot.className = 'shelf-continue-foot';
       foot.append(text('span', timeLabel(book.updated), 'shelf-time'));
-      const resume = button(opening.has(book.id) ? '打开中…' : '继续阅读', () => openBook(book.id), 'book', 'shelf-primary shelf-sm');
+      const resume = button(opening.has(book.id) ? '打开中…' : '继续阅读', () => openBook(book.id), 'book', 'shelf-soft-accent shelf-sm');
       resume.disabled = opening.has(book.id);
       resume.dataset.shelfResume = book.id;
       foot.append(resume);
@@ -547,7 +598,6 @@ window.Bookshelf = (() => {
           closeContextMenu();
           if (activeShelf === s) activeShelf = '';
           Reader.deleteShelf(s);
-          feedback(`已删除书单「${s}」`);
           refresh();
         };
         menu.append(del);
@@ -558,7 +608,8 @@ window.Bookshelf = (() => {
       };
       bar.append(chip);
     }
-    const addShelfBtn = button('新建书单', () => promptCreateShelf(), 'plus', 'shelf-chip shelf-chip-add');
+    const addShelfBtn = button('书单', () => promptCreateShelf(), 'plus', 'shelf-chip shelf-chip-add');
+    addShelfBtn.title = '新建自定义书单';
     bar.append(addShelfBtn);
   }
 
@@ -574,7 +625,7 @@ window.Bookshelf = (() => {
       if (selectedIds.size === shownBooks.length && shownBooks.length) selectedIds.clear();
       else for (const b of shownBooks) selectedIds.add(b.id);
       refresh();
-    }, null, 'shelf-sm'));
+    }, null, 'shelf-sm shelf-ghost'));
     if (!isHiddenView) {
       bar.append(button('加入书单…', () => {
         if (!selectedIds.size) { feedback('请先勾选书籍', true); return; }
@@ -591,8 +642,7 @@ window.Bookshelf = (() => {
           item.textContent = '加入书单：' + s;
           item.onclick = () => {
             closeContextMenu();
-            const n = Reader.setBatchShelf([...selectedIds], s, true);
-            feedback(`已将 ${n} 本书加入书单「${s}」`);
+            Reader.setBatchShelf([...selectedIds], s, true);
             refresh();
           };
           menu.append(item);
@@ -608,19 +658,23 @@ window.Bookshelf = (() => {
         menu.style.left = Math.max(8, r.left + 120) + 'px';
         menu.style.top = Math.min(window.innerHeight - menu.offsetHeight - 8, r.bottom + 4) + 'px';
         menuEl = menu;
-      }, null, 'shelf-sm'));
+      }, null, 'shelf-sm shelf-ghost'));
     }
     const actBtn = button(isHiddenView ? '批量恢复' : '批量移出', () => {
       if (!selectedIds.size) { feedback('请先勾选书籍', true); return; }
       const ids = [...selectedIds];
       const n = Reader.setBatchListed(ids, isHiddenView);
       selectedIds.clear();
-      if (!isHiddenView) removed = ids;
-      feedback(isHiddenView ? `已恢复 ${n} 本书到书架` : `已移出 ${n} 本书，原文件与记录保留`, false, !isHiddenView);
+      if (!isHiddenView) {
+        removed = ids;
+        feedback(`已移出 ${n} 本书，原文件与进度保留`, false, true);
+      } else {
+        clearFeedback();
+      }
       refresh();
     }, isHiddenView ? 'restore' : 'remove', 'shelf-sm ' + (isHiddenView ? 'shelf-primary' : 'shelf-danger'));
     bar.append(actBtn);
-    bar.append(button('完成', () => { batchMode = false; selectedIds.clear(); refresh(); }, null, 'shelf-sm shelf-batch-done'));
+    bar.append(button('完成', () => { batchMode = false; selectedIds.clear(); refresh(); }, null, 'shelf-sm shelf-ghost shelf-batch-done'));
   }
 
   function bookBadges(book) {
@@ -658,14 +712,19 @@ window.Bookshelf = (() => {
     closeContextMenu();
     if (coverObserver) { coverObserver.disconnect(); coverObserver = null; }
     const info = Reader.workspaceInfo();
-    const wsEl = host.querySelector('.shelf-workspace');
-    const modeTag = info.root ? (info.followingProject ? '跟随项目' : '独立书库') : '未绑定书库';
-    wsEl.replaceChildren();
-    wsEl.append(
-      text('span', modeTag, 'shelf-mode-pill' + (info.followingProject ? '' : ' is-dedicated')),
-      text('span', info.root ? info.root : '选择专属书库目录，切代码项目时书架保持稳定', 'shelf-ws-path')
-    );
-    wsEl.title = info.root || '';
+    const isSpace = inBookshelfSpace();
+
+    // 独立书架空间内顶栏已有「返回开发」，页内隐藏重复按钮（减法测试）
+    const backBtn = host.querySelector('[data-shelf-back]');
+    if (backBtn) backBtn.hidden = isSpace;
+
+    const modeEl = host.querySelector('.shelf-mode-pill');
+    if (modeEl) {
+      const modeTag = info.root ? (info.followingProject ? '跟随项目' : '独立书库') : '未选书库';
+      modeEl.textContent = modeTag;
+      modeEl.className = 'shelf-mode-pill' + (info.root && !info.followingProject ? ' is-dedicated' : '');
+      modeEl.title = info.root ? '当前书库：' + info.root : '尚未选择书库目录';
+    }
 
     const allWithRemoved = Reader.library(true);
     const activeBooks = allWithRemoved.filter(b => b.inShelf !== false && b.present !== false);
@@ -683,6 +742,8 @@ window.Bookshelf = (() => {
       if (hiddenOpt) hiddenOpt.textContent = hiddenCount ? `已移出 (${hiddenCount})` : '已移出';
       statusSel.value = statusFilter;
     }
+    const clearSearchBtn = host.querySelector('.shelf-search-clear');
+    if (clearSearchBtn) clearSearchBtn.hidden = !query;
 
     const needle = query.trim().toLocaleLowerCase();
     const selected = allWithRemoved.filter(b => {
@@ -706,12 +767,18 @@ window.Bookshelf = (() => {
     });
 
     const filteredInfo = info.filteredCount ? ` · 已过滤 ${info.filteredCount} 个杂项` : '';
-    host.querySelector('.shelf-count').textContent = activeBooks.length + ' 本' + filteredInfo;
-    host.querySelector('.shelf-results').textContent = statusFilter === 'hidden'
-      ? `已移出书籍 · ${selected.length} 本`
-      : (needle || filter !== 'all' || statusFilter !== 'all' || activeShelf)
-        ? `找到 ${selected.length} 本书` + (activeShelf ? `（书单：${activeShelf}）` : '')
+    const countEl = host.querySelector('.shelf-count');
+    countEl.textContent = activeBooks.length + ' 本' + filteredInfo;
+    if (info.root) countEl.title = info.root;
+
+    const resultsEl = host.querySelector('.shelf-results');
+    const isFiltering = !!(needle || filter !== 'all' || statusFilter !== 'all' || activeShelf);
+    resultsEl.textContent = statusFilter === 'hidden'
+      ? `已移出 · ${selected.length} 本`
+      : isFiltering
+        ? `匹配 ${selected.length} 本` + (activeShelf ? ` · ${activeShelf}` : '')
         : '全部书籍';
+    resultsEl.hidden = !selected.length && !isFiltering;
 
     for (const b of host.querySelectorAll('[data-shelf-filter]')) {
       b.setAttribute('aria-pressed', String(b.dataset.shelfFilter === filter));
@@ -737,17 +804,41 @@ window.Bookshelf = (() => {
       empty.append(
         mark,
         text('h2', isHidden ? '没有已移出的书籍' : activeBooks.length ? '没有找到匹配的书籍' : info.root ? '当前书库还没有书籍' : '选择一个书库目录开始阅读'),
-        text('p', isHidden ? '从书架移出的书籍会出现在这里，可随时一键恢复。' : activeBooks.length ? '试试调整搜索词、格式分类、状态筛选或书单。' : info.root ? '支持将 TXT、EPUB、CBZ、PDF、MD 放入目录或直接拖入此页面导入。' : '建议指定独立书库文件夹，切换代码项目时书架与阅读进度互不干扰。')
+        text('p', isHidden
+          ? '从书架移出的书籍会出现在这里，可随时恢复。'
+          : activeBooks.length
+            ? '试试清除搜索词或调整格式、状态与书单筛选。'
+            : info.root
+              ? '支持将 TXT、EPUB、CBZ、PDF、MD 放入书库，或直接拖入窗口导入。'
+              : '独立书库与代码项目完全隔离，可在顶栏自由添加和切换多个书库目录。')
       );
+      const btns = document.createElement('div');
+      btns.className = 'shelf-empty-acts';
       if (!activeBooks.length && !isHidden) {
-        const btns = document.createElement('div');
-        btns.className = 'shelf-empty-acts';
-        const b = button(info.root ? '刷新书架' : '选择独立书库', info.root ? add : pickLibraryFolder, info.root ? 'refresh' : 'folder', 'shelf-primary');
-        b.dataset.shelfAdd = '';
-        btns.append(b);
-        if (info.root) btns.append(button('导入书籍', () => importBooks(), 'import'));
-        empty.append(btns);
+        const primary = button(info.root ? '导入书籍' : '选择书库目录', info.root ? () => importBooks() : pickLibraryFolder, info.root ? 'import' : 'folder', 'shelf-primary');
+        if (!info.root) primary.dataset.shelfAdd = '';
+        btns.append(primary);
+        if (info.root) {
+          const refBtn = button('重新扫描', add, 'refresh', 'shelf-ghost');
+          refBtn.dataset.shelfAdd = '';
+          btns.append(refBtn);
+        } else {
+          const fallbackRoot = App.root || window.App?.getLastDevRoot?.();
+          if (fallbackRoot) {
+            btns.append(button('使用当前项目目录', useProjectLibrary, null, 'shelf-ghost'));
+          }
+        }
+      } else if (isFiltering && !isHidden) {
+        btns.append(button('清除筛选条件', () => {
+          query = '';
+          if (search) search.value = '';
+          filter = 'all';
+          statusFilter = 'all';
+          activeShelf = '';
+          refresh();
+        }, null, 'shelf-ghost'));
       }
+      if (btns.childElementCount) empty.append(btns);
       grid.append(empty);
       syncAdd();
       return;
@@ -817,8 +908,10 @@ window.Bookshelf = (() => {
         } else {
           const pinBtn = button('', () => togglePin(book), 'pin', 'shelf-icon-btn' + (book.pinned ? ' is-active' : ''));
           pinBtn.title = book.pinned ? '取消置顶' : '置顶';
+          pinBtn.setAttribute('aria-label', book.pinned ? '取消置顶' : '置顶');
           const moreBtn = button('', e => { e.stopPropagation(); openBookMenu(book, moreBtn); }, 'more', 'shelf-icon-btn');
           moreBtn.title = '更多操作';
+          moreBtn.setAttribute('aria-label', '更多操作');
           rowActs.append(pinBtn, moreBtn);
         }
         row.append(rowActs);
@@ -863,7 +956,7 @@ window.Bookshelf = (() => {
 
       const foot = document.createElement('div');
       foot.className = 'shelf-card-foot';
-      foot.append(text('span', book.updated ? timeLabel(book.updated) : '添加于 ' + timeLabel(book.addedAt), 'shelf-time'));
+      foot.append(text('span', book.updated ? timeLabel(book.updated) : timeLabel(book.addedAt), 'shelf-time'));
       const footActs = document.createElement('div');
       footActs.className = 'shelf-card-acts';
       if (isHidden) {
@@ -873,8 +966,8 @@ window.Bookshelf = (() => {
         const moreBtn = button('', e => { e.stopPropagation(); openBookMenu(book, moreBtn); }, 'more', 'shelf-remove');
         moreBtn.title = '更多操作（置顶、书单、定位）';
         moreBtn.setAttribute('aria-label', '更多操作：' + book.title);
-        const remove = button('', () => removeBook(book.id), 'remove', 'shelf-remove');
-        remove.title = '移出书架，保留原文件和阅读记录';
+        const remove = button('', () => removeBook(book.id), 'remove', 'shelf-remove shelf-remove-danger');
+        remove.title = '移出书架（保留原文件）';
         remove.setAttribute('aria-label', '移出书架：' + book.title);
         remove.disabled = opening.has(book.id);
         footActs.append(moreBtn, remove);
@@ -893,57 +986,67 @@ window.Bookshelf = (() => {
     host.className = 'hidden';
     host.setAttribute('aria-label', '书架');
     host.innerHTML =
-      '<header class="shelf-header">' +
-        '<div class="shelf-heading"><h1>书架</h1><span class="shelf-count"></span><p class="shelf-workspace"></p></div>' +
-        '<div class="shelf-actions"></div>' +
-        '<div class="shelf-settings-pop" hidden></div>' +
-      '</header>' +
-      '<div class="shelf-body">' +
-        '<section class="shelf-continue" aria-label="继续阅读"></section>' +
-        '<div class="shelf-controls">' +
-          '<div class="shelf-filters" aria-label="书籍分类"></div>' +
-          '<div class="shelf-custom-shelves" aria-label="自定义书单"></div>' +
-          '<div class="shelf-tools-row">' +
-            '<label class="shelf-sort"><select data-shelf-status aria-label="阅读状态">' +
-              '<option value="all">全部状态</option>' +
-              '<option value="reading">在读</option>' +
-              '<option value="unread">未读</option>' +
-              '<option value="completed">已读完</option>' +
-              '<option value="pinned">已置顶</option>' +
-              '<option value="hidden">已移出</option>' +
-            '</select></label>' +
-            '<label class="shelf-search"></label>' +
-            '<label class="shelf-sort">排序 <select data-shelf-sort aria-label="书架排序">' +
-              '<option value="recent">最近阅读</option>' +
-              '<option value="added">最近添加</option>' +
-              '<option value="progress">阅读进度</option>' +
-              '<option value="title">书名</option>' +
-            '</select></label>' +
-            '<div class="shelf-view-switch" role="group" aria-label="视图模式"></div>' +
+      '<div class="shelf-shell">' +
+        '<header class="shelf-header">' +
+          '<div class="shelf-heading"><h1>书架</h1><span class="shelf-mode-pill"></span><span class="shelf-count"></span></div>' +
+          '<div class="shelf-actions"></div>' +
+          '<div class="shelf-settings-pop" hidden></div>' +
+        '</header>' +
+        '<div class="shelf-body">' +
+          '<section class="shelf-continue" aria-label="继续阅读"></section>' +
+          '<div class="shelf-controls">' +
+            '<div class="shelf-toolbar">' +
+              '<div class="shelf-filters" role="group" aria-label="书籍分类"></div>' +
+              '<label class="shelf-search"></label>' +
+              '<div class="shelf-toolbar-right">' +
+                '<select class="shelf-select" data-shelf-status aria-label="阅读状态">' +
+                  '<option value="all">全部状态</option>' +
+                  '<option value="reading">在读</option>' +
+                  '<option value="unread">未读</option>' +
+                  '<option value="completed">已读完</option>' +
+                  '<option value="pinned">已置顶</option>' +
+                  '<option value="hidden">已移出</option>' +
+                '</select>' +
+                '<select class="shelf-select" data-shelf-sort aria-label="书架排序">' +
+                  '<option value="recent">最近阅读</option>' +
+                  '<option value="added">最近添加</option>' +
+                  '<option value="progress">阅读进度</option>' +
+                  '<option value="title">按书名</option>' +
+                '</select>' +
+                '<div class="shelf-view-switch" role="group" aria-label="视图模式"></div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="shelf-custom-shelves" aria-label="自定义书单"></div>' +
           '</div>' +
+          '<div class="shelf-batch-bar" hidden></div>' +
+          '<p class="shelf-results"></p>' +
+          '<div class="shelf-grid"></div>' +
         '</div>' +
-        '<div class="shelf-batch-bar" hidden></div>' +
-        '<p class="shelf-results"></p>' +
-        '<div class="shelf-grid"></div>' +
       '</div>' +
       '<div class="shelf-feedback" role="status" aria-live="polite"></div>';
 
     const actions = host.querySelector('.shelf-actions');
-    actions.append(button('返回工作区', () => { App.backToEditor(); if (origin?.isConnected) origin.focus(); }, 'back'));
-    actions.append(button('导入书籍', () => importBooks(), 'import'));
-    const cfgBtn = button('书库设置', e => {
+    const backBtn = button('返回工作区', () => { App.backToEditor(); if (origin?.isConnected) origin.focus(); }, 'back', 'shelf-ghost');
+    backBtn.dataset.shelfBack = '';
+    actions.append(backBtn);
+    actions.append(button('导入书籍', () => importBooks(), 'import', 'shelf-ghost'));
+    const cfgBtn = button('', e => {
       e.stopPropagation();
       settingsOpen = !settingsOpen;
       renderSettingsPopover();
-    }, 'sliders');
+    }, 'sliders', 'shelf-icon-btn');
     cfgBtn.dataset.shelfSettings = '';
+    cfgBtn.title = '书库与扫描过滤设置';
+    cfgBtn.setAttribute('aria-label', '书库与扫描过滤设置');
+    cfgBtn.setAttribute('aria-expanded', 'false');
     actions.append(cfgBtn);
-    const addButton = button('刷新书架', add, 'refresh', 'shelf-primary');
+    const addButton = button('刷新', add, 'refresh', 'shelf-soft-accent');
     addButton.dataset.shelfAdd = '';
+    addButton.title = '重新扫描当前书库 (Ctrl+R)';
     actions.append(addButton);
 
     for (const [id, label] of [['all', '全部'], ['novel', '小说'], ['comic', '漫画'], ['pdf', 'PDF'], ['doc', '文档']]) {
-      const b = button(label, () => { filter = id; if (statusFilter === 'hidden') statusFilter = 'all'; refresh(); });
+      const b = button(label, () => { filter = id; if (statusFilter === 'hidden') statusFilter = 'all'; refresh(); }, null, 'shelf-seg-btn');
       b.dataset.shelfFilter = id;
       host.querySelector('.shelf-filters').append(b);
     }
@@ -952,9 +1055,12 @@ window.Bookshelf = (() => {
     searchBox.innerHTML = svg('search');
     search = document.createElement('input');
     search.type = 'search';
-    search.placeholder = '搜索书名、目录或书单';
+    search.placeholder = '搜索书名、目录或书单 (/)';
     search.setAttribute('aria-label', '搜索书架');
-    searchBox.append(search);
+    const clearBtn = button('', () => { search.value = query = ''; refresh(); search.focus(); }, 'clear', 'shelf-search-clear');
+    clearBtn.setAttribute('aria-label', '清除搜索');
+    clearBtn.hidden = true;
+    searchBox.append(search, clearBtn);
     search.oninput = () => { query = search.value; refresh(); };
     search.onkeydown = e => {
       if (e.isComposing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
@@ -980,10 +1086,27 @@ window.Bookshelf = (() => {
       batchMode = !batchMode;
       selectedIds.clear();
       refresh();
-    }, 'check', 'shelf-sm');
+    }, 'check', 'shelf-sm shelf-ghost');
     batchBtn.dataset.shelfBatch = '';
     batchBtn.title = '批量管理（移出、恢复、加入书单）';
     viewSwitch.append(batchBtn);
+
+    // 键盘优先：/ 快速聚焦搜索，Esc 逐层收起菜单/设置/批量态
+    host.addEventListener('keydown', e => {
+      if (e.isComposing || e.keyCode === 229) return;
+      const inInput = e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName);
+      if (e.key === '/' && !inInput && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        search?.focus();
+        search?.select?.();
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (menuEl) { e.preventDefault(); closeContextMenu(); return; }
+        if (settingsOpen) { e.preventDefault(); settingsOpen = false; renderSettingsPopover(); host.querySelector('[data-shelf-settings]')?.focus(); return; }
+        if (batchMode) { e.preventDefault(); batchMode = false; selectedIds.clear(); refresh(); return; }
+      }
+    });
 
     // 拖入本地书籍直接导入
     host.addEventListener('dragover', e => {
@@ -1025,11 +1148,11 @@ window.Bookshelf = (() => {
     host.classList.remove('hidden');
     refresh();
     if (Reader.workspaceInfo().root) add().catch(error => feedback(error.message, true));
-    search.focus();
   }
 
   function hide() {
     closeContextMenu();
+    clearFeedback();
     settingsOpen = false;
     if (coverObserver) { coverObserver.disconnect(); coverObserver = null; }
     host?.classList.add('hidden');
@@ -1037,14 +1160,28 @@ window.Bookshelf = (() => {
     inert.clear();
   }
 
+  async function onLibraryChanged() {
+    removed = null;
+    selectedIds.clear();
+    activeShelf = '';
+    clearFeedback();
+    if (!visible()) return;
+    refresh();
+    if (Reader.workspaceInfo().root) await add();
+  }
+
   function projectChanged() {
-    // 若已绑定独立书库，切换代码项目不影响书架内容
-    if (Reader.getCustomLibraryRoot()) return;
+    // 若已绑定独立书库或处于独立书架空间，切换代码项目不影响书架内容
+    if (Reader.getCustomLibraryRoot() || inBookshelfSpace()) return;
     removed = null;
     selectedIds.clear();
     refresh();
     if (visible() && Reader.workspaceInfo().root) add();
   }
 
-  return { show, hide, refresh, projectChanged, openBook, removeBook, restoreBook, importBooks, get visible() { return visible(); } };
+  return {
+    show, hide, refresh, projectChanged, onLibraryChanged, rescan: add,
+    openBook, removeBook, restoreBook, importBooks,
+    get visible() { return visible(); },
+  };
 })();

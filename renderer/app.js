@@ -1,10 +1,12 @@
 // app.js —— 应用入口：工具栏、工具窗口（PyCharm 式）、弹窗（Modal）、状态管理
 const App = (() => {
   let root = null;
-  let spaceMode = 'dev'; // 'dev' | 'study'
+  let spaceMode = 'dev'; // 'dev' | 'study' | 'bookshelf'
   let studyRoot = '';
   let lastDevSnapshot = { root: null, activeTool: 'project', sideTool: 'project', sideCollapsed: false };
   const DEV_SPACE_TOOLS = new Set(['project', 'git', 'outline', 'sessions', 'launch', 'db', 'remote', 'log']);
+  // 书架空间内允许打开「大纲/目录」（书籍章节与书签），其余开发工具自动切回开发空间
+  const BOOKSHELF_DEV_TOOLS = new Set(['project', 'git', 'sessions', 'launch', 'db', 'remote', 'log']);
   let syncActionButtonsRef = null;
 
   // ---------- Modal（面板栈：支持设置页内再弹 confirm/prompt） ----------
@@ -301,6 +303,14 @@ const App = (() => {
 
   function switchTool(name) {
     if (!ALL_TOOLS.includes(name)) return;
+    if (name === 'bookshelf') {
+      if (spaceMode !== 'bookshelf') { void enterBookshelfSpace(); return; }
+      if (activeTool !== 'bookshelf') {
+        sideCollapsed = true;
+        setToolState('bookshelf', { preserveSidebar: true });
+      }
+      return;
+    }
     if (name === 'study') {
       if (spaceMode !== 'study') { void enterStudySpace(); return; }
       const wasCollapsed = document.body.classList.contains('sidebar-collapsed');
@@ -320,6 +330,10 @@ const App = (() => {
     }
     if (spaceMode === 'study' && DEV_SPACE_TOOLS.has(name)) {
       void leaveStudySpace({ targetTool: name });
+      return;
+    }
+    if (spaceMode === 'bookshelf' && BOOKSHELF_DEV_TOOLS.has(name)) {
+      void leaveBookshelfSpace({ targetTool: name });
       return;
     }
     const mainOnly = MAIN_ONLY_TOOLS.includes(name);
@@ -384,6 +398,14 @@ const App = (() => {
   // 非切换语义：快捷键始终「显示」该工具窗口（PyCharm Alt+N 习惯，不因已激活而收起）
   function showTool(name, { preserveSidebar = false, auto = false } = {}) {
     if (!ALL_TOOLS.includes(name)) return;
+    if (name === 'bookshelf') {
+      if (spaceMode !== 'bookshelf') { void enterBookshelfSpace(); return; }
+      if (activeTool !== 'bookshelf') {
+        sideCollapsed = true;
+        setToolState('bookshelf', { preserveSidebar: true });
+      }
+      return;
+    }
     if (name === 'study') {
       if (spaceMode !== 'study') { void enterStudySpace(); return; }
       if (MAIN_ONLY_TOOLS.includes(activeTool) && !isMainToolActuallyOpen(activeTool)) activeTool = null;
@@ -402,6 +424,10 @@ const App = (() => {
     }
     if (spaceMode === 'study' && DEV_SPACE_TOOLS.has(name)) {
       void leaveStudySpace({ targetTool: name });
+      return;
+    }
+    if (spaceMode === 'bookshelf' && BOOKSHELF_DEV_TOOLS.has(name)) {
+      void leaveBookshelfSpace({ targetTool: name });
       return;
     }
     const keepSessions = auto && name !== 'sessions' && isSessionsSidebarActive();
@@ -484,7 +510,7 @@ const App = (() => {
   // ---------- 工具窗口状态按项目记忆（不同项目各自记住侧栏/主区工具） ----------
   const TOOL_STATE_PREFIX = 'myide-tool-state:';
   function saveToolState() {
-    if (!root || spaceMode === 'study') return;
+    if (!root || spaceMode !== 'dev') return;
     try { localStorage.setItem(TOOL_STATE_PREFIX + root, JSON.stringify({ activeTool, sideTool })); } catch {}
   }
   function restoreToolState(sessionSidebar) {
@@ -752,7 +778,11 @@ const App = (() => {
       launch:'服务进程', study:'学习工作台', db:'数据库', remote:'远程服务器', browser:'内置浏览器', log:'Git 日志', 'quick-launch':'快速启动',bookshelf:'书架' };
     const independent = ['launch','db','remote','clipboard','browser','quick-launch','bookshelf'].includes(activeTool);
     const book=window.Viewer?.activeTab;
-    if(!independent&&book?.reader)return {id:'reader',name:'阅读器',tool:activeTool||'project',toolName:'阅读目录',projectContext:false,reader:{title:book.readerInfo?.title||book.name,kind:book.readerInfo?.kind||null}};
+    if(!independent&&book?.reader){
+      const readerPage={id:'reader',name:'阅读器',tool:activeTool||'project',toolName:'阅读目录',projectContext:false,reader:{title:book.readerInfo?.title||book.name,kind:book.readerInfo?.kind||null}};
+      if(spaceMode==='bookshelf'){readerPage.spaceMode='bookshelf';readerPage.bookshelfActive=true;}
+      return readerPage;
+    }
     const projectContext = !!root && !independent;
     const id = independent ? activeTool : projectContext ? 'project' : 'welcome';
     const page = { id, name: independent ? names[activeTool] : projectContext ? '项目' : '欢迎页',
@@ -760,6 +790,9 @@ const App = (() => {
     if (spaceMode === 'study') {
       page.spaceMode = 'study';
       page.studyActive = true;
+    } else if (spaceMode === 'bookshelf') {
+      page.spaceMode = 'bookshelf';
+      page.bookshelfActive = true;
     }
     if (projectContext) {
       page.projectRoot = root;
@@ -774,6 +807,7 @@ const App = (() => {
   function setTool(name) {
     if (!ALL_TOOLS.includes(name)) return;
     if (spaceMode === 'study' && DEV_SPACE_TOOLS.has(name)) return;
+    if (spaceMode === 'bookshelf' && BOOKSHELF_DEV_TOOLS.has(name)) return;
     setToolState(name);
   }
 
@@ -943,12 +977,15 @@ const App = (() => {
     }
   })();
 
-  // ---------- 多项目（顶部项目栏）与独立学习空间 ----------
+  // ---------- 多项目（顶部项目栏）、独立学习空间与独立书架空间 ----------
   const STUDY_PROJECTS_KEY = 'myide-study-projects:v1';
   const STUDY_RECENT_KEY = 'myide-study-recent:v1';
   const STUDY_ACTIVE_ROOT_KEY = 'myide-study-active-root:v1';
+  const BOOKSHELF_LIBS_KEY = 'myide-bookshelf-libraries:v1';
+  const BOOKSHELF_RECENT_KEY = 'myide-bookshelf-recent:v1';
   let projects = []; // [{path}]
   let studyProjects = []; // [{path}]
+  let bookshelfLibraries = []; // [{path}]
   let projDragPath = null; // 项目栏拖拽排序：dragstart 记录（dragover 中 getData 不可用）
 
   function loadProjects() {
@@ -1011,8 +1048,62 @@ const App = (() => {
     const opened = studyProjects.map((p) => p.path);
     return dedupeProjectPaths([...recentStudyProjects(), ...opened], opened);
   }
-  function getProjects() { return (spaceMode === 'study' ? studyProjects : projects).slice(); }
+  function getProjects() {
+    if (spaceMode === 'study') return studyProjects.slice();
+    if (spaceMode === 'bookshelf') return bookshelfLibraries.slice();
+    return projects.slice();
+  }
   function getStudyProjects() { return studyProjects.slice(); }
+  function loadBookshelfLibraries() {
+    try {
+      bookshelfLibraries = JSON.parse(localStorage.getItem(BOOKSHELF_LIBS_KEY) || '[]')
+        .filter((x) => x && typeof x.path === 'string' && x.path);
+    } catch { bookshelfLibraries = []; }
+    const active = getBookshelfRoot();
+    if (active && !bookshelfLibraries.some((x) => projectPathKey(x.path) === projectPathKey(active))) {
+      bookshelfLibraries.push({ path: active });
+      saveBookshelfLibraries();
+    }
+  }
+  function saveBookshelfLibraries() {
+    try { localStorage.setItem(BOOKSHELF_LIBS_KEY, JSON.stringify(bookshelfLibraries)); } catch {}
+  }
+  function getBookshelfRoot() {
+    try {
+      const fromReader = window.Reader?.getCustomLibraryRoot?.();
+      if (fromReader) return String(fromReader).trim();
+      return String(localStorage.getItem('myide-bookshelf-root') || '').trim();
+    } catch { return ''; }
+  }
+  function addBookshelfLibrary(p) {
+    if (!p) return;
+    if (!bookshelfLibraries.some((x) => projectPathKey(x.path) === projectPathKey(p))) {
+      bookshelfLibraries.push({ path: p });
+      saveBookshelfLibraries();
+      if (spaceMode === 'bookshelf') renderProjectBar();
+    }
+  }
+  function recentBookshelfLibraries() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(BOOKSHELF_RECENT_KEY) || '[]');
+      return Array.isArray(saved) ? [...new Set(saved.filter((p) => typeof p === 'string' && p))] : [];
+    } catch { return []; }
+  }
+  function pushBookshelfRecent(p) {
+    if (!p) return;
+    try {
+      const key = projectPathKey(p);
+      const r = recentBookshelfLibraries().filter((x) => projectPathKey(x) !== key);
+      r.unshift(p);
+      localStorage.setItem(BOOKSHELF_RECENT_KEY, JSON.stringify(r.slice(0, 8)));
+    } catch {}
+  }
+  function knownBookshelfLibraries() {
+    const opened = bookshelfLibraries.map((p) => p.path);
+    const active = getBookshelfRoot();
+    return dedupeProjectPaths([...(active ? [active] : []), ...recentBookshelfLibraries(), ...opened], opened);
+  }
+  function getBookshelfLibraries() { return bookshelfLibraries.slice(); }
 
   // 最近打开历史（独立于 projects：关掉全部项目后空状态仍可一键重开）
   // 注意：键不能叫 myide-recent —— viewer.js 已用它存最近文件（{path,ts} 对象数组）
@@ -1043,7 +1134,9 @@ const App = (() => {
     return dedupeProjectPaths([...recentProjects(), ...opened], opened);
   }
   function knownProjects() {
-    return spaceMode === 'study' ? knownStudyProjects() : knownDevProjects();
+    if (spaceMode === 'study') return knownStudyProjects();
+    if (spaceMode === 'bookshelf') return knownBookshelfLibraries();
+    return knownDevProjects();
   }
   function projectLabel(p, paths = knownProjects()) {
     const parts = value => String(value || '').replace(/\\/g, '/').replace(/\/+$/, '').split('/');
@@ -1182,10 +1275,11 @@ const App = (() => {
     if (projectMenuCurrent(projMenuState)) { if (focusInput) projMenuState.input.focus(); return; }
     projMenuState?.cleanup?.(); projMenuState = null;
     const isStudy = spaceMode === 'study';
+    const isBookshelf = spaceMode === 'bookshelf';
     const menu = document.getElementById('ctx-menu'); menu.replaceChildren(); menu.classList.add('project-picker');
     const input = document.createElement('input'); input.id = 'project-filter'; input.type = 'search';
-    input.placeholder = isStudy ? '搜索学习目录或路径…' : '搜索项目或路径…';
-    input.setAttribute('aria-label', isStudy ? '搜索全部学习目录' : '搜索全部项目');
+    input.placeholder = isStudy ? '搜索学习目录或路径…' : isBookshelf ? '搜索书库目录或路径…' : '搜索项目或路径…';
+    input.setAttribute('aria-label', isStudy ? '搜索全部学习目录' : isBookshelf ? '搜索全部书库目录' : '搜索全部项目');
     const search = document.createElement('div'); search.className = 'project-picker-search';
     search.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5l3 3"/></svg>'; search.append(input);
     const status = document.createElement('p'); status.className = 'project-picker-status'; status.setAttribute('role', 'status');
@@ -1220,6 +1314,8 @@ const App = (() => {
     if (isStudy) {
       action('打开学习目录…', async () => { closeProjMenuNow(); if (await openStudyFolder()) onOpened?.(); }, ACTION_ICONS.open, 'primary');
       action('新建学习目录…', async () => { closeProjMenuNow(true); if (await createStudyProject()) onOpened?.(); }, ACTION_ICONS.create);
+    } else if (isBookshelf) {
+      action('添加书库目录…', async () => { closeProjMenuNow(); if (await openBookshelfFolder()) onOpened?.(); }, ACTION_ICONS.open, 'primary');
     } else {
       action('打开项目…', async () => { closeProjMenuNow(); if (await openFolder()) onOpened?.(); }, ACTION_ICONS.open, 'primary');
       action('新建项目…', async () => { closeProjMenuNow(true); if (await createProject()) onOpened?.(); }, ACTION_ICONS.create);
@@ -1239,16 +1335,16 @@ const App = (() => {
       list.querySelectorAll('button').forEach(button => { if (button.dataset.projectOpen) button.setAttribute('aria-disabled', 'true'); else button.disabled = true; });
       let failureMessage = '';
       try {
-        const opened = await (isStudy ? openStudyProject(p) : openProject(p));
+        const opened = await (isStudy ? openStudyProject(p) : isBookshelf ? openBookshelfLibrary(p) : openProject(p));
         if (!projectMenuCurrent(state)) return;
         if (opened) {
           closeProjMenuNow();
           if (onOpened) onOpened();
           else document.querySelector('#project-bar .proj-btn.active')?.focus();
         } else {
-          failureMessage = isStudy ? '未切换学习目录：原目录和标签已保留' : '未切换项目：原项目和标签已保留';
+          failureMessage = isStudy ? '未切换学习目录：原目录和标签已保留' : isBookshelf ? '未切换书库目录：原书库已保留' : '未切换项目：原项目和标签已保留';
         }
-      } catch { failureMessage = isStudy ? '未切换学习目录：原目录和标签已保留' : '未切换项目：原项目和标签已保留'; /* 项目队列已经汇报错误。 */ }
+      } catch { failureMessage = isStudy ? '未切换学习目录：原目录和标签已保留' : isBookshelf ? '未切换书库目录：原书库已保留' : '未切换项目：原项目和标签已保留'; /* 项目队列已经汇报错误。 */ }
       finally {
         state.busy = false;
         if (projectMenuCurrent(state)) {
@@ -1262,7 +1358,7 @@ const App = (() => {
       }
     }
     function projectResultCount(query, count) {
-      const noun = isStudy ? '个学习目录' : '个项目';
+      const noun = isStudy ? '个学习目录' : isBookshelf ? '个书库目录' : '个项目';
       return query.trim() ? count + ' 个匹配项' : count + ' ' + noun + ' · 按名称或路径搜索';
     }
     function makeRowAction(icon, label, title, onClick, extraClass = '') {
@@ -1282,9 +1378,10 @@ const App = (() => {
     function render() {
       if (state.busy) return;
       list.replaceChildren(); const needle = input.value.trim().toLocaleLowerCase().replace(/\\/g, '/');
-      const curList = isStudy ? studyProjects : projects;
-      const all = isStudy ? knownStudyProjects() : knownDevProjects();
-      const opened = curList.map(p => p.path), openedKeys = new Set(opened.map(projectPathKey)), rootKey = projectPathKey(root);
+      const curList = isStudy ? studyProjects : isBookshelf ? bookshelfLibraries : projects;
+      const all = isStudy ? knownStudyProjects() : isBookshelf ? knownBookshelfLibraries() : knownDevProjects();
+      const curRoot = isBookshelf ? getBookshelfRoot() : root;
+      const opened = curList.map(p => p.path), openedKeys = new Set(opened.map(projectPathKey)), rootKey = projectPathKey(curRoot);
       const matched = all.filter(p => !needle || p.toLocaleLowerCase().replace(/\\/g, '/').includes(needle));
       state.paths = [...opened.filter(p => matched.includes(p)), ...matched.filter(p => !openedKeys.has(projectPathKey(p)))];
       if (!state.paths.includes(state.selected)) state.selected = state.paths[0] || null;
@@ -1317,9 +1414,11 @@ const App = (() => {
             makeRowAction(ACTION_ICONS.explorer, '在资源管理器中显示', '在资源管理器中显示：' + p, () => window.myIDE.shell.showInFolder(p))
           );
           if (isOpened) {
-            rowActions.append(makeRowAction(ACTION_ICONS.close, isStudy ? '移除学习目录' : '关闭项目', (isStudy ? '移除学习目录：' : '关闭项目：') + label, () => {
+            const closeLabel = isStudy ? '移除学习目录' : isBookshelf ? '移除书库' : '关闭项目';
+            rowActions.append(makeRowAction(ACTION_ICONS.close, closeLabel, closeLabel + '：' + label, () => {
               closeProjMenuNow();
               if (isStudy) removeStudyProject(p);
+              else if (isBookshelf) removeBookshelfLibrary(p);
               else removeProject(p);
             }, 'proj-item-x'));
           }
@@ -1440,12 +1539,17 @@ const App = (() => {
   // 项目多了横向滚动（滚轮 / 右端淡出提示），顺序可拖拽调整。
   function syncSpaceChrome() {
     const isStudy = spaceMode === 'study';
+    const isBookshelf = spaceMode === 'bookshelf';
+    const inSpace = isStudy || isBookshelf;
     const badge = document.getElementById('space-mode-badge');
-    if (badge) badge.hidden = !isStudy;
+    if (badge) {
+      badge.hidden = !inSpace;
+      badge.textContent = isBookshelf ? '书架空间' : '学习空间';
+    }
     const leaveBtn = document.getElementById('btn-leave-study');
-    if (leaveBtn) leaveBtn.hidden = !isStudy;
+    if (leaveBtn) leaveBtn.hidden = !inSpace;
     const bar = document.getElementById('project-bar');
-    if (bar) bar.title = isStudy ? '已打开的学习目录，点击切换' : '已打开的项目，点击切换';
+    if (bar) bar.title = isStudy ? '已打开的学习目录，点击切换' : isBookshelf ? '已添加的书库目录，点击切换' : '已打开的项目，点击切换';
     syncActionButtonsRef?.();
   }
 
@@ -1532,6 +1636,83 @@ const App = (() => {
       newBtn.textContent = '+ 新建';
       newBtn.onclick = () => { void createStudyProject(); };
       bar.appendChild(newBtn);
+
+      const act = bar.querySelector('.proj-btn.active');
+      if (act) {
+        const br = bar.getBoundingClientRect();
+        const ar = act.getBoundingClientRect();
+        const relLeft = ar.left - br.left;
+        const overflowRight = relLeft + ar.width - bar.clientWidth;
+        if (relLeft < -1) bar.scrollLeft = Math.max(0, bar.scrollLeft + relLeft);
+        else if (overflowRight > 1) bar.scrollLeft += overflowRight;
+      }
+      updateProjBarOverflow();
+      return;
+    }
+    if (spaceMode === 'bookshelf') {
+      const knownLibs = knownBookshelfLibraries();
+      const activeLib = getBookshelfRoot();
+      if (wrap && (bookshelfLibraries.length > 0 || knownLibs.length > 0)) {
+        const all = document.createElement('button');
+        all.type = 'button';
+        all.className = 'proj-all';
+        all.innerHTML = PROJ_LIST_IC + '<span class="proj-all-n">' + bookshelfLibraries.length + '</span>';
+        const curName = activeLib ? (activeLib.split(/[\\/]/).pop() || activeLib) : '未选书库';
+        all.title = '全部书库目录（已添加 ' + bookshelfLibraries.length + ' 个，当前：' + curName + '）\n点击或移入：快速切换书库';
+        all.onmouseenter = () => showProjMenu(all);
+        all.onmouseleave = hideProjMenu;
+        all.setAttribute('aria-label', '全部书库目录：搜索与切换');
+        all.onclick = (e) => { e.stopPropagation(); showProjMenu(all, true); };
+        wrap.insertBefore(all, bar);
+      }
+      for (const lib of bookshelfLibraries) {
+        const btn = document.createElement('button');
+        const isAct = !!activeLib && projectPathKey(lib.path) === projectPathKey(activeLib);
+        btn.className = 'proj-btn' + (isAct ? ' active' : '');
+        btn.title = lib.path;
+        btn.dataset.path = lib.path;
+        const nm = document.createElement('span');
+        nm.textContent = projectLabel(lib.path, knownLibs);
+        btn.appendChild(nm);
+        const x = document.createElement('span');
+        x.className = 'proj-close';
+        x.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>';
+        x.setAttribute('aria-label', '移除书库');
+        x.title = '从书库栏移除（不删文件）';
+        x.onclick = (e) => { e.stopPropagation(); void removeBookshelfLibrary(lib.path); };
+        btn.appendChild(x);
+        btn.onclick = () => { void openBookshelfLibrary(lib.path); };
+        btn.oncontextmenu = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          closeProjMenuNow();
+          const menu = document.getElementById('ctx-menu');
+          menu.innerHTML = '';
+          const mk = (label, fn, danger) => {
+            const d = document.createElement('div');
+            d.className = 'ctx-item' + (danger ? ' danger' : '');
+            d.textContent = label;
+            d.onclick = () => { menu.classList.add('hidden'); fn(); };
+            menu.appendChild(d);
+          };
+          if (!isAct) mk('📂 切换到此书库', () => { void openBookshelfLibrary(lib.path); });
+          mk('📋 复制完整路径', () => { navigator.clipboard.writeText(lib.path); });
+          mk('🗂 在资源管理器中显示', () => window.myIDE.shell.showInFolder(lib.path));
+          mk('✕ 从书库栏移除' + (isAct ? '（当前）' : ''), () => { void removeBookshelfLibrary(lib.path); }, true);
+          menu.classList.remove('hidden');
+          const mw = menu.offsetWidth, mh = menu.offsetHeight;
+          menu.style.left = Math.min(e.clientX, window.innerWidth - mw - 8) + 'px';
+          menu.style.top = Math.min(e.clientY, window.innerHeight - mh - 8) + 'px';
+        };
+        bar.appendChild(btn);
+      }
+      const addLibBtn = document.createElement('button');
+      addLibBtn.type = 'button';
+      addLibBtn.className = 'proj-btn study-create-btn';
+      addLibBtn.title = '添加或切换书库文件夹';
+      addLibBtn.textContent = '+ 添加书库';
+      addLibBtn.onclick = () => { void openBookshelfFolder(); };
+      bar.appendChild(addLibBtn);
 
       const act = bar.querySelector('.proj-btn.active');
       if (act) {
@@ -1689,26 +1870,31 @@ const App = (() => {
   function openProject(p, refreshCurrent = false) {
     projectIntent++;
     return queueProjectChange(async () => {
-      if (spaceMode !== 'study' && p === root && !refreshCurrent) return true;
+      if (spaceMode === 'dev' && p === root && !refreshCurrent) return true;
       if (!await projectAvailable(p)) return false;
       if (!await saveBeforeLeaving()) return false;
       // 保存可能等待很久；目录在这期间失效时，仍不能先清空旧标签。
       if (!await projectAvailable(p)) return false;
-      if ((spaceMode !== 'study' || root) && !saveProjectState()) return false; // 保存失败时保留当前视图，不能先关标签再离开。
+      if ((spaceMode === 'dev' || (spaceMode === 'study' && root)) && !saveProjectState()) return false; // 保存失败时保留当前视图，不能先关标签再离开。
+      const wasOtherSpace = spaceMode !== 'dev';
       const wasStudy = spaceMode === 'study';
       const prevTool = activeTool;
-      if (wasStudy) {
-        try { await window.StudyPanel?.flushPersistence?.(); } catch {}
+      if (wasOtherSpace) {
+        if (wasStudy) { try { await window.StudyPanel?.flushPersistence?.(); } catch {} }
+        if (spaceMode === 'bookshelf') {
+          try { await window.Reader?.sync?.(); } catch {}
+          window.Bookshelf?.hide?.();
+        }
         spaceMode = 'dev';
         delete document.body.dataset.appSpace;
         browserReturn = null;
         if (prevTool === 'browser' && window.BrowserPanel?.visible) BrowserPanel.hide();
       }
-      const sessionSidebar = !wasStudy && (root || sideTool === 'sessions')
+      const sessionSidebar = !wasOtherSpace && (root || sideTool === 'sessions')
         ? { selected: getSidePanelTool() === 'sessions', collapsed: sideCollapsed }
         : null;
       window.AiPanel?.beforeProjectChange?.(p);
-      if (wasStudy || p !== root) Viewer.closeAll();
+      if (wasOtherSpace || p !== root) Viewer.closeAll();
       await activateProject(p, sessionSidebar, { skipStudySync: wasStudy });
       return true;
     });
@@ -1760,13 +1946,18 @@ const App = (() => {
         return true;
       }
       if (!await saveBeforeLeaving()) return false;
-      if (root && !saveProjectState()) return false;
-      lastDevSnapshot = {
-        root,
-        activeTool,
-        sideTool,
-        sideCollapsed,
-      };
+      if (spaceMode === 'dev' && root && !saveProjectState()) return false;
+      if (spaceMode === 'dev') {
+        lastDevSnapshot = {
+          root,
+          activeTool,
+          sideTool,
+          sideCollapsed,
+        };
+      } else if (spaceMode === 'bookshelf') {
+        try { await window.Reader?.sync?.(); } catch {}
+        window.Bookshelf?.hide?.();
+      }
       const prevTool = activeTool;
       let nextStudyRoot = loadStudyActiveRoot();
       if (nextStudyRoot) {
@@ -1873,6 +2064,175 @@ const App = (() => {
     });
   }
 
+  function enterBookshelfSpace() {
+    projectIntent++;
+    return queueProjectChange(async () => {
+      if (spaceMode === 'bookshelf') {
+        if (activeTool !== 'bookshelf') {
+          sideCollapsed = true;
+          setToolState('bookshelf', { preserveSidebar: true });
+        }
+        renderProjectBar();
+        renderToolStrip();
+        return true;
+      }
+      if (!await saveBeforeLeaving()) return false;
+      if (spaceMode === 'dev' && root && !saveProjectState()) return false;
+      if (spaceMode === 'study') {
+        if (root && !saveProjectState()) return false;
+        try { await window.StudyPanel?.flushPersistence?.(); } catch {}
+      } else if (spaceMode === 'dev') {
+        lastDevSnapshot = {
+          root,
+          activeTool,
+          sideTool,
+          sideCollapsed,
+        };
+      }
+      const prevTool = activeTool;
+      window.AiPanel?.beforeProjectChange?.('');
+      Viewer.closeAll();
+      if (prevTool && prevTool !== 'bookshelf') applyToolChange(prevTool, null);
+      spaceMode = 'bookshelf';
+      document.body.dataset.appSpace = 'bookshelf';
+      root = null;
+      MI.activeRoot = null;
+      browserReturn = null;
+      loadBookshelfLibraries();
+      activeTool = 'bookshelf';
+      sideTool = 'outline';
+      sideCollapsed = true;
+      window.BrowserPanel?.setProject?.(null);
+      NavigationHistory.reset(null);
+      window.Shortcuts?.invalidateContext?.();
+      window.Bookshelf?.show?.();
+      renderProjectBar();
+      renderToolStrip();
+      window.AiPanel?.onEditorProjectChange?.();
+      return true;
+    });
+  }
+
+  function leaveBookshelfSpace({ targetTool = null } = {}) {
+    projectIntent++;
+    return queueProjectChange(async () => {
+      if (spaceMode !== 'bookshelf') {
+        if (targetTool) showTool(targetTool);
+        return true;
+      }
+      try { await window.Reader?.sync?.(); } catch {}
+      const prevTool = activeTool;
+      if (prevTool && prevTool !== 'bookshelf') applyToolChange(prevTool, null);
+      window.Bookshelf?.hide?.();
+      window.AiPanel?.beforeProjectChange?.(lastDevSnapshot.root || '');
+      Viewer.closeAll();
+
+      spaceMode = 'dev';
+      delete document.body.dataset.appSpace;
+      browserReturn = null;
+
+      const devRoot = lastDevSnapshot.root;
+      let devAvailable = false;
+      if (devRoot) {
+        try {
+          const check = await window.myIDE.fs.inspectDirectory(devRoot);
+          devAvailable = !!check?.ok;
+        } catch { devAvailable = false; }
+      }
+
+      if (devAvailable) {
+        const desiredTool = targetTool || (lastDevSnapshot.activeTool !== 'bookshelf' && lastDevSnapshot.activeTool !== 'study' ? lastDevSnapshot.activeTool : 'project');
+        const sessionSidebar = {
+          selected: desiredTool === 'sessions',
+          collapsed: targetTool ? false : !!lastDevSnapshot.sideCollapsed,
+        };
+        await activateProject(devRoot, sessionSidebar, { skipStudySync: true });
+        if (targetTool) {
+          showTool(targetTool);
+        } else {
+          const snapTool = lastDevSnapshot.activeTool;
+          const snapSide = lastDevSnapshot.sideTool || 'project';
+          if (snapTool && ALL_TOOLS.includes(snapTool) && snapTool !== 'bookshelf' && snapTool !== 'study') {
+            activeTool = snapTool;
+            sideTool = SIDE_TOOLS.includes(snapSide) && snapSide !== 'study' ? snapSide : 'project';
+            sideCollapsed = !!lastDevSnapshot.sideCollapsed;
+          } else {
+            activeTool = 'project';
+            sideTool = 'project';
+            sideCollapsed = false;
+          }
+          applyToolChange(null, activeTool, true);
+          renderToolStrip();
+        }
+      } else {
+        root = null;
+        MI.activeRoot = null;
+        window.Bookshelf?.projectChanged?.();
+        window.BrowserPanel?.setProject?.(null);
+        Viewer.syncEmptyState?.();
+        Tree.setRoot(null);
+        NavigationHistory.reset(null);
+        GitPanel.rootDir = null;
+        if (window.GitLog) GitLog.setRoot(null);
+        GitPanel.refresh();
+        window.AiPanel?.onEditorProjectChange?.();
+        await rememberActiveProject(null);
+        const fallbackTool = targetTool || (lastDevSnapshot.activeTool !== 'bookshelf' && lastDevSnapshot.activeTool !== 'study' ? lastDevSnapshot.activeTool : 'project');
+        activeTool = fallbackTool || 'project';
+        sideTool = fallbackTool && SIDE_TOOLS.includes(fallbackTool) ? fallbackTool : (lastDevSnapshot.sideTool !== 'study' ? lastDevSnapshot.sideTool : 'project');
+        sideCollapsed = targetTool ? false : !!lastDevSnapshot.sideCollapsed;
+        if (targetTool) showTool(targetTool);
+        else {
+          applyToolChange(null, activeTool, true);
+          renderToolStrip();
+        }
+      }
+      renderProjectBar();
+      renderEmptyRecent();
+      return true;
+    });
+  }
+
+  async function openBookshelfLibrary(p) {
+    if (!p) return false;
+    if (!await projectAvailable(p)) return false;
+    addBookshelfLibrary(p);
+    pushBookshelfRecent(p);
+    try { window.Reader?.setLibraryRoot?.(p); } catch {
+      try { localStorage.setItem('myide-bookshelf-root', p); } catch {}
+    }
+    if (spaceMode !== 'bookshelf') {
+      await enterBookshelfSpace();
+    } else if (activeTool !== 'bookshelf') {
+      sideCollapsed = true;
+      setToolState('bookshelf', { preserveSidebar: true });
+    }
+    renderProjectBar();
+    await window.Bookshelf?.onLibraryChanged?.(p);
+    return true;
+  }
+
+  async function openBookshelfFolder() {
+    const p = await window.myIDE.fs.openFolder();
+    return p ? openBookshelfLibrary(p) : false;
+  }
+
+  async function removeBookshelfLibrary(libPath) {
+    const targetKey = projectPathKey(libPath);
+    bookshelfLibraries = bookshelfLibraries.filter((x) => projectPathKey(x.path) !== targetKey);
+    saveBookshelfLibraries();
+    const active = getBookshelfRoot();
+    if (active && projectPathKey(active) === targetKey) {
+      const next = bookshelfLibraries[0]?.path || '';
+      try { window.Reader?.setLibraryRoot?.(next); } catch {
+        try { if (next) localStorage.setItem('myide-bookshelf-root', next); else localStorage.removeItem('myide-bookshelf-root'); } catch {}
+      }
+      if (spaceMode === 'bookshelf') await window.Bookshelf?.onLibraryChanged?.(next);
+    }
+    if (spaceMode === 'bookshelf') renderProjectBar();
+    return true;
+  }
+
   function openStudyProject(p, refreshCurrent = false) {
     if (!p) return Promise.resolve(false);
     projectIntent++;
@@ -1973,6 +2333,7 @@ const App = (() => {
   // ---------- 打开文件夹 ----------
   async function openFolder() {
     if (spaceMode === 'study') return openStudyFolder();
+    if (spaceMode === 'bookshelf') return openBookshelfFolder();
     const p = await window.myIDE.fs.openFolder();
     return p ? openProject(p) : false;
   }
@@ -2055,6 +2416,10 @@ const App = (() => {
 
   // ---------- 刷新 ----------
   async function refreshAll() {
+    if (spaceMode === 'bookshelf') {
+      await window.Bookshelf?.rescan?.();
+      return;
+    }
     if (!root) return;
     if (spaceMode === 'study') {
       await window.StudyPanel?.refreshFileTree?.();
@@ -2288,15 +2653,20 @@ const App = (() => {
         const button = document.getElementById(buttonId), binding = bindings.get(actionId);
         if (button && binding) {
           const isOpenBtn = actionId === 'open-folder';
-          const desc = (isOpenBtn && spaceMode === 'study') ? '打开学习目录' : binding.desc;
+          const desc = (isOpenBtn && spaceMode === 'study') ? '打开学习目录'
+            : (isOpenBtn && spaceMode === 'bookshelf') ? '打开书库目录'
+              : binding.desc;
           button.title = desc + '（' + (binding.effectiveCombos.length ? binding.effectiveCombos.join(' / ') : '未设置快捷键') + '）';
-          if (isOpenBtn) button.setAttribute('aria-label', spaceMode === 'study' ? '打开学习目录' : '打开项目');
+          if (isOpenBtn) button.setAttribute('aria-label', spaceMode === 'study' ? '打开学习目录' : spaceMode === 'bookshelf' ? '打开书库目录' : '打开项目');
         }
       }
     };
     syncActionButtonsRef = syncActionButtons;
     const leaveStudyBtn = document.getElementById('btn-leave-study');
-    if (leaveStudyBtn) leaveStudyBtn.onclick = () => { void leaveStudySpace(); };
+    if (leaveStudyBtn) leaveStudyBtn.onclick = () => {
+      if (spaceMode === 'bookshelf') { void leaveBookshelfSpace(); return; }
+      void leaveStudySpace();
+    };
     for (const [buttonId, actionId] of Object.entries(actionButtons)) document.getElementById(buttonId).onclick = () => {
       Shortcuts.execute(actionId).then(result => { if (result.disabled) MI.toast(result.error, 'err'); });
     };
@@ -2381,6 +2751,7 @@ const App = (() => {
     });
 
     loadProjects();
+    loadBookshelfLibraries();
     renderProjectBar();
     renderEmptyRecent(); // 启动即无项目时，空状态的「最近项目」列表也要有内容
     try { aiOpen = localStorage.getItem('myide-ai-open') === '1'; } catch {}
@@ -2397,7 +2768,8 @@ const App = (() => {
   return {
     init, openFolder, createProject, setRoot, openProject, removeProject, refreshAll, refreshGit, refreshOutline,
     openStudyFolder, createStudyProject, openStudyProject, removeStudyProject, clearStudyProject, enterStudySpace, leaveStudySpace,
-    getSpaceMode: () => spaceMode, getStudyRoot: () => studyRoot, getStudyProjects,
+    openBookshelfFolder, openBookshelfLibrary, removeBookshelfLibrary, enterBookshelfSpace, leaveBookshelfSpace, getBookshelfLibraries, getBookshelfRoot,
+    getSpaceMode: () => spaceMode, getStudyRoot: () => studyRoot, getStudyProjects, getLastDevRoot: () => lastDevSnapshot.root,
     switchTool, showTool, hideSideTool, closeBrowser, getTool, isSidePanelVisible, getPageContext, setTool, backToEditor, setEditorCollapsed, setEditorFullscreen, toggleEditorFullscreen, isEditorFullscreen, syncEditorFullscreenButtons, updateStatusbar, getProjects, knownProjects, toggleSidebar, toggleRightSidebar, showAi, toggleAi, setAiOpen, renderToolStrip, showProjMenu, resetCtxMenu, openProject, LAYOUT, WORKBENCH_LAYOUTS, getWorkbenchLayout, setWorkbenchLayout, resizeColumn, saveColumnWidths,
     get root() { return root; },
     fitName, ftIcon, dirIcon,
