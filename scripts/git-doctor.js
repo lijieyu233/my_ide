@@ -61,7 +61,7 @@ function checkCredentials() {
   console.log('\n[1] 推送凭据');
   const h = gitTry(['config', '--global', '--get-all', 'credential.https://github.com.helper']);
   const hasGh = h.out.split('\n').some((l) => /gh(\.exe)?"?\s+auth\s+git-credential/.test(l));
-  say(hasGh, 'github.com 的凭据助手指向 gh', hasGh ? '' : '缺失 → 见 docs/开发文档-053 第一节');
+  say(hasGh, 'github.com 的凭据助手指向 gh', hasGh ? '' : '缺失 → 见 docs/development.md 或按下方命令修复');
   if (!hasGh) note('修复：git config --global --replace-all credential.https://github.com.helper ""');
   if (!hasGh) note('      git config --global --add credential.https://github.com.helper \'!D:/software/gh-cli/bin/gh.exe auth git-credential\'');
 

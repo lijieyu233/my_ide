@@ -316,7 +316,7 @@
 .re-state { font-size: .82em; color: var(--text-dim); }
 
 /* ---------- 运维台（2026-10-28）----------
-   分类列表 + 行内操作。与原型 docs/prototypes/remote-overview-ops-240.html 对齐。 */
+   分类列表 + 行内操作。 */
 .remote-ops { display: flex; flex-direction: column; min-height: 0; }
 .remote-ops-segs {
   display: flex; flex-wrap: wrap; gap: 2px; padding: .5em .7em;
