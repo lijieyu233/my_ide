@@ -523,6 +523,26 @@ test('reader hydrates truncated message entries from transcript_full.jsonl and f
   assert.match(hydrated.entries[1].text, /融合管线/);
   assert.match(hydrated.entries[1].text, /TAIL_MARKER_END/);
   assert.equal(hydrated.entries[2].text, '普通短回复');
+
+  // Uploaded media images on USER_INPUT (including image-only turns) are preserved as file:// URLs
+  const uploadDir = path.join(geminiDir, 'antigravity', 'brain', 'conv-trunc-1', '.user_uploaded');
+  await fsp.mkdir(uploadDir, { recursive: true });
+  const img1 = path.join(uploadDir, 'uploaded_media_1.png');
+  const img2 = path.join(uploadDir, 'uploaded_media_2.png');
+  await fsp.writeFile(img1, Buffer.from([137, 80, 78, 71]));
+  await fsp.writeFile(img2, Buffer.from([137, 80, 78, 71]));
+  await fsp.appendFile(path.join(logsDir, 'transcript.jsonl'), [
+    JSON.stringify({ step_index: 3, source: 'USER_EXPLICIT', type: 'USER_INPUT', content: '<USER_REQUEST>\n这里怎么回事\n</USER_REQUEST>', media: [{ mime_type: 'image/png', uri: img1 }] }),
+    JSON.stringify({ step_index: 4, source: 'USER_EXPLICIT', type: 'USER_INPUT', content: '<USER_REQUEST>\n\n</USER_REQUEST>', media: [{ mime_type: 'image/png', uri: img2 }] }),
+  ].join('\n') + '\n');
+  const withMedia = await reader.readConversation({ geminiDir, conversationId: 'conv-trunc-1' });
+  assert.equal(withMedia.entries.length, 5);
+  assert.equal(withMedia.entries[3].text, '这里怎么回事');
+  assert.equal(withMedia.entries[3].images.length, 1);
+  assert.match(withMedia.entries[3].images[0], /^file:\/\/\/.*uploaded_media_1\.png$/);
+  assert.equal(withMedia.entries[4].text, '');
+  assert.equal(withMedia.entries[4].images.length, 1);
+  assert.match(withMedia.entries[4].images[0], /^file:\/\/\/.*uploaded_media_2\.png$/);
 }));
 
 test('desktop sidebar clears unread green dot immediately on click even with legacy cached sessions or unfocused window and keeps header title synced', async () => {

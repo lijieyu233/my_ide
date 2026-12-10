@@ -32,8 +32,13 @@ function fixture(settings = {}) {
         if (method === 'session/load' || method === 'session/resume') {
           if (settings.loadError) throw Error('history failed');
           if (method === 'session/load') {
-            rpc.update(params.sessionId, { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'native question' } });
-            rpc.update(params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'native history' } });
+            const custom = settings.loadReplay?.[params.sessionId];
+            if (Array.isArray(custom)) {
+              for (const u of custom) rpc.update(params.sessionId, u);
+            } else {
+              rpc.update(params.sessionId, { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'native question' } });
+              rpc.update(params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'native history' } });
+            }
             if (settings.replayPermission) assert.deepEqual(await rpc.incoming('session/request_permission', { sessionId: params.sessionId, toolCall: { rawInput: { command: 'should never run' } } }), { outcome: { outcome: 'cancelled' } });
           }
           return { sessionId: settings.wrongRestoreId || params.sessionId, configOptions: [{ id: 'model', category: 'model', type: 'select', currentValue: 'model-a', options: [{ value: 'model-a' }, { value: 'model-b' }] }] };
@@ -962,6 +967,53 @@ async function test(name, fn) { await fn(); passed++; console.log('PASS ' + name
           assert.deepEqual(queuedIds, [b.itemId, a.itemId]);
         } finally { await g.service.dispose(); }
       } finally { await f.service.dispose(); }
+    });
+    await test('openHistory preserves uploaded images from both ACP image chunks and transcript.jsonl media fallback', async () => {
+      const cliDataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'myide-agy-histimg-'));
+      const storePath = path.join(cliDataDir, 'store.json');
+      const sid = 'img-session-1';
+      const uploadDir = path.join(cliDataDir, 'brain', sid, '.user_uploaded');
+      const logsDir = path.join(cliDataDir, 'brain', sid, '.system_generated', 'logs');
+      await fs.mkdir(uploadDir, { recursive: true });
+      await fs.mkdir(logsDir, { recursive: true });
+      const imgA = path.join(uploadDir, 'uploaded_media_a.png');
+      const imgB = path.join(uploadDir, 'uploaded_media_b.png');
+      await fs.writeFile(imgA, Buffer.from([137, 80, 78, 71]));
+      await fs.writeFile(imgB, Buffer.from([137, 80, 78, 71]));
+      await fs.writeFile(path.join(logsDir, 'transcript.jsonl'), [
+        JSON.stringify({ step_index: 0, type: 'USER_INPUT', content: '<USER_REQUEST>\n这里怎么回事\n</USER_REQUEST>', media: [{ mime_type: 'image/png', uri: imgA }] }),
+        JSON.stringify({ step_index: 1, type: 'USER_INPUT', content: '<USER_REQUEST>\n\n</USER_REQUEST>', media: [{ mime_type: 'image/png', uri: imgB }] }),
+        JSON.stringify({ step_index: 2, type: 'PLANNER_RESPONSE', content: '这是网页布局问题。' }),
+      ].join('\n') + '\n');
+
+      const f = fixture({
+        options: { storePath, cliDataDir, enableCliWatcher: false },
+        loadReplay: {
+          [sid]: [
+            { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: '这里怎么回事' } },
+            { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '这是网页布局问题。' } },
+            { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: '内联图片测试' } },
+            { sessionUpdate: 'user_message_chunk', content: { type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgo=' } },
+            { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '已收到内联图片。' } },
+          ],
+        },
+        foreign: [{ sessionId: sid, cwd: temp, title: '图片测试会话' }],
+      });
+      try {
+        const res = await f.service.openHistory({}, { ...f.context(), nativeSessionId: sid });
+        assert.equal(res.ok, true);
+        const userMsgs = res.messages.filter(m => m.role === 'user');
+        assert.equal(userMsgs.length, 2);
+        assert.equal(userMsgs[0].content, '这里怎么回事');
+        assert.equal(userMsgs[0]._imgs?.length, 2);
+        assert.match(userMsgs[0]._imgs[0], /^file:\/\/\/.*uploaded_media_a\.png$/);
+        assert.match(userMsgs[0]._imgs[1], /^file:\/\/\/.*uploaded_media_b\.png$/);
+        assert.equal(userMsgs[1].content, '内联图片测试');
+        assert.deepEqual(userMsgs[1]._imgs, ['data:image/png;base64,iVBORw0KGgo=']);
+      } finally {
+        await f.service.dispose();
+        await fs.rm(cliDataDir, { recursive: true, force: true });
+      }
     });
     console.log(`Antigravity session service: ${passed} passed`);
   } finally { await fs.rm(temp, { recursive: true, force: true }); }

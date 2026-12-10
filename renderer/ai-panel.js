@@ -2668,7 +2668,12 @@ const AiPanel = (() => {
     for (const entry of data?.entries || []) {
       if (entry.kind === 'message' && entry.role === 'user') {
         flushTimeline();
-        out.push({ role: 'user', content: entry.text || '', _text: entry.text || '' });
+        out.push({
+          role: 'user',
+          content: entry.text || '',
+          _text: entry.text || '',
+          ...(Array.isArray(entry.images) && entry.images.length ? { _imgs: entry.images } : {}),
+        });
       } else if (entry.kind === 'message' && entry.role === 'assistant') {
         (timeline ||= []).push({ kind: 'text', text: entry.text || '' });
       } else if (entry.kind === 'tool') {
@@ -4041,7 +4046,7 @@ const AiPanel = (() => {
     const pre = document.createElement('div');
     pre.className = 'ai-md';
     if (role === 'user') {
-      pre.innerHTML = '<p>' + esc(text).replace(/\n/g, '<br>') + '</p>';
+      pre.innerHTML = text ? '<p>' + esc(text).replace(/\n/g, '<br>') + '</p>' : '';
     } else {
       pre.innerHTML = renderMd(text);
       renderMarkdownImages(pre);
@@ -4058,7 +4063,8 @@ const AiPanel = (() => {
     cp.onclick = async () => {
       try {
         const value = String(text ?? '');
-        const copied = opts?.imgs?.length ? await window.myIDE.clip.copyChatMessage(value, opts.imgs) : await MI.copyText(value);
+        const dataImgs = (opts?.imgs || []).filter(s => typeof s === 'string' && s.startsWith('data:image/'));
+        const copied = dataImgs.length ? await window.myIDE.clip.copyChatMessage(value, dataImgs) : await MI.copyText(value);
         if (copied === false) throw Error('剪贴板未写入');
       } catch (e) { MI.toast('复制失败: ' + String(e), 'err'); }
     };
@@ -4303,7 +4309,7 @@ const AiPanel = (() => {
     const text = msgs[idx]._text || (typeof msgs[idx].content === 'string' ? msgs[idx].content : '');
     const rows = [...msgsEl.children].filter(row => row.matches('.ai-msg, .ai-tool, .ai-tool-group'));
     // ACP 不提供历史回退；本地删气泡不能伪装成原生会话已经回滚。
-    if(nativeEngine()){inputEl.value=text;pendingImages=(msgs[idx]._imgs||[]).slice();renderImages();autoGrowInput();inputEl.focus();return;}
+    if(nativeEngine()){inputEl.value=text;pendingImages=(msgs[idx]._imgs||[]).filter(s=>typeof s==='string'&&s.startsWith('data:image/'));renderImages();autoGrowInput();inputEl.focus();return;}
     const at = rows.findIndex((r) => r.dataset.mid === mid);
     msgs.length = idx;                        // 这条及其之后全部丢弃（重发会重新生成）
     for (let i = rows.length - 1; i >= at && at >= 0; i--) rows[i].remove();

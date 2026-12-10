@@ -5,6 +5,7 @@ const fsp = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const readline = require('node:readline');
+const { pathToFileURL, fileURLToPath } = require('node:url');
 
 let sqlPromise = null;
 async function loadSqlJs() {
@@ -645,6 +646,27 @@ async function loadFullTranscriptSteps(transcriptPath, { stepIndices, lineIndice
   return { byStepIndex, byLineIndex };
 }
 
+const MEDIA_IMAGE_EXT_RE = /\.(?:png|jpe?g|gif|webp|bmp|avif)$/i;
+function extractStepMediaImages(media) {
+  if (!Array.isArray(media) || !media.length) return [];
+  const images = [];
+  for (const item of media) {
+    const rawUri = typeof item?.uri === 'string' ? item.uri.trim() : '';
+    if (!rawUri) continue;
+    const mime = String(item?.mime_type || item?.mimeType || '').toLowerCase();
+    if (mime && !mime.startsWith('image/')) continue;
+    let localPath = rawUri;
+    if (/^file:\/\//i.test(rawUri)) {
+      try { localPath = fileURLToPath(rawUri); } catch { continue; }
+    }
+    if (!mime && !MEDIA_IMAGE_EXT_RE.test(localPath)) continue;
+    try {
+      if (fs.statSync(localPath).isFile()) images.push(pathToFileURL(localPath).href);
+    } catch {}
+  }
+  return images;
+}
+
 function parseTranscriptLines(text, { maxSteps = 400, mtimeMs = 0, fullByStepIndex = null, fullByLineIndex = null, baseLineIndex = 0 } = {}) {
   const lines = String(text || '').split(/\r?\n/).filter(Boolean);
   const totalLines = lines.length;
@@ -689,8 +711,16 @@ function parseTranscriptLines(text, { maxSteps = 400, mtimeMs = 0, fullByStepInd
       pendingTools.length = 0;
       if (createdAt) turnStartedAt = createdAt;
       const content = stripUserPromptWrappers(typeof step.content === 'string' ? step.content : '');
-      if (content) {
-        entries.push({ kind: 'message', role: 'user', stepIndex, createdAt, text: clipText(content, 32000) });
+      const images = extractStepMediaImages(step.media);
+      if (content || images.length) {
+        entries.push({
+          kind: 'message',
+          role: 'user',
+          stepIndex,
+          createdAt,
+          text: clipText(content, 32000),
+          ...(images.length ? { images } : {}),
+        });
       }
       continue;
     }

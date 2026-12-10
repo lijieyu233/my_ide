@@ -1,7 +1,9 @@
 const fs = require('fs/promises');
+const fsSync = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const { pathToFileURL, fileURLToPath } = require('url');
 const { createStore } = require('./antigravity-store');
 const { reportedWorkspacePath, normalizeProxyUrl, isVersionAtLeast } = require('./agy-runtime');
 const antigravityPermissions = require('./antigravity-permissions');
@@ -1046,10 +1048,125 @@ function createService(options = {}) {
     const messages = [];
     for (const update of updates || []) {
       const role = update.sessionUpdate === 'user_message_chunk' ? 'user' : update.sessionUpdate === 'agent_message_chunk' ? 'assistant' : null;
-      if (!role || update.content?.type !== 'text') continue;
+      if (!role || !update.content || typeof update.content !== 'object') continue;
+      if (update.content.type === 'text') {
+        const text = update.content.text || '';
+        const previous = messages[messages.length - 1];
+        if (previous?.role === role) {
+          previous.content += text;
+          if (typeof previous._text === 'string') previous._text += text;
+        } else {
+          messages.push({ role, content: text });
+        }
+        continue;
+      }
+      let imgSrc = '';
+      if (update.content.type === 'image' && typeof update.content.mimeType === 'string' && typeof update.content.data === 'string' && update.content.data) {
+        imgSrc = `data:${update.content.mimeType};base64,${update.content.data}`;
+      } else if (update.content.type === 'image_url') {
+        const raw = typeof update.content.url === 'string' ? update.content.url : update.content.image_url?.url;
+        if (typeof raw === 'string' && raw) imgSrc = raw;
+      }
+      if (!imgSrc) continue;
       const previous = messages[messages.length - 1];
-      if (previous?.role === role) previous.content += update.content.text || '';
-      else messages.push({ role, content: update.content.text || '' });
+      if (previous?.role === role) {
+        if (!Array.isArray(previous._imgs)) previous._imgs = [];
+        previous._imgs.push(imgSrc);
+      } else {
+        messages.push({ role, content: '', _text: '', _imgs: [imgSrc] });
+      }
+    }
+    return messages;
+  }
+  const IMAGE_MEDIA_EXT_RE = /\.(?:png|jpe?g|gif|webp|bmp|avif)$/i;
+  function mediaEntryToImageUrl(entry) {
+    const rawUri = typeof entry?.uri === 'string' ? entry.uri.trim() : '';
+    if (!rawUri) return '';
+    const mime = String(entry?.mime_type || entry?.mimeType || '').toLowerCase();
+    if (mime && !mime.startsWith('image/')) return '';
+    let localPath = rawUri;
+    if (/^file:\/\//i.test(rawUri)) {
+      try { localPath = fileURLToPath(rawUri); } catch { return ''; }
+    }
+    if (!mime && !IMAGE_MEDIA_EXT_RE.test(localPath)) return '';
+    try {
+      const st = fsSync.statSync(localPath);
+      if (!st.isFile()) return '';
+      return pathToFileURL(localPath).href;
+    } catch {
+      return '';
+    }
+  }
+  function stripTranscriptUserText(raw) {
+    const text = String(raw || '');
+    const m = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/i.exec(text);
+    const cleaned = m ? m[1] : text.replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/gi, '');
+    return cleaned.replace(/\s+/g, ' ').trim();
+  }
+  async function hydrateHistoryImagesFromTranscript(sessionId, messages) {
+    if (!Array.isArray(messages) || !messages.length || !opaqueId(sessionId) || !/^[a-zA-Z0-9._-]{1,128}$/.test(sessionId)) return messages;
+    const cliDir = options.cliDataDir || (!options.connectFactory ? path.join(os.homedir(), '.gemini', 'antigravity-cli') : '');
+    const desktopDir = options.desktopDataDir || (!options.connectFactory ? path.join(os.homedir(), '.gemini', 'antigravity') : '');
+    const dirs = [cliDir, desktopDir].filter(Boolean);
+    let transcriptFile = '';
+    for (const dir of dirs) {
+      const candidate = path.join(dir, 'brain', sessionId, '.system_generated', 'logs', 'transcript.jsonl');
+      if (fsSync.existsSync(candidate)) { transcriptFile = candidate; break; }
+    }
+    if (!transcriptFile) return messages;
+    let raw = '';
+    try { raw = await fs.readFile(transcriptFile, 'utf8'); } catch { return messages; }
+    if (!raw.includes('"media"') && !raw.includes('uploaded_media_')) return messages;
+
+    const groups = [];
+    let current = null;
+    for (const line of raw.split(/\r?\n/)) {
+      if (!line || (!line.includes('USER_INPUT') && !line.includes('PLANNER_RESPONSE'))) continue;
+      let step;
+      try { step = JSON.parse(line); } catch { continue; }
+      if (step.type === 'USER_INPUT' || step.source === 'USER_EXPLICIT') {
+        const txt = stripTranscriptUserText(step.content);
+        const imgs = [];
+        for (const item of Array.isArray(step.media) ? step.media : []) {
+          const url = mediaEntryToImageUrl(item);
+          if (url) imgs.push(url);
+        }
+        if (!current) { current = { parts: [], imgs: [] }; groups.push(current); }
+        if (txt) current.parts.push(txt);
+        if (imgs.length) current.imgs.push(...imgs);
+      } else if (step.type === 'PLANNER_RESPONSE') {
+        const text = typeof step.content === 'string' ? step.content.trim()
+          : typeof step.response === 'string' ? step.response.trim()
+            : typeof step.text === 'string' ? step.text.trim() : '';
+        if (text) current = null;
+      }
+    }
+    if (!groups.some(g => g.imgs.length)) return messages;
+    for (const g of groups) {
+      g.joined = g.parts.join(' ').replace(/\s+/g, ' ').trim();
+      g.compact = g.joined.replace(/\s+/g, '');
+    }
+
+    let gIdx = 0;
+    for (const msg of messages) {
+      if (msg.role !== 'user' || (Array.isArray(msg._imgs) && msg._imgs.length)) continue;
+      const mNorm = String(msg._text ?? msg.content ?? '').replace(/\s+/g, ' ').trim();
+      const mCompact = mNorm.replace(/\s+/g, '');
+      let hit = -1;
+      for (let j = gIdx; j < groups.length; j++) {
+        const g = groups[j];
+        if (g.joined === mNorm
+          || (g.compact && mCompact && g.compact === mCompact)
+          || g.parts.some(p => p && p === mNorm)
+          || (mCompact.length >= 16 && g.compact.length >= 16 && (g.compact.startsWith(mCompact.slice(0, 48)) || mCompact.startsWith(g.compact.slice(0, 48))))) {
+          hit = j;
+          break;
+        }
+      }
+      if (hit >= 0) {
+        if (groups[hit].imgs.length) msg._imgs = groups[hit].imgs.slice();
+        gIdx = hit + 1;
+      }
     }
     return messages;
   }
@@ -1068,7 +1185,7 @@ function createService(options = {}) {
       const storeKey = resolveStoreKey(info);
       if (active) {
         void cliWatcher?.watch(record.id, { root: info.root, cwd: info.cwd, detachedActive: true });
-        const baseMessages = historyMessages(record.history);
+        const baseMessages = await hydrateHistoryImagesFromTranscript(record.id, historyMessages(record.history));
         let mergedMessages = baseMessages;
         if (Array.isArray(record.pendingInput) && record.pendingInput.length) {
           const textParts = [];
@@ -1110,9 +1227,13 @@ function createService(options = {}) {
         const next = await restore(conn, info, record, true);
         const configOptions = clone(next.configOptions?.length ? next.configOptions : cachedConfigOptions(info.root, storeKey));
         void cliWatcher?.watch(next.id, { root: info.root, cwd: info.cwd });
-        return { ok: true, sessionId: next.id, nativeSessionId: next.id, history: clone(next.history || []), messages: historyMessages(next.history), configOptions, readOnly: next.external === true, unknown: next.unknown === true, backgroundRunning: false };
+        const messages = await hydrateHistoryImagesFromTranscript(next.id, historyMessages(next.history));
+        return { ok: true, sessionId: next.id, nativeSessionId: next.id, history: clone(next.history || []), messages, configOptions, readOnly: next.external === true, unknown: next.unknown === true, backgroundRunning: false };
       }
-      catch (cause) { return { ok: false, error: cause.message, errorCode: cause.code, history: clone(old), messages: historyMessages(old), historyIncomplete: record.historyCacheFull === true || record.outputTruncated === true, latestTurn: clone(record.latestTurn || []), readOnly: record.external === true }; }
+      catch (cause) {
+        const messages = await hydrateHistoryImagesFromTranscript(record.id, historyMessages(old));
+        return { ok: false, error: cause.message, errorCode: cause.code, history: clone(old), messages, historyIncomplete: record.historyCacheFull === true || record.outputTruncated === true, latestTurn: clone(record.latestTurn || []), readOnly: record.external === true };
+      }
     });
   }
   async function inspect(cfg, context) {
