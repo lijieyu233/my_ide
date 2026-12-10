@@ -40,16 +40,37 @@ function getNative() {
  */
 const TRANSIENT = new Set([32, 33]);
 const RETRY_DELAYS = [15, 35, 75, 150, 300];
+const ACCESS_RETRY_DELAYS = [15, 35, 75, 150];
 const sleepSync = ms => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { const end = Date.now() + ms; while (Date.now() < end) {} } };
 /** 执行 attempt()，若返回的 win32 码是瞬时占用错误则退避重试。返回最后一次的 {ok, code}。 */
-function withRetry(attempt) {
+function withRetry(attempt, retryable = TRANSIENT, delays = RETRY_DELAYS) {
   let result = attempt();
-  for (const delay of RETRY_DELAYS) {
-    if (result.ok || !TRANSIENT.has(result.code)) return result;
+  for (const delay of delays) {
+    if (result.ok || !retryable.has(result.code)) return result;
     sleepSync(delay);
     result = attempt();
   }
   return result;
+}
+function withFsRetry(fn, delays = ACCESS_RETRY_DELAYS) {
+  let last;
+  for (let i = 0; i <= delays.length; i++) {
+    try { return fn(); }
+    catch (e) {
+      last = e;
+      if (!['EBUSY', 'EPERM', 'EACCES'].includes(e?.code) || i === delays.length) throw e;
+      sleepSync(delays[i]);
+    }
+  }
+  throw last;
+}
+function formatWin32MoveError(actionLabel, code) {
+  if (code === 5) return { code: 'EACCES', message: '目录或内部文件正被其他程序占用，或权限不足（Win32 5）' };
+  if (code === 17) return { code: 'EXDEV', message: '不支持跨磁盘分区直接移动（Win32 17）' };
+  if (code === 32 || code === 33) return { code: 'EBUSY', message: '文件或目录正被其他程序占用（Win32 ' + code + '）' };
+  if (code === 80 || code === 183) return { code: 'EEXIST', message: '目标已存在（Win32 ' + code + '）' };
+  if (code === 206) return { code: 'ENAMETOOLONG', message: '路径长度超出 Windows 限制（Win32 206）' };
+  return { code: actionLabel.includes('移动') ? 'MOVE_FAILED' : 'CREATE_FAILED', message: actionLabel + '（' + code + '）' };
 }
 
 function createFile(source, target) {
@@ -59,7 +80,32 @@ function createFile(source, target) {
   const result = withRetry(() => api.move(from, to, 0) ? { ok: true, code: 0 } : { ok: false, code: api.lastError() });
   if (!result.ok) {
     const code = result.code;
-    throw Object.assign(Error('Windows文件创建失败（' + code + '）'), { code: [80, 183].includes(code) ? 'EEXIST' : code === 5 ? 'EACCES' : TRANSIENT.has(code) ? 'EBUSY' : 'CREATE_FAILED', win32Code: code });
+    const formatted = formatWin32MoveError('Windows文件创建失败', code);
+    throw Object.assign(Error(formatted.message), { code: formatted.code, win32Code: code });
+  }
+  return { temporaryMoved: true };
+}
+
+// Windows 移动目录时，若内部文件/子目录被占用往往返回 ERROR_ACCESS_DENIED(5) 而非 32；
+// 对 32/33 走完整退避、对 5 走短退避以消解绿盾/索引瞬态句柄并给出明确占用提示。
+function movePath(source, target) {
+  const api = getNative();
+  const from = path.toNamespacedPath(source), to = path.toNamespacedPath(target);
+  let accessTries = 0;
+  let result = api.move(from, to, 0) ? { ok: true, code: 0 } : { ok: false, code: api.lastError() };
+  for (const delay of RETRY_DELAYS) {
+    if (result.ok) break;
+    const isBusy = TRANSIENT.has(result.code);
+    const isAccess = result.code === 5 && accessTries < ACCESS_RETRY_DELAYS.length;
+    if (!isBusy && !isAccess) break;
+    if (result.code === 5) accessTries++;
+    sleepSync(delay);
+    result = api.move(from, to, 0) ? { ok: true, code: 0 } : { ok: false, code: api.lastError() };
+  }
+  if (!result.ok) {
+    const code = result.code;
+    const formatted = formatWin32MoveError('Windows路径移动失败', code);
+    throw Object.assign(Error(formatted.message), { code: formatted.code, win32Code: code });
   }
   return { temporaryMoved: true };
 }
@@ -67,13 +113,21 @@ function createFile(source, target) {
 function prepareTemporary(source, target) {
   const api = getNative(), dacl = [null], descriptor = [null], control = [0], revision = [0];
   try {
-    const code = api.getSecurity(path.toNamespacedPath(target), 1, 4, null, null, dacl, null, descriptor);
-    if (code) throw Object.assign(Error('无法读取原文件权限（' + code + '），未写入临时正文'), { code: 'EACCES', win32Code: code });
+    const secGet = withRetry(() => {
+      const code = api.getSecurity(path.toNamespacedPath(target), 1, 4, null, null, dacl, null, descriptor);
+      if (code === 0) return { ok: true, code: 0 };
+      if (descriptor[0]) { api.free(descriptor[0]); descriptor[0] = null; }
+      return { ok: false, code };
+    });
+    if (!secGet.ok) throw Object.assign(Error('无法读取原文件权限（' + secGet.code + '），未写入临时正文'), { code: 'EACCES', win32Code: secGet.code });
     if (!api.getControl(descriptor[0], control, revision)) throw Object.assign(Error('无法读取原文件权限继承状态'), { code: 'EACCES' });
     // 临时文件继承目录权限可能比原文件宽；必须在写入正文前复制DACL及继承标记。
     const flags = (4 | ((control[0] & 0x1000) ? 0x80000000 : 0x20000000)) >>> 0;
-    const result = api.setSecurity(path.toNamespacedPath(source), 1, flags, null, null, dacl[0], null);
-    if (result) throw Object.assign(Error('无法保全临时文件权限（' + result + '），未写入临时正文'), { code: 'EACCES', win32Code: result });
+    const secSet = withRetry(() => {
+      const result = api.setSecurity(path.toNamespacedPath(source), 1, flags, null, null, dacl[0], null);
+      return result === 0 ? { ok: true, code: 0 } : { ok: false, code: result };
+    });
+    if (!secSet.ok) throw Object.assign(Error('无法保全临时文件权限（' + secSet.code + '），未写入临时正文'), { code: 'EACCES', win32Code: secSet.code });
   } finally { if (descriptor[0]) api.free(descriptor[0]); }
 }
 
@@ -83,12 +137,17 @@ function createReplacer(api, io = fs) {
     const windowsPath = (name) => path.toNamespacedPath(name);
     const bridge = api || getNative();
     if (bridge.getAttributes) {
-      const attributes = bridge.getAttributes(windowsPath(target));
-      // ReplaceFile只保证文档列出的元数据；隐藏/系统/索引等普通属性从原文件显式保留。
-      const ordinary = (attributes & (1 | 2 | 4 | 32 | 256 | 4096 | 8192)) || 128;
-      if (attributes === 0xffffffff || !bridge.setAttributes(windowsPath(source), ordinary)) {
-        const code = bridge.lastError();
-        throw Object.assign(Error('无法保全Windows文件属性（' + code + '）'), { code: 'EACCES', win32Code: code });
+      const attrRes = withRetry(() => {
+        const attributes = bridge.getAttributes(windowsPath(target));
+        // ReplaceFile只保证文档列出的元数据；隐藏/系统/索引等普通属性从原文件显式保留。
+        const ordinary = (attributes & (1 | 2 | 4 | 32 | 256 | 4096 | 8192)) || 128;
+        if (attributes === 0xffffffff || !bridge.setAttributes(windowsPath(source), ordinary)) {
+          return { ok: false, code: bridge.lastError() };
+        }
+        return { ok: true, code: 0 };
+      });
+      if (!attrRes.ok) {
+        throw Object.assign(Error('无法保全Windows文件属性（' + attrRes.code + '）'), { code: 'EACCES', win32Code: attrRes.code });
       }
     }
     // flags=0：不能为了“保存成功”而忽略ACL或元数据合并失败。
@@ -106,11 +165,11 @@ function createReplacer(api, io = fs) {
         win32Code, recoveryPath, preserveTemporary, pendingPath: preserveTemporary ? source : null,
       });
     }
-    try { io.unlinkSync(backup); }
+    try { withFsRetry(() => io.unlinkSync(backup)); }
     catch (e) {
       if (e.code !== 'ENOENT') return { recoveryPath: backup, cleanupError: String(e.message || e), committed: true };
     }
     return {};
   };
 }
-module.exports = { createReplacer, createFile, prepareTemporary, replaceFile: createReplacer() };
+module.exports = { createReplacer, createFile, movePath, prepareTemporary, replaceFile: createReplacer(), withRetry, sleepSync, TRANSIENT };

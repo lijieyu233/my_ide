@@ -1,5 +1,7 @@
 const fs = require('fs'), path = require('path');
+const { withRetry, sleepSync } = require('./file-replace-win');
 const fail = (code, message, win32Code) => Object.assign(Error(message), { code, win32Code });
+const DELETE_PENDING_DELAYS = [0, 15, 35, 75, 150];
 const isTransientDriverStream = name => /^:TsdCache[^:]*:\$DATA$/i.test(name);
 let native;
 function getNative() {
@@ -40,21 +42,29 @@ function noExtraStreams(api, name) {
 }
 function removeEmpty(name, verify, api = getNative(), io = fs) {
   // DELETE句柄不共享写/删除：保护默认流和路径身份；Windows仍允许新增ADS，需另核对。
-  const handle = api.open(path.toNamespacedPath(name), 0x80010000, 1, null, 3, 0x02200000, null);
-  if (!valid(handle)) throw winError(api, '新建项被占用或无权撤销');
+  let handle;
+  const openRes = withRetry(() => {
+    handle = api.open(path.toNamespacedPath(name), 0x80010000, 1, null, 3, 0x02200000, null);
+    return valid(handle) ? { ok: true, code: 0 } : { ok: false, code: api.lastError() };
+  });
+  if (!openRes.ok) throw fail([32, 33].includes(openRes.code) ? 'EBUSY' : openRes.code === 5 ? 'EACCES' : openRes.code === 145 ? 'STALE_OPERATION' : 'REMOVE_FAILED', '新建项被占用或无权撤销（' + openRes.code + '）', openRes.code);
   let committed = false;
   try {
     verify();
     verify();
     noExtraStreams(api, name);
-    if (!api.dispose(handle, 4, Buffer.from([1]), 1)) throw winError(api, '新建项已变化或无法删除，未撤销');
+    const dispRes = withRetry(() => api.dispose(handle, 4, Buffer.from([1]), 1) ? { ok: true, code: 0 } : { ok: false, code: api.lastError() });
+    if (!dispRes.ok) throw fail([32, 33].includes(dispRes.code) ? 'EBUSY' : dispRes.code === 5 ? 'EACCES' : dispRes.code === 145 ? 'STALE_OPERATION' : 'REMOVE_FAILED', '新建项已变化或无法删除，未撤销（' + dispRes.code + '）', dispRes.code);
     committed = true;
   } finally {
     if (!api.close(handle)) throw Object.assign(winError(api, '撤销句柄关闭失败，请核对磁盘'), { committed });
   }
-  // 其他兼容的读取句柄可能使删除暂挂；此时不谎报完成，不降级rm。
-  try { io.lstatSync(name); }
-  catch (e) { if (e.code === 'ENOENT') return { ok: true }; throw Object.assign(e, { committed }); }
+  // 绿盾/索引驱动在 CloseHandle 后可能短瞬保留 DELETE_PENDING 窗口；短暂轮询等待其释放，超时再报 REMOVE_PENDING。
+  for (const delay of DELETE_PENDING_DELAYS) {
+    if (delay) sleepSync(delay);
+    try { io.lstatSync(name); }
+    catch (e) { if (e.code === 'ENOENT') return { ok: true }; throw Object.assign(e, { committed }); }
+  }
   throw Object.assign(fail('REMOVE_PENDING', '删除已提交但仍有读取句柄，请关闭占用后重试'), { committed: true });
 }
 module.exports = { removeEmpty };

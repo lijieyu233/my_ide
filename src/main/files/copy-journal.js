@@ -350,17 +350,32 @@ function createService(root,native=Native,options={}){
       return {ok:true,path:folder,files:outputs.length};
     }catch(e){return {error:'导出未完成，已生成部分保留在 '+folder+'：'+String(e.message||e),errorCode:e.code||'EXPORT_FAILED',partial:true,path:folder,files:outputs.length};}
   }
-  function clear(project,id){const m=load(id);if(key(project)!==key(m.project))throw fail('PROJECT_CHANGED','清理归属不匹配');const folder=home(id);
-    if(summary(m).temporaryPaths.length)throw fail('RECOVERY_UNCERTAIN','项目中仍有保留的暂存项，请先按记录中的完整路径核对处理；恢复来源未清理');
+  function removeJournalFolder(folder){
     function validate(dir){real(dir,true);for(const name of fs.readdirSync(dir)){const p=path.join(dir,name),s=fs.lstatSync(p);if(s.isSymbolicLink()||s.isFile()&&s.nlink>1)throw fail('LINK_PATH','恢复目录含链接，未清理');if(s.isDirectory())validate(p);}}
     validate(folder);
     // 备份副本会原样保留源文件的只读属性（这是保真的必要行为），而 rmSync 删不掉只读文件：
     // 直接删会抛 EPERM「Permission denied」，用户点「清理记录」就失败。
     // 清理的对象是本应用自己写的恢复缓存，先摘掉只读位再删是安全的（2026-11-05 实测）。
-    try{fs.rmSync(folder,{recursive:true,force:true,maxRetries:3,retryDelay:50});}
-    catch(error){if(error.code!=='EPERM'&&error.code!=='EACCES')throw error;
+    try{fs.rmSync(folder,{recursive:true,force:true,maxRetries:5,retryDelay:50});}
+    catch(error){if(!['EPERM','EACCES','EBUSY'].includes(error.code))throw error;
       function unseal(dir){for(const name of fs.readdirSync(dir)){const p=path.join(dir,name);let s;try{s=fs.lstatSync(p);}catch{continue;}if(s.isDirectory())unseal(p);else if(s.isFile())try{fs.chmodSync(p,0o666);}catch{}}}
-      unseal(folder);fs.rmSync(folder,{recursive:true,force:true,maxRetries:3,retryDelay:50});}
+      unseal(folder);fs.rmSync(folder,{recursive:true,force:true,maxRetries:5,retryDelay:50});}
+  }
+  function clear(project,id){
+    const folder=home(id);
+    let m;
+    try{m=load(id);}
+    catch(e){
+      if(e?.code==='RECOVERY_CORRUPT'||e instanceof SyntaxError){
+        real(project,true);
+        removeJournalFolder(folder);
+        return {ok:true,clearedCorrupt:true};
+      }
+      throw e;
+    }
+    if(key(project)!==key(m.project))throw fail('PROJECT_CHANGED','清理归属不匹配');
+    if(summary(m).temporaryPaths.length)throw fail('RECOVERY_UNCERTAIN','项目中仍有保留的暂存项，请先按记录中的完整路径核对处理；恢复来源未清理');
+    removeJournalFolder(folder);
     return {ok:true};
   }
   /**

@@ -80,6 +80,23 @@ try {
     // 弱基线没有可用于比对的 hash 语义：拿它当 expectedSource 必须被拒，而不是静默放行。
     assert.throws(()=>m.relocate(dest,src,{expectedSource:r.after}),{code:'STALE_OPERATION'});
   });
+  check('目录内文件被占用触发 Win32 error 5 时报 EACCES 且不再误报文件创建失败',()=>{
+    const {src,file,dest}=fixture(),m=createMover();
+    const dll=require('koffi').load('kernel32.dll');
+    const open=dll.func('__stdcall','CreateFileW','void *',['str16','uint32','uint32','void *','uint32','uint32','void *']);
+    const close=dll.func('__stdcall','CloseHandle','int',['void *']);
+    const h=open(path.toNamespacedPath(file),0x80000000,1,null,3,0,null);
+    assert(h&&h!==-1n,'应成功持有句柄');
+    let err=null;
+    try{m.relocate(src,dest,null);}catch(e){err=e;}
+    finally{assert(close(h));}
+    assert(err,'目录被占用时移动应被拒绝');
+    assert.equal(err.code,'EACCES');
+    assert.equal(err.win32Code,5);
+    assert(!/文件创建失败/.test(err.message),'不应误报 Windows文件创建失败: '+err.message);
+    assert(/占用|Win32 5/.test(err.message),'应提示占用/Win32 5: '+err.message);
+    assert(m.relocate(src,dest,null).ok,'释放占用后立即可移动成功');
+  });
 }catch(e){console.error(e);process.exitCode=1;}
 finally{if(path.dirname(path.resolve(temp))!==path.resolve(os.tmpdir())||!path.basename(temp).startsWith('myide-path-move-test-'))throw Error('Unsafe cleanup');fs.rmSync(temp,{recursive:true,force:true});}
 console.log('结果: '+passed+' 通过, '+(process.exitCode?1:0)+' 失败');

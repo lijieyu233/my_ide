@@ -9794,8 +9794,10 @@ assert_(panel, 'CM6 搜索面板出现');
       const cmds = f.window.Shortcuts.commands(f.window.Shortcuts.context());
       assert_(cmds.some((c) => c.id === 'check-file-locks' && c.label === '检测文件占用'), '命令面板包含「检测文件占用」');
 
-      // 4. EBUSY toast 带「查看谁在占用」按钮，点击直达弹窗
+      // 4. EBUSY toast 带「查看谁在占用」按钮，点击直达弹窗；EACCES Win32 5 同样识别，但只读错误不误判
       assert_(f.window.FileLocks.isBusyError({ errorCode: 'EBUSY', error: '文件正被占用' }), '识别 EBUSY 占用错误');
+      assert_(f.window.FileLocks.isBusyError({ errorCode: 'EACCES', win32Code: 5, error: '目录或内部文件正被其他程序占用，或权限不足（Win32 5）' }), '识别 EACCES / Win32 5 占用错误');
+      assert_(!f.window.FileLocks.isBusyError({ errorCode: 'EACCES', error: '文件为只读，修改仍未保存' }), '只读提示不误判为进程占用');
       const toastEl = f.window.MI.toast('删除未完成: 文件正被占用（EBUSY）', 'err', {
         actionLabel: '查看谁在占用',
         onAction: () => f.window.FileLocks.open(P + '/notes.txt'),
@@ -9806,6 +9808,53 @@ assert_(panel, 'CM6 搜索面板出现');
       await tick(); await tick();
       assert_($(f, '#file-locks-modal') !== null, '点击 toast 按钮直接打开占用检测弹窗');
       f.window.FileLocks.close();
+
+      // 4b. 外部拖入走 pathOfDroppedFile、同目录拖拽不改名、移动报 EACCES(5) 带「查看谁在占用」、剪切失败保留 cutMode
+      f.window.Tree.__testClearCopied();
+      let droppedPrepared = null;
+      const origPrepare = f.window.myIDE.fs.copyPrepare;
+      const origMove = f.window.myIDE.fs.move;
+      f.window.myIDE.fs.pathOfDroppedFile = (file) => file?._resolvedPath || '';
+      f.window.myIDE.fs.copyPrepare = async (project, sources, dest) => {
+        droppedPrepared = { project, sources, dest };
+        return origPrepare ? origPrepare(project, sources, dest) : { ok: false, error: 'stop' };
+      };
+      const extDrop = new f.window.Event('drop', { bubbles: true, cancelable: true });
+      extDrop.dataTransfer = { types: ['Files'], files: [{ name: 'ext.txt', _resolvedPath: 'C:/outside/ext.txt' }] };
+      const treeEl = $(f, '#tree');
+      const extOver = new f.window.Event('dragover', { bubbles: true, cancelable: true });
+      extOver.dataTransfer = { types: ['Files'], dropEffect: '' };
+      treeEl.dispatchEvent(extOver);
+      treeEl.dispatchEvent(extDrop);
+      await tick(); await tick();
+      assert_(droppedPrepared && droppedPrepared.sources[0] === 'C:/outside/ext.txt', 'Electron 33 外部拖入通过 pathOfDroppedFile 识别路径');
+
+      // 同目录文件拖到兄弟文件行上不能原地改名为 (1)
+      let moveCalled = 0;
+      f.window.myIDE.fs.move = async (src, dest) => {
+        moveCalled++;
+        return { errorCode: 'EACCES', win32Code: 5, error: '目录或内部文件正被其他程序占用（Win32 5）' };
+      };
+      const notesRow = $$(f, '.tree-row').find((r) => r.dataset.path === P + '/notes.txt');
+      const readmeRow = $$(f, '.tree-row').find((r) => r.dataset.path === P + '/README.md');
+      assert_(notesRow && readmeRow, '存在同目录兄弟行');
+      const sibDrop = new f.window.Event('drop', { bubbles: true, cancelable: true });
+      sibDrop.dataTransfer = { getData: (t) => (t === 'text/myide-paths' ? JSON.stringify([P + '/notes.txt']) : '') };
+      readmeRow.dispatchEvent(sibDrop);
+      await tick();
+      assert_(moveCalled === 0, '同目录文件拖到兄弟行上不触发原地改名移动');
+
+      // 移动遭遇 EACCES(5) 时：toast 附带「查看谁在占用」，且剪切状态保留可重试
+      f.window.Tree.select(P + '/notes.txt');
+      await f.window.Tree.cutSelected();
+      await f.window.Tree.pasteTo(P + '/src');
+      await tick(); await tick();
+      assert_(moveCalled === 1, '跨目录剪切粘贴触发一次移动');
+      const moveLockBtn = [...$$(f, '.toast-action')].pop();
+      assert_(moveLockBtn && moveLockBtn.textContent === '查看谁在占用', '移动失败（Win32 5）toast 展示「查看谁在占用」按钮');
+      f.window.myIDE.fs.move = origMove;
+      f.window.myIDE.fs.copyPrepare = origPrepare;
+      f.window.Tree.__testClearCopied();
 
       // 5. #win-max 跟随窗口最大化/全屏状态同步双框还原图标与文案
       const winMaxBtn = $(f, '#win-max');

@@ -176,6 +176,16 @@ try{
   assert(svc.clear(ov.otherUnfinished[0].projectRoot,pendingB.operationId).ok);
   assert.equal(svc.listOverview(pA).otherUnfinished.length,0);
  });
+ check('损坏的恢复记录可通过 clear 安全清理并解除全局预算死锁',()=>{
+  const f=fixture(),src=write(path.join(f.source,'x'),'新'),p=f.service.prepare(f.project,[src],f.project);
+  const manifest=path.join(f.cache,p.operationId,'manifest.json');
+  fs.writeFileSync(manifest,'{corrupt-json');
+  assert.throws(()=>f.service.prepare(f.project,[src],f.project),{code:'RECOVERY_CORRUPT'});
+  const cleared=f.service.clear(f.project,p.operationId);
+  assert(cleared.ok&&cleared.clearedCorrupt,'应允许清理损坏恢复记录');
+  assert(!fs.existsSync(path.join(f.cache,p.operationId)));
+  assert(f.service.prepare(f.project,[src],f.project).ok,'清理后可恢复正常准备复制');
+ });
  console.log('结果: '+passed+' 通过, 0 失败');}finally{if(path.dirname(path.resolve(temp))!==path.resolve(os.tmpdir())||!path.basename(temp).startsWith('myide-copy-test-'))throw Error('Unsafe cleanup');// 清理失败不能吃掉测试结论：第 17 条（预算/批量清理）会留下仍被占用的句柄，
 // 之前 rmSync 在这里抛 EPERM，整个脚本崩溃，后面所有用例都没机会跑
 // （2026-11-05 实测：稳定卡在 17 项，新增的删除用例永远执行不到）。

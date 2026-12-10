@@ -87,6 +87,26 @@ const Tree = (() => {
   const nodeCache = {};         // 目录路径 -> readDir 结果（懒加载缓存）
   let gitStatus = {};           // 规范路径 -> git 状态（modified/added/deleted）
 
+  const parentDirOf = (p) => {
+    const clean = String(p || '').replace(/[\\/]+$/, '');
+    const idx = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\'));
+    if (idx < 0) return '';
+    if (idx === 2 && /^[a-z]:/i.test(clean)) return clean.slice(0, 3);
+    return idx === 0 ? clean.slice(0, 1) : clean.slice(0, idx);
+  };
+  const droppedPathsOf = (fileList) => [...(fileList || [])]
+    .map((f) => (f?.path || window.myIDE?.fs?.pathOfDroppedFile?.(f) || '').trim())
+    .filter(Boolean);
+  const busyToastOpts = (result, targetPath) => (
+    targetPath && !/^remote:\/\//i.test(targetPath) && window.FileLocks?.isBusyError?.(result)
+      ? { actionLabel: '查看谁在占用', onAction: () => FileLocks.open(targetPath) }
+      : undefined
+  );
+  const canMoveToDir = (s, dest) => !!s && !!dest
+    && norm(s) !== norm(dest)
+    && norm(parentDirOf(s)) !== norm(dest)
+    && !isInside(s, dest);
+
   // 树空白区域（非行上）作为外部拖入目标：资源管理器拖文件到树任意空白处 = 复制到根目录
   //（仅外部文件；内部拖拽仍按行为目标，空白处不响应）
   {
@@ -107,7 +127,7 @@ const Tree = (() => {
       const files = e.dataTransfer.files || [];
       if (!files.length || !rootPath) return;
       e.preventDefault();
-      const extPaths = [...files].map((f) => f.path).filter(Boolean);
+      const extPaths = droppedPathsOf(files);
       if (extPaths.length) copyInto(extPaths, rootPath, '拖入');
     });
   }
@@ -756,7 +776,7 @@ const Tree = (() => {
           rowEl.classList.add('drop-target');
           return;
         }
-        if (srcs && srcs.length && dest && !srcs.some((s) => norm(s) === norm(dest) || isInside(s, dest))) {
+        if (srcs && srcs.length && dest && !srcs.some((s) => norm(s) === norm(dest) || isInside(s, dest)) && srcs.some((s) => canMoveToDir(s, dest))) {
           e.preventDefault();
           e.dataTransfer.dropEffect = 'move';
           rowEl.classList.add('drop-target');
@@ -768,14 +788,14 @@ const Tree = (() => {
         rowEl.classList.remove('drop-target');
         const dest = dropDirOf(item);
         if (!dest) return;
-        // 外部文件（资源管理器拖入）：e.dataTransfer.files 完整列表（File.path 为绝对路径）
+        // 外部文件（资源管理器拖入）：Electron 32+ 必须通过 webUtils.getPathForFile 取路径
         if (!dragSrcPaths && (e.dataTransfer.files || []).length) {
-          const extPaths = [...e.dataTransfer.files].map((f) => f.path).filter(Boolean);
+          const extPaths = droppedPathsOf(e.dataTransfer.files);
           if (extPaths.length) { copyInto(extPaths, dest, '拖入'); return; }
         }
         let srcs = readDragSources(e);
         if (!srcs || !srcs.length) return;
-        srcs = srcs.filter((s) => norm(s) !== norm(dest) && !isInside(s, dest));
+        srcs = srcs.filter((s) => canMoveToDir(s, dest));
         if (srcs.length) moveTo(srcs, dest);
         dragSrcPaths = null;
       });
@@ -1026,7 +1046,8 @@ const Tree = (() => {
         return 0;
       }
       const suffix=(result?.partial||result?.published||result?.changedPaths?.length)?'；可从「恢复文件操作」核对已完成部分':'';
-      MI.toast(actionLabel+'失败: '+(result?.error||'未返回成功')+suffix,'err');
+      const lockTarget = movable.find((p) => !/^remote:\/\//i.test(p)) || (!/^remote:\/\//i.test(destDir) ? destDir : '');
+      MI.toast(actionLabel+'失败: '+(result?.error||'未返回成功')+suffix,'err',busyToastOpts(result,lockTarget));
       return 0;
     }
     return result.targets.length;
@@ -1042,7 +1063,10 @@ const Tree = (() => {
     const r=await (window.PathProgress?PathProgress.track(runOperation):runOperation());
     if(r?.changedPaths?.length&&rootPath===operationRoot){invalidateAll();render();App.refreshGit();}
     if(r?.ok){for(let i=undoStack.length-1;i>=0;i--)if(undoStack[i].operationId===record.operationId)undoStack.splice(i,1);}
-    else if(!r?.cancelled)MI.toast('恢复未完成: '+(r?.error||'未返回成功')+'；记录已保留，可重试或导出','err');
+    else if(!r?.cancelled){
+      const lockTarget=(record.targets||[]).find((p)=>!/^remote:\/\//i.test(p));
+      MI.toast('恢复未完成: '+(r?.error||'未返回成功')+'；记录已保留，可重试或导出','err',busyToastOpts(r,lockTarget));
+    }
     return r;
   }
 
@@ -1102,7 +1126,15 @@ const Tree = (() => {
         if(!otherProject)add('恢复',()=>restoreCopy(operationRoot,record),!record.hasChanges||['corrupt','uncertain'].includes(record.phase));
         add('导出副本',async()=>{const res=await window.myIDE.fs.copyExport(targetRoot,record.operationId);if(!res?.ok&&!res?.cancelled)MI.toast(res?.error||'导出失败，记录已保留','err');},record.phase==='corrupt');
         add('打开恢复目录',async()=>{const res=await window.myIDE.fs.copyOpen(record.operationId);if(res?.error)MI.toast(res.error,'err');});
-        add('清理记录',async()=>{if(!await Modal.confirm('清理恢复记录','将永久删除此记录的原字节恢复副本，之后不能用它撤销。磁盘目标不变。建议先导出副本。是否继续？'))return;if(rootPath!==operationRoot)return;const res=await window.myIDE.fs.copyClear(targetRoot,record.operationId);if(!res?.ok)MI.toast(res?.error||'清理失败，记录已保留','err');},record.phase==='corrupt');
+        add('清理记录',async()=>{
+          const confirmMsg=record.phase==='corrupt'
+            ? '该恢复记录已损坏且会阻塞新的复制/删除预算；清理仅移除损坏的恢复缓存，不会改动项目里的正常文件。是否继续？'
+            : '将永久删除此记录的原字节恢复副本，之后不能用它撤销。磁盘目标不变。建议先导出副本。是否继续？';
+          if(!await Modal.confirm('清理恢复记录',confirmMsg))return;
+          if(rootPath!==operationRoot)return;
+          const res=await window.myIDE.fs.copyClear(targetRoot,record.operationId);
+          if(!res?.ok)MI.toast(res?.error||'清理失败，记录已保留','err');
+        },false);
         body.appendChild(row);
       };
       for(const record of r.records)renderRow(record,false);
@@ -1120,14 +1152,13 @@ const Tree = (() => {
     if (!destDir) { MI.toast('请先打开一个项目', 'err'); return; }
     // 剪切态（Ctrl+X）：粘贴即移动——剪切必然来自应用内记录（cutMode 只由 Ctrl+X 置位）
     if (cutMode) {
-      const targets = copiedPaths.filter((s) => {
-        const parent = s.replace(/[\\/][^\\/]+$/, '');
-        return norm(parent) !== norm(destDir);
-      });
-      if (targets.length) await moveTo(targets, destDir);
-      else MI.toast('源目录与目标相同，无需移动', 'err');
-      cutMode = false; // 一次性：粘贴动作结束（无论成败）退出剪切态
-      render(); // 清除剪切半透明标记
+      const targets = copiedPaths.filter((s) => norm(parentDirOf(s)) !== norm(destDir));
+      const moved = targets.length ? await moveTo(targets, destDir) : 0;
+      if (!targets.length) MI.toast('源目录与目标相同，无需移动', 'err');
+      if (moved > 0 || !targets.length) {
+        cutMode = false; // 至少成功一项（或本就在目标目录）后才退出剪切态；全部失败时保留剪切状态便于重试
+        render(); // 清除剪切半透明标记
+      }
       return;
     }
     // 优先系统剪贴板（应用内 / 资源管理器复制的完整列表，主进程已修复外部多文件读取）
@@ -1192,15 +1223,17 @@ const Tree = (() => {
     return null;
   }
   async function moveTo(sources, destDir) {
-    if (!rootPath) return;
-    const srcs = Array.isArray(sources) ? sources : [sources];
+    if (!rootPath || !destDir) return 0;
+    const raw = Array.isArray(sources) ? sources : [sources];
+    const unique = [...new Map(raw.filter(Boolean).map((p) => [norm(p), p])).values()];
+    const srcs = unique.filter((s, _i, all) => canMoveToDir(s, destDir) && !all.some((other) => other !== s && DocumentPaths.contains(other, s)));
+    if (!srcs.length) return 0;
     let ok = 0;
     // 与重命名同理：移动大目录同样要遍历条目，全程要有浮层和 busy 态。
     for (const src of srcs) markBusy(src, true);
     try {
       for (const src of srcs) {
-        if (!src || norm(src) === norm(destDir) || isInside(src, destDir)) continue;
-        const oldDir = src.replace(/[\\/][^\\/]+$/, '');
+        const oldDir = parentDirOf(src);
         // 自动另名的最终路径由main选择；锁目标目录才能覆盖准备期间未知的后缀名。
         const targetRange=destDir;
         const run=()=>performPathChange(src,targetRange,(condition)=>window.myIDE.fs.move(src,destDir,condition),undefined,{fast:true});
@@ -1209,7 +1242,7 @@ const Tree = (() => {
           if(!r.noop)pushUndo({ type: 'move', oldPath: src, newPath: r.target, oldDir, after: r.after, label: src.split(/[\\/]/).pop() + ' 的移动' });
           ok++;
         } else {
-          MI.toast('移动失败: ' + (r.error || src), 'err');
+          MI.toast('移动失败: ' + (r.error || src), 'err', busyToastOpts(r, src));
         }
       }
     } finally { for (const src of srcs) markBusy(src, false); }
@@ -1219,6 +1252,7 @@ const Tree = (() => {
       App.refreshGit();
       MI.log('INFO', 'tree', 'move ' + ok + ' item(s) → ' + destDir);
     }
+    return ok;
   }
 
   // Ctrl+Z 撤销栈（文件操作：粘贴/新建/重命名/删除/移动）
@@ -1274,7 +1308,7 @@ const Tree = (() => {
         // 撤销新建要删掉刚建的目录（可能已有内容），同样给浮层。
         const run=()=>window.Viewer?.withCreatedPathRemoval?Viewer.withCreatedPathRemoval(latest.path,perform):perform();
         const r=await (window.PathProgress?PathProgress.track(run):run());
-        if(!r?.ok){MI.toast('撤销失败: '+(r?.error||'未返回成功')+'；记录已保留，可重试','err');return;}
+        if(!r?.ok){MI.toast('撤销失败: '+(r?.error||'未返回成功')+'；记录已保留，可重试','err',busyToastOpts(r,latest.path));return;}
         const i=undoStack.indexOf(latest);if(i>=0)undoStack.splice(i,1);
         if(rootPath===operationRoot){invalidateAll();render();App.refreshGit();}
       }catch(e){MI.toast('撤销失败: '+String(e.message||e)+'；记录已保留，可重试','err');}
@@ -1295,7 +1329,7 @@ const Tree = (() => {
           expected=snap.snapshot;
         }
         const r=await performPathChange(latest.newPath,latest.oldPath,(condition)=>window.myIDE.fs.relocate(latest.newPath,latest.oldPath,condition),expected);
-        if(!r?.ok){MI.toast('撤销失败: '+(r?.error||'未返回成功')+'；记录已保留，可重试', 'err');return;}
+        if(!r?.ok){MI.toast('撤销失败: '+(r?.error||'未返回成功')+'；记录已保留，可重试', 'err', busyToastOpts(r, latest.newPath));return;}
         const i=undoStack.indexOf(latest);if(i>=0)undoStack.splice(i,1);
         invalidateAll();render();App.refreshGit();
       }finally{undoBusy=false;}
@@ -1329,6 +1363,7 @@ const Tree = (() => {
     const baseDir = anchor.type === 'dir' ? anchor.path : anchor.path.replace(/[\\/][^\\/]+$/, '');
     const label = type === 'drawio' ? '新建 draw.io 图表' : type === 'dir' ? '新建文件夹' : '新建文件';
     let name = suppliedName ?? await Modal.prompt(label, '名称：', '');
+    if (suppliedName == null && typeof name === 'string') name = name.trim();
     if (typeof name === 'string' && !name.trim()) return;
     if (type === 'drawio' && typeof name === 'string') {
       name = name.trim();
@@ -1347,7 +1382,7 @@ const Tree = (() => {
       r=await (window.PathProgress?PathProgress.track(run):run());
     }
     catch(e){MI.toast('创建失败: '+String(e.message||e),'err');return;}
-    if(!r?.ok){MI.toast('创建失败: '+(r?.error||'未返回成功')+(r?.pendingPath?'；临时项已保留：'+r.pendingPath:''),'err');return;}
+    if(!r?.ok){MI.toast('创建失败: '+(r?.error||'未返回成功')+(r?.pendingPath?'；临时项已保留：'+r.pendingPath:''),'err',busyToastOpts(r,baseDir));return;}
     pushUndo({type:'create',path:r.path,projectRoot:operationRoot,after:r.after,label:'新建 '+name});
     if(r.warning)MI.toast(r.warning+'；撤销记录已保留','err');
     if(rootPath===operationRoot){
@@ -1645,7 +1680,8 @@ const Tree = (() => {
 
   async function renameItem(item, suppliedName) {
     const operationRoot=rootPath;
-    const name = suppliedName ?? await Modal.prompt('重命名', '新名称：', item.name, { splitExtension: item.type === 'file' });
+    let name = suppliedName ?? await Modal.prompt('重命名', '新名称：', item.name, { splitExtension: item.type === 'file' });
+    if (suppliedName == null && typeof name === 'string') name = name.trim();
     if (!name || name === item.name) return;
     if(rootPath!==operationRoot){MI.toast('项目已切换，重命名未执行', 'err');return;}
     const targetRange=item.path.replace(/[\\/][^\\/]+$/, '')+'/'+name;
@@ -1662,10 +1698,7 @@ const Tree = (() => {
       invalidateAll(); render(); App.refreshGit();
     }
     else {
-      const busyOpts = window.FileLocks?.isBusyError?.(r) && !/^remote:\/\//i.test(item.path)
-        ? { actionLabel: '查看谁在占用', onAction: () => FileLocks.open(item.path) }
-        : undefined;
-      MI.toast('重命名失败: ' + r.error, 'err', busyOpts);
+      MI.toast('重命名失败: ' + r.error, 'err', busyToastOpts(r, item.path));
     }
     return r;
   }

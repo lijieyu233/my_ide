@@ -18,7 +18,7 @@ const CONTENT_HASH_BYTES = 512 * 1024 * 1024;
 function createMover(io = fs, moveNative) {
   const move = moveNative || ((source,target) => {
     if (process.platform !== 'win32') throw fail('UNSUPPORTED_MOVE', '当前平台尚未提供经过验证的排他目录移动');
-    return require('./file-replace-win').createFile(source,target);
+    return require('./file-replace-win').movePath(source,target);
   });
   function resolved(p) {
     const absolute=path.resolve(p), real=io.realpathSync(absolute);

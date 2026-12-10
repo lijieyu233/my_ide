@@ -2777,7 +2777,12 @@ const Viewer = (() => {
           if (window.App) App.refreshGit();
         } else {
           // 自动保存失败也必须可见；同一错误不每三秒重复提示，正文始终留在内存中。
-          if (!quiet || tab.saveError !== result.error) MI.toast('保存失败: ' + result.error + '；修改仍未保存，可按 Ctrl+S 重试', 'err');
+          if (!quiet || tab.saveError !== result.error) {
+            const busyOpts = !/^remote:\/\//i.test(snapshot.path) && window.FileLocks?.isBusyError?.({ errorCode: result.errorCode, error: result.error })
+              ? { actionLabel: '查看谁在占用', onAction: () => FileLocks.open(snapshot.path) }
+              : undefined;
+            MI.toast('保存失败: ' + result.error + '；修改仍未保存，可按 Ctrl+S 重试', 'err', busyOpts);
+          }
           tab.saveError = result.error;
           tab.saveErrorCode = result.errorCode;
           tab.dirty = true;

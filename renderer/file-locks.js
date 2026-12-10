@@ -21,8 +21,12 @@ const FileLocks = (() => {
   function isBusyError(result) {
     if (!result) return false;
     const code = String(result.errorCode || result.code || '').toUpperCase();
+    const win32 = Number(result.win32Code || 0);
     const msg = String(result.error || result.message || '');
-    return ['EBUSY', 'EPERM', 'REMOVE_PENDING', 'LOCKED'].includes(code) || /EBUSY|被占用|占用句柄|正被.*占用|无法访问.*另一进程|being used by another process/i.test(msg);
+    if (['EBUSY', 'EPERM', 'REMOVE_PENDING', 'LOCKED'].includes(code)) return true;
+    if (win32 === 32 || win32 === 33) return true;
+    if ((code === 'EACCES' || win32 === 5) && !/只读/.test(msg)) return true;
+    return /EBUSY|被占用|占用句柄|正被.*占用|无法访问.*另一进程|being used by another process|(?:Win32\s*|[（(])(?:5|32|33)(?:[）)])/i.test(msg);
   }
 
   function defaultTargetPath() {
