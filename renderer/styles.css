@@ -4188,6 +4188,13 @@ body.theme-light-family #sb-progress {
 #sb-branch .sb-chg { color: var(--accent); }
 #sb-branch.clickable { cursor: pointer; }
 #sb-branch.clickable:hover { color: var(--text-bright); }
+#sb-tts[hidden] { display: none; }
+#sb-tts { display: inline-flex; align-items: center; gap: 5px; max-width: 340px; min-width: 0; padding: 1px 8px; margin-left: 6px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 13%, var(--bg-panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent); font-size: 11px; color: var(--text-bright); flex-shrink: 1; }
+.sb-tts-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-variant-numeric: tabular-nums; }
+.sb-tts-btn { display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: var(--text); cursor: pointer; padding: 2px 4px; border-radius: 4px; font: inherit; font-size: 11px; white-space: nowrap; flex: none; }
+.sb-tts-btn:hover { background: var(--bg-hover); color: var(--text-bright); }
+.sb-tts-btn svg.ic { width: 11px; height: 11px; }
+.sb-tts-return { color: var(--accent); font-weight: 500; }
 #sb-ver { display: none; }
 .sb-font button {
   width: 16px; height: 16px; padding: 0; line-height: 1;
@@ -5595,12 +5602,11 @@ body.editor-fullscreen #ai-resize,
 body.editor-fullscreen #pet { display: none !important; }
 body.editor-fullscreen #main { padding: 0; gap: 0; }
 body.editor-fullscreen #content { flex: 1; border-radius: 0; box-shadow: none; }
-/* 页内全屏（F10 / bw-immersive）：窗口不动，只收起左右侧栏及垂直标签栏让网页占满宽度。
+/* 页内全屏（F10 / bw-immersive）：窗口不动，收起 IDE 左右主侧栏让网页占满宽度，但保留浏览器自身的垂直标签栏 #bw-vtabs。
    与上面 browser-fullscreen（系统级全屏）是两回事，别合并 —— 那个会连工具栏和状态栏一起隐藏。
    侧栏的 display 由 App.toggleSidebar 的 sidebar-collapsed / rsb-collapsed 控制，
    这里只补一条：AI 面板收起后，它左侧那条拖拽条也不该留着一个 5px 的空隙。 */
 body.browser-immersive #ai-resize { display: none; }
-body.browser-immersive #bw-vtabs { display: none; }
 
 /* ---------- 内置浏览器左侧垂直标签栏（Edge 风格：默认收起 40px 图标条，点击展开 236px） ---------- */
 #bw-vtabs {

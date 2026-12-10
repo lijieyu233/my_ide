@@ -622,7 +622,7 @@ async function test(name, run) { const f = fixture(); try { await run(f); passed
     assert(/#bw-vtabs\.expanded\s*\{[^}]*width:\s*236px/.test(css), '展开态宽度 ~236px');
     assert(/#bw-rail-tabs\s*\{[^}]*scrollbar-width:\s*none/.test(css), '收起态图标列表隐藏滚动条');
     assert(/\.bw-rail-tab\.active::before\s*\{[^}]*background:\s*var\(--accent\)/.test(css), '激活标签左侧带 --accent 指示条');
-    assert(/body\.browser-fullscreen #bw-vtabs\s*\{\s*display:\s*none;?\s*\}/.test(css) && /body\.browser-immersive #bw-vtabs\s*\{\s*display:\s*none;?\s*\}/.test(css), '浏览器全屏与页内沉浸全屏隐藏垂直标签栏');
+    assert(/body\.browser-fullscreen #bw-vtabs\s*\{\s*display:\s*none;?\s*\}/.test(css) && !/body\.browser-immersive #bw-vtabs\s*\{\s*display:\s*none;?\s*\}/.test(css), '仅浏览器系统全屏隐藏垂直标签栏，页内全屏保留 #bw-vtabs');
 
     const toggleBtn = q('#bw-vtabs-toggle');
     assert.equal(toggleBtn.getAttribute('aria-expanded'), 'false');
