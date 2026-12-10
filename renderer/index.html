@@ -67,7 +67,7 @@
     <button id="tool-clipboard" class="tool-btn" title="剪贴板历史：复制过的文字与图片" aria-label="剪贴板历史"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.6" y="2.6" width="8.8" height="11" rx="1.4"/><path d="M6.2 2.6V1.8h3.6v.8"/><path d="M6 6h4M6 8.6h4M6 11.2h2.4"/></svg></button>
     <button id="tool-remote" class="tool-btn" title="远程服务器：SSH终端与SFTP文件" aria-label="远程服务器"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="12" height="9" rx="1.2"/><path d="M4 4.5l2 2-2 2M8 8.5h3M5 14h6M8 11v3"/></svg></button>
     <button id="tool-db" class="tool-btn" title="数据库 (Ctrl+7)"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="4" rx="5.2" ry="2.1"/><path d="M2.8 4v8c0 1.16 2.33 2.1 5.2 2.1s5.2-.94 5.2-2.1V4M2.8 8c0 1.16 2.33 2.1 5.2 2.1s5.2-.94 5.2-2.1"/></svg></button>
-    <button id="tool-launch" class="tool-btn" title="启动面板（终端 / 脚本）"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 3.2l7 4.8-7 4.8z"/></svg></button>
+    <button id="tool-launch" class="tool-btn" title="服务进程（后台服务 / 脚本）" aria-label="服务进程"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 3.2l7 4.8-7 4.8z"/></svg></button>
     <button id="tool-quick-launch" class="tool-btn" title="快速启动：应用、文件夹与网页" aria-label="快速启动"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="2.4" height="2.4" rx=".4"/><rect x="6.8" y="2" width="2.4" height="2.4" rx=".4"/><rect x="11.6" y="2" width="2.4" height="2.4" rx=".4"/><rect x="2" y="6.8" width="2.4" height="2.4" rx=".4"/><rect x="6.8" y="6.8" width="2.4" height="2.4" rx=".4"/><rect x="11.6" y="6.8" width="2.4" height="2.4" rx=".4"/><rect x="2" y="11.6" width="2.4" height="2.4" rx=".4"/><rect x="6.8" y="11.6" width="2.4" height="2.4" rx=".4"/><rect x="11.6" y="11.6" width="2.4" height="2.4" rx=".4"/></svg></button>
     <!-- Git 日志默认放活动栏底部（可拖动自定义顺序）：「提交」和「日志」是两个不同的 git 入口、图标又都带分支/圆点，
          挨在一起容易点错；日志是低频入口，不该占上半区的好位置
@@ -193,7 +193,7 @@
     <div id="panel-study" class="hidden" role="region" aria-label="学习工作台"></div>
     <!-- 启动面板（侧栏；终端/脚本的启停与日志。后台保留：关 my_ide 不停止） -->
     <div id="panel-launch" class="hidden">
-      <div class="panel-title">启动面板
+      <div class="panel-title">服务进程
         <span id="launch-count" title="运行中 / 总数"></span>
         <span class="panel-title-actions">
           <button id="launch-add" class="vt-btn" title="添加终端 / 脚本" aria-label="添加终端 / 脚本"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>

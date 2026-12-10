@@ -36,7 +36,7 @@ window.ToolStrip = (() => {
   // 右侧工具条（AI 助手等右侧停靠工具）的按钮与动作。左右两条是同一套交互：
   // 右键设快捷键、拖拽排序、隐藏。之前只给左侧做了这些，右侧只有两个裸按钮，
   // 右键毫无反应 —— 用户截图里问的就是这个。
-  const labels={sessions:'会话',project:'项目',outline:'大纲',git:'提交',browser:'内置浏览器',study:'学习工作台',bookshelf:'书架',remote:'远程服务器',clipboard:'剪贴板历史',db:'数据库',launch:'启动面板','quick-launch':'快速启动',log:'Git 日志'};
+  const labels={sessions:'会话',project:'项目',outline:'大纲',git:'提交',browser:'内置浏览器',study:'学习工作台',bookshelf:'书架',remote:'远程服务器',clipboard:'剪贴板历史',db:'数据库',launch:'服务进程','quick-launch':'快速启动',log:'Git 日志'};
   let strip, defaults, nodes, dragging=null, suppressed=0, closeMenu=()=>{};
   const order=()=>[...strip.children].map(node=>node===nodes.get(gapId)?gapId:node.id).filter(id=>nodes.has(id));
   function normalize(saved) {

@@ -373,7 +373,7 @@ Shortcuts.register('next-tab', { desc: '切换到下一个标签', keys: ['ctrl+
 // 工具条按钮要能「点」，靠这里注册 + tool-strip.js 的 actions 映射。
 // 两边少一处按钮就是死的（剪贴板历史最初只加了 HTML 与 ALL_TOOLS，
 // 这两处都漏了，真实点击完全没反应 —— 端到端直接调 showTool 才没暴露）。
-for (const [id, name, label] of [['tool-study','study','学习工作台'],['tool-bookshelf','bookshelf','书架'],['tool-remote','remote','远程服务器'],['tool-clipboard','clipboard','剪贴板历史'],['tool-launch','launch','启动面板']]) {
+for (const [id, name, label] of [['tool-study','study','学习工作台'],['tool-bookshelf','bookshelf','书架'],['tool-remote','remote','远程服务器'],['tool-clipboard','clipboard','剪贴板历史'],['tool-launch','launch','服务进程']]) {
   Shortcuts.register(id,{desc:'工具窗口：'+label,keys:[],palette:true,category:'工作台',run:()=>App.showTool(name)});
 }
 Shortcuts.register('tool-sessions', { desc: '工具窗口：会话', keys: [], palette: true, category: '工作台', aliases: ['sessions', '会话导航'], run: () => App.showTool('sessions') });
