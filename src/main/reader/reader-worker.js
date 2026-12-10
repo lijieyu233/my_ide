@@ -32,7 +32,7 @@ function splitText(text){const lines=text.replace(/\r\n?/g,'\n').split('\n');let
   if(chapters.length>10000)throw fail('READER_CHAPTER_LIMIT','章节数量超过10000');
  }flush();if(!chapters.length)chapters.push({title:'正文',text:''});segmentation={mode:headings?'headings':chapters.length>1?'chunks':'single',headings};}
 async function open(){source=await fs.promises.realpath(workerData.path);const st=await fs.promises.stat(source);if(!st.isFile())throw fail('READER_NOT_FILE','请打开书籍文件');if(st.size>512*1024*1024)throw fail('READER_SIZE_LIMIT','首版支持512MB以内书籍');stamp=statStamp(st);title=path.basename(source);const ext=path.extname(source).toLowerCase();
- if(ext==='.txt'){kind='text';if(st.size>MAX_TEXT)throw fail('READER_SIZE_LIMIT','TXT首版支持32MB以内');const bytes=await fs.promises.readFile(source);if(bytes.subarray(0,16).toString().startsWith('%TSD-Header'))throw fail('TSD_ENCRYPTED','书籍尚未解密，请使用绿盾解密工具处理后重试');splitText(Text.decodeText(bytes).content);}
+ if(ext==='.txt'||ext==='.md'||ext==='.markdown'){kind=ext==='.txt'?'text':'markdown';if(st.size>MAX_TEXT)throw fail('READER_SIZE_LIMIT','文本书籍支持32MB以内');const bytes=await fs.promises.readFile(source);if(bytes.subarray(0,16).toString().startsWith('%TSD-Header'))throw fail('TSD_ENCRYPTED','书籍尚未解密，请使用绿盾解密工具处理后重试');splitText(Text.decodeText(bytes).content);}
  else if(ext==='.cbz'||ext==='.epub'){await archive(source);
   if(ext==='.cbz'){kind='comic';chapters=[...entries.keys()].filter(n=>images.test(n)&&!n.startsWith('__MACOSX/')).sort((a,b)=>a.localeCompare(b,'zh-CN',{numeric:true})).map(n=>({title:path.posix.basename(n),resource:n}));}
   else{kind='epub';if(entries.has('META-INF/encryption.xml'))throw fail('READER_ENCRYPTED','此EPUB含加密资源，首版暂不支持');const container=xml(await readEntry('META-INF/container.xml',1024*1024)),opf=safeName(nodes(container,'rootfile')[0]?.getAttribute('full-path')||'');const doc=xml(await readEntry(opf,4*1024*1024));title=nodes(doc,'title')[0]?.textContent?.trim()||title;
@@ -41,12 +41,12 @@ async function open(){source=await fs.promises.realpath(workerData.path);const s
    const nav=[...manifest.values()].find(n=>n.properties.split(/\s+/).includes('nav'));
    if(nav){const navDoc=xml(await readEntry(nav.href,4*1024*1024));for(const link of nodes(navDoc,'a')){const href=link.getAttribute('href');if(!href)continue;const target=resolve(nav.href,href),chapter=chapters.find(n=>n.resource===target);if(chapter)chapter.title=link.textContent.trim().slice(0,300)||chapter.title;}}
   }
- }else throw fail('READER_FORMAT_UNSUPPORTED','首版支持TXT、EPUB、CBZ');
+ }else throw fail('READER_FORMAT_UNSUPPORTED','支持TXT、MD、EPUB、CBZ');
  if(!chapters.length)throw fail('READER_EMPTY','书籍没有可阅读的章节或图片');
  await verify();return {title:title.slice(0,300),kind,segmentation,version:crypto.createHash('sha256').update(source+'|'+stamp).digest('hex'),chapters:chapters.map((c,i)=>({id:i,title:c.title.slice(0,300)}))};
 }
 async function verify(){if(await fs.promises.realpath(workerData.path)!==source||statStamp(await fs.promises.stat(source))!==stamp)throw fail('READER_SOURCE_CHANGED','书籍文件已变化，请关闭后重新打开');}
-async function page(index){await verify();if(!Number.isSafeInteger(index)||index<0||index>=chapters.length)throw fail('READER_PAGE_INVALID','章节或页码无效');const chapter=chapters[index];if(kind==='text')return {blocks:[{type:'text',text:chapter.text}]};if(kind==='comic')return {blocks:[{type:'image',resource:chapter.resource}]};
+async function page(index){await verify();if(!Number.isSafeInteger(index)||index<0||index>=chapters.length)throw fail('READER_PAGE_INVALID','章节或页码无效');const chapter=chapters[index];if(kind==='text'||kind==='markdown')return {blocks:[{type:'text',text:chapter.text}]};if(kind==='comic')return {blocks:[{type:'image',resource:chapter.resource}]};
  const doc=xml(await readEntry(chapter.resource,2*1024*1024)),body=nodes(doc,'body')[0]||doc.documentElement,blocks=[];let text='',count=0;
  const flush=()=>{if(text.trim())blocks.push({type:'text',text:text.trim()});text='';};
  function visit(n,depth=0){if(depth>100||++count>100000)throw fail('READER_CHAPTER_LIMIT','章节结构过于复杂');if(n.nodeType===3){text+=n.data;return;}if(n.nodeType!==1)return;const tag=n.localName.toLowerCase();if(['script','style','iframe','object','embed','form','svg','audio','video'].includes(tag))return;if(tag==='img'){flush();const src=n.getAttribute('src');if(src){const resource=resolve(chapter.resource,src);if(images.test(resource))blocks.push({type:'image',resource});}return;}if(tag==='br')text+='\n';const block=/^(p|div|h[1-6]|li|section|blockquote|tr)$/.test(tag);if(block)text+='\n';for(let c=n.firstChild;c;c=c.nextSibling)visit(c,depth+1);if(block)text+='\n';}
