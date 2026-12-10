@@ -1,56 +1,47 @@
-# MyIDE 开发与发布 / Development and publishing
+# KiraKira 开发与发布
 
-This page describes the development channel and a repeatable publication checklist. It does not label an unverified development build as a stable release.
+本文档说明仓库分支分工、检查与测试脚本体系、Windows 打包规范以及公开文档站的构建维护方式。
 
-## 分支职责 / Branch roles
+## 1. 分支职责
 
-- dev：日常开发分支，也是本轮设置的 GitHub 默认展示分支。源码指南明确指定它，首页与当前开发保持一致。
-- main：保留历史状态及其独有提交，不通过强推覆盖。本轮不自动合并全部历史修改。
-- 正式 Release：从明确验收提交打标签，发布实际验证过的 Windows 产物；版本号相同不代表每个开发提交都已发布。
+- **`dev`**：日常集成与默认展示分支，所有常规开发、文档重写与功能验证均在此分支推进，并配置了 GitHub Pages 文档自动部署。
+- **`main`**：保留既有基线状态及其独有提交，不以强推覆盖。
+- **Release 构建**：从经过完整验证的提交打包并发布 Windows 便携产物；仓库版本号相同不代表每次 `dev` 提交均已发版。
 
-默认展示分支不是稳定性认证。未来建立稳定发布分支后可在验收后调整，需同步 README、入门命令和首页链接。
+## 2. 日常检查与测试命令
 
-## 开发与检查
+所有脚本定义在 [`package.json`](../package.json)，核心分组如下：
+
+| 类别 | 命令 | 覆盖范围与说明 |
+| --- | --- | --- |
+| 语法与损坏哨兵 | `npm run check:js` | 扫描 `main.js`、`preload.js`、`src/main/`、`renderer/`、`plugins/` 的 JS 语法，并检测天锐绿盾 `%TSD` 密文、`U+FFFD` 坏字节与空 CSS |
+| 文档站构建与校验 | `npm run build:docs` / `npm run test:docs` | 生成 `build/docs-site/`，校验所有本地链接、HTML 元数据、唯一标题/描述、表格列数与 `docs/ai-api.md` 工具 schema |
+| 全套单元测试 | `npm test` | 串行执行 `check:js` 及 `test:reader`、`test:layout`、`test:tool-strip`、`test:icons`、`test:motion`、`test:browser`、`test:startup`、`test:remote`、`test:md-shortcuts`、`test:md-image-move`、`test:md-images`、`test:git`、`test:search`、`test:dom`、`test:pet`、`test:outline-keyboard`、`test:preview`、`test:tree-search`、`test:package`、`test:files`、`test:text`、`test:paths`、`test:create`、`test:copy`、`test:delete`、`test:hunks`、`test:status`、`test:ai`（含 `test:antigravity`、`test:workbench`）、`test:projects`、`test:session`、`test:quick-launch`、`test:launch`、`test:project-discovery` |
+| 学习与 AI 专项 | `node tests/ai-panel-runs.test.js`、`node tests/study.test.js`、`node tests/study-space.test.js` | 验证 AI 多引擎运行/规则注入、学习工作台与独立学习空间逻辑 |
+| Electron 无头走查 | `npm run check:md`、`npm run check:launch`、`npm run check:workbench`、`npm run check:reader`、`npm run check:ai-antigravity`、`npm run check:ai-codex` 等 | 通过 `scripts/run-electron-check.js`（自动清除 `ELECTRON_RUN_AS_NODE` 并附带 `--disable-gpu --no-sandbox`）或直接拉起无头 Electron 验证真实窗口与 IPC |
+| 本机环境排查 | `npm run git:doctor` / `npm run shield` | 排查本机 Git 凭据/跟踪引用异常；调用 `OcularDecrypt.exe` 原地解密绿盾密文 |
+
+> **运行 Electron 真实窗口检查前注意**：如当前终端注入了 `ELECTRON_RUN_AS_NODE=1`，非包装命令需先执行 `Remove-Item env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue`。所有自检脚本默认使用 headless 隔离配置，避免占用用户真实 `%APPDATA%\my-ide` 数据或弹出抢焦点窗口。
+
+## 3. Windows 便携包构建与发布检查
+
+[`package.json`](../package.json) 的 `build` 配置使用 `electron-builder` 输出 Windows x64 便携单文件：
+
+- **产物命名**：`dist/KiraKira-${version}.exe`（`productName: "KiraKira"`，图标使用 [`build/icon.png`](../build/icon.png) 与 [`build/icon.ico`](../build/icon.ico)）。
+- **打包后自动钩子**：`afterPack` 执行 `scripts/check-package.js`，检查资源完整性。
 
 ~~~powershell
-npm ci
-npm start
-npm run check:js
-npm run test:dom
-npm test
+npm run build
+npm run check:package
+npm run check:packaged
 ~~~
 
-npm test 串行运行多个模块，失败会阻止后续项，应区分单项通过、未执行和全套通过。目前仍有 Git 和通用 UI 的未通过记录，见相关专项文档。
+发布前清单一并核对：`npm test` 与 `npm run test:docs` 全部通过、`dist/KiraKira-*.exe` 经实际启动核验、保留 [`LICENSE`](../LICENSE) 与第三方组件许可证，并同步更新 Release 说明与校验信息。
 
-分屏专项：
+## 4. 公开文档站与白名单维护
 
-~~~powershell
-Remove-Item env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
-npm run check:editor-panes
-~~~
+- [`scripts/build-docs.js`](../scripts/build-docs.js) 显式维护公开页面白名单 `pages`（仅将核心用户与开发者文档编译输出至 `build/docs-site/`），并自动复制 `build/icon.png`、`docs/site.css` 及 `docs/images/` 下现存图片（若存在）。
+- [`tests/docs-site.test.js`](../tests/docs-site.test.js) 验证所有白名单页面与源码文档的相对路径无死链、JSON-LD 元数据为 `KiraKira`、首页关键字与结构约束满足要求，且 `docs/ai-api.md` 中的所有 `~~~json` 示例均通过 `AiWorkbenchTools.validateCall` 校验。
+- 向公开站点增删文档时，务必同步更新 `scripts/build-docs.js` 的 `pages` 列表与 `tests/docs-site.test.js`，并运行 `npm run test:docs` 验证。
 
-真实窗口检查默认隐藏并隔离测试项目，不占用户桌面或真实会话。Markdown 与通用 UI 检查按 [AGENTS.md](../AGENTS.md) 执行。
-
-## 公开版本发布清单 / Release checklist
-
-- [ ] 选择提交、版本和变更记录，标明已知问题。
-- [x] 项目采用维护者确认的 MIT 许可；每次分发仍需保留第三方组件许可。
-- [ ] 完成适用测试并保存结果，不把失败描述为通过。
-- [ ] npm run build 后核对 Windows portable 产物。
-- [ ] 对实际产物执行 check:package、check:packaged 等验收，验证首次启动与关键功能。
-- [ ] 为验收提交打标签并创建 Release，上传实际安装包与校验信息。
-- [ ] 更新中英文说明、截图、下载链接与 About。
-
-每次发布的构建、验证和实际附件见[预发布记录](release-preview.md)。不得用清单打勾替代真实产物验收。
-
-## 文档与截图更新
-
-用户入口是 [README](../README.md) 和[文档导航](README.md)。新能力应写清操作、场景、限制并链接验证记录。
-
-[工作台演示截图](images/workspace.png)来自隐藏真实应用中的隔离项目，使用虚构文档与代码，展示项目目录、编辑区和 AI 入口。分屏截图仅作为编辑能力的专项资料，不担任产品主图。不要使用包含真实私有内容、密钥或服务器认证信息的截图。
-
-[可发现性维护](discoverability.md) · [文档导航](README.md)
-
-## 公开文档站
-
-npm run test:docs 会生成 build/docs-site 并检查本地文档、生成链接、页面元数据与公开内容白名单。GitHub Pages 工作流仅发布这些用户指南，历史开发文档仍链接到 GitHub 源码。修改 README 或用户指南后自动部署；不要维护另一套复制文本。
+协作规范见 [`AGENTS.md`](../AGENTS.md)，界面设计约束见 [UI 设计规范](UI设计规范.md)。

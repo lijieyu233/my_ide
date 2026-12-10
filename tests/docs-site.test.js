@@ -7,7 +7,7 @@ const root = path.resolve(__dirname, '..');
 const result = build();
 let checks = 0, sourceLinks = 0, siteLinks = 0;
 const pass = name => { checks++; console.log('PASS '+name); };
-const sourceFiles = [...pages.map(p=>p[0]), 'docs/discoverability.md'];
+const sourceFiles = [...pages.map(p=>p[0]), 'docs/UI设计规范.md', 'plugins/README.md'];
 for (const source of sourceFiles) {
   const text = fs.readFileSync(path.join(root, source), 'utf8');
   assert(!text.includes('\uFFFD'), 'invalid UTF8 '+source);
@@ -49,7 +49,7 @@ for (const [,file] of pages) {
   }
   for(const script of doc.querySelectorAll('script')){
     assert.equal(script.type,'application/ld+json','无追踪或隐藏提示脚本');
-    assert.equal(JSON.parse(script.textContent).name,'MyIDE');
+    assert.equal(JSON.parse(script.textContent).name,'KiraKira');
   }
   for(const table of doc.querySelectorAll('table')){
     const columns=table.querySelectorAll('thead th').length;

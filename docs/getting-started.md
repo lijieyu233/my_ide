@@ -1,18 +1,16 @@
-# MyIDE 快速开始 / Getting started
+# 下载与首次使用 KiraKira
 
-Choose a Windows portable preview or run from source. Local editing does not require AI.
+KiraKira 提供免 Node.js 的 Windows x64 便携版，也支持从源码直接运行。本地编辑、桌宠、壁纸、学习空间与书架阅读均可在未配置 AI 的情况下离线使用。
 
-## 下载 Windows 便携版
+## 方式一：运行 Windows 便携版
 
-打开 [GitHub Releases](https://github.com/lijieyu233/kirakira/releases)，选择明确标为 Windows x64 的 MyIDE ZIP 附件。预发布版用于测试，先阅读已知问题和验收记录；不要把 Source code ZIP 当成应用。
+1. 打开 [GitHub Releases](https://github.com/lijieyu233/kirakira/releases)，下载标为 Windows x64 的便携版可执行文件（如 `KiraKira-0.8.5-preview.1.exe`）。请勿把 `Source code` 压缩包当作可运行安装包。
+2. 将可执行文件放入普通可写目录后直接双击运行，无需安装 Node.js 或 npm。
+3. 首次运行未签名的开发/预览构建时，系统可能弹出发布者提示；请先核对 Release 来源与校验信息，再决定放行。项目需要用到的 Git、语言运行时或数据库/SSH 服务端需自行在系统中准备。
 
-便携版无需安装 Node.js 或 npm。下载后完整解压到普通可写目录，运行其中的 MyIDE.exe；保留同目录资源，勿直接在压缩包中双击；未签名的应用可能显示系统发布者提示，应核对发布来源和 SHA256，而不是关闭系统安全功能。项目依赖的 Git、语言运行时和远程服务仍需自行准备。
+## 方式二：从源码运行
 
-[预发布验收与校验信息](release-preview.md)
-
-## 从源码运行
-
-准备 Git、Node.js 24 与 npm：
+准备 Windows、Git 与 Node.js（建议 Node.js 24）：
 
 ~~~powershell
 git clone --branch dev https://github.com/lijieyu233/kirakira.git
@@ -21,63 +19,57 @@ npm ci
 npm start
 ~~~
 
-当前以 Windows 为主要验证平台。安装依赖需要下载 Electron；仓库包含渲染器运行资源，正常启动无需先运行 Web 前端构建命令。
+也可直接双击根目录的 [`MyIDE.bat`](../MyIDE.bat)。脚本会自动检查 Node.js、在缺少 `node_modules/electron/dist/electron.exe` 时使用国内镜像安装依赖、清除可能干扰启动的 `ELECTRON_RUN_AS_NODE` 环境变量，并拉起应用。
 
-也可双击根目录 MyIDE.bat。脚本会在缺少 Electron 时安装依赖，并使用脚本指定的下载镜像；需要自主管理来源时使用上面的命令行方式。
+## 首次使用引导
 
-## 第一次使用
+1. **打开项目与切换三大空间**：
+   - 在开发空间按 `Ctrl+O` 或点击顶栏打开项目文件夹（`Ctrl+P` 快速打开文件，`Ctrl+Shift+F` 全局搜索）。
+   - 点击左侧工具条的「学习工作台」图标进入独立**学习空间**（支持导入专题视频或关联 B 站视频，并保留独立项目清单）。
+   - 点击左侧工具条的「书架」图标进入独立**书架空间**（导入本地书库目录，按书管理阅读进度与笔记）。
+2. **选择主题与桌面宠物**：
+   - 点击顶栏主题按钮切换 **22 套内置主题**（含 7 大视觉风格家族与明暗双系）或创建自定义配色；状态栏右下角支持导入壁纸及调节透明度。
+   - 在「设置」中开启并挑选 4 套内置桌宠之一，或拖入自定义图片/GIF 角色包；顶栏与左侧工具条右侧/底部的图钉按钮可开启边缘自动收起。
+3. **按需配置 AI 执行模式**：
+   - 打开「设置 → AI 助手」，在 **普通助手（OpenAI 兼容）、DeepSeek Harness（DSH）、Codex（原生连接 / CLI）、Antigravity（CLI / 桌面端）** 6 种模式中按本机环境配置并启用对应接入方式。
+   - 选区翻译在「设置 → 翻译」独立维护服务商、模型、目标语言与 API Key。
 
-1. 打开本地项目目录或按 Ctrl+O。项目是目录，单个文档不需要单独变成项目。
-2. 从文件树打开文档，Ctrl+P 快速打开，Ctrl+Shift+F 搜索项目内容。
-3. Markdown 可在标签栏切换实时预览、源码、预览或源码对照。
-4. 先按自己的工作选择入口：引用文件给 AI、查看 Git 改动、配置程序启动，或打开内置浏览器查阅资料。
-5. Ctrl+S 保存，Git 从提交面板与历史面板进入。
+## 本地配置与数据目录（兼容性说明）
 
-状态栏提供文件编码入口。重新解码需先处理未保存内容；磁盘版本冲突时应用保留输入并提供比较、另存副本等入口。
+为保持既有配置平滑迁移，KiraKira 在本机仍沿用以下历史内部路径与标识：
 
-## 配置 AI 与翻译
+| 路径 / 标识 | 实际用途 |
+| --- | --- |
+| `%APPDATA%\my-ide` | Electron `userData` 主目录（Chromium profile、本地状态 `my-ide-state.json`、`antigravity` 运行数据等） |
+| `~/.myide/` | 本机配置兜底镜像目录（`settings.json`、`ai-permissions.json`、`ai-history/`） |
+| `%LOCALAPPDATA%\MyIDE\` | 共享宿主进程状态目录（如 `antigravity-cli`、`codex-shared` 等运行状态） |
+| `package.json` `name: "my-ide"` / `window.myIDE` / `MyIDE.bat` | 工程包名、渲染层受控预加载桥接对象与快捷启动脚本 |
 
-在设置的 AI 助手分类中配置模型服务，再在面板选择可用模式和模型。标准助手与 DSH 的配置、运行要求不同；DSH 需要配套运行环境。翻译使用独立厂商、模型和目标语言配置，切换厂商保留各自 Key。
+## 常见问题
 
-先试只读请求，例如“解释当前选区”或“查看当前 Git 差异”。修改或执行按现有权限设置处理。远程服务会接收相关内容；密钥请在本机设置中配置，不要放进示例项目或问题截图。
+**没有配置 AI 能使用其他功能吗？**
 
-[AI 接口指南](ai-api.md)说明工具范围；已有工具不表示外部可以直接连接公共 API。
+可以。文档编辑、Markdown/Draw.io、Git、启动面板、SSH/SFTP、数据库、学习视频播放器与书架阅读器均不强制依赖 AI 服务；仅 AI 对话与翻译按需联网。
 
-## 安装包与构建
+**为什么部分 Git 操作提示不可用？**
 
-已发布安装包查看 [GitHub Releases](https://github.com/lijieyu233/kirakira/releases)。以 Release 页的实际附件和预发布标记为准，本机 dist/ 路径不是公开下载地址。
+请确认本机已安装系统 `git` 并处于正确分支；未保存修改、合并冲突、凭据未配置或网络代理异常也会阻止同步操作，可在仓库根目录执行 `npm run git:doctor` 排查本机 Git 环境。
 
-~~~powershell
-npm run build
-~~~
+**Electron 启动时没有弹出窗口或报 `app.setPath` 错误？**
 
-目标为 Windows portable，输出到 dist/。发布前仍需执行[产物检查和发布验收](development.md)，并保留 MIT 许可与第三方组件的许可证。
-
-## 常见问题 / FAQ
-
-**没有配置 AI 能用吗？ / Does editing require AI?**
-
-可以。本地编辑和项目浏览不要求配置模型；AI、翻译等需要相应服务配置和网络。
-
-**源码 ZIP 为什么没有 EXE？ / Where is the executable?**
-
-源码需要安装依赖运行或本地构建。只有 Release 中实际上传的二进制附件才是公开下载包。
-
-**某些 Git 功能不可用？ / Why are some Git actions unavailable?**
-
-检查系统 Git 和面板能力检测；远端认证、网络、冲突和未保存文档也可能阻止操作，应查看实际错误。
-
-**Electron 启动成了 Node 或窗口没出现？**
-
-确认环境没有设置 ELECTRON_RUN_AS_NODE=1。PowerShell 可清除当前会话变量后重试：
+某些终端或外部代理工具会注入 `ELECTRON_RUN_AS_NODE=1`，导致 Electron 退化为纯 Node 进程。在 PowerShell 中先清除该变量再启动：
 
 ~~~powershell
 Remove-Item env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
 npm start
 ~~~
 
-**如何报告问题？ / How do I report a problem?**
+**Windows 天锐绿盾环境下文件乱码或无法读取怎么办？**
 
-到 [Issues](https://github.com/lijieyu233/kirakira/issues) 提供系统、版本/提交号、最小复现、预期与实际结果及脱敏日志。开发版可能与历史截图不同。
+工作区根目录提供了 `npm run shield`（调用 `OcularDecrypt.exe` 原地解密），同时文件树右键菜单支持对指定文件或目录触发绿盾解密与文件占用句柄检测/解锁。
 
-[文档导航](README.md)
+**如何反馈问题？**
+
+前往 [GitHub Issues](https://github.com/lijieyu233/kirakira/issues) 附上操作系统版本、应用版本或提交哈希、最小复现步骤、预期与实际结果及脱敏后的日志。
+
+[文档导航](README.md) · [典型工作流](workflows.md)
