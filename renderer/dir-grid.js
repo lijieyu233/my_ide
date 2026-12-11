@@ -117,23 +117,23 @@ const DirGrid = (() => {
     return 'other';
   }
 
-  // 每种文件类型的极简识别色与短标（参考 macOS Finder / Dropbox 折角文档图标）
+  // 每种文件类型的柔哑光识别色（与文件夹保持一致的视觉明度与材质，深浅双主题均清晰护眼）
   function fileSheetSpec(name) {
     const ext = extOf(name);
-    if (ext === 'md' || ext === 'markdown') return { tag: 'MD', color: '#5c8df6', accent: 'md' };
-    if (ext === 'docx' || ext === 'doc' || ext === 'rtf' || ext === 'odt') return { tag: 'DOC', color: '#4589e6', accent: 'doc' };
-    if (ext === 'pdf') return { tag: 'PDF', color: '#e05b65', accent: 'pdf' };
-    if (ext === 'xlsx' || ext === 'xls' || ext === 'csv') return { tag: ext === 'csv' ? 'CSV' : 'XLS', color: '#39b07a', accent: 'xls' };
-    if (ext === 'pptx' || ext === 'ppt') return { tag: 'PPT', color: '#e08544', accent: 'ppt' };
-    if (ext === 'apk' || ext === 'aab') return { tag: 'APK', color: '#52bd82', accent: 'apk' };
-    if (NATIVE_ICON_EXTS.has(ext)) return { tag: ext.toUpperCase().slice(0, 4), color: '#58a6ff', accent: 'app' };
-    if (ARCHIVE_EXTS.has(ext)) return { tag: ext.toUpperCase().slice(0, 4), color: '#a872e0', accent: 'zip' };
-    if (ext === 'db' || ext === 'sqlite' || ext === 'sqlite3' || ext === 'sql') return { tag: ext === 'sql' ? 'SQL' : 'DB', color: '#d8aa45', accent: 'db' };
-    if (ext === 'epub' || ext === 'cbz' || ext === 'cbr') return { tag: 'BOOK', color: '#9c7ce8', accent: 'book' };
-    if (AUDIO_EXTS.has(ext)) return { tag: ext.toUpperCase().slice(0, 4), color: '#d6a438', accent: 'audio' };
-    if (CODE_EXTS.has(ext)) return { tag: ext.toUpperCase().slice(0, 4), color: '#4db6ac', accent: 'code' };
-    if (ext === 'txt' || ext === 'log') return { tag: ext.toUpperCase(), color: '#8a94a6', accent: 'txt' };
-    return { tag: (ext || 'FILE').toUpperCase().slice(0, 4), color: '#8a94a6', accent: 'other' };
+    if (ext === 'md' || ext === 'markdown') return { tag: 'MD', color: '#5f76bd' };
+    if (ext === 'docx' || ext === 'doc' || ext === 'rtf' || ext === 'odt') return { tag: 'DOC', color: '#457fc4' };
+    if (ext === 'pdf') return { tag: 'PDF', color: '#c45b63' };
+    if (ext === 'xlsx' || ext === 'xls' || ext === 'csv') return { tag: ext === 'csv' ? 'CSV' : 'XLS', color: '#439c70' };
+    if (ext === 'pptx' || ext === 'ppt') return { tag: 'PPT', color: '#c97d47' };
+    if (ext === 'apk' || ext === 'aab') return { tag: 'APK', color: '#4da377' };
+    if (NATIVE_ICON_EXTS.has(ext)) return { tag: ext.toUpperCase().slice(0, 4), color: '#4e8bc9' };
+    if (ARCHIVE_EXTS.has(ext)) return { tag: ext.toUpperCase().slice(0, 4), color: '#8d68bd' };
+    if (ext === 'db' || ext === 'sqlite' || ext === 'sqlite3' || ext === 'sql') return { tag: ext === 'sql' ? 'SQL' : 'DB', color: '#b89142' };
+    if (ext === 'epub' || ext === 'cbz' || ext === 'cbr') return { tag: 'BOOK', color: '#856ec4' };
+    if (AUDIO_EXTS.has(ext)) return { tag: ext.toUpperCase().slice(0, 4), color: '#bf9540' };
+    if (CODE_EXTS.has(ext)) return { tag: ext.toUpperCase().slice(0, 4), color: '#429992' };
+    if (ext === 'txt' || ext === 'log') return { tag: ext.toUpperCase(), color: '#758296' };
+    return { tag: (ext || 'FILE').toUpperCase().slice(0, 4), color: '#758296' };
   }
 
   function createFileSheetEl(name) {
