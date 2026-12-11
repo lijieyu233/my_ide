@@ -144,7 +144,22 @@ test('DirGrid mounts, hydrates native exe icons, live folder/doc previews, filte
     assert.equal(tab.path, 'C:/proj/心理');
     assert.equal(viewerEl.querySelectorAll('.dg-card').length, 5);
 
-    // 5. Density switch to list preserves small icons & real folder counts, then release cleanly
+    // 5. Highlighting target file & ancestor folder when jumping from file breadcrumb
+    w.DirGrid.highlightPath(tab, 'C:/proj/心理/其他/01_日常.mp4');
+    const hlCard = [...viewerEl.querySelectorAll('.dg-card.selected')];
+    assert.equal(hlCard.length, 1);
+    assert.equal(hlCard[0].dataset.path, 'C:/proj/心理/其他', 'stepping up to parent dir highlights ancestor folder card');
+
+    w.DirGrid.highlightPath(tab, 'C:/proj/心理/说明.md');
+    const hlFileCard = [...viewerEl.querySelectorAll('.dg-card.selected')];
+    assert.equal(hlFileCard.length, 1);
+    assert.equal(hlFileCard[0].dataset.path, 'C:/proj/心理/说明.md', 'jumping to containing dir highlights the source file');
+
+    // File breadcrumb in viewer.js binds clickable directory segments with data-dir-path -> openDir
+    assert.match(viewerJs, /s\.dataset\.dirPath\s*=\s*seg\.path/);
+    assert.match(viewerJs, /openDir\(seg\.path,\s*\{[\s\S]*?reuseDirTab:/);
+
+    // 6. Density switch to list preserves small icons & real folder counts, then release cleanly
     viewerEl.querySelector('.dg-seg button[data-density="list"]').click();
     await new Promise(r => setTimeout(r, 30));
     assert.ok(viewerEl.querySelector('.dg-grid').classList.contains('mode-list'));

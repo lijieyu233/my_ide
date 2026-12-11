@@ -8139,6 +8139,21 @@ assert_(panel, 'CM6 搜索面板出现');
       await tick();
       assert_(copied === deepFile, '点击面包屑复制完整绝对路径: ' + copied);
       assert_(deepBtn.classList.contains('copied') && deepBtn.querySelector('.file-actions-copied-tag')?.textContent === '已复制', '复制后显示内联已复制反馈');
+      // 点击目录面包屑段直接跳入对应文件夹网格视图（不误触发复制）
+      copied = '';
+      const dirSeg = [...deepBtn.querySelectorAll('.file-actions-seg.is-dir')].find(el => el.textContent === 'c');
+      assert_(dirSeg && dirSeg.dataset.dirPath === P + '/01-现状与架构/a/b/c', '目录段绑定完整目录路径');
+      dirSeg.click();
+      await tick();
+      assert_(copied === '', '点击目录段不误复制文件路径');
+      assert_(g(dom, 'Viewer.activeTab?.dir === true && Viewer.activeTab?.path') === P + '/01-现状与架构/a/b/c', '点击目录段切到文件夹网格视图');
+      // 切回原文件再点击上级目录 b：复用已有网格标签页而非堆叠重复标签
+      await g(dom, 'Viewer.openFile(' + JSON.stringify(deepFile) + ')');
+      await tick();
+      const bSeg = [...$(dom, '#tab-actions .file-actions-path').querySelectorAll('.file-actions-seg.is-dir')].find(el => el.textContent === 'b');
+      bSeg.click();
+      await tick();
+      assert_(g(dom, 'Viewer.openTabs.filter(t => t.dir).length') === 1 && g(dom, 'Viewer.activeTab?.path') === P + '/01-现状与架构/a/b', '点击上级目录复用并同步网格标签页');
     } finally {
       dom.window.myIDE.clip.copy = origCopy;
     }

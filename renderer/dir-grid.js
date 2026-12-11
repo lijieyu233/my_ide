@@ -29,6 +29,7 @@ const DirGrid = (() => {
   const ICO_PLAY = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path class="fill" d="M5 3.2v9.6L12.2 8z"/></svg>';
   const ICO_VIDEO = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="3.6" width="8.6" height="8.8" rx="1.4"/><path d="M10.8 7.1l3-1.7v5.2l-3-1.7"/></svg>';
   const ICO_UP = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12.5V3.8M4.2 7.4L8 3.6l3.8 3.8"/></svg>';
+  const ICO_CHEV_R = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg>';
 
   const mounted = new Map();
   const videoThumbCache = new Map();
@@ -681,6 +682,34 @@ const DirGrid = (() => {
     await reloadDir(tab, ctx);
   }
 
+  function applyHighlight(tab, ctx, targetPath) {
+    if (!targetPath || !ctx || !ctx.root.isConnected) return false;
+    const targetKey = keyOf(targetPath);
+    const findMatch = (arr) => arr.find(it => keyOf(it.path) === targetKey)
+      || arr.find(it => it.type === 'dir' && targetKey.startsWith(keyOf(it.path) + '/'));
+    let match = findMatch(ctx.visibleItems || []);
+    if (!match) {
+      const st = ensureState(tab);
+      if ((st.filter !== 'all' || st.query) && findMatch(ctx.items || [])) {
+        st.filter = 'all';
+        st.query = '';
+        if (ctx.searchInput) ctx.searchInput.value = '';
+        renderHeaderAndCards(tab, ctx);
+        match = findMatch(ctx.visibleItems || []);
+      }
+    }
+    if (!match) return false;
+    const st = ensureState(tab);
+    const mk = keyOf(match.path);
+    st.selected.clear();
+    st.selected.add(mk);
+    st.lastKey = mk;
+    syncSelectionUI(tab, ctx);
+    const card = [...ctx.gridEl.querySelectorAll('.dg-card')].find(c => keyOf(c.dataset.path) === mk);
+    card?.scrollIntoView?.({ block: 'nearest' });
+    return true;
+  }
+
   async function reloadDir(tab, ctx) {
     const st = ensureState(tab);
     const seq = ++ctx.loadSeq;
@@ -693,6 +722,11 @@ const DirGrid = (() => {
       const alive = new Set(rows.map(it => keyOf(it.path)));
       for (const sk of [...st.selected]) if (!alive.has(sk)) st.selected.delete(sk);
       renderHeaderAndCards(tab, ctx);
+      if (tab.pendingHighlight) {
+        const hl = tab.pendingHighlight;
+        tab.pendingHighlight = '';
+        applyHighlight(tab, ctx, hl);
+      }
     } finally {
       if (seq === ctx.loadSeq) {
         ctx.loading = false;
@@ -722,7 +756,8 @@ const DirGrid = (() => {
       if (idx > 0) {
         const sep = document.createElement('span');
         sep.className = 'dg-crumb-sep';
-        sep.textContent = '›';
+        sep.setAttribute('aria-hidden', 'true');
+        sep.innerHTML = ICO_CHEV_R;
         ctx.crumbEl.append(sep);
       }
       const btn = document.createElement('button');
@@ -1193,6 +1228,26 @@ const DirGrid = (() => {
     }
   }
 
-  return { mount, release, refreshVisible, formatDuration, formatSize };
+  function highlightPath(tab, targetPath) {
+    const ctx = mounted.get(tab);
+    if (!ctx || !targetPath) {
+      if (tab && targetPath) tab.pendingHighlight = targetPath;
+      return;
+    }
+    if (ctx.loading) { tab.pendingHighlight = targetPath; return; }
+    applyHighlight(tab, ctx, targetPath);
+  }
+
+  function navigateTo(tab, nextDir, targetPath) {
+    const ctx = mounted.get(tab);
+    if (!ctx) {
+      if (tab && targetPath) tab.pendingHighlight = targetPath;
+      return;
+    }
+    if (targetPath) tab.pendingHighlight = targetPath;
+    void navigateDir(tab, ctx, nextDir);
+  }
+
+  return { mount, release, refreshVisible, highlightPath, navigateTo, formatDuration, formatSize };
 })();
 window.DirGrid = DirGrid;

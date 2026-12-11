@@ -567,7 +567,7 @@ const Viewer = (() => {
     await tab.loadPromise;
   }
 
-  // 在中间主区以只读网格标签页打开文件夹（支持分屏、面包屑下钻、多标签共存）
+  // 在中间主区以只读网格标签页打开文件夹（支持分屏、面包屑下钻、多标签共存与复用同步）
   async function openDir(dirPath, options = {}) {
     if (typeof dirPath !== 'string' || !dirPath.trim()) return null;
     if (window.App) {
@@ -576,12 +576,31 @@ const Viewer = (() => {
     }
     const clean = dirPath.replace(/[\\/]+$/, '') || dirPath;
     const key = DocumentPaths.key(clean);
+    const highlightPath = typeof options.highlightPath === 'string' ? options.highlightPath : '';
     if (!options.newTab) {
       const existing = tabs.find(t => t.dir && DocumentPaths.key(t.path) === key);
       if (existing) {
+        if (highlightPath) existing.pendingHighlight = highlightPath;
         if (existing !== currentTab()) activate(tabs.indexOf(existing), { history: false });
         else { renderTabs(); window.DirGrid?.refreshVisible?.(); }
+        if (highlightPath) window.DirGrid?.highlightPath?.(existing, highlightPath);
         return existing;
+      }
+      if (options.reuseDirTab) {
+        const reusable = [...tabs].reverse().find(t => t.dir);
+        if (reusable) {
+          reusable.path = clean;
+          reusable.name = clean.split(/[\\/]/).pop() || clean;
+          if (reusable.dirState) {
+            reusable.dirState.currentDir = clean;
+            reusable.dirState.selected?.clear?.();
+            reusable.dirState.lastKey = '';
+          }
+          if (highlightPath) reusable.pendingHighlight = highlightPath;
+          if (reusable !== currentTab()) activate(tabs.indexOf(reusable), { history: false });
+          else { renderTabs(); window.DirGrid?.navigateTo?.(reusable, clean, highlightPath); }
+          return reusable;
+        }
       }
     }
     const name = clean.split(/[\\/]/).pop() || clean;
@@ -590,6 +609,7 @@ const Viewer = (() => {
       path: clean, name, dir: true, retention: 'regular',
       dirty: false, content: '', mode: 'dir', error: null,
       tooLarge: false, binary: true, encoding: 'utf8',
+      pendingHighlight: highlightPath || '',
     };
     tabs.push(tab);
     renderTabs();
@@ -1193,10 +1213,11 @@ const Viewer = (() => {
 
   const markdownImageUploads = new WeakSet();
 
-  // 地址栏方案 1：项目内相对面包屑（项目内裁去工作区前缀，超深折叠中段；项目外保留末两级目录）。
+  // 地址栏方案 1：项目内相对面包屑（项目内裁去工作区前缀，超深折叠中段；项目外保留末两级目录），同时保留每段完整目录路径供点击跳回网格视图。
   function buildFileBreadcrumb(fullPath, fallbackName) {
     const raw = String(fullPath || '');
     const norm = window.DocumentPaths ? DocumentPaths.normalize(raw) : raw.replace(/\\/g, '/').replace(/\/+$/, '');
+    const isPosixAbs = norm.startsWith('/');
     const parts = norm.split('/').filter(Boolean);
     const fileName = parts.pop() || fallbackName || raw;
     const root = window.App?.root;
@@ -1207,14 +1228,24 @@ const Viewer = (() => {
       const rel = norm.slice(normRoot.length).replace(/^\/+/, '');
       const relParts = rel.split('/').filter(Boolean);
       relParts.pop();
-      dirSegs = rootName ? [rootName, ...relParts] : relParts;
-    } else if (parts.length <= 2) {
-      dirSegs = parts;
+      if (rootName) dirSegs.push({ label: rootName, path: normRoot });
+      let acc = normRoot;
+      for (const part of relParts) {
+        acc = acc + '/' + part;
+        dirSegs.push({ label: part, path: acc });
+      }
     } else {
-      dirSegs = ['…', ...parts.slice(-2)];
+      const built = [];
+      let acc = isPosixAbs ? '' : '';
+      for (let i = 0; i < parts.length; i++) {
+        acc = i === 0 ? (isPosixAbs ? '/' + parts[0] : parts[0]) : acc + '/' + parts[i];
+        built.push({ label: parts[i], path: acc });
+      }
+      if (built.length <= 2) dirSegs = built;
+      else dirSegs = [{ label: '…', path: '' }, ...built.slice(-2)];
     }
     if (dirSegs.length > 3) {
-      dirSegs = [dirSegs[0], '…', dirSegs[dirSegs.length - 2], dirSegs[dirSegs.length - 1]];
+      dirSegs = [dirSegs[0], { label: '…', path: '' }, dirSegs[dirSegs.length - 2], dirSegs[dirSegs.length - 1]];
     }
     return { dirSegs, fileName };
   }
@@ -1229,16 +1260,34 @@ const Viewer = (() => {
     if(previewFeedback){const status=document.createElement('span');status.id='preview-tab-status';status.setAttribute('role','status');status.textContent=previewFeedback;status.title=previewFeedback;fileActions.appendChild(status);}
     const tab = currentTab();
     if (!tab || tab.dir) return;
-    const filePath = document.createElement('button');
-    filePath.type = 'button';
+    const filePath = document.createElement('div');
     filePath.className = 'file-actions-path';
     filePath.title = tab.path;
-    filePath.setAttribute('aria-label', tab.path + '，点击复制完整路径');
+    filePath.setAttribute('aria-label', tab.path + '，点击目录打开网格视图，点击文件名复制完整路径');
     const { dirSegs, fileName } = buildFileBreadcrumb(tab.path, tab.name);
     dirSegs.forEach((seg, idx) => {
       const s = document.createElement('span');
-      s.className = 'file-actions-seg' + (idx === 0 ? ' is-root' : '') + (seg === '…' ? ' is-ellipsis' : '');
-      s.textContent = seg;
+      const clickable = !!seg.path && seg.label !== '…';
+      s.className = 'file-actions-seg' + (idx === 0 ? ' is-root' : '') + (seg.label === '…' ? ' is-ellipsis' : '') + (clickable ? ' is-dir' : '');
+      s.textContent = seg.label;
+      if (clickable) {
+        s.dataset.dirPath = seg.path;
+        s.setAttribute('role', 'button');
+        s.tabIndex = 0;
+        s.title = seg.path + '（点击在网格视图打开，Ctrl+点击新标签打开）';
+        const jumpDir = (ev) => {
+          ev.stopPropagation();
+          void openDir(seg.path, {
+            newTab: !!(ev.ctrlKey || ev.metaKey),
+            reuseDirTab: !(ev.ctrlKey || ev.metaKey),
+            highlightPath: tab.path,
+          });
+        };
+        s.onclick = jumpDir;
+        s.onkeydown = (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); jumpDir(ev); }
+        };
+      }
       filePath.append(s);
       const sep = document.createElement('span');
       sep.className = 'file-actions-sep';
@@ -1246,6 +1295,11 @@ const Viewer = (() => {
       sep.innerHTML = ACT_IC.chevR;
       filePath.append(sep);
     });
+    const nameBtn = document.createElement('span');
+    nameBtn.className = 'file-actions-name-wrap';
+    nameBtn.setAttribute('role', 'button');
+    nameBtn.tabIndex = 0;
+    nameBtn.title = tab.path + '（点击复制完整路径）';
     const name = document.createElement('span');
     name.className = 'file-actions-name';
     name.textContent = fileName;
@@ -1253,10 +1307,11 @@ const Viewer = (() => {
     copyIc.className = 'file-actions-copy';
     copyIc.setAttribute('aria-hidden', 'true');
     copyIc.innerHTML = ACT_IC.copy;
-    filePath.append(name, copyIc);
+    nameBtn.append(name, copyIc);
+    filePath.append(nameBtn);
     let copiedTimer = 0;
     let copiedTag = null;
-    filePath.onclick = async (e) => {
+    const copyFullPath = async (e) => {
       e.stopPropagation();
       try {
         await window.MI?.copyText?.(tab.path);
@@ -1272,7 +1327,7 @@ const Viewer = (() => {
         copiedTag.className = 'file-actions-copied-tag';
         copiedTag.setAttribute('aria-hidden', 'true');
         copiedTag.textContent = '已复制';
-        filePath.append(copiedTag);
+        nameBtn.append(copiedTag);
       }
       copiedTimer = setTimeout(() => {
         if (!filePath.isConnected) return;
@@ -1281,6 +1336,10 @@ const Viewer = (() => {
         copiedTag?.remove();
         copiedTag = null;
       }, 1300);
+    };
+    filePath.onclick = copyFullPath;
+    nameBtn.onkeydown = (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); void copyFullPath(ev); }
     };
     fileActions.prepend(filePath);
     const acts = document.createElement('div');
