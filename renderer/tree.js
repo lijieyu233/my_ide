@@ -392,6 +392,7 @@ const Tree = (() => {
       }
     }
     fileIndex = null;
+    window.DirGrid?.refreshVisible?.();
     if (searchState) { searchState.files = null; searchState.loading = false; searchState.request = null; searchState.error = ''; }
   }
   function invalidateForPaths(paths, extraExactDirs = []) {
@@ -794,6 +795,17 @@ const Tree = (() => {
     rowEl.dataset.path = item.path;
     rowEl.tabIndex = -1; // 可编程聚焦：点击后焦点留在树（Delete 删文件 / 方向键导航）
 
+    let gridBtn = null;
+    if (item.type === 'dir') {
+      gridBtn = document.createElement('span');
+      gridBtn.className = 'dir-grid-btn';
+      gridBtn.title = '以网格视图打开';
+      gridBtn.setAttribute('role', 'button');
+      gridBtn.setAttribute('aria-label', '以网格视图打开');
+      gridBtn.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.4" y="2.4" width="4.6" height="4.6" rx="1"/><rect x="9" y="2.4" width="4.6" height="4.6" rx="1"/><rect x="2.4" y="9" width="4.6" height="4.6" rx="1"/><rect x="9" y="9" width="4.6" height="4.6" rx="1"/></svg>';
+      rowEl.appendChild(gridBtn);
+    }
+
     const cp = document.createElement('span');
     cp.className = 'path-copy';
     cp.textContent = '复制路径';
@@ -801,6 +813,11 @@ const Tree = (() => {
     rowEl.appendChild(cp);
 
     rowEl.addEventListener('click', async (e) => {
+      if (gridBtn && e.target.closest?.('.dir-grid-btn') === gridBtn) {
+        e.stopPropagation();
+        window.Viewer?.openDir?.(item.path);
+        return;
+      }
       // 悬停出现的「复制路径」：多选时复制整组（与右键菜单一致），
       // 否则选 10 个文件点它只得到 1 行，用户还得再走右键。
       if (e.target.closest?.('.path-copy') === cp) {
@@ -1503,6 +1520,7 @@ const Tree = (() => {
    * 的线条风格，跟随主题色，也和应用内其它图标一致。
    */
   const CTX_ICONS = {
+    grid: '<rect x="2.4" y="2.4" width="4.6" height="4.6" rx="1"/><rect x="9" y="2.4" width="4.6" height="4.6" rx="1"/><rect x="2.4" y="9" width="4.6" height="4.6" rx="1"/><rect x="9" y="9" width="4.6" height="4.6" rx="1"/>',
     run: '<path d="M5 3.4l7 4.6-7 4.6z"/>',
     shield: '<path d="M8 1.8 13.2 4v3.8c0 3.1-2.6 5.3-5.2 6.4-2.6-1.1-5.2-3.3-5.2-6.4V4z"/><path d="m5.6 8 1.6 1.6 3.4-3.4"/>',
     hide: '<path d="M2 8s2.2-4 6-4 6 4 6 4-2.2 4-6 4-6-4-6-4z"/><circle cx="8" cy="8" r="1.7"/>',
@@ -1604,6 +1622,10 @@ const Tree = (() => {
     // 现在除「天然只能作用于单个目标」的项（新建/粘贴/重命名/作为项目打开，
     // 它们都需要一个明确的落点）之外，全部对整组生效，并在标签上标出项数。
     const cnt = multi ? '（' + n + ' 项）' : '';
+    if (!multi && item.type === 'dir' && window.Viewer?.openDir) {
+      mk('以网格视图打开', () => window.Viewer.openDir(item.path), false, 'grid');
+      sepOpen = true;
+    }
     const runnable = targets.filter((t) => t.type === 'file' && canRun(t.name));
     if (runnable.length) {
       mk(multi ? '运行' + cnt : '运行', () => {

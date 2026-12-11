@@ -248,7 +248,7 @@ const Viewer = (() => {
   }
   function canChooseEncoding(tab) {
     const ext = extOf(tab.name);
-    return !tab.reader && !tab.tooLarge && !tab.htmlDiskPreview && tab.mode != null && !IMG_EXTS.has(ext) && !MEDIA_EXTS.has(ext) && !OFFICE_EXTS.has(ext) && !OFFICE_OLD_EXTS.has(ext);
+    return !tab.reader && !tab.dir && !tab.tooLarge && !tab.htmlDiskPreview && tab.mode != null && !IMG_EXTS.has(ext) && !MEDIA_EXTS.has(ext) && !OFFICE_EXTS.has(ext) && !OFFICE_OLD_EXTS.has(ext);
   }
   function updateFormatStatus(tab) {
     if (tab === currentTab() && window.App) App.updateStatusbar({
@@ -567,6 +567,44 @@ const Viewer = (() => {
     await tab.loadPromise;
   }
 
+  // 在中间主区以只读网格标签页打开文件夹（支持分屏、面包屑下钻、多标签共存）
+  async function openDir(dirPath, options = {}) {
+    if (typeof dirPath !== 'string' || !dirPath.trim()) return null;
+    if (window.App) {
+      const tool = App.getTool();
+      if (tool === 'browser' || tool === 'clipboard' || tool === 'quick-launch' || tool === 'bookshelf' || tool === 'remote') App.backToEditor();
+    }
+    const clean = dirPath.replace(/[\\/]+$/, '') || dirPath;
+    const key = DocumentPaths.key(clean);
+    if (!options.newTab) {
+      const existing = tabs.find(t => t.dir && DocumentPaths.key(t.path) === key);
+      if (existing) {
+        if (existing !== currentTab()) activate(tabs.indexOf(existing), { history: false });
+        else { renderTabs(); window.DirGrid?.refreshVisible?.(); }
+        return existing;
+      }
+    }
+    const name = clean.split(/[\\/]/).pop() || clean;
+    const tab = {
+      id: ++nextTabId, editRevision: 0, savedRevision: 0,
+      path: clean, name, dir: true, retention: 'regular',
+      dirty: false, content: '', mode: 'dir', error: null,
+      tooLarge: false, binary: true, encoding: 'utf8',
+    };
+    tabs.push(tab);
+    renderTabs();
+    activate(tabs.length - 1, { history: false });
+    return tab;
+  }
+  function syncTabMeta(tab) {
+    if (!tab || !tabs.includes(tab)) return;
+    renderTabs();
+    if (tab === currentTab()) {
+      renderTabActions();
+      if (window.App) App.updateStatusbar({ file: tab.path, selectedChars: 0, lines: 0, encoding: '网格', encodingEnabled: false, eol: '' });
+    }
+  }
+
   function openPreviewFile(path,options){
     const request={path,keep:false,sequence:++previewSequence},root=App.root,source=currentTab();
     const snapshot=source&&{id:source.id,path:source.path,generation:source.pathGeneration||0,revision:source.editRevision,content:source.content,mode:source.mode};
@@ -636,6 +674,10 @@ const Viewer = (() => {
   }
 
   async function loadTab(tab, detached=false) {
+    if(tab.dir){
+      tab.binary=true;tab.content='';tab.mode='dir';tab.error=null;
+      if(!detached)renderTabs();if(tab===currentTab())renderView();else renderVisibleTab(tab);return;
+    }
     if(tab.reader||window.Reader?.archive(tab.path)){
       tab.reader=true;tab.binary=true;tab.content='';tab.mode='reader';
       try{await Reader.load(tab);}catch(e){tab.error=e.message;}
@@ -747,6 +789,7 @@ const Viewer = (() => {
     const existing=tabs.find(t=>DocumentPaths.key(t.path)===DocumentPaths.key(path));if(existing){if(opts?.pinned===true)setPinned(existing,true);return;}
     const name = path.split(/[\\/]/).pop();
     const tab = { id: ++nextTabId, editRevision: 0, savedRevision: 0, path, name, dirty: false, content: null, mode: null, error: null, tooLarge: false, binary: false, encoding: 'utf8', lazy: true };
+    if (opts?.dir === true) { tab.dir = true; tab.binary = true; tab.content = ''; tab.mode = 'dir'; }
     tab.reader=opts?.reader===true||!!window.Reader?.archive(path);
     if (opts && opts.scrollTop) tab.scrollTop = opts.scrollTop;
     if(Number.isFinite(opts?.scrollTop)&&opts.scrollTop>=0)tab.restoreScrollTop=opts.scrollTop;
@@ -1011,7 +1054,7 @@ const Viewer = (() => {
     window.TabPicker?.invalidate();
     clearTimeout(autosaveTimer);
     for(const cancel of [...closeDecisions])cancel();
-    for(const tab of tabs)window.Reader?.release(tab);
+    for(const tab of tabs){window.Reader?.release(tab);window.DirGrid?.release?.(tab);}
     collapsePanes(activePane,true);
     activePane.states.clear();activePane.modes.clear();
     tabs.length = 0;
@@ -1031,7 +1074,7 @@ const Viewer = (() => {
     const sameGroup=paneLayout?.visible?before.filter(t=>activePane.tabIds.includes(t.id)):before;
     const groupAt=sameGroup.indexOf(current);
     const successor=removed.has(current) ? sameGroup.slice(groupAt+1).find(t=>!removed.has(t)) || sameGroup.slice(0,groupAt).reverse().find(t=>!removed.has(t)) : current;
-    for(const tab of selected)window.Reader?.release(tab);
+    for(const tab of selected){window.Reader?.release(tab);window.DirGrid?.release?.(tab);}
     for(let i=tabs.length-1;i>=0;i--)if(removed.has(tabs[i]))tabs.splice(i,1);
     if(paneLayout?.visible&&removed.has(current)){activeTabId=null;renderView();}
     else activeTabId=successor?.id ?? null;
@@ -1250,6 +1293,10 @@ const Viewer = (() => {
       tabActions.appendChild(recover);
     }
 
+    if(tab.dir){
+      const label=document.createElement('span');label.className='reader-tab-label';label.textContent='网格视图';acts.append(label);
+      fileActions.append(acts);return;
+    }
     if(tab.reader){
       const label=document.createElement('span');label.className='reader-tab-label';label.textContent='只读阅读';acts.append(label);
       fileActions.append(acts);return;
@@ -1542,8 +1589,10 @@ const Viewer = (() => {
       select.onfocus=()=>{focusedTabId=t.id;for(const button of (owner?.strip||tabScroll).querySelectorAll('[role="tab"]'))button.tabIndex=button===select?0:-1;};
       const ti = document.createElement('span');
       ti.className = 'tic';
-      // 与侧栏树共用同一套类型图标（App.ftIcon），两处观感一致
-      ti.innerHTML = (window.App && App.ftIcon) ? App.ftIcon(t.name) : ftIcon(t.name);
+      // 与侧栏树共用同一套类型图标（App.ftIcon），目录网格标签使用网格图标
+      ti.innerHTML = t.dir
+        ? '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true" style="color:var(--accent)"><rect x="2.4" y="2.4" width="4.6" height="4.6" rx="1"/><rect x="9" y="2.4" width="4.6" height="4.6" rx="1"/><rect x="2.4" y="9" width="4.6" height="4.6" rx="1"/><rect x="9" y="9" width="4.6" height="4.6" rx="1"/></svg>'
+        : ((window.App && App.ftIcon) ? App.ftIcon(t.name) : ftIcon(t.name));
       ti.setAttribute('aria-hidden','true');select.appendChild(ti);
       if(t.pinned){const pin=document.createElement('span');pin.className='tab-pin';pin.title='固定标签';pin.setAttribute('aria-hidden','true');pin.innerHTML='<svg class="ic" viewBox="0 0 16 16"><path d="M5 2.5h6M6 2.5v4L3.8 9h8.4L10 6.5v-4M8 9v4.5"/></svg>';select.appendChild(pin);}
       const state=document.createElement('span');state.className='tab-state';state.setAttribute('aria-hidden','true');state.textContent=t.mode==null?'…':t.error||t.mode==='error'?'!':t.dirty?'●':'';state.title=t.mode==null?'加载中':t.error||t.mode==='error'?'读取失败':t.dirty?'未保存':'';select.appendChild(state);
@@ -1773,6 +1822,7 @@ const Viewer = (() => {
     // 刷新大纲（md 文件）
     if (window.App) App.refreshOutline(tab);
 
+    if(tab.dir){window.DirGrid?.mount?.(tab,viewer);return;}
     if(tab.reader){Reader.mount(tab,viewer);return;}
     if (tab.mode === 'error') {
       const msg = document.createElement('div');
@@ -2955,10 +3005,11 @@ const Viewer = (() => {
     });
   }
   async function reloadExternal() {
+    window.DirGrid?.refreshVisible?.();
     for (const t of tabs) {
       if (t.dirty || t.error || t.binary || t.tooLarge || t.formatBusy || pathBusy(t.path) || saveQueues.has(DocumentPaths.key(t.path))) continue;
       if (t.content == null) continue;
-      if(t.reader)continue;
+      if(t.reader || t.dir)continue;
       if (IMG_EXTS.has(extOf(t.name)) || MEDIA_EXTS.has(extOf(t.name)) || OFFICE_EXTS.has(extOf(t.name)) || OFFICE_OLD_EXTS.has(extOf(t.name))) continue;
       try {
         const path = t.path, revision = t.editRevision, generation = t.pathGeneration || 0;
@@ -3137,7 +3188,7 @@ const Viewer = (() => {
   function replaceTabContent(filePath, nextContent, { changes = null } = {}) {
     const key = DocumentPaths.key(filePath);
     const tab = tabs.find((t) => DocumentPaths.key(t.path) === key);
-    if (!tab || tab.content == null || tab.error || tab.binary || tab.tooLarge || tab.reader || pathBusy(tab.path)) return false;
+    if (!tab || tab.content == null || tab.error || tab.binary || tab.tooLarge || tab.reader || tab.dir || pathBusy(tab.path)) return false;
     const text = String(nextContent == null ? '' : nextContent);
     const api = cmApi?.__tab === tab ? cmApi : paneLayout?.groups.find((g) => g.cm?.__tab === tab)?.cm;
     if (api?.view) {
@@ -3175,7 +3226,7 @@ const Viewer = (() => {
   return {
     editorFor:tab=>cmApi?.__tab===tab?cmApi:paneLayout?.groups.find(group=>group.cm?.__tab===tab)?.cm,
     replaceTabContent,
-    splitEditor, moveTabToPane, collapsePanes, paneState, restorePanes, focusPaneByIndex, leaveReader, openFile, navigateTo, closeTab, closeAll, activate, addLazyTab, batchTabs, saveTab, saveAllDirty, openFind, recentFiles, revealLine, navigateToHit, captureLocation, restoreLocation, focusTab, focusEditor, reopenClosed, setPinned, closeUnpinned, closeOthers, keepTab, previewEnabled, setPreviewEnabled,
+    splitEditor, moveTabToPane, collapsePanes, paneState, restorePanes, focusPaneByIndex, leaveReader, openFile, openDir, syncTabMeta, navigateTo, closeTab, closeAll, activate, addLazyTab, batchTabs, saveTab, saveAllDirty, openFind, recentFiles, revealLine, navigateToHit, captureLocation, restoreLocation, focusTab, focusEditor, reopenClosed, setPinned, closeUnpinned, closeOthers, keepTab, previewEnabled, setPreviewEnabled,
     zoomFont, applyFontSize, syncFontLabel, toggleMdMode, markdownInsertState, insertMarkdown, moveMarkdownLines, refreshSelectionStatus, renamed, withPathChange, withCreatedPathRemoval, withCopyChange, toggleBlame, showEncoding, saveWithEncoding, reopenWithEncoding, showSaveRecovery, saveCopy,
     get cm() { return cmApi; },
     renderActive: () => renderView(),

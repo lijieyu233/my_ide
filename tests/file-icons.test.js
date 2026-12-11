@@ -13,8 +13,8 @@ const preloadJs = fs.readFileSync(path.join(root, 'preload.js'), 'utf8');
 
 test('main/preload expose fs:fileIcon and Tree hydrates native exe icons while App.ftIcon covers apk/exe/docx/db/pdf', async () => {
   assert.match(mainJs, /ipcMain\.handle\('fs:fileIcon'/);
-  assert.match(mainJs, /app\.getFileIcon\(p,\s*\{\s*size:\s*'small'\s*\}\)/);
-  assert.match(preloadJs, /fileIcon:\s*\(p\)\s*=>\s*ipcRenderer\.invoke\('fs:fileIcon',\s*p\)/);
+  assert.match(mainJs, /app\.getFileIcon\(p,\s*\{\s*size\s*\}\)/);
+  assert.match(preloadJs, /fileIcon:\s*\(p,\s*size\)\s*=>\s*ipcRenderer\.invoke\('fs:fileIcon',\s*p,\s*size\)/);
 
   const dom = new JSDOM(`<!DOCTYPE html><body><div id="tree"></div><input id="tree-search"><div id="tree-search-clear"></div><div id="tree-open-count"></div></body>`, {
     url: 'http://localhost',

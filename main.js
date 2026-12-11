@@ -2390,14 +2390,15 @@ ipcMain.handle('fs:fileSize', async (_e, p) => {
 const FILE_ICON_EXT_RE = /\.(?:exe|msi|lnk|ico|url|appref-ms)$/i;
 const fileIconCache = new Map();
 const fileIconPending = new Map();
-ipcMain.handle('fs:fileIcon', async (_e, p) => {
+ipcMain.handle('fs:fileIcon', async (_e, p, reqSize) => {
   if (typeof p !== 'string' || !p || /^remote:\/\//i.test(p) || !FILE_ICON_EXT_RE.test(p)) {
     return { ok: true, data: '' };
   }
+  const size = reqSize === 'normal' || reqSize === 'large' ? reqSize : 'small';
   let st;
   try { st = await fs.promises.stat(p); } catch { return { ok: true, data: '' }; }
   if (!st || !st.isFile()) return { ok: true, data: '' };
-  const key = p.toLowerCase() + ':' + st.size + ':' + Math.trunc(st.mtimeMs);
+  const key = p.toLowerCase() + ':' + size + ':' + st.size + ':' + Math.trunc(st.mtimeMs);
   if (fileIconCache.has(key)) {
     const cached = fileIconCache.get(key);
     fileIconCache.delete(key); fileIconCache.set(key, cached);
@@ -2407,7 +2408,7 @@ ipcMain.handle('fs:fileIcon', async (_e, p) => {
   if (!job) {
     job = (async () => {
       try {
-        const img = await app.getFileIcon(p, { size: 'small' });
+        const img = await app.getFileIcon(p, { size });
         const data = img && !img.isEmpty() ? img.toDataURL() : '';
         if (fileIconCache.size >= 256) fileIconCache.delete(fileIconCache.keys().next().value);
         fileIconCache.set(key, data);
