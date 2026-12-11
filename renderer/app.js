@@ -252,7 +252,6 @@ const App = (() => {
   // 主区工具窗口的实际开/关（browser/log 各自管理内部状态与按钮高亮）
   function applyToolChange(prev, next, skipSame = false) {
     if (skipSame && prev === next) return;
-    if (prev !== 'launch' && next === 'launch') window.LaunchPanel?.refresh();
     if(prev==='bookshelf')window.Bookshelf?.hide();
     if(next==='bookshelf')window.Bookshelf?.show();
     if (prev === 'quick-launch') window.QuickLaunch?.hide();
@@ -544,6 +543,7 @@ const App = (() => {
 
   let lastAiVisibility;
   let lastProjectPanelVisible = false;
+  let lastLaunchPanelVisible = false;
   function renderToolStrip() {
     const sidebarTool = activeTool === 'browser' ? (browserReturn?.tool ?? sideTool) : activeTool;
     // 侧栏面板：db/remote 激活时显示对应侧栏；只占主编辑区的工具（browser/clipboard/log/bookshelf/quick-launch）保留原左侧栏面板
@@ -583,6 +583,9 @@ const App = (() => {
     const projectPanelVisible = !sideCollapsed && sidePanel === 'project' && !document.body.classList.contains('sidebar-collapsed');
     if (projectPanelVisible && !lastProjectPanelVisible) requestAnimationFrame(() => window.Tree?.scrollSelectedIntoView?.());
     lastProjectPanelVisible = projectPanelVisible;
+    const launchPanelVisible = !sideCollapsed && sidePanel === 'launch' && !document.body.classList.contains('sidebar-collapsed');
+    if (launchPanelVisible && !lastLaunchPanelVisible) window.LaunchPanel?.refresh?.();
+    lastLaunchPanelVisible = launchPanelVisible;
     window.AiPanel?.syncSessionSidebar?.(!sideCollapsed && sidePanel === 'sessions' && !document.body.classList.contains('sidebar-collapsed'));
     window.GitPanel?.syncVisible?.(!sideCollapsed && sidePanel==='git' && !document.body.classList.contains('sidebar-collapsed'));
     // 数据库工具是「侧栏 + 右侧数据区」双区联动：激活时右侧显示数据/SQL，切换走则隐藏

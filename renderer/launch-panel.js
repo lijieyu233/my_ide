@@ -43,7 +43,8 @@ const LaunchPanel = (() => {
   function stateText(e) {
     const pending = operations.get(e.id), s = stOf(e.id);
     if (pending) return (pending.queued ? '等待' : '正在') + labels[pending.kind];
-    if (statusError || !status[e.id]) return '状态暂不可用' + (checkedAt ? ' · 上次确认 ' + new Date(checkedAt).toLocaleTimeString() : '');
+    if (statusError) return '状态暂不可用' + (checkedAt ? ' · 上次确认 ' + new Date(checkedAt).toLocaleTimeString() : '');
+    if (!status[e.id]) return '正在检查状态…';
     if (s.operation) return '正在' + s.operation;
     if (s.ownership === 'external' && s.processAlive) return '运行中 · 外部启动';
     if (s.processAlive || s.alive && s.by !== 'port' && s.by !== 'state') {
@@ -662,6 +663,10 @@ const LaunchPanel = (() => {
         + (isCol ? '' : '<div class="launch-cards">' + list.map(cardHtml).join('') + '</div>')
         + '</div>';
     }).join('');
+    const cnt = q('launch-count');
+    if (cnt && !checkedAt && !statusError && cfg.entries.length && !cnt.textContent) {
+      cnt.textContent = '…/' + cfg.entries.length;
+    }
     refreshDots();
   }
 
@@ -674,10 +679,11 @@ const LaunchPanel = (() => {
 
   function cardStatus(e) {
     const full = stateText(e), s = stOf(e.id);
-    const text = { '未启动 / 已停止': '已停止', '端口有响应 · 进程归属未确认': '端口有响应 · 待核验', '进程归属未确认': '归属待核验' }[full] || full;
+    const text = { '未启动 / 已停止': '已停止', '正在检查状态…': '检查中…', '端口有响应 · 进程归属未确认': '端口有响应 · 待核验', '进程归属未确认': '归属待核验' }[full] || full;
     const tone = failureText(e.id) || s.phase === 'exited' && (s.exitSignal || s.exitCode !== 0) ? 'error'
       : operations.has(e.id) || s.operation ? 'pending'
-      : statusError || !status[e.id] || s.ownership === 'unknown' || s.ownership === 'foreign' || s.portResponding && !detectedRunning(s) ? 'unknown'
+      : !statusError && !status[e.id] ? 'checking'
+      : statusError || s.ownership === 'unknown' || s.ownership === 'foreign' || s.portResponding && !detectedRunning(s) ? 'unknown'
       : detectedRunning(s) ? 'running' : 'stopped';
     return { text, full, tone };
   }

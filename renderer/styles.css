@@ -7701,6 +7701,14 @@ body.has-bg #ai-panel { background: color-mix(in srgb, var(--bg) 88%, transparen
 .launch-dot[data-tone="error"] { background: var(--red); }
 .launch-dot[data-tone="pending"] { background: var(--accent); }
 .launch-dot[data-tone="unknown"] { background: var(--yellow); }
+.launch-dot[data-tone="checking"] {
+  background: color-mix(in srgb, var(--text) 24%, transparent);
+  animation: launch-dot-check 1.2s ease-in-out infinite;
+}
+@keyframes launch-dot-check {
+  0%, 100% { opacity: .4; }
+  50% { opacity: .95; }
+}
 
 .launch-nm {
   flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -7711,12 +7719,13 @@ body.has-bg #ai-panel { background: color-mix(in srgb, var(--bg) 88%, transparen
   font-family: var(--font-mono); font-variant-numeric: tabular-nums;
 }
 
-/* 停止态不展示重复的「已停止」副行（圆点已表达状态），仅运行中/异常/待核验/进行中按需展开 */
+/* 停止态与初次检查态不展示重复副行（圆点已表达状态），避免每次打开满屏跳动 */
 .launch-card-meta {
   display: flex; align-items: baseline; gap: 6px;
   margin-top: 1px; padding-left: 14px;
 }
-.launch-card[data-tone="stopped"] .launch-card-meta { display: none; }
+.launch-card[data-tone="stopped"] .launch-card-meta,
+.launch-card[data-tone="checking"] .launch-card-meta { display: none; }
 .launch-state { font-size: 11px; color: var(--text-dim); overflow-wrap: anywhere; line-height: 1.4; }
 .launch-card-meta .launch-state { flex: 1; min-width: 0; margin-top: 0; }
 .launch-card-meta .launch-state[data-tone="running"] { color: color-mix(in srgb, var(--green) 80%, var(--text-dim)); }
