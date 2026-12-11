@@ -210,28 +210,45 @@
       </div>
       <dialog id="launch-dialog">
         <div class="launch-dlg-head">
-          <h2 id="launch-dialog-title">添加终端</h2>
+          <div class="launch-dlg-title-wrap">
+            <h2 id="launch-dialog-title">添加服务</h2>
+            <span class="launch-dlg-sub">配置启动命令、工作目录与运行检查</span>
+          </div>
           <button type="button" id="launch-dialog-close" class="x" aria-label="关闭"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
         </div>
         <form id="launch-form" method="dialog">
-          <div class="grid2">
-            <div class="field"><label>名称 *</label><input type="text" name="name" placeholder="如: 后端服务 / 重启Docker" required></div>
-            <div class="field"><label>分类</label><input type="text" name="category" placeholder="如: 业务终端 / 系统工具"></div>
+          <div class="launch-dlg-body">
+            <div class="grid2">
+              <div class="field"><label>名称 <span class="req">*</span></label><input type="text" name="name" placeholder="如：后端服务 / 重启 Docker" required></div>
+              <div class="field"><label>分类</label><input type="text" name="category" placeholder="如：业务终端 / 系统工具"></div>
+            </div>
+            <div class="field"><label>启动命令 <span class="req">*</span></label><input type="text" name="command" class="mono" placeholder="npm run dev / python app.py" required></div>
+            <div class="grid2">
+              <div class="field"><label>工作目录</label><input type="text" name="cwd" class="mono" placeholder="脚本型可留空，如 C:\path\to\project"></div>
+              <div class="field"><label>监听端口</label><input type="number" name="port" class="mono" placeholder="留空按脚本进程状态显示"></div>
+            </div>
+
+            <div class="launch-dlg-sec">访问与运行方式</div>
+            <div class="grid2">
+              <div class="field origin-field">
+                <label>后端地址</label>
+                <div class="origin-row">
+                  <input type="text" name="apiOrigin" class="mono" placeholder="留空使用全局首个地址">
+                  <button type="button" class="origin-toggle" title="选择历史后端地址" aria-label="选择历史后端地址"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg></button>
+                </div>
+                <div class="origin-dropdown" hidden></div>
+              </div>
+              <div class="field"><label>打开页面</label><input type="text" name="openUrl" class="mono" placeholder="留空按端口自动访问"></div>
+            </div>
+            <div class="grid2 launch-dlg-mode-row">
+              <div class="field"><label>运行类型</label><select name="kind"><option value="">普通（spawn 命令）</option><option value="usb-tunnel">USB 隧道（python 桥）</option></select></div>
+              <div id="launch-ready-slot"></div>
+            </div>
+            <div id="launch-usb-fields" class="grid2" hidden>
+              <div class="field"><label>Python 路径</label><input type="text" name="python" class="mono" placeholder="python"></div>
+              <div class="field"><label>桥接脚本</label><input type="text" name="script" class="mono" placeholder="scripts/usb_bridge.py"></div>
+            </div>
           </div>
-          <div class="grid2">
-            <div class="field"><label>工作目录（脚本可留空）</label><input type="text" name="cwd" placeholder="C:\path\to\project"></div>
-            <div class="field"><label>端口（留空 = 脚本型，按进程状态显示）</label><input type="number" name="port" placeholder="5173"></div>
-          </div>
-          <div class="field"><label>启动命令 *</label><input type="text" name="command" placeholder="npm run dev / docker desktop stop && ..." required></div>
-          <div class="grid2">
-            <div class="field origin-field"><label>后端地址（留空使用全局首个）</label><div class="origin-row"><input type="text" name="apiOrigin" placeholder="http://127.0.0.1:18000"><button type="button" class="origin-toggle" title="选择历史后端地址" aria-label="选择历史后端地址"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg></button></div><div class="origin-dropdown" hidden></div></div>
-            <div class="field"><label>启动后打开的页面（可留空）</label><input type="text" name="openUrl" placeholder="https://localhost:5173"></div>
-          </div>
-          <div class="grid2">
-            <div class="field"><label>类型</label><select name="kind"><option value="">普通（spawn 命令）</option><option value="usb-tunnel">USB 隧道（python 桥）</option></select></div>
-            <div class="field"><label>python（USB 隧道用）</label><input type="text" name="python" placeholder="python"></div>
-          </div>
-          <div class="field"><label>桥接脚本（USB 隧道用）</label><input type="text" name="script" placeholder="scripts/usb_bridge.py"></div>
           <div class="dlg-actions">
             <button type="button" id="launch-dialog-cancel" class="lp-foot-btn">取消</button>
             <button type="button" id="launch-dialog-ok" class="lp-foot-btn primary">保存</button>

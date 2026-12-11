@@ -238,16 +238,26 @@ const LaunchPanel = (() => {
       if (statusError && statusError === previous) toast('读取启动状态失败：' + statusError, 'err');
     };
     q('launch-batch-retry').onclick = () => { if (batchReport) runBatch(batchReport.kind, batchReport.items.filter(item => !item.ok)); };
+    const modeSlot = q('launch-ready-slot');
+    const modeField = document.createElement('div');
+    modeField.className = 'field';
+    modeField.innerHTML = '<label for="launch-ready-mode">就绪条件</label><select id="launch-ready-mode" name="readyMode"><option value="none">无需验证</option><option value="port">终端端口响应</option><option value="output">指定输出出现</option></select>';
     const ready = document.createElement('div'); ready.id = 'launch-readiness-fields';
-    ready.innerHTML = '<div class="field"><label for="launch-ready-mode">就绪条件</label><select id="launch-ready-mode" name="readyMode"><option value="none">无需验证</option><option value="port">终端端口响应</option><option value="output">指定输出出现</option></select></div>'
-      + '<div class="field" id="launch-ready-text-field" hidden><label for="launch-ready-text">输出字面文本（区分大小写，单行，最多256字符）</label><input id="launch-ready-text" name="readyText" maxlength="256"></div>'
-      + '<div class="field" id="launch-ready-timeout-field" hidden><label for="launch-ready-timeout">等待秒数（1至3600）</label><input id="launch-ready-timeout" name="readyTimeout" type="number" min="1" max="3600" value="30"></div>'
+    ready.innerHTML = (modeSlot ? '' : '<div class="field"><label for="launch-ready-mode">就绪条件</label><select id="launch-ready-mode" name="readyMode"><option value="none">无需验证</option><option value="port">终端端口响应</option><option value="output">指定输出出现</option></select></div>')
+      + '<div class="grid2 launch-ready-extra">'
+      + '<div class="field" id="launch-ready-text-field" hidden><label for="launch-ready-text">匹配输出文本（区分大小写）</label><input id="launch-ready-text" name="readyText" class="mono" maxlength="256" placeholder="如：ready in / Listening on"></div>'
+      + '<div class="field" id="launch-ready-timeout-field" hidden><label for="launch-ready-timeout">超时秒数（1–3600）</label><input id="launch-ready-timeout" name="readyTimeout" class="mono" type="number" min="1" max="3600" value="30"></div>'
+      + '</div>'
       + '<div id="launch-ready-help" role="status">只判断进程存活，不宣称已就绪；保存不会执行命令。</div>';
-    q('launch-form').querySelector('.dlg-actions').before(ready);
+    if (modeSlot) modeSlot.replaceWith(modeField);
+    const body = q('launch-form').querySelector('.launch-dlg-body');
+    if (body) body.append(ready); else q('launch-form').querySelector('.dlg-actions').before(ready);
     q('launch-ready-mode').onchange = readinessFields;
   }
   function readinessFields() {
     const mode = q('launch-ready-mode').value, usb = q('launch-form').elements.kind.value === 'usb-tunnel';
+    const usbBox = q('launch-usb-fields');
+    if (usbBox) usbBox.hidden = !usb;
     q('launch-ready-text-field').hidden = mode !== 'output'; q('launch-ready-timeout-field').hidden = mode === 'none';
     q('launch-ready-text').disabled = mode !== 'output'; q('launch-ready-timeout').disabled = mode === 'none';
     q('launch-ready-help').textContent = (usb ? 'USB daemon身份尚未核验，暂只能选择无需验证。' : mode === 'port' ? '只验证127.0.0.1的终端端口响应，不能证明响应来自本次进程；超时不停止进程。' : mode === 'output' ? '只匹配本次运行的stdout或stderr，命令回显不算；超时不停止进程。' : '只判断进程存活，不宣称已就绪；保存不会执行命令。') + ' 条件修改仅在下次启动时生效。';
@@ -1020,9 +1030,12 @@ const LaunchPanel = (() => {
     set('readyText', entry && entry.readiness && entry.readiness.text || '');
     set('readyTimeout', entry && entry.readiness && entry.readiness.timeoutSeconds || 30);
     readinessFields(); f.elements.kind.onchange = readinessFields;
-    q('launch-dialog-title').textContent = entry ? '编辑终端' : '添加终端';
+    q('launch-dialog-title').textContent = entry ? '编辑服务' : '添加服务';
     dlg.__editing = entry ? entry.id : null;
     if (typeof dlg.showModal === 'function') dlg.showModal(); else dlg.setAttribute('open', '');
+    if (f.elements.name && typeof f.elements.name.focus === 'function') {
+      try { f.elements.name.focus({ preventScroll: true }); } catch {}
+    }
   }
 
   async function submitDialog() {

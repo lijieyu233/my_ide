@@ -8236,65 +8236,181 @@ body.theme-light-family .lm-log-bar {
 #launch-batch-items { white-space: pre-wrap; margin-top: .4em; max-height: 12em; overflow: auto; }
 #launch-main .lp-foot-btn:disabled, #launch-body .lp-btn:disabled { opacity: .48; cursor: default; }
 
-/* ===== 添加/编辑终端对话框 ===== */
+/* ===== 添加/编辑服务对话框（#launch-dialog，Calm UI 规范）===== */
 #launch-dialog {
   position: fixed; inset: 0; margin: auto; height: fit-content;
-  width: 560px; max-width: 92vw; max-height: 88vh; overflow: auto;
+  width: 540px; max-width: 92vw; max-height: 88vh; padding: 0; overflow: hidden;
   font-size: var(--tool-font, 13px);
   background: var(--panel-strong, var(--bg-panel)); color: var(--text);
   border: 1px solid var(--border-pane);
-  border-radius: var(--island-radius, 10px); padding: 16px 18px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, .35);
+  border-radius: calc(var(--island-radius, 10px) + 2px);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, .42);
 }
-#launch-dialog .launch-dlg-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 12px; }
-#launch-dialog h2 { margin: 0; font-size: 1.15em; color: var(--md-heading); }
+body.theme-light-family #launch-dialog {
+  box-shadow: 0 16px 44px rgba(15, 23, 42, .16);
+}
+#launch-dialog::backdrop {
+  background: rgba(0, 0, 0, .46);
+  backdrop-filter: blur(3px);
+}
+body.theme-light-family #launch-dialog::backdrop {
+  background: rgba(15, 23, 42, .24);
+}
+#launch-dialog .launch-dlg-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  padding: 14px 18px 12px;
+  border-bottom: 1px solid var(--scroll-line);
+}
+#launch-dialog .launch-dlg-title-wrap {
+  display: flex; flex-direction: column; gap: 2px; min-width: 0;
+}
+#launch-dialog h2 {
+  margin: 0; font-size: 14.5px; font-weight: 600; line-height: 1.35;
+  color: var(--text-bright); user-select: none;
+}
+#launch-dialog .launch-dlg-sub {
+  font-size: 11.5px; color: var(--text-dim); opacity: .82; line-height: 1.4;
+}
 #launch-dialog .launch-dlg-head .x {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--ui-radius, 5px);
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--ui-radius, 6px);
   background: transparent; color: var(--text-dim); cursor: pointer;
+  transition: background-color .12s, color .12s;
 }
-#launch-dialog .launch-dlg-head .x:hover { color: var(--red); background: var(--bg-hover); }
+#launch-dialog .launch-dlg-head .x:hover { color: var(--text-bright); background: var(--bg-hover); }
 #launch-dialog .launch-dlg-head .x svg.ic { width: 13px; height: 13px; }
-#launch-dialog .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
-#launch-dialog .field { display: flex; flex-direction: column; gap: 3px; margin-bottom: 8px; min-width: 0; }
-#launch-dialog .field label { font-size: 0.85em; color: var(--text-dim); }
-#launch-dialog .field input, #launch-dialog .field select {
-  background: var(--bg-input); color: var(--text); border: 1px solid var(--btn-border);
-  border-radius: var(--ui-radius, 4px); padding: 5px 8px; font-size: 0.96em; min-width: 0;
-  font-family: inherit;
-}
-#launch-dialog .field input:focus, #launch-dialog .field select:focus { outline: none; border-color: var(--accent); }
-#launch-dialog .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
-#launch-readiness-fields .field[hidden] { display: none; }
-#launch-ready-help { color: var(--text-dim); font-size: .85em; line-height: 1.5; overflow-wrap: anywhere; }
 
-/* 启动面板 · 后端地址历史下拉 */
-#launch-dialog .origin-row { display: flex; gap: 6px; align-items: stretch; }
-#launch-dialog .origin-row input { flex: 1; min-width: 0; }
+#launch-dialog #launch-form {
+  display: flex; flex-direction: column; max-height: calc(88vh - 64px);
+}
+#launch-dialog .launch-dlg-body {
+  flex: 1 1 auto; overflow: auto; padding: 15px 18px 14px;
+  display: flex; flex-direction: column; gap: 11px;
+}
+#launch-dialog .launch-dlg-sec {
+  margin-top: 4px; padding-top: 10px;
+  border-top: 1px solid var(--scroll-line);
+  font-size: 11px; font-weight: 600; letter-spacing: .3px;
+  color: var(--text-dim); opacity: .86; user-select: none;
+}
+#launch-dialog .grid2 {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 11px 12px;
+}
+#launch-dialog .grid2[hidden] { display: none; }
+#launch-dialog .field {
+  display: flex; flex-direction: column; gap: 5px; margin: 0; min-width: 0;
+}
+#launch-dialog .field label {
+  font-size: 11.5px; font-weight: 500; color: var(--text-dim); line-height: 1.3;
+  user-select: none;
+}
+#launch-dialog .field label .req { color: var(--red); margin-left: 1px; }
+#launch-dialog .field input,
+#launch-dialog .field select {
+  height: 32px; box-sizing: border-box; width: 100%; min-width: 0;
+  padding: 0 10px; font-size: 12.5px; line-height: 30px; font-family: inherit;
+  background: var(--bg-input, var(--bg)); color: var(--text-bright);
+  border: 1px solid color-mix(in srgb, var(--border-pane) 95%, transparent);
+  border-radius: 7px;
+  transition: border-color .12s, box-shadow .12s, background-color .12s;
+}
+#launch-dialog .field input.mono {
+  font-family: var(--font-mono); font-size: 12px; font-variant-numeric: tabular-nums;
+}
+#launch-dialog .field input::placeholder {
+  color: color-mix(in srgb, var(--text-dim) 64%, transparent);
+  font-family: var(--font-ui, inherit); font-size: 12px;
+}
+#launch-dialog .field input:hover:not(:disabled),
+#launch-dialog .field select:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--text-dim) 45%, var(--border-pane));
+}
+#launch-dialog .field input:focus,
+#launch-dialog .field select:focus {
+  outline: none; border-color: var(--accent);
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+#launch-dialog .field select {
+  appearance: none; -webkit-appearance: none; cursor: pointer;
+  padding-right: 28px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none' stroke='%238b949e' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 6.2L8 9.8l3.5-3.6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 9px center; background-size: 12px 12px;
+}
+#launch-dialog .field select option {
+  background: var(--panel-strong, var(--bg-panel)); color: var(--text-bright);
+}
+
+#launch-readiness-fields { display: flex; flex-direction: column; gap: 8px; }
+#launch-readiness-fields .launch-ready-extra:not(:has(.field:not([hidden]))) { display: none; }
+#launch-readiness-fields .field[hidden] { display: none; }
+#launch-ready-help {
+  color: var(--text-dim); opacity: .78; font-size: 11.5px; line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+/* 后端地址一体式输入 + 历史下拉 */
+#launch-dialog .origin-field { position: relative; }
+#launch-dialog .origin-row {
+  position: relative; display: flex; align-items: center;
+}
+#launch-dialog .origin-row input {
+  flex: 1; min-width: 0; padding-right: 30px;
+}
 #launch-dialog .origin-toggle {
-  flex: none; width: 28px; display: inline-flex; align-items: center; justify-content: center;
-  border: 1px solid var(--btn-border); border-radius: var(--ui-radius, 5px);
-  background: var(--btn-bg); color: var(--text-dim); cursor: pointer; padding: 0;
+  position: absolute; right: 3px; top: 50%; transform: translateY(-50%);
+  width: 24px; height: 24px; padding: 0; border: 0; border-radius: 5px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; color: var(--text-dim); cursor: pointer;
+  transition: background-color .12s, color .12s;
 }
 #launch-dialog .origin-toggle svg.ic { width: 12px; height: 12px; }
-#launch-dialog .origin-toggle:hover { background: var(--btn-hover); color: var(--text); }
-#launch-dialog .origin-field { position: relative; }
+#launch-dialog .origin-toggle:hover { background: var(--bg-hover); color: var(--text-bright); }
 #launch-dialog .origin-dropdown {
-  position: absolute; left: 0; right: 0; top: 100%; margin-top: 4px; z-index: 10;
-  border: 1px solid var(--btn-border); border-radius: var(--ui-radius, 6px);
-  background: var(--bg-panel); max-height: 9em; overflow: auto; padding: 2px;
-  box-shadow: 0 4px 14px rgba(0,0,0,.35);
+  position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 15;
+  border: 1px solid var(--menu-border, var(--border-pane));
+  border-radius: 8px; background: var(--panel-strong, var(--bg-panel));
+  max-height: 10em; overflow: auto; padding: 4px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .36);
 }
 #launch-dialog .origin-item {
-  display: flex; align-items: center; gap: 6px; padding: 4px 8px;
-  border-radius: 4px; cursor: pointer; font-size: 1em; color: var(--text);
+  display: flex; align-items: center; gap: 6px; padding: 5px 8px;
+  border-radius: 5px; cursor: pointer; font-size: 12px; color: var(--text);
+  transition: background-color .1s;
 }
-#launch-dialog .origin-item:hover { background: var(--btn-hover); }
-#launch-dialog .origin-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 0.92em; }
-#launch-dialog .origin-x { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border: 0; border-radius: 4px; background: transparent; color: var(--text-dim); cursor: pointer; padding: 0; }
+#launch-dialog .origin-item:hover { background: var(--bg-hover); color: var(--text-bright); }
+#launch-dialog .origin-text {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--font-mono); font-size: 11.5px;
+}
+#launch-dialog .origin-x {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; border: 0; border-radius: 4px;
+  background: transparent; color: var(--text-dim); cursor: pointer; padding: 0;
+}
 #launch-dialog .origin-x svg.ic { width: 12px; height: 12px; }
-#launch-dialog .origin-x:hover { color: var(--red, #e5534b); background: var(--bg-hover); }
-#launch-dialog .origin-empty { padding: 6px 8px; color: var(--text-dim); font-size: 0.95em; }
+#launch-dialog .origin-x:hover { color: var(--red); background: color-mix(in srgb, var(--red) 12%, transparent); }
+#launch-dialog .origin-empty { padding: 6px 8px; color: var(--text-dim); font-size: 12px; }
+
+/* 底部操作栏：紧致分隔、统一按钮质感 */
+#launch-dialog .dlg-actions {
+  display: flex; justify-content: flex-end; align-items: center; gap: 8px;
+  padding: 11px 18px; margin: 0;
+  border-top: 1px solid var(--scroll-line);
+  background: color-mix(in srgb, var(--bg) 34%, var(--bg-panel));
+}
+#launch-dialog .dlg-actions .lp-foot-btn {
+  height: 30px; padding: 0 14px; font-size: 12.5px; border-radius: 7px;
+  border-color: transparent; background: transparent; color: var(--text-dim);
+}
+#launch-dialog .dlg-actions .lp-foot-btn:hover:not(:disabled) {
+  background: var(--bg-hover); color: var(--text-bright);
+}
+#launch-dialog .dlg-actions .lp-foot-btn.primary {
+  padding: 0 18px; background: var(--accent); color: var(--on-accent); font-weight: 500;
+}
+#launch-dialog .dlg-actions .lp-foot-btn.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 88%, white); color: var(--on-accent);
+}
 .save-recovery-button { color: var(--yellow); }
 .save-recovery { width: min(900px, calc(100vw - 32px)); }
 .save-recovery-path { overflow-wrap: anywhere; color: var(--text-bright); }
