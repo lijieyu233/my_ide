@@ -9,11 +9,13 @@ const html = fs.readFileSync(path.join(root, 'renderer', 'index.html'), 'utf8');
 const docPathsJs = fs.readFileSync(path.join(root, 'renderer', 'document-paths.js'), 'utf8');
 const dirGridJs = fs.readFileSync(path.join(root, 'renderer', 'dir-grid.js'), 'utf8');
 const treeJs = fs.readFileSync(path.join(root, 'renderer', 'tree.js'), 'utf8');
+const viewerJs = fs.readFileSync(path.join(root, 'renderer', 'viewer.js'), 'utf8');
 const appJs = fs.readFileSync(path.join(root, 'renderer', 'app.js'), 'utf8');
 const mainJs = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
 
-test('DirGrid mounts, hydrates native exe normal icons, filters, recurses, drills down and navigates via breadcrumbs', async () => {
+test('DirGrid mounts, hydrates native exe icons, live folder/doc previews, filters, recurses, drills down and preserves list icons', async () => {
   assert.match(mainJs, /ipcMain\.handle\('fs:fileIcon',\s*async\s*\(_e,\s*p,\s*reqSize\)/);
+  assert.match(viewerJs, /if\s*\(!tab\s*\|\|\s*tab\.dir\)\s*return;/, 'renderTabActions should hide duplicate file-actions bar on dir tabs');
 
   const dom = new JSDOM(html, { url: 'http://localhost', runScripts: 'outside-only' });
   const w = dom.window;
@@ -25,6 +27,7 @@ test('DirGrid mounts, hydrates native exe normal icons, filters, recurses, drill
   const fsTree = {
     'c:/proj/心理': [
       { name: '其他', path: 'C:/proj/心理/其他', type: 'dir', size: 0, mtime: 2000 },
+      { name: '空目录', path: 'C:/proj/心理/空目录', type: 'dir', size: 0, mtime: 1800 },
       { name: '15_sample.mp4', path: 'C:/proj/心理/15_sample.mp4', type: 'file', size: 1024 * 1024 * 12, mtime: 3000 },
       { name: 'Phantom_win.exe', path: 'C:/proj/心理/Phantom_win.exe', type: 'file', size: 1024 * 500, mtime: 1000 },
       { name: '说明.md', path: 'C:/proj/心理/说明.md', type: 'file', size: 1200, mtime: 1500 },
@@ -33,6 +36,10 @@ test('DirGrid mounts, hydrates native exe normal icons, filters, recurses, drill
       { name: '01_日常.mp4', path: 'C:/proj/心理/其他/01_日常.mp4', type: 'file', size: 1024 * 1024 * 5, mtime: 4000 },
       { name: 'cover.png', path: 'C:/proj/心理/其他/cover.png', type: 'file', size: 1024 * 200, mtime: 4100 },
     ],
+    'c:/proj/心理/空目录': [],
+  };
+  const fsFiles = {
+    'c:/proj/心理/说明.md': '---\ntags: [note]\n---\n# 心理模块说明\n- 第一条记录\n- 第二条记录\n',
   };
 
   w.MI = { toast() {}, copyText() {} };
@@ -47,6 +54,7 @@ test('DirGrid mounts, hydrates native exe normal icons, filters, recurses, drill
   w.myIDE = {
     fs: {
       readDir: async (dir) => fsTree[dir.replace(/\\/g, '/').toLowerCase()] || [],
+      readFile: async (p) => ({ content: fsFiles[p.replace(/\\/g, '/').toLowerCase()] || '' }),
       fileIcon: async (p, size) => { iconCalls.push([p, size]); return { ok: true, data: fakePng }; },
     },
     shell: { showInFolder() {} },
@@ -80,8 +88,20 @@ test('DirGrid mounts, hydrates native exe normal icons, filters, recurses, drill
     await new Promise(r => setTimeout(r, 40));
 
     const cards = [...viewerEl.querySelectorAll('.dg-card')];
-    assert.equal(cards.length, 4, 'should render 4 items in root dir');
+    assert.equal(cards.length, 5, 'should render 5 items in root dir');
     assert.equal(cards[0].dataset.type, 'dir', 'directories sort first');
+    // Folder peek hydrates live child preview & real item counts
+    const dirCard = cards.find(c => c.dataset.path === 'C:/proj/心理/其他');
+    assert.ok(dirCard.querySelector('.dg-dir-peek'), 'non-empty folder hydrates child peek list');
+    assert.equal(dirCard.querySelector('.dg-meta-right').textContent, '2 项');
+    const emptyDirCard = cards.find(c => c.dataset.path === 'C:/proj/心理/空目录');
+    assert.ok(emptyDirCard.querySelector('.dg-thumb').classList.contains('is-empty-dir'));
+    assert.equal(emptyDirCard.querySelector('.dg-meta-right').textContent, '空文件夹');
+    // Markdown peek strips frontmatter and renders miniature document sheet
+    const mdCard = cards.find(c => c.dataset.path === 'C:/proj/心理/说明.md');
+    assert.ok(mdCard.querySelector('.dg-doc-sheet'), 'markdown card hydrates miniature doc sheet');
+    assert.equal(mdCard.querySelector('.dg-doc-h').textContent, '心理模块说明');
+    assert.match(mdCard.querySelector('.dg-doc-line').textContent, /第一条记录/);
     // Native exe icon requested with size='normal'
     assert.ok(iconCalls.some(([p, size]) => p === 'C:/proj/心理/Phantom_win.exe' && size === 'normal'));
     const exeCard = cards.find(c => c.dataset.path === 'C:/proj/心理/Phantom_win.exe');
@@ -122,11 +142,17 @@ test('DirGrid mounts, hydrates native exe normal icons, filters, recurses, drill
     parentCrumb.click();
     await new Promise(r => setTimeout(r, 40));
     assert.equal(tab.path, 'C:/proj/心理');
-    assert.equal(viewerEl.querySelectorAll('.dg-card').length, 4);
+    assert.equal(viewerEl.querySelectorAll('.dg-card').length, 5);
 
-    // 5. Density switch & release cleanly
+    // 5. Density switch to list preserves small icons & real folder counts, then release cleanly
     viewerEl.querySelector('.dg-seg button[data-density="list"]').click();
+    await new Promise(r => setTimeout(r, 30));
     assert.ok(viewerEl.querySelector('.dg-grid').classList.contains('mode-list'));
+    const listDirCard = [...viewerEl.querySelectorAll('.dg-card')].find(c => c.dataset.path === 'C:/proj/心理/其他');
+    assert.ok(listDirCard.querySelector('.dg-icon-wrap'), 'list mode keeps folder icon intact');
+    assert.equal(listDirCard.querySelector('.dg-meta-right').textContent, '2 项');
+    const listMdCard = [...viewerEl.querySelectorAll('.dg-card')].find(c => c.dataset.path === 'C:/proj/心理/说明.md');
+    assert.ok(listMdCard.querySelector('.dg-icon-wrap'), 'list mode keeps doc icon intact');
     w.DirGrid.release(tab);
   } finally {
     w.close();

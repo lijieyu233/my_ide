@@ -1228,7 +1228,7 @@ const Viewer = (() => {
     renderPaneActions(tabActions);
     if(previewFeedback){const status=document.createElement('span');status.id='preview-tab-status';status.setAttribute('role','status');status.textContent=previewFeedback;status.title=previewFeedback;fileActions.appendChild(status);}
     const tab = currentTab();
-    if (!tab) return;
+    if (!tab || tab.dir) return;
     const filePath = document.createElement('button');
     filePath.type = 'button';
     filePath.className = 'file-actions-path';
@@ -1293,10 +1293,6 @@ const Viewer = (() => {
       tabActions.appendChild(recover);
     }
 
-    if(tab.dir){
-      const label=document.createElement('span');label.className='reader-tab-label';label.textContent='网格视图';acts.append(label);
-      fileActions.append(acts);return;
-    }
     if(tab.reader){
       const label=document.createElement('span');label.className='reader-tab-label';label.textContent='只读阅读';acts.append(label);
       fileActions.append(acts);return;
