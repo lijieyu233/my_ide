@@ -82,17 +82,128 @@ const LaunchPanel = (() => {
     if (meta) meta.classList.toggle('lm-meta-open', configPopOpen);
     if (btn) btn.setAttribute('aria-expanded', String(configPopOpen));
   }
+  const ANSI_RE = /\x1b\[[0-9;?]*[A-Za-z]/g;
+  const LOG_TOKEN_RE = /(https?:\/\/[^\s"'<>)\]]+)|(\[?\d{4}[-/]\d{2}[-/]\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z?\]?|\[\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?\])|(\b(?:FATAL|ERROR|ERR!|WARN|WARNING|INFO|DEBUG|TRACE)\b)|(\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b(?=\s+\/))|(\b[1-5]\d{2}\b(?=\s|$|ms\b|s\b|,))|(\b\d+(?:\.\d+)?\s?ms\b)/g;
+  const ANSI_COLORS = {
+    30: 'lm-ansi-dim', 31: 'lm-ansi-red', 32: 'lm-ansi-green', 33: 'lm-ansi-yellow',
+    34: 'lm-ansi-blue', 35: 'lm-ansi-magenta', 36: 'lm-ansi-cyan', 37: '',
+    90: 'lm-ansi-dim', 91: 'lm-ansi-red', 92: 'lm-ansi-green', 93: 'lm-ansi-yellow',
+    94: 'lm-ansi-blue', 95: 'lm-ansi-magenta', 96: 'lm-ansi-cyan', 97: 'lm-ansi-bright',
+  };
+  function formatLogTime(ts) {
+    if (typeof ts !== 'number' || ts < 1e11) return '';
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return '';
+    const pad = n => String(n).padStart(2, '0');
+    return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+  }
   function classifyLogLine(record) {
-    const t = String(record && record.text || '');
+    const raw = String(record && record.text || '');
+    const t = raw.indexOf('\x1b') >= 0 ? raw.replace(ANSI_RE, '') : raw;
     const s = t.trimStart();
-    if (!s) return 'lm-log-line';
+    if (!s) return 'lm-log-line lm-line-blank';
     if (/^\$\s+/.test(s)) return 'lm-log-line lm-line-cmd';
     if (/(?:^|\b)(?:ERROR|ERR!|FATAL|EADDRINUSE|EACCES|ENOENT|Traceback|UnhandledPromiseRejection|Exception)(?:\b|:)/i.test(s)
       || /exited with code\s+[1-9]/i.test(s)) return 'lm-log-line lm-line-err';
     if (/(?:^|\b)(?:WARN|WARNING|DEPRECATED)(?:\b|:)/i.test(s)) return 'lm-log-line lm-line-warn';
     if (/^(?:\[[^\]]+\]\s*)?INFO(?:\b|:)/i.test(s) || /^✓|^\s*ready in\b/i.test(s)) return 'lm-log-line lm-line-info';
+    if (/^(?:➜|▶|✔)\s+|(?:Local|Network):\s+https?:\/\/|(?:listening|running) on\s+https?:\/\/|Application startup complete|compiled successfully|VITE v[\d.]+/i.test(s)) return 'lm-log-line lm-line-ok';
     if (/^\*\s+/.test(s) || /^scrcpy\s+\d/i.test(s)) return 'lm-log-line lm-line-dim';
     return 'lm-log-line';
+  }
+  function appendTokenizedSegment(parent, segment, ansiCls) {
+    if (!segment) return;
+    LOG_TOKEN_RE.lastIndex = 0;
+    let last = 0, match;
+    let matchedAny = false;
+    while ((match = LOG_TOKEN_RE.exec(segment)) !== null) {
+      matchedAny = true;
+      if (match.index > last) {
+        const plain = segment.slice(last, match.index);
+        if (ansiCls) { const s = document.createElement('span'); s.className = ansiCls; s.textContent = plain; parent.append(s); }
+        else parent.append(document.createTextNode(plain));
+      }
+      const token = match[0];
+      const sp = document.createElement('span');
+      if (match[1]) {
+        sp.className = 'lm-tok-url';
+        sp.dataset.url = token.replace(/[.,;:!?]+$/, '');
+        sp.title = '点击打开 ' + sp.dataset.url;
+      } else if (match[2]) {
+        sp.className = 'lm-tok-ts';
+      } else if (match[3]) {
+        const lv = token.toUpperCase();
+        sp.className = lv === 'WARN' || lv === 'WARNING' ? 'lm-tok-lvl lm-tok-warn'
+          : lv === 'INFO' ? 'lm-tok-lvl lm-tok-info'
+          : lv === 'DEBUG' || lv === 'TRACE' ? 'lm-tok-lvl lm-tok-dim'
+          : 'lm-tok-lvl lm-tok-err';
+      } else if (match[4]) {
+        sp.className = 'lm-tok-http';
+      } else if (match[5]) {
+        const code = Number(token);
+        sp.className = code >= 500 ? 'lm-tok-status lm-tok-err'
+          : code >= 400 ? 'lm-tok-status lm-tok-warn'
+          : code >= 300 ? 'lm-tok-status lm-tok-info'
+          : 'lm-tok-status lm-tok-ok';
+      } else {
+        sp.className = 'lm-tok-num';
+      }
+      if (ansiCls) sp.className += ' ' + ansiCls;
+      sp.textContent = token;
+      parent.append(sp);
+      last = match.index + token.length;
+    }
+    if (!matchedAny) {
+      if (ansiCls) { const s = document.createElement('span'); s.className = ansiCls; s.textContent = segment; parent.append(s); }
+      else parent.append(document.createTextNode(segment));
+    } else if (last < segment.length) {
+      const tail = segment.slice(last);
+      if (ansiCls) { const s = document.createElement('span'); s.className = ansiCls; s.textContent = tail; parent.append(s); }
+      else parent.append(document.createTextNode(tail));
+    }
+  }
+  function renderFormattedLogLine(row, text, newline) {
+    if (!text) {
+      if (newline) row.append(document.createTextNode(newline));
+      return;
+    }
+    const hasAnsi = text.indexOf('\x1b') >= 0;
+    if (!hasAnsi) {
+      LOG_TOKEN_RE.lastIndex = 0;
+      if (!LOG_TOKEN_RE.test(text)) {
+        row.append(document.createTextNode(text + newline));
+        return;
+      }
+      appendTokenizedSegment(row, text, '');
+      if (newline) row.append(document.createTextNode(newline));
+      return;
+    }
+    ANSI_RE.lastIndex = 0;
+    let last = 0, match, colorCls = '', bold = false, dim = false;
+    const curAnsi = () => [colorCls, bold ? 'lm-ansi-bold' : '', dim ? 'lm-ansi-dim' : ''].filter(Boolean).join(' ');
+    while ((match = ANSI_RE.exec(text)) !== null) {
+      if (match.index > last) appendTokenizedSegment(row, text.slice(last, match.index), curAnsi());
+      const seq = match[0];
+      const hidden = document.createElement('span');
+      hidden.className = 'lm-tok-ansi';
+      hidden.setAttribute('aria-hidden', 'true');
+      hidden.textContent = seq;
+      row.append(hidden);
+      if (seq.endsWith('m')) {
+        const codes = seq.slice(2, -1).split(';').map(n => n === '' ? 0 : Number(n));
+        for (const c of codes) {
+          if (c === 0) { colorCls = ''; bold = false; dim = false; }
+          else if (c === 1) bold = true;
+          else if (c === 2) dim = true;
+          else if (c === 22) { bold = false; dim = false; }
+          else if (c === 39) colorCls = '';
+          else if (Object.prototype.hasOwnProperty.call(ANSI_COLORS, c)) colorCls = ANSI_COLORS[c];
+        }
+      }
+      last = match.index + seq.length;
+    }
+    if (last < text.length) appendTokenizedSegment(row, text.slice(last), curAnsi());
+    if (newline) row.append(document.createTextNode(newline));
   }
   function installOperationUI() {
     const text = document.createElement('span'); text.id = 'lm-state'; text.setAttribute('role', 'status');
@@ -313,9 +424,27 @@ const LaunchPanel = (() => {
     }
     function paint(view, savedAnchor = anchor(), savedSelection = selection()) {
       if (current !== view || !visible()) return;
-      const el = q('lm-log'), rows = view.snapshot ? view.snapshot.records : [], hit = activeMatch(view);
+      const el = q('lm-log'), main = q('launch-main'), rows = view.snapshot ? view.snapshot.records : [], hit = activeMatch(view);
       const old = new Map([...el.children].map(row => [row.dataset.logSeq, row]));
-      if (!rows.length) { el.textContent = '(暂无输出)'; controls(view); return; }
+      if (!rows.length) {
+        const entry = byId(view.id);
+        const s = stOf(view.id);
+        const isRun = detectedRunning(s);
+        const tone = entry ? cardStatus(entry).tone : 'stopped';
+        el.dataset.empty = 'true';
+        el.dataset.emptyHint = isRun
+          ? '进程正在运行中，新产生的标准输出将实时显示在此'
+          : tone === 'error'
+            ? '上次运行未留下缓冲区日志，可点击右上角重新启动'
+            : '点击右上角「启动」运行服务，输出日志将实时显示在此';
+        if (main) main.classList.add('lm-log-empty');
+        el.textContent = '(暂无输出)';
+        controls(view);
+        return;
+      }
+      delete el.dataset.empty;
+      delete el.dataset.emptyHint;
+      if (main) main.classList.remove('lm-log-empty');
       if (!el.children.length) el.textContent = '';
       let cursor = el.firstChild;
       rows.forEach((record, index) => {
@@ -323,6 +452,11 @@ const LaunchPanel = (() => {
         if (!row) { row = document.createElement('span'); row.dataset.logSeq = key; }
         const cls = classifyLogLine(record);
         if (row.className !== cls) row.className = cls;
+        const stream = record.stream === 'stderr' ? 'stderr' : 'stdout';
+        if (row.dataset.stream !== stream) row.dataset.stream = stream;
+        const tLabel = formatLogTime(record.timestamp);
+        if (tLabel) { if (row.dataset.time !== tLabel) row.dataset.time = tLabel; }
+        else if (row.dataset.time) delete row.dataset.time;
         const offset = hit && hit.seq === record.seq ? hit.offset : -1;
         const length = offset >= 0 ? hit.length : 0;
         const newline = index < rows.length - 1 ? '\n' : '';
@@ -332,7 +466,7 @@ const LaunchPanel = (() => {
             row.append(document.createTextNode(record.text.slice(0, offset)));
             const mark = document.createElement('mark'); mark.textContent = record.text.slice(offset, offset + length); row.append(mark);
             row.append(document.createTextNode(record.text.slice(offset + length) + newline));
-          } else row.append(document.createTextNode(record.text + newline));
+          } else renderFormattedLogLine(row, record.text, newline);
           Object.assign(row, { __text: record.text, __hit: offset, __length: length, __query: view.query, __newline: newline });
         }
         if (row === cursor) cursor = cursor.nextSibling; else el.insertBefore(row, cursor);
@@ -465,6 +599,12 @@ const LaunchPanel = (() => {
         else if (ev.key === 'Escape' && current && current.searchOpen) { ev.preventDefault(); ev.stopPropagation(); find(false); }
         else if (ev.key === 'Escape' && configPopOpen) { ev.preventDefault(); ev.stopPropagation(); setConfigPop(false); }
         else if (ev.key === 'Enter' && ev.target === q('lm-log-query')) { ev.preventDefault(); ev.stopPropagation(); move(ev.shiftKey ? -1 : 1); }
+      });
+      el.addEventListener('click', ev => {
+        const urlEl = ev.target && ev.target.closest ? ev.target.closest('.lm-tok-url') : null;
+        if (!urlEl || selection()) return;
+        const href = urlEl.dataset.url;
+        if (href && /^https?:\/\//i.test(href) && L() && typeof L().openUrl === 'function') L().openUrl(href);
       });
       el.addEventListener('scroll', () => {
         if (!current || current.query) return;

@@ -7852,17 +7852,17 @@ body.has-bg #ai-panel { background: color-mix(in srgb, var(--bg) 88%, transparen
 
 .launch-main-head {
   display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: 10px;
-  min-height: 46px; padding: 8px 16px; border-bottom: 1px solid var(--border-pane);
+  min-height: 44px; padding: 7px 16px; border-bottom: 1px solid var(--scroll-line);
   background: var(--bg-panel); flex-shrink: 0;
 }
 .launch-main-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; flex: 1 1 14em; }
 .launch-main-title #lm-name {
-  font-size: 1.08em; font-weight: 600; color: var(--md-heading);
+  font-size: 1.04em; font-weight: 600; color: var(--md-heading);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .launch-main-title #lm-port:not(:empty) {
   display: inline-flex; align-items: center; height: 20px; padding: 0 7px;
-  border-radius: 99px; font-family: var(--font-mono); font-size: 11px;
+  border-radius: 99px; font-family: var(--font-mono); font-size: 11px; font-variant-numeric: tabular-nums;
   color: var(--text-dim); background: var(--bg-hover);
 }
 #lm-state {
@@ -7884,34 +7884,45 @@ body.has-bg #ai-panel { background: color-mix(in srgb, var(--bg) 88%, transparen
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 #lm-state[data-tone="unknown"] {
-  color: #e3b341;
-  background: rgba(227, 179, 65, .14);
+  color: var(--yellow);
+  background: color-mix(in srgb, var(--yellow) 16%, transparent);
 }
 
-/* 方案 B 顶栏动作组：只展示当前态高频操作，配置卡与更多菜单浮层收纳 */
-.launch-main-acts { display: flex; align-items: center; flex-wrap: nowrap; gap: 6px; flex: 0 0 auto; }
+/* 顶栏动作组：统一无硬框柔和胶囊画风，与左侧「服务进程」Calm UI 保持一致 */
+.launch-main-acts { display: flex; align-items: center; flex-wrap: nowrap; gap: 4px; flex: 0 0 auto; }
 #launch-main .lm-act-dim-hide { display: none; }
-#launch-main .lm-cfg-btn {
-  background: transparent; border-color: transparent; color: var(--text-dim);
+#launch-main .launch-main-acts .lp-foot-btn {
+  height: 26px; padding: 0 9px; font-size: 12px;
+  border-color: transparent; background: transparent; color: var(--text-dim);
 }
-#launch-main .lm-cfg-btn:hover,
-#launch-main .lm-cfg-btn[aria-expanded="true"] {
-  background: var(--bg-hover); color: var(--text-bright); border-color: var(--border-pane);
+#launch-main .launch-main-acts .lp-foot-btn:hover:not(:disabled) {
+  background: var(--bg-hover); color: var(--text-bright); border-color: transparent;
+}
+#launch-main .launch-main-acts .lp-foot-btn.primary {
+  background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); font-weight: 500;
+}
+#launch-main .launch-main-acts .lp-foot-btn.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 24%, transparent); color: var(--accent);
+}
+#launch-main .launch-main-acts .lp-foot-btn.danger {
+  background: color-mix(in srgb, var(--red) 12%, transparent); color: var(--red); border-color: transparent;
+}
+#launch-main .launch-main-acts .lp-foot-btn.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--red) 20%, transparent); color: var(--red);
 }
 #launch-main .lm-cfg-btn[aria-expanded="true"] {
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
 }
 #launch-main .launch-entry-more { position: relative; }
 #launch-main .launch-entry-more summary {
-  list-style: none; cursor: pointer; width: 28px; padding: 0; justify-content: center;
+  list-style: none; cursor: pointer; width: 26px; height: 26px; padding: 0; justify-content: center;
   background: transparent; border-color: transparent; color: var(--text-dim);
 }
 #launch-main .launch-entry-more summary::-webkit-details-marker { display: none; }
 #launch-main .launch-entry-more summary:hover,
 #launch-main .launch-entry-more[open] summary {
-  background: var(--bg-hover); color: var(--text-bright); border-color: var(--border-pane);
+  background: var(--bg-hover); color: var(--text-bright); border-color: transparent;
 }
 #launch-main .launch-entry-more:not([open]) > button { display: none; }
 #launch-main .launch-entry-more[open] > button {
@@ -7922,12 +7933,12 @@ body.has-bg #ai-panel { background: color-mix(in srgb, var(--bg) 88%, transparen
   box-shadow: 0 8px 24px rgba(0, 0, 0, .32);
 }
 #launch-main .launch-entry-more[open] > #lm-edit { top: calc(100% + 6px); border-radius: 7px 7px 0 0; border-bottom-color: transparent; }
-#launch-main .launch-entry-more[open] > #lm-del { top: calc(100% + 33px); border-radius: 0 0 7px 7px; }
+#launch-main .launch-entry-more[open] > #lm-del { top: calc(100% + 31px); border-radius: 0 0 7px 7px; }
 
-/* 方案 B 配置弹出卡（点击顶栏「配置」展开；空选态仍居中显示引导卡） */
+/* 配置弹出卡（点击顶栏「配置」展开；空选态仍居中显示引导卡） */
 #launch-main:not(.is-empty) .launch-meta {
   display: none;
-  position: absolute; top: 52px; right: 16px; z-index: 25;
+  position: absolute; top: 50px; right: 16px; z-index: 25;
   width: 420px; max-width: calc(100% - 32px); max-height: 68%; overflow: auto;
   padding: 12px 14px; border-radius: 10px;
   background: var(--panel-strong, var(--bg-panel));
@@ -7954,67 +7965,151 @@ body.has-bg #ai-panel { background: color-mix(in srgb, var(--bg) 88%, transparen
   color: var(--text-bright); white-space: pre-wrap; overflow-wrap: anywhere;
 }
 
-/* 方案 B 沉浸日志区 + 纯 CSS 行号沟槽 + 语义行级着色 */
+/* 沉浸日志区 + 行号沟槽 + 结构化行内着色 + 居中空态 */
 .launch-logview { flex: 1; min-height: 0; overflow: hidden; position: relative; }
 .launch-logview pre {
-  height: 100%; margin: 0; padding: 14px 0 20px; overflow: auto;
-  background: color-mix(in srgb, var(--bg) 68%, var(--code-bg));
+  height: 100%; margin: 0; padding: 12px 0 24px; overflow: auto;
+  background: color-mix(in srgb, var(--bg) 72%, var(--code-bg));
   color: var(--text);
-  font-family: var(--font-mono); font-size: 12.5px; line-height: 1.68;
+  font-family: var(--font-mono); font-size: 12.5px; line-height: 1.68; tab-size: 2;
   white-space: pre-wrap; word-break: break-word;
   counter-reset: lm-line;
 }
 body.theme-light-family .launch-logview pre {
-  background: color-mix(in srgb, var(--bg) 82%, var(--code-bg));
+  background: color-mix(in srgb, var(--bg) 86%, var(--code-bg));
 }
+#lm-log[data-empty="true"] {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  padding: 32px 24px; text-align: center;
+  font-family: var(--font-ui, inherit); font-size: 13.5px; font-weight: 500;
+  color: var(--text); user-select: none;
+}
+#lm-log[data-empty="true"]::before {
+  content: '>_';
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 42px; height: 42px; margin-bottom: 2px; border-radius: 11px;
+  font-family: var(--font-mono); font-size: 15px; font-weight: 600; letter-spacing: -1px;
+  color: var(--text-dim);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+#lm-log[data-empty="true"]::after {
+  content: attr(data-empty-hint);
+  font-size: 12px; font-weight: 400; line-height: 1.6;
+  color: var(--text-dim); opacity: .78; max-width: 340px;
+}
+
 #lm-log .lm-log-line {
   display: block; position: relative;
-  padding: 1px 16px 1px 50px;
+  padding: 2px 72px 2px 60px;
   border-left: 2px solid transparent;
+  transition: background-color .08s;
+}
+#lm-log .lm-log-line.lm-line-blank {
+  min-height: 12px; padding-top: 0; padding-bottom: 0;
 }
 #lm-log .lm-log-line::before {
   counter-increment: lm-line;
   content: counter(lm-line);
-  position: absolute; left: 0; top: 1px; width: 36px; text-align: right;
-  font-size: 11px; color: color-mix(in srgb, var(--text-dim) 45%, transparent);
+  position: absolute; left: 0; top: 0; bottom: 0; width: 46px;
+  padding: 2px 10px 2px 0; box-sizing: border-box; text-align: right;
+  font-size: 11px; font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--text-dim) 42%, transparent);
+  border-right: 1px solid color-mix(in srgb, var(--border-pane) 42%, transparent);
   user-select: none; pointer-events: none;
 }
+#lm-log .lm-log-line.lm-line-blank::before { opacity: .45; }
 #lm-log .lm-log-line:hover {
-  background: color-mix(in srgb, var(--text) 3.5%, transparent);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+#lm-log .lm-log-line:hover::before {
+  color: color-mix(in srgb, var(--text-dim) 78%, transparent);
+}
+#lm-log .lm-log-line[data-time]:hover::after {
+  content: attr(data-time);
+  position: absolute; right: 14px; top: 3px;
+  font-size: 10.5px; font-variant-numeric: tabular-nums; line-height: 1.5;
+  color: color-mix(in srgb, var(--text-dim) 62%, transparent);
+  user-select: none; pointer-events: none;
+}
+#lm-log .lm-log-line[data-stream="stderr"]:not(.lm-line-err):not(.lm-line-warn) {
+  border-left-color: color-mix(in srgb, var(--red) 34%, transparent);
 }
 #lm-log .lm-log-line.lm-line-cmd {
   color: var(--accent); font-weight: 600;
-  background: color-mix(in srgb, var(--accent) 6.5%, transparent);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
   border-left-color: var(--accent);
-  padding-top: 3px; padding-bottom: 3px; margin-bottom: 4px;
+  padding-top: 5px; padding-bottom: 5px;
+}
+#lm-log .lm-log-line.lm-line-cmd::before { padding-top: 5px; }
+#lm-log .lm-log-line.lm-line-ok {
+  color: color-mix(in srgb, var(--green) 78%, var(--text));
+  background: color-mix(in srgb, var(--green) 6%, transparent);
+  border-left-color: var(--green);
 }
 #lm-log .lm-log-line.lm-line-info {
-  color: color-mix(in srgb, #56d4dd 38%, var(--text));
-  border-left-color: color-mix(in srgb, #56d4dd 35%, transparent);
-}
-body.theme-light-family #lm-log .lm-log-line.lm-line-info {
-  color: color-mix(in srgb, #0891b2 48%, var(--text));
+  color: color-mix(in srgb, var(--accent) 44%, var(--text));
+  border-left-color: color-mix(in srgb, var(--accent) 42%, transparent);
 }
 #lm-log .lm-log-line.lm-line-dim {
   color: var(--text-dim);
 }
 #lm-log .lm-log-line.lm-line-warn {
-  color: #e3b341;
-  background: rgba(227, 179, 65, .07);
-  border-left-color: #e3b341;
-}
-body.theme-light-family #lm-log .lm-log-line.lm-line-warn {
-  color: #b45309;
-  background: rgba(217, 119, 6, .08);
-  border-left-color: #d97706;
+  color: var(--yellow);
+  background: color-mix(in srgb, var(--yellow) 8%, transparent);
+  border-left-color: var(--yellow);
 }
 #lm-log .lm-log-line.lm-line-err {
   color: var(--red);
-  background: color-mix(in srgb, var(--red) 9%, transparent);
+  background: color-mix(in srgb, var(--red) 10%, transparent);
   border-left-color: var(--red);
 }
 
-/* 方案 B 日志工具悬浮胶囊：平时零占高悬浮右上角；展开查找/通知时平滑切换为顶条 */
+/* 行内结构化高亮（不改变 textContent，支持原生选区与完整复制） */
+#lm-log .lm-tok-ansi {
+  display: inline-block; width: 0; height: 0; overflow: hidden; opacity: 0; pointer-events: none;
+}
+#lm-log .lm-tok-ts {
+  color: color-mix(in srgb, var(--text-dim) 76%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+#lm-log .lm-tok-url {
+  color: var(--accent); cursor: pointer;
+  text-decoration: underline; text-underline-offset: 2px;
+  text-decoration-color: color-mix(in srgb, var(--accent) 38%, transparent);
+}
+#lm-log .lm-tok-url:hover {
+  text-decoration-color: var(--accent);
+}
+#lm-log .lm-tok-lvl {
+  display: inline-block; padding: 0 5px; border-radius: 4px;
+  font-size: 11px; font-weight: 600; line-height: 1.45; letter-spacing: .2px;
+}
+#lm-log .lm-tok-lvl.lm-tok-err { color: var(--red); background: color-mix(in srgb, var(--red) 14%, transparent); }
+#lm-log .lm-tok-lvl.lm-tok-warn { color: var(--yellow); background: color-mix(in srgb, var(--yellow) 16%, transparent); }
+#lm-log .lm-tok-lvl.lm-tok-info { color: var(--accent); background: color-mix(in srgb, var(--accent) 13%, transparent); }
+#lm-log .lm-tok-lvl.lm-tok-dim { color: var(--text-dim); background: color-mix(in srgb, var(--text) 8%, transparent); }
+#lm-log .lm-tok-http {
+  font-weight: 600; color: var(--accent);
+}
+#lm-log .lm-tok-status { font-weight: 600; font-variant-numeric: tabular-nums; }
+#lm-log .lm-tok-status.lm-tok-ok { color: var(--green); }
+#lm-log .lm-tok-status.lm-tok-info { color: var(--accent); }
+#lm-log .lm-tok-status.lm-tok-warn { color: var(--yellow); }
+#lm-log .lm-tok-status.lm-tok-err { color: var(--red); }
+#lm-log .lm-tok-num {
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--accent) 68%, var(--text-dim));
+}
+#lm-log .lm-ansi-bold { font-weight: 600; }
+#lm-log .lm-ansi-dim { color: var(--text-dim); }
+#lm-log .lm-ansi-red { color: var(--red); }
+#lm-log .lm-ansi-green { color: var(--green); }
+#lm-log .lm-ansi-yellow { color: var(--yellow); }
+#lm-log .lm-ansi-blue, #lm-log .lm-ansi-cyan { color: var(--accent); }
+#lm-log .lm-ansi-magenta { color: color-mix(in srgb, var(--accent) 60%, var(--red)); }
+#lm-log .lm-ansi-bright { color: var(--text-bright); }
+
+/* 日志工具悬浮胶囊：平时轻量悬浮右上角；空日志态自动降噪，展开查找/通知时切换顶条 */
 .lm-log-tools {
   position: relative; z-index: 12; flex: 0 0 auto;
   height: 0; padding: 0; border-bottom: 0; overflow: visible;
@@ -8022,21 +8117,29 @@ body.theme-light-family #lm-log .lm-log-line.lm-line-warn {
 }
 .lm-log-tools.lm-tools-expanded {
   height: auto; padding: 6px 14px;
-  border-bottom: 1px solid var(--border-pane);
+  border-bottom: 1px solid var(--scroll-line);
   background: var(--bg-panel);
 }
 .lm-log-bar {
   position: absolute; top: 10px; right: 16px;
   display: inline-flex; align-items: center; gap: 2px; padding: 3px;
   border-radius: 8px;
-  border: 1px solid var(--border-pane);
+  border: 1px solid color-mix(in srgb, var(--border-pane) 75%, transparent);
   background: color-mix(in srgb, var(--bg-panel) 84%, transparent);
   backdrop-filter: blur(10px);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, .24);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .18);
+  transition: opacity .15s;
 }
 body.theme-light-family .lm-log-bar {
-  background: color-mix(in srgb, var(--bg-panel) 90%, transparent);
-  box-shadow: 0 4px 16px rgba(15, 23, 42, .1);
+  background: color-mix(in srgb, var(--bg-panel) 92%, transparent);
+  box-shadow: 0 3px 12px rgba(15, 23, 42, .08);
+}
+#launch-main.lm-log-empty .lm-log-tools:not(.lm-tools-expanded) .lm-log-bar {
+  opacity: .36;
+}
+#launch-main.lm-log-empty .lm-log-tools:not(.lm-tools-expanded) .lm-log-bar:hover,
+#launch-main.lm-log-empty .lm-log-tools:not(.lm-tools-expanded) .lm-log-bar:focus-within {
+  opacity: 1;
 }
 .lm-log-tools.lm-tools-expanded .lm-log-bar {
   position: static; padding: 0; border: 0; background: transparent;
@@ -8044,19 +8147,26 @@ body.theme-light-family .lm-log-bar {
 }
 .lm-log-find { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .lm-log-bar button, .lm-log-more summary {
-  display: inline-flex; align-items: center; gap: 4px;
-  height: 24px; padding: 0 7px;
-  border: 1px solid transparent; border-radius: 6px;
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 24px; padding: 0 8px;
+  border: 0; border-radius: 6px;
   background: transparent; color: var(--text-dim); font: inherit; font-size: 11.5px; cursor: pointer;
-  transition: background-color .12s, color .12s, border-color .12s;
+  transition: background-color .12s, color .12s;
 }
 .lm-log-bar button:hover:not(:disabled), .lm-log-more summary:hover {
-  background: var(--bg-hover); color: var(--text-bright); border-color: var(--border-pane);
+  background: var(--bg-hover); color: var(--text-bright);
 }
 #lm-latest[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--text);
+}
+#lm-latest[aria-pressed="true"]::before {
+  content: ''; width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0;
+  background: var(--green);
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--green) 20%, transparent);
+}
+#lm-latest[aria-pressed="false"] {
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
   color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
 }
 .lm-log-tools button { display: inline-flex; align-items: center; gap: .35em; }
 .lm-log-find button, .lm-log-notice button, .lm-log-more > button {
