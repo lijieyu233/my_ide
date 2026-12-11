@@ -11,7 +11,13 @@ const LaunchPanel = (() => {
   let cfg = { apiOrigins: [], entries: [] };
   let status = {};           // id -> { alive, by, pid }
   let selectedId = null;     // 主区当前展示的条目
-  let collapsed = {};        // 分类折叠
+  const COLLAPSE_KEY = 'myide-launch-collapsed:v1';
+  let collapsed = {};        // 分类折叠（持久化）
+  try {
+    const savedCol = JSON.parse(localStorage.getItem(COLLAPSE_KEY) || 'null');
+    if (savedCol && typeof savedCol === 'object' && !Array.isArray(savedCol)) collapsed = savedCol;
+  } catch {}
+  let runningOnly = false;   // 点击顶栏计数胶囊可快速切换「仅看运行中」
   let timer = null, statusPoll = null;
   let inited = false;
   let renderedEntryId = null;
@@ -50,7 +56,16 @@ const LaunchPanel = (() => {
     if (s.ownership === 'bridge' || s.by === 'state') return '桥接已登记 · 未验证 daemon 存活';
     if (s.ownership === 'unknown' || s.ownership === 'foreign') return '进程归属未确认';
     if (s.portResponding || s.alive && s.by === 'port') return '端口有响应 · 进程归属未确认';
-    if (s.phase === 'exited') return s.exitSignal || s.exitCode !== 0 ? '异常退出 · ' + (s.exitSignal || '退出码 ' + s.exitCode) : '已退出 · 退出码 0';
+    if (s.phase === 'exited') {
+      if (s.exitSignal) return '异常退出 · ' + s.exitSignal;
+      if (s.exitCode !== 0) {
+        const code = Number(s.exitCode);
+        // Windows 强杀常见 0xFFFFFFFF (4294967295) / 0xC000013A 等超大无符号值，避免长串数字撑乱侧栏
+        const shortCode = Number.isFinite(code) && code > 0x7fffffff ? '已终止' : '退出码 ' + s.exitCode;
+        return '异常退出 · ' + shortCode;
+      }
+      return '已退出 · 退出码 0';
+    }
     return '未启动 / 已停止';
   }
   function failureText(id) {
@@ -470,22 +485,30 @@ const LaunchPanel = (() => {
     const body = q('launch-body');
     if (!body) return;
     if (!cfg.entries.length) {
-      body.innerHTML = '<div class="launch-empty sb-empty"><svg class="ic sb-empty-ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.4" y="2.6" width="11.2" height="10.8" rx="1.6"/><path d="M6.4 5.5l4 2.5-4 2.5z"/></svg><div class="sb-empty-title">还没有终端条目</div><div class="sb-empty-sub">点右上角「＋」添加常用服务或脚本</div></div>';
+      body.innerHTML = '<div class="launch-empty sb-empty"><svg class="ic sb-empty-ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.4" y="2.6" width="11.2" height="10.8" rx="1.6"/><path d="M6.4 5.5l4 2.5-4 2.5z"/></svg><div class="sb-empty-title">还没有服务进程</div><div class="sb-empty-sub">点右上角「＋」添加常用服务或脚本</div></div>';
+      return;
+    }
+    const source = runningOnly ? cfg.entries.filter(e => detectedRunning(stOf(e.id))) : cfg.entries;
+    if (runningOnly && !source.length) {
+      body.innerHTML = '<div class="launch-empty sb-empty"><div class="sb-empty-title">当前没有运行中的服务</div><div class="sb-empty-sub">点击顶部计数胶囊可恢复查看全部</div></div>';
+      refreshOperationUI();
       return;
     }
     const m = new Map();
-    for (const e of cfg.entries) {
+    for (const e of source) {
       const k = e.category || '未分类';
       if (!m.has(k)) m.set(k, []);
       m.get(k).push(e);
     }
     body.innerHTML = [...m.entries()].map(([cat, list]) => {
-      const isCol = !!collapsed[cat];
+      const isCol = !runningOnly && !!collapsed[cat];
+      const runInCat = list.filter(e => detectedRunning(stOf(e.id))).length;
+      const countText = runInCat > 0 ? runInCat + '/' + list.length : String(list.length);
       return '<div class="launch-group">'
         + '<div class="launch-cat' + (isCol ? ' col' : '') + '" data-cat="' + esc(cat) + '">'
         + '<span class="launch-caret">' + ICO_CARET + '</span>'
         + '<span class="launch-cat-nm">' + esc(cat) + '</span>'
-        + '<span class="launch-cat-n">' + list.length + '</span></div>'
+        + '<span class="launch-cat-n' + (runInCat > 0 ? ' has-run' : '') + '">' + countText + '</span></div>'
         + (isCol ? '' : '<div class="launch-cards">' + list.map(cardHtml).join('') + '</div>')
         + '</div>';
     }).join('');
@@ -522,19 +545,21 @@ const LaunchPanel = (() => {
     const s = stOf(e.id);
     const sel = e.id === selectedId ? ' sel' : '';
     const run = detectedRunning(s) ? ' run' : '';
+    const summary = cardStatus(e);
     const dot = detectedRunning(s) ? 'launch-dot on' : 'launch-dot';
     const url = resolvedOpenUrl(e), caps = capabilities(e), busy = operations.has(e.id) || configBusy;
-    const summary = cardStatus(e), stopVisible = showStopAct(s, caps);
-    return '<div class="launch-card' + run + sel + '" data-id="' + esc(e.id) + '" title="点击在右侧查看详情与日志">'
+    const stopVisible = showStopAct(s, caps);
+    const toneCls = ' tone-' + summary.tone;
+    return '<div class="launch-card' + run + sel + toneCls + '" data-id="' + esc(e.id) + '" data-tone="' + summary.tone + '" title="' + esc(e.name + ' · ' + summary.full) + '">'
       + '<div class="launch-card-head">'
-      + '<span class="' + dot + '"></span>'
+      + '<span class="' + dot + '" data-tone="' + summary.tone + '"></span>'
       + '<span class="launch-nm" title="' + esc(e.name) + '">' + esc(e.name) + '</span>'
+      + (e.port ? '<span class="launch-port" title="端口 ' + Number(e.port) + '">:' + Number(e.port) + '</span>' : '')
       + '<span class="launch-acts">'
       + '<button class="vt-btn lp-btn act-idle' + (stopVisible ? ' hide' : '') + '" data-act="start" title="启动"' + (busy || !caps.start ? ' disabled' : '') + '>' + ICO_PLAY + '</button>'
       + '<button class="vt-btn lp-btn act-run' + (stopVisible ? '' : ' hide') + '" data-act="stop" title="停止（须确认归属）"' + (busy || !caps.stop ? ' disabled' : '') + '>' + ICO_STOP + '</button>'
       + (url ? '<button class="vt-btn lp-btn act-open" data-act="open" title="打开页面 ' + esc(url) + '">' + ICO_OPEN + '</button>' : '')
       + '</span></div><div class="launch-card-meta"><span class="launch-state" data-tone="' + summary.tone + '" title="' + esc(summary.full) + '">' + esc(summary.text) + '</span>'
-      + (e.port ? '<span class="launch-port" title="端口 ' + Number(e.port) + '">:' + Number(e.port) + '</span>' : '')
       + '</div></div>';
   }
 
@@ -544,17 +569,37 @@ const LaunchPanel = (() => {
     if (!body) return;
     for (const el of body.querySelectorAll('.launch-card')) {
       const id = el.getAttribute('data-id');
+      const e = byId(id);
+      if (!e) continue;
       const s = stOf(id);
+      const summary = cardStatus(e);
       const dot = el.querySelector('.launch-dot');
-      if (dot) { dot.className = !statusError && detectedRunning(s) ? 'launch-dot on' : 'launch-dot'; dot.title = stateText(byId(id)); }
+      if (dot) {
+        dot.className = !statusError && detectedRunning(s) ? 'launch-dot on' : 'launch-dot';
+        dot.dataset.tone = summary.tone;
+        dot.title = stateText(e);
+      }
       el.classList.toggle('run', detectedRunning(s));
+      el.dataset.tone = summary.tone;
+      el.title = e.name + ' · ' + summary.full;
       const bStart = el.querySelector('.act-idle'), bStop = el.querySelector('.act-run');
-      const e = byId(id), caps = capabilities(e), busy = operations.has(id) || !!s.operation || configBusy;
+      const caps = capabilities(e), busy = operations.has(id) || !!s.operation || configBusy;
       const stopVisible = showStopAct(s, caps);
       if (bStart) { bStart.classList.toggle('hide', stopVisible); bStart.disabled = busy || !caps.start; }
       if (bStop) { bStop.classList.toggle('hide', !stopVisible); bStop.disabled = busy || !caps.stop; }
-      const summary = cardStatus(e), state = el.querySelector('.launch-state');
-      state.textContent = summary.text; state.title = summary.full; state.dataset.tone = summary.tone;
+      const state = el.querySelector('.launch-state');
+      if (state) { state.textContent = summary.text; state.title = summary.full; state.dataset.tone = summary.tone; }
+    }
+    // 同步更新分组计数里的运行数
+    for (const grp of body.querySelectorAll('.launch-group')) {
+      const catEl = grp.querySelector('.launch-cat');
+      const badge = grp.querySelector('.launch-cat-n');
+      if (!catEl || !badge) continue;
+      const cat = catEl.getAttribute('data-cat');
+      const list = cfg.entries.filter(x => (x.category || '未分类') === cat);
+      const runInCat = list.filter(x => detectedRunning(stOf(x.id))).length;
+      badge.textContent = runInCat > 0 ? runInCat + '/' + list.length : String(list.length);
+      badge.classList.toggle('has-run', runInCat > 0);
     }
     refreshOperationUI();
   }
@@ -731,7 +776,13 @@ const LaunchPanel = (() => {
       const runN = statusError ? 0 : cfg.entries.filter(e => stOf(e.id).processAlive || stOf(e.id).alive && stOf(e.id).by !== 'port' && stOf(e.id).by !== 'state').length;
       cnt.textContent = statusError ? '状态不可用' : runN + '/' + cfg.entries.length;
       cnt.classList.toggle('on', !statusError && runN > 0);
-      cnt.title = '确认运行的进程 / 配置总数（端口响应与桥接登记不计入）';
+      cnt.classList.toggle('filtering', runningOnly);
+      cnt.title = (runningOnly ? '当前仅显示运行中 · 点击恢复全部' : '确认运行的进程 / 配置总数 · 点击仅看运行中');
+    }
+    const stopAllBtn = q('launch-stop-all');
+    if (stopAllBtn) {
+      const anyRunning = !statusError && cfg.entries.some(e => detectedRunning(stOf(e.id)));
+      stopAllBtn.classList.toggle('has-active', anyRunning);
     }
   }
 
@@ -916,6 +967,7 @@ const LaunchPanel = (() => {
         if (cat) {
           const k = cat.getAttribute('data-cat');
           collapsed[k] = !collapsed[k];
+          try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify(collapsed)); } catch {}
           renderList();
           return;
         }
@@ -939,6 +991,16 @@ const LaunchPanel = (() => {
     }
     const add = q('launch-add');
     if (add) add.addEventListener('click', () => openDialog(null));
+    const cnt = q('launch-count');
+    if (cnt) {
+      cnt.addEventListener('click', () => {
+        if (!cfg.entries.length || statusError) return;
+        runningOnly = !runningOnly;
+        cnt.classList.toggle('filtering', runningOnly);
+        cnt.title = runningOnly ? '当前仅显示运行中 · 点击恢复全部' : '确认运行的进程 / 配置总数 · 点击仅看运行中';
+        renderList();
+      });
+    }
     const sa = q('launch-start-all');
     if (sa) sa.addEventListener('click', () => runBatch('start'));
     const so = q('launch-stop-all');
