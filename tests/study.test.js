@@ -40,6 +40,7 @@ function createFixture(options = {}) {
   const biliRates = [];
   const biliSubCalls = [];
   const biliDockCalls = [];
+  const biliStopCalls = [];
   const browserCalls = [];
   const shellCalls = [];
   const openProjectCalls = [];
@@ -400,6 +401,11 @@ function createFixture(options = {}) {
         biliDockCalls.push({ op: 'hide' });
         return { ok: true };
       },
+      biliStop: async () => {
+        biliStopCalls.push({ ts: Date.now() });
+        biliDockCalls.push({ op: 'stop' });
+        return { ok: true };
+      },
       onBiliDockKey: (cb) => { if (typeof cb === 'function') onBiliDockKeyCbs.push(cb); },
       popoutOpen: async (payload) => {
         popoutCalls.push({ op: 'open', payload });
@@ -486,7 +492,7 @@ function createFixture(options = {}) {
 
   return {
     w, d, files, dirs, binaryFiles, cacheStore, cacheWrites, getScopeInfo, openedFiles, toasts, aiCalls,
-    biliSeeks, biliRates, biliSubCalls, biliDockCalls, popoutCalls, browserCalls, shellCalls, openProjectCalls,
+    biliSeeks, biliRates, biliSubCalls, biliDockCalls, biliStopCalls, popoutCalls, browserCalls, shellCalls, openProjectCalls,
     promptCalls, promptQueue, confirmQueue,
     getBiliStateCalls: () => biliStateCalls,
     triggerFsChanged: (info) => fsChangedCbs.forEach((cb) => cb(info)),
@@ -1483,7 +1489,73 @@ async function runTest(name, fn, options) {
     }
   );
 
-  console.log(`\n全部通过 (${passed}/15)`);
+  await runTest(
+    '16. 播控栏始终跟随视频下方（中栏迁移/退出归位）+ 关闭/切本地视频彻底停止 B 站后台音频',
+    async ({ w, d, biliStopCalls }) => {
+      const mediaCard = d.getElementById('study-media-card');
+      const playerBar = d.getElementById('study-player-bar');
+      const centerStage = d.getElementById('study-center-stage');
+      const centerSlot = d.getElementById('study-center-slot');
+      assert(mediaCard.contains(playerBar), '初始状态播控栏位于左侧视频卡片下方');
+
+      // 1) 本地视频进入中栏 -> 播控栏紧跟中栏视频正下方，不启用原生双控制条；退出/浮窗后归位
+      await w.StudyPanel.importLocalVideo(['D:\\courses\\lecture1.mp4']);
+      d.getElementById('study-local-center-btn').click();
+      await tick(15);
+      assert(centerStage.contains(playerBar), '本地视频进入中栏后播控栏迁入 #study-center-stage');
+      assert.equal(playerBar.previousElementSibling, centerSlot, '播控栏紧贴在 #study-center-slot 正下方');
+      assert.equal(d.getElementById('study-video').controls, false, '中栏统一使用下方 KiraKira 播控栏，避免双进度条');
+
+      d.getElementById('study-local-popout-btn').click();
+      await tick(20);
+      assert(mediaCard.contains(playerBar), '切换浮窗后播控栏归位左侧 #study-media-card');
+      d.getElementById('study-local-mini-btn').click();
+      await tick(20);
+      assert(mediaCard.contains(playerBar), '回到小窗后播控栏保持在 #study-media-card 下方');
+
+      // 2) B 站视频进入中栏 -> 播控栏紧跟中栏视频正下方；退出后归位
+      w.StudyPanel.syncVisible(true);
+      await w.StudyPanel.openVideoInput('https://www.bilibili.com/video/BV1StopAudio88/?p=1');
+      await tick(20);
+      const biliVidId = w.StudyPanel.getState().activeVideoId;
+      d.getElementById('study-bili-center-btn').click();
+      await tick(20);
+      assert(centerStage.contains(playerBar), 'B 站视频进入中栏后播控栏紧跟中栏视频下方');
+      assert.equal(playerBar.previousElementSibling, centerSlot, 'B 站中栏播控栏位于视频容器正下方');
+      d.getElementById('study-bili-mini-btn').click();
+      await tick(20);
+      assert(mediaCard.contains(playerBar), 'B 站缩回小窗后播控栏回到 #study-media-card');
+
+      // 3) 从 B 站切回本地视频 -> 调用 biliStop 彻底停播 B 站后台视图
+      biliStopCalls.length = 0;
+      const localVid = w.StudyPanel.getState().playlist.find((v) => v.mode === 'local');
+      await w.StudyPanel.switchVideo(localVid.id);
+      await tick(20);
+      assert(biliStopCalls.length >= 1, '从 B 站切到本地视频必须调用 biliStop 停止 B 站后台声音');
+
+      // 4) 切回 B 站并删除所有视频（最后一个 B 站视频关闭）-> 调用 biliStop 彻底停止声音
+      await w.StudyPanel.removeVideo(localVid.id);
+      await tick(20);
+      await w.StudyPanel.switchVideo(biliVidId);
+      await tick(20);
+      biliStopCalls.length = 0;
+      await w.StudyPanel.removeVideo(biliVidId);
+      await tick(20);
+      assert.equal(w.StudyPanel.getState().playlist.length, 0);
+      assert(biliStopCalls.length >= 1, '关闭/移除最后一个 B 站视频必须调用 biliStop 销毁后台视图并停音');
+
+      // 5) 静态契约：main.js 注册 study:bili-stop 且 disposeStudyBiliView 先静音再关闭；preload.js 暴露 biliStop；study.css 配置中栏播控样式
+      const mainSrc = readRoot('main.js');
+      const preloadSrc = readRoot('preload.js');
+      const cssSrc = readRenderer('study.css');
+      assert(mainSrc.includes("ipcMain.handle('study:bili-stop'"), 'main.js 注册 study:bili-stop');
+      assert(/setAudioMuted\?\.\(true\)|setAudioMuted\(true\)/.test(mainSrc), 'disposeStudyBiliView 先静音再销毁 webContents');
+      assert(/biliStop:\s*\(\)\s*=>\s*ipcRenderer\.invoke\('study:bili-stop'\)/.test(preloadSrc), 'preload.js 暴露 study.biliStop');
+      assert(/#study-center-stage\s*>\s*\.study-player-bar/.test(cssSrc), 'study.css 包含中栏底部播控栏样式');
+    }
+  );
+
+  console.log(`\n全部通过 (${passed}/16)`);
 })().catch((err) => {
   console.error(err);
   process.exit(1);

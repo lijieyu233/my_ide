@@ -213,6 +213,7 @@ const StudyPanel = (() => {
   let biliMiniBtn = null;
   let biliCenterBtn = null;
   let biliPopoutBtn = null;
+  let playerBarEl = null;
   let timelineEl = null;
   let timeEl = null;
   let playBtn = null;
@@ -1703,7 +1704,7 @@ const StudyPanel = (() => {
     lastActiveOutlineIdx = -1;
     if (clearPlaylistSelection) playlist.activeId = '';
     clearLocalVideoElement();
-    void hideDockNow();
+    void stopBiliPlaybackNow();
   }
 
   async function activateVideoDescriptor(video, { seekTo = undefined, pause = true } = {}) {
@@ -1712,7 +1713,12 @@ const StudyPanel = (() => {
     const seq = ++projectLoadSeq;
     const scopeAtStart = projectRoot();
 
+    const prevMode = state.mode;
+    const hadBiliBefore = prevMode === 'bilibili' || !!state.biliUrl || biliDockMounted;
     const nextMode = video.mode === 'bilibili' ? 'bilibili' : 'local';
+    if (nextMode === 'local' && hadBiliBefore) {
+      void stopBiliPlaybackNow();
+    }
     if (centerStageMode && state.mode === 'local' && nextMode === 'bilibili' && videoEl) {
       videoEl.controls = false;
       if (videoWrapEl && videoEl.parentElement !== videoWrapEl) {
@@ -1782,7 +1788,7 @@ const StudyPanel = (() => {
         localCollapsed = false;
         if (centerStageMode && centerSlotEl && videoEl.parentElement !== centerSlotEl) {
           centerSlotEl.appendChild(videoEl);
-          videoEl.controls = true;
+          videoEl.controls = false;
         } else if (!centerStageMode && videoWrapEl && videoEl.parentElement !== videoWrapEl) {
           videoEl.controls = false;
           videoWrapEl.appendChild(videoEl);
@@ -2384,11 +2390,27 @@ const StudyPanel = (() => {
   function isFocusInVideoArea(target = typeof document !== 'undefined' ? document.activeElement : null) {
     if (!target || typeof target !== 'object') return false;
     if (centerStageEl && centerStageEl.contains(target)) return true;
+    if (playerBarEl && playerBarEl.contains(target)) return true;
     if (videoEl && (target === videoEl || videoEl.contains?.(target))) return true;
     if (videoWrapEl && videoWrapEl.contains(target)) return true;
     if (biliMiniSlotEl && biliMiniSlotEl.contains(target)) return true;
     if (biliCardEl && biliCardEl.contains(target)) return true;
     return false;
+  }
+
+  function syncPlayerBarPlacement() {
+    if (!playerBarEl) return;
+    if (centerStageMode && centerStageEl) {
+      if (playerBarEl.parentElement !== centerStageEl) {
+        centerStageEl.appendChild(playerBarEl);
+      }
+      centerStageEl.classList.add('has-player-bar');
+    } else if (mediaCardEl) {
+      if (playerBarEl.parentElement !== mediaCardEl) {
+        mediaCardEl.appendChild(playerBarEl);
+      }
+      if (centerStageEl) centerStageEl.classList.remove('has-player-bar');
+    }
   }
 
   function rectsOverlap(a, b) {
@@ -2441,6 +2463,19 @@ const StudyPanel = (() => {
     lastDockTargetKey = '';
     if (!biliDockMounted) return;
     biliDockMounted = false;
+    try { await window.myIDE?.study?.biliDockHide?.(); } catch {}
+  }
+
+  async function stopBiliPlaybackNow() {
+    lastDockRectKey = '';
+    lastDockTargetKey = '';
+    biliDockMounted = false;
+    biliConnState = 'idle';
+    if (window.myIDE?.study?.biliStop) {
+      try { await window.myIDE.study.biliStop(); } catch {}
+      return;
+    }
+    try { await window.myIDE?.study?.biliSeek?.(state.currentTime || 0, true); } catch {}
     try { await window.myIDE?.study?.biliDockHide?.(); } catch {}
   }
 
@@ -2560,7 +2595,7 @@ const StudyPanel = (() => {
     if (state.mode === 'local' && videoEl) {
       if (centerStageMode && centerSlotEl && videoEl.parentElement !== centerSlotEl) {
         centerSlotEl.appendChild(videoEl);
-        videoEl.controls = true;
+        videoEl.controls = false;
       } else if (!centerStageMode && videoWrapEl && videoEl.parentElement !== videoWrapEl) {
         videoEl.controls = false;
         videoWrapEl.appendChild(videoEl);
@@ -2570,6 +2605,7 @@ const StudyPanel = (() => {
       }
     }
 
+    syncPlayerBarPlacement();
     syncUi();
     if (state.mode === 'bilibili') {
       await syncDockNow();
@@ -2620,6 +2656,7 @@ const StudyPanel = (() => {
           videoEl.controls = false;
           videoWrapEl.appendChild(videoEl);
         }
+        syncPlayerBarPlacement();
       }
 
       if (state.mode === 'local' && videoEl && !videoEl.paused) {
@@ -2969,6 +3006,7 @@ const StudyPanel = (() => {
     if (biliCardEl) biliCardEl.classList.toggle('hidden', !showBili);
     if (videoCornerEl) videoCornerEl.classList.toggle('hidden', !showLocal);
     if (muteBtn) muteBtn.classList.toggle('hidden', !showLocal);
+    syncPlayerBarPlacement();
 
     if (biliMiniSlotEl) {
       const showSlot = showBili && state.biliDock === 'mini' && !centerStageMode && !popoutMode;
@@ -4266,6 +4304,8 @@ const StudyPanel = (() => {
       if (normalized === 'bilibili' && videoEl && !videoEl.paused) {
         try { videoEl.pause(); } catch {}
         state.paused = true;
+      } else if (normalized === 'local') {
+        void stopBiliPlaybackNow();
       }
       state.mode = normalized;
       lastSubError = null;
@@ -5613,7 +5653,7 @@ const StudyPanel = (() => {
             </div>
           </div>
 
-          <div class="study-player-bar">
+          <div class="study-player-bar" id="study-player-bar">
             <input type="range" class="study-timeline" id="study-timeline" min="0" max="100" step="1" value="0" aria-label="视频进度">
             <div class="study-ctrl-row">
               <div class="study-ctrl-left">
@@ -5737,6 +5777,7 @@ const StudyPanel = (() => {
     biliMiniBtn = rootEl.querySelector('#study-bili-mini-btn');
     biliCenterBtn = rootEl.querySelector('#study-bili-center-btn');
     biliPopoutBtn = rootEl.querySelector('#study-bili-popout-btn');
+    playerBarEl = rootEl.querySelector('#study-player-bar');
     timelineEl = rootEl.querySelector('#study-timeline');
     timeEl = rootEl.querySelector('#study-time');
     playBtn = rootEl.querySelector('#study-play');

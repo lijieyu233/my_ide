@@ -1473,6 +1473,13 @@
   display: block;
 }
 
+#study-center-stage > .study-player-bar {
+  padding: 4px 10px 6px;
+  background: var(--bg-title);
+  border-top: 1px solid var(--border-pane);
+  flex-shrink: 0;
+}
+
 .study-center-resizer {
   position: relative;
   z-index: 6;

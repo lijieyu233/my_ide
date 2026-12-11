@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('myIDE', {
     biliDockBounds: (rect) => ipcRenderer.invoke('study:bili-dock-bounds', rect),
     biliDockRefresh: () => ipcRenderer.invoke('study:bili-dock-refresh'),
     biliDockHide: () => ipcRenderer.invoke('study:bili-dock-hide'),
+    biliStop: () => ipcRenderer.invoke('study:bili-stop'),
     biliOpenBackground: (url, tabId, seekSec) => ipcRenderer.invoke('study:bili-open-background', url, tabId, seekSec),
     onBiliDockKey: (cb) => { const fn = (_e, key) => cb(key); ipcRenderer.on('study:bili-dock-key', fn); return () => ipcRenderer.removeListener('study:bili-dock-key', fn); },
     popoutOpen: (payload) => ipcRenderer.invoke('study:popout-open', payload),

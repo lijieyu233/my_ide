@@ -1453,6 +1453,11 @@ function disposeStudyBiliView() {
   studyBiliView = null;
   if (!view) return;
   try {
+    if (typeof studyPopout !== 'undefined' && studyPopout && studyPopout.isHostingView(view)) {
+      studyPopout.close({ reason: 'close' });
+    }
+  } catch {}
+  try {
     const cv = isMainWinAlive() ? mainWindow.contentView : null;
     if (cv && Array.isArray(cv.children) && cv.children.includes(view)) {
       cv.removeChildView(view);
@@ -1460,6 +1465,7 @@ function disposeStudyBiliView() {
   } catch {}
   try {
     if (isWcAlive(view.webContents)) {
+      try { if (typeof view.webContents.setAudioMuted === 'function') view.webContents.setAudioMuted(true); } catch {}
       studyMiniCssKeys.delete(view.webContents);
       view.webContents.close();
     }
@@ -1691,6 +1697,11 @@ ipcMain.handle('study:bili-dock-refresh', async (event) => {
 ipcMain.handle('study:bili-dock-hide', (event) => {
   if (!isMainWinAlive() || event.sender !== mainWindow.webContents) return { ok: false, error: '窗口不可用' };
   releaseStudyMiniDock();
+  return { ok: true };
+});
+ipcMain.handle('study:bili-stop', (event) => {
+  if (!isMainWinAlive() || event.sender !== mainWindow.webContents) return { ok: false, error: '窗口不可用' };
+  disposeStudyBiliView();
   return { ok: true };
 });
 const studyPopout = require('./src/main/study/study-popout').createService({
