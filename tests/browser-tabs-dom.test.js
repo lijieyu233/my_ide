@@ -766,5 +766,123 @@ async function test(name, run) { const f = fixture(); try { await run(f); passed
     assert(/\.bw-session-audio\.is-audible:not\(\.is-muted\)\s*\{[^}]*color:\s*var\(--accent\)/.test(css), '展开态出声喇叭使用 --accent');
     assert(/\.bw-rail-audio\.is-audible:not\(\.is-muted\)\s*\{[^}]*color:\s*var\(--accent\)/.test(css), '收起态出声角标使用 --accent');
   });
+  await test('Edge 风格：侧边垂直标签页 ↔ 顶部水平标签页自由切换（布局/分组/音频/拖拽/收藏抽屉/全屏）', async ({ w, q, push, calls }) => {
+    w.BrowserPanel.show();
+    w.BrowserPanel.go('https://a.test');
+    const a = w.BrowserPanel.activeTabId;
+    w.BrowserPanel.newTab('https://b.test');
+    const b = w.BrowserPanel.activeTabId;
+    push({ tabId: a, title: '页面 A', audible: true, muted: false });
+    push({ tabId: b, title: '页面 B' });
+
+    // 1) 默认模式为 vertical
+    assert.equal(w.BrowserPanel.tabLayout, 'vertical');
+    assert.equal(q('#browser-panel').dataset.tabLayout, 'vertical');
+    assert(q('#bw-htabs').classList.contains('hidden'), '垂直模式下顶部水平标签栏隐藏');
+    assert.equal(q('#bw-tab-layout-btn').getAttribute('aria-pressed'), 'false');
+
+    // 2) 点击左上角切换按钮切换为顶部水平标签页（#bw-htabs）并持久化
+    calls.length = 0;
+    let boundsCalls = 0;
+    const origViewBounds = w.myIDE.browser.viewBounds;
+    w.myIDE.browser.viewBounds = (...args) => { boundsCalls++; return origViewBounds(...args); };
+    q('#browser-view').getBoundingClientRect = () => ({ left: 48, top: 72, width: 900, height: 600 });
+    q('#bw-tab-layout-btn').click();
+    await tick();
+
+    assert.equal(w.BrowserPanel.tabLayout, 'horizontal');
+    assert.equal(w.localStorage.getItem('myide-browser-tab-layout'), 'horizontal');
+    assert.equal(q('#browser-panel').dataset.tabLayout, 'horizontal');
+    assert(!q('#bw-htabs').classList.contains('hidden'), '水平模式下顶部标签栏显示');
+    assert(boundsCalls >= 1, '切换布局后立即重算 WebContentsView viewBounds');
+
+    // 3) 水平标签渲染、激活切换、新建、音频静音（不切标签）、中键关闭与关闭按钮
+    const htabs = () => [...w.document.querySelectorAll('#bw-htabs-list .bw-htab')];
+    assert.equal(htabs().length, 2);
+    assert(q('#bw-htabs-list [data-tab-id="' + b + '"]').classList.contains('active'));
+
+    q('#bw-htabs-list [data-tab-id="' + a + '"]').click();
+    assert.equal(w.BrowserPanel.activeTabId, a, '单击顶部标签切换激活标签');
+
+    calls.length = 0;
+    q('#bw-htabs-list [data-tab-id="' + a + '"] .bw-htab-audio').click();
+    await tick();
+    assert.equal(w.BrowserPanel.activeTabId, a);
+    assert.deepEqual(calls.find(c => c.op === 'mute'), { op: 'mute', id: a, muted: true });
+
+    q('#bw-htabs-new').click();
+    assert.equal(w.BrowserPanel.tabs.length, 3);
+    const c = w.BrowserPanel.activeTabId;
+    w.BrowserPanel.go('https://c.test');
+
+    // 横向拖拽排序：把 c 拖到 a 之前
+    const srcEl = q('#bw-htabs-list [data-tab-id="' + c + '"]');
+    const dstEl = q('#bw-htabs-list [data-tab-id="' + a + '"]');
+    dstEl.getBoundingClientRect = () => ({ left: 100, width: 140 });
+    srcEl.ondragstart({ dataTransfer: { setData() {} } });
+    dstEl.ondragover({ clientX: 110, dataTransfer: {}, preventDefault() {}, stopPropagation() {} });
+    assert(dstEl.classList.contains('drop-before'));
+    dstEl.ondrop({ clientX: 110, preventDefault() {}, stopPropagation() {} });
+    assert.equal(w.BrowserPanel.tabs[0].id, c, '横向拖拽重排标签顺序');
+
+    // 活标签组在顶部水平栏作为胶囊显示并支持折叠/展开
+    w.__makeGroup('学习组', [w.BrowserPanel.tabs.find(t => t.id === b)]);
+    await tick();
+    const grpChip = q('#bw-htabs-list .bw-htab-group');
+    assert(grpChip && grpChip.querySelector('.bw-htab-group-name').textContent === '学习组');
+    grpChip.click();
+    await tick();
+    assert.equal(q('#bw-htabs-list [data-tab-id="' + b + '"]'), null, '折叠标签组隐藏组内横向标签');
+    q('#bw-htabs-list .bw-htab-group').click();
+    await tick();
+    assert(q('#bw-htabs-list [data-tab-id="' + b + '"]'), '再次点击组胶囊展开成员标签');
+
+    // 关闭按钮不切标签
+    w.BrowserPanel.activateTab(a);
+    q('#bw-htabs-list [data-tab-id="' + c + '"] .bw-htab-close').click();
+    assert.equal(w.BrowserPanel.tabs.length, 2);
+    assert.equal(w.BrowserPanel.activeTabId, a, '点击顶部标签关闭按钮不切换当前激活标签');
+
+    // 4) 水平模式下点击 ☆ 打开/关闭左侧收藏抽屉
+    assert.equal(q('#browser-panel').dataset.favDrawer, 'false');
+    q('#bw-htabs-favs').click();
+    await tick();
+    assert.equal(q('#browser-panel').dataset.favDrawer, 'true');
+    assert.equal(q('#bw-htabs-favs').getAttribute('aria-pressed'), 'true');
+    q('#bw-htabs-favs').click();
+    await tick();
+    assert.equal(q('#browser-panel').dataset.favDrawer, 'false');
+
+    // 5) 右键菜单也能切回垂直模式，且保留 4 组结构（3 条分隔线）
+    q('#bw-htabs-list [data-tab-id="' + a + '"]').dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    await tick();
+    assert.equal(q('#ctx-menu').querySelectorAll('.ctx-sep').length, 3, '右键菜单仍保持三条分隔线');
+    const switchMenu = [...w.document.querySelectorAll('#ctx-menu .ctx-item')].find(el => el.textContent.trim() === '切换为侧边垂直标签页');
+    assert(switchMenu, '右键菜单包含切换为侧边垂直标签页');
+    switchMenu.click();
+    await tick();
+    assert.equal(w.BrowserPanel.tabLayout, 'vertical');
+    assert(q('#bw-htabs').classList.contains('hidden'));
+
+    // 点击顶部切换按钮切换 & 重载后记忆恢复水平模式
+    q('#bw-tab-layout-btn').click();
+    assert.equal(w.BrowserPanel.tabLayout, 'horizontal');
+    const saved = {};
+    for (let i = 0; i < w.localStorage.length; i++) { const k = w.localStorage.key(i); saved[k] = w.localStorage.getItem(k); }
+    const again = fixture(saved);
+    try {
+      assert.equal(again.w.BrowserPanel.tabLayout, 'horizontal', '重载自动恢复保存的顶部水平标签页布局');
+      assert(!again.q('#bw-htabs').classList.contains('hidden'));
+    } finally {
+      again.close();
+    }
+
+    // 6) 静态 CSS 契约：order: -1 置顶、互斥隐藏、仅系统全屏隐藏 #bw-htabs
+    const css = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'styles.css'), 'utf8');
+    assert(/#browser-panel\[data-tab-layout="horizontal"\]\s*#bw-htabs\s*\{[^}]*order:\s*-1/.test(css), '水平模式通过 order: -1 渲染在工具栏上方');
+    assert(/#browser-panel\[data-tab-layout="horizontal"\]\s*#bw-tab-layout-btn\s*\{\s*display:\s*none;?\s*\}/.test(css), '水平模式隐藏工具栏内重复切换按钮');
+    assert(/#browser-panel\[data-tab-layout="horizontal"\]:not\(\[data-fav-drawer="true"\]\)\s*#bw-vtabs\s*\{\s*display:\s*none;?\s*\}/.test(css), '水平模式默认隐藏垂直标签栏');
+    assert(/body\.browser-fullscreen #bw-htabs/.test(css) && !/body\.browser-immersive #bw-htabs\s*\{\s*display:\s*none/.test(css), '系统全屏隐藏 #bw-htabs，页内全屏保留顶部标签栏');
+  });
   console.log('浏览器标签交互 ' + passed + ' 通过 / 0 失败');
 })().catch(error => { console.error(error.stack); process.exitCode = 1; });

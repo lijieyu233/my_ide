@@ -35,6 +35,8 @@ const BrowserPanel = (() => {
   const IC_SYSTEM = IC('<rect x="2.3" y="3" width="11.4" height="7.6" rx="1.3"/><path d="M6.2 13.4h3.6M8 10.6v2.8"/>');
   const IC_VTABS_EXPAND = IC('<rect x="2" y="2.6" width="12" height="10.8" rx="1.4"/><path d="M5.6 2.6v10.8M8.4 6.2L10.4 8 8.4 9.8"/>');
   const IC_VTABS_COLLAPSE = IC('<rect x="2" y="2.6" width="12" height="10.8" rx="1.4"/><path d="M5.6 2.6v10.8M10.4 6.2L8.4 8l2 1.8"/>');
+  const IC_LAYOUT_TOP = IC('<rect x="2" y="2.6" width="12" height="10.8" rx="1.4"/><path d="M2 6h12"/>');
+  const IC_LAYOUT_SIDE = IC('<rect x="2" y="2.6" width="12" height="10.8" rx="1.4"/><path d="M5.6 2.6v10.8"/>');
   const IC_STAR = IC('<path d="M8 2.2l1.8 3.6 4 .6-2.9 2.8.7 4-3.6-1.9-3.6 1.9.7-4-2.9-2.8 4-.6z"/>');
   const IC_PLUS = IC('<path d="M8 3.2v9.6M3.2 8h9.6"/>');
   const IC_CHECK = IC('<path d="M3.2 8.2l3.1 3.1 6.5-6.6"/>');
@@ -220,8 +222,10 @@ const BrowserPanel = (() => {
 
   // 浏览器标签是**全局**的，不随项目切换（2026-11-02 用户要求）。
   // 原来这里是 projectTabStores: Map<项目路径, store>，切项目换一套标签。
+  const TAB_LAYOUT_KEY = 'myide-browser-tab-layout';
   let tabStore, sidebarMode = 'groups', draggingTab = null;
   let vtabsExpanded = false, vtabsSyncRaf = 0;
+  let tabLayout = 'vertical', htabsFavDrawerOpen = false;
   let aiTabEpoch = 0, aiTabSignature = '';
   const aiTabSnapshots = new Map();
   function tabSignature() {
@@ -532,8 +536,9 @@ const BrowserPanel = (() => {
   }
   function clearRailDropMarks() {
     const list = document.getElementById('bw-rail-tabs');
-    if (!list) return;
-    list.querySelectorAll('.drop-before, .drop-after, .dragging').forEach(el => el.classList.remove('drop-before', 'drop-after', 'dragging'));
+    if (list) list.querySelectorAll('.drop-before, .drop-after, .dragging').forEach(el => el.classList.remove('drop-before', 'drop-after', 'dragging'));
+    const hlist = document.getElementById('bw-htabs-list');
+    if (hlist) hlist.querySelectorAll('.drop-before, .drop-after, .drop-into-group, .dragging').forEach(el => el.classList.remove('drop-before', 'drop-after', 'drop-into-group', 'dragging'));
   }
   function cancelVtabsSync() {
     if (vtabsSyncRaf) {
@@ -563,10 +568,77 @@ const BrowserPanel = (() => {
     const activeList = sidebarMode === 'favorites' ? sbListEl : document.getElementById('bw-groups-list');
     head.classList.toggle('is-scrolled', !!(vtabsExpanded && activeList && activeList.scrollTop > 4));
   }
+  function syncTabLayoutUi() {
+    const isH = tabLayout === 'horizontal';
+    if (panel) {
+      panel.dataset.tabLayout = tabLayout;
+      panel.dataset.favDrawer = String(isH && htabsFavDrawerOpen);
+    }
+    const htabsEl = document.getElementById('bw-htabs');
+    if (htabsEl) htabsEl.classList.toggle('hidden', !isH);
+    const barBtn = document.getElementById('bw-tab-layout-btn');
+    if (barBtn) {
+      barBtn.innerHTML = isH ? IC_LAYOUT_SIDE : IC_LAYOUT_TOP;
+      const tip = isH ? '切换为侧边垂直标签页' : '切换为顶部水平标签页';
+      barBtn.title = tip;
+      barBtn.setAttribute('aria-label', tip);
+      barBtn.setAttribute('aria-pressed', String(isH));
+    }
+    const topBtn = document.getElementById('bw-htabs-layout-btn');
+    if (topBtn) {
+      topBtn.innerHTML = IC_LAYOUT_SIDE;
+      topBtn.title = '切换为侧边垂直标签页';
+      topBtn.setAttribute('aria-label', '切换为侧边垂直标签页');
+      topBtn.setAttribute('aria-pressed', String(isH));
+    }
+    const favsBtn = document.getElementById('bw-htabs-favs');
+    if (favsBtn) {
+      const open = isH && htabsFavDrawerOpen;
+      favsBtn.classList.toggle('active', open);
+      favsBtn.setAttribute('aria-pressed', String(open));
+    }
+  }
+  function setHorizontalFavDrawer(open, { sync = true } = {}) {
+    if (tabLayout !== 'horizontal') { htabsFavDrawerOpen = false; syncTabLayoutUi(); return; }
+    const next = !!open;
+    htabsFavDrawerOpen = next;
+    if (next) {
+      switchSidebar('favorites');
+      setVtabsExpanded(true, { sync: false });
+    }
+    syncTabLayoutUi();
+    if (sync && visible) {
+      syncBounds();
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => syncBounds());
+    }
+  }
+  function setTabLayout(nextLayout, { persist = true, sync = true } = {}) {
+    const next = nextLayout === 'horizontal' ? 'horizontal' : 'vertical';
+    const changed = tabLayout !== next;
+    tabLayout = next;
+    if (next === 'vertical') htabsFavDrawerOpen = false;
+    syncTabLayoutUi();
+    if (persist) {
+      try { localStorage.setItem(TAB_LAYOUT_KEY, next); } catch {}
+    }
+    renderTabs(true);
+    if (next === 'vertical' && vtabsExpanded) { renderGroups(); renderSidebar(); }
+    if (sync && (changed || visible)) {
+      syncBounds();
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => syncBounds());
+    }
+  }
+  function toggleTabLayout() {
+    setTabLayout(tabLayout === 'horizontal' ? 'vertical' : 'horizontal');
+  }
   function setVtabsExpanded(expanded, { focus = false, sync = true } = {}) {
     const next = !!expanded;
     const changed = vtabsExpanded !== next;
     vtabsExpanded = next;
+    if (!next && tabLayout === 'horizontal' && htabsFavDrawerOpen) {
+      htabsFavDrawerOpen = false;
+      syncTabLayoutUi();
+    }
     const vtabs = document.getElementById('bw-vtabs');
     const toggleBtn = document.getElementById('bw-vtabs-toggle');
     const rail = document.getElementById('bw-vtabs-rail');
@@ -599,17 +671,17 @@ const BrowserPanel = (() => {
     if (tab.top < edge.top) list.scrollTop -= edge.top - tab.top + 4;
     else if (tab.bottom > edge.bottom) list.scrollTop += tab.bottom - edge.bottom + 4;
   }
-  function renderTabs(reveal = false) {
-    if (!tabStore) return;
-    tabSignature();
-    const list = document.getElementById('bw-rail-tabs');
-    if (!list) return;
+  function revealActiveHorizontalTab() {
+    const list = document.getElementById('bw-htabs-list');
+    const active = list?.querySelector('.bw-htab.active');
+    if (!list || !active) return;
+    const edge = list.getBoundingClientRect(), tab = active.getBoundingClientRect();
+    if (!edge.width || !tab.width) return;
+    if (tab.left < edge.left) list.scrollLeft -= edge.left - tab.left + 8;
+    else if (tab.right > edge.right) list.scrollLeft += tab.right - edge.right + 8;
+  }
+  function orderedTabEntries() {
     const state = tabStore.state;
-    const focused = document.activeElement?.closest('.bw-rail-tab');
-    const focusId = focused?.dataset.tabId;
-    const previousActive = list.querySelector('.bw-rail-tab.active')?.dataset.tabId;
-    const scroll = list.scrollTop;
-    list.replaceChildren();
     const groups = tabStore.groups();
     const groupById = new Map(groups.map(g => [g.id, g]));
     const orderedTabs = [];
@@ -630,16 +702,120 @@ const BrowserPanel = (() => {
         }
       }
     }
+    return { state, groupById, orderedTabs };
+  }
+  function createTabAudioButton(tab, clsName, isAudible, isMuted) {
+    const audioBtn = document.createElement('button');
+    audioBtn.type = 'button';
+    audioBtn.className = clsName + (isMuted ? ' is-muted' : '') + (isAudible ? ' is-audible' : '');
+    audioBtn.innerHTML = isMuted ? IC_AUDIO_MUTED : IC_AUDIO_ON;
+    const audioLabel = isMuted ? '取消静音此标签页' : '静音此标签页';
+    audioBtn.title = audioLabel;
+    audioBtn.setAttribute('aria-label', audioLabel);
+    audioBtn.setAttribute('aria-pressed', String(isMuted));
+    audioBtn.tabIndex = -1;
+    audioBtn.draggable = false;
+    audioBtn.onclick = event => { event.stopPropagation(); toggleTabMute(tab.id); };
+    audioBtn.onauxclick = event => { event.stopPropagation(); };
+    audioBtn.onkeydown = event => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); };
+    return audioBtn;
+  }
+  function bindHorizontalDropTarget(item, tab, state) {
+    item.ondragstart = event => {
+      draggingTab = tab.id;
+      try { event.dataTransfer?.setData('text/plain', tab.id); if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'; } catch {}
+      item.classList.add('dragging');
+    };
+    item.ondragover = event => {
+      if (!draggingTab || draggingTab === tab.id) return;
+      event.preventDefault(); event.stopPropagation();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+      const r = item.getBoundingClientRect();
+      const after = !!r.width && event.clientX - r.left > r.width / 2;
+      clearRailDropMarks();
+      item.classList.add(after ? 'drop-after' : 'drop-before');
+    };
+    item.ondragleave = () => item.classList.remove('drop-before', 'drop-after');
+    item.ondrop = event => {
+      if (!draggingTab) return;
+      event.preventDefault(); event.stopPropagation();
+      const moving = draggingTab; draggingTab = null;
+      const r = item.getBoundingClientRect();
+      const after = !!r.width && event.clientX - r.left > r.width / 2;
+      clearRailDropMarks();
+      if (moving === tab.id) return;
+      const movingTab = state.tabs.find(t => t.id === moving);
+      if (movingTab && (movingTab.groupId || null) !== (tab.groupId || null)) {
+        if (tab.groupId) tabStore.addToGroup(tab.groupId, [moving]);
+        else tabStore.removeFromGroup([moving]);
+      }
+      reorderAfter(moving, tab.id, after);
+      renderTabs(); renderGroups(); storageStatus();
+    };
+    item.ondragend = () => { draggingTab = null; clearRailDropMarks(); };
+  }
+  function renderHorizontalTabs(reveal = false) {
+    const list = document.getElementById('bw-htabs-list');
+    if (!list || !tabStore) return;
+    const { state, groupById, orderedTabs } = orderedTabEntries();
+    const focused = document.activeElement?.closest('.bw-htab');
+    const focusId = focused?.dataset.tabId;
+    const previousActive = list.querySelector('.bw-htab.active')?.dataset.tabId;
+    const scroll = list.scrollLeft;
+    list.replaceChildren();
+    const renderedGroups = new Set();
     for (const tab of orderedTabs) {
       const group = tab.groupId ? groupById.get(tab.groupId) : null;
+      if (group && !renderedGroups.has(group.id)) {
+        renderedGroups.add(group.id);
+        const mates = orderedTabs.filter(t => t.groupId === group.id);
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'bw-htab-group' + (group.folded ? ' folded' : '');
+        chip.dataset.groupId = group.id;
+        chip.dataset.groupColor = group.color || 'blue';
+        chip.setAttribute('aria-expanded', String(!group.folded));
+        chip.title = group.name + '（' + mates.length + ' 个标签，点击折叠/展开）';
+        const dot = document.createElement('span'); dot.className = 'bw-htab-group-dot';
+        const name = document.createElement('span'); name.className = 'bw-htab-group-name'; name.textContent = group.name;
+        chip.append(dot, name);
+        if (group.folded) {
+          const count = document.createElement('span'); count.className = 'bw-htab-group-count'; count.textContent = String(mates.length);
+          chip.append(count);
+        }
+        chip.onclick = () => {
+          const r = tabStore.setGroupFolded(group.id, !group.folded);
+          if (!r.ok) { MI.toast(r.error, 'err'); return; }
+          renderTabs(); renderGroups();
+        };
+        chip.oncontextmenu = event => { event.preventDefault(); event.stopPropagation(); openGroupMenu(group.id, event.clientX, event.clientY); };
+        chip.ondragover = event => {
+          if (!draggingTab) return;
+          event.preventDefault(); event.stopPropagation();
+          if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+          clearRailDropMarks();
+          chip.classList.add('drop-into-group');
+        };
+        chip.ondragleave = () => chip.classList.remove('drop-into-group');
+        chip.ondrop = event => {
+          if (!draggingTab) return;
+          event.preventDefault(); event.stopPropagation();
+          const moving = draggingTab; draggingTab = null;
+          clearRailDropMarks();
+          const r = tabStore.addToGroup(group.id, [moving]);
+          if (!r.ok) { MI.toast(r.error, 'err'); return; }
+          renderTabs(); renderGroups(); storageStatus();
+        };
+        list.append(chip);
+      }
+      if (group?.folded) continue;
       const item = document.createElement('div');
       const isActive = state.active === tab.id;
-      item.className = 'bw-rail-tab' + (isActive ? ' active' : '');
+      item.className = 'bw-htab' + (isActive ? ' active' : '');
       item.dataset.tabId = tab.id;
       item.setAttribute('role', 'tab');
       item.setAttribute('aria-selected', String(isActive));
-      item.setAttribute('aria-label', tab.title || '新标签页');
-      item.tabIndex = visible && !vtabsExpanded && isActive ? 0 : -1;
+      item.tabIndex = visible && tabLayout === 'horizontal' && isActive ? 0 : -1;
       item.draggable = true;
       if (group) { item.classList.add('grouped'); item.dataset.groupColor = group.color || 'blue'; }
       const rt = tabRuntime.get(tab.id) || {};
@@ -649,31 +825,35 @@ const BrowserPanel = (() => {
         + (tab.url ? '\n' + tab.url : '')
         + (group ? '\n组：' + group.name : '')
         + (isMuted ? '\n已静音' : isAudible ? '\n正在播放声音' : '');
-      applyTabFavicon(item, tab.id, IC_GLOBE, tab.url);
-      if (rt.loading) item.classList.add('loading');
+      const ico = document.createElement('span');
+      ico.className = 'bw-htab-ico' + (rt.loading ? ' loading' : '');
+      applyTabFavicon(ico, tab.id, IC_GLOBE, tab.url);
+      const title = document.createElement('span');
+      title.className = 'bw-htab-title';
+      title.textContent = tab.title || '新标签页';
+      const cls = document.createElement('button');
+      cls.type = 'button';
+      cls.className = 'bw-htab-close';
+      cls.innerHTML = IC_CLOSE;
+      cls.title = '关闭标签';
+      cls.setAttribute('aria-label', '关闭 ' + (tab.title || '新标签页'));
+      cls.tabIndex = -1;
+      cls.draggable = false;
+      cls.onclick = event => { event.stopPropagation(); closeTabs([tab.id]); };
+      cls.onauxclick = event => { event.stopPropagation(); };
       if (isAudible || isMuted) {
         if (isAudible) item.classList.add('is-audible');
         if (isMuted) item.classList.add('is-muted');
-        const audioBadge = document.createElement('button');
-        audioBadge.type = 'button';
-        audioBadge.className = 'bw-rail-audio' + (isMuted ? ' is-muted' : '') + (isAudible ? ' is-audible' : '');
-        audioBadge.innerHTML = isMuted ? IC_AUDIO_MUTED : IC_AUDIO_ON;
-        const audioLabel = isMuted ? '取消静音此标签页' : '静音此标签页';
-        audioBadge.title = audioLabel;
-        audioBadge.setAttribute('aria-label', audioLabel);
-        audioBadge.setAttribute('aria-pressed', String(isMuted));
-        audioBadge.tabIndex = -1;
-        audioBadge.draggable = false;
-        audioBadge.onclick = event => { event.stopPropagation(); toggleTabMute(tab.id); };
-        audioBadge.onauxclick = event => { event.stopPropagation(); };
-        item.append(audioBadge);
+        item.append(ico, title, createTabAudioButton(tab, 'bw-htab-audio', isAudible, isMuted), cls);
+      } else {
+        item.append(ico, title, cls);
       }
       item.onclick = () => activateTab(tab.id);
       item.onkeydown = event => {
-        if (event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'ArrowUp' || event.key === 'ArrowDown') {
           event.preventDefault();
-          cycleTab(event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : 1);
-          document.querySelector('#bw-rail-tabs .bw-rail-tab.active')?.focus({ preventScroll: true });
+          cycleTab(event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1);
+          document.querySelector('#bw-htabs-list .bw-htab.active')?.focus({ preventScroll: true });
         } else if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
           activateTab(tab.id);
@@ -681,43 +861,102 @@ const BrowserPanel = (() => {
       };
       item.onauxclick = event => { if (event.button === 1) { event.preventDefault(); closeTabs([tab.id]); } };
       item.oncontextmenu = event => { event.preventDefault(); event.stopPropagation(); openTabMenu(tab.id, event.clientX, event.clientY); };
-      item.ondragstart = event => {
-        draggingTab = tab.id;
-        try { event.dataTransfer?.setData('text/plain', tab.id); if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'; } catch {}
-        item.classList.add('dragging');
-      };
-      item.ondragover = event => {
-        if (!draggingTab || draggingTab === tab.id) return;
-        event.preventDefault(); event.stopPropagation();
-        if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-        const r = item.getBoundingClientRect();
-        const after = !!r.height && event.clientY - r.top > r.height / 2;
-        clearRailDropMarks();
-        item.classList.add(after ? 'drop-after' : 'drop-before');
-      };
-      item.ondragleave = () => item.classList.remove('drop-before', 'drop-after');
-      item.ondrop = event => {
-        if (!draggingTab) return;
-        event.preventDefault(); event.stopPropagation();
-        const moving = draggingTab; draggingTab = null;
-        const r = item.getBoundingClientRect();
-        const after = !!r.height && event.clientY - r.top > r.height / 2;
-        clearRailDropMarks();
-        if (moving === tab.id) return;
-        const movingTab = state.tabs.find(t => t.id === moving);
-        if (movingTab && (movingTab.groupId || null) !== (tab.groupId || null)) {
-          if (tab.groupId) tabStore.addToGroup(tab.groupId, [moving]);
-          else tabStore.removeFromGroup([moving]);
-        }
-        reorderAfter(moving, tab.id, after);
-        renderTabs(); renderGroups(); storageStatus();
-      };
-      item.ondragend = () => { draggingTab = null; clearRailDropMarks(); };
+      bindHorizontalDropTarget(item, tab, state);
       list.append(item);
     }
-    list.scrollTop = scroll;
-    if (reveal || previousActive !== state.active) revealActiveRailTab();
-    if (focusId && visible && !vtabsExpanded) list.querySelector('[data-tab-id="' + focusId + '"]')?.focus({ preventScroll: true });
+    list.scrollLeft = scroll;
+    if (reveal || previousActive !== state.active) revealActiveHorizontalTab();
+    if (focusId && visible && tabLayout === 'horizontal') list.querySelector('[data-tab-id="' + focusId + '"]')?.focus({ preventScroll: true });
+  }
+  function renderTabs(reveal = false) {
+    if (!tabStore) return;
+    tabSignature();
+    const list = document.getElementById('bw-rail-tabs');
+    if (list) {
+      const { state, groupById, orderedTabs } = orderedTabEntries();
+      const focused = document.activeElement?.closest('.bw-rail-tab');
+      const focusId = focused?.dataset.tabId;
+      const previousActive = list.querySelector('.bw-rail-tab.active')?.dataset.tabId;
+      const scroll = list.scrollTop;
+      list.replaceChildren();
+      for (const tab of orderedTabs) {
+        const group = tab.groupId ? groupById.get(tab.groupId) : null;
+        const item = document.createElement('div');
+        const isActive = state.active === tab.id;
+        item.className = 'bw-rail-tab' + (isActive ? ' active' : '');
+        item.dataset.tabId = tab.id;
+        item.setAttribute('role', 'tab');
+        item.setAttribute('aria-selected', String(isActive));
+        item.setAttribute('aria-label', tab.title || '新标签页');
+        item.tabIndex = visible && tabLayout === 'vertical' && !vtabsExpanded && isActive ? 0 : -1;
+        item.draggable = true;
+        if (group) { item.classList.add('grouped'); item.dataset.groupColor = group.color || 'blue'; }
+        const rt = tabRuntime.get(tab.id) || {};
+        const isAudible = !!rt.audible;
+        const isMuted = !!rt.muted;
+        item.title = (tab.title || '新标签页')
+          + (tab.url ? '\n' + tab.url : '')
+          + (group ? '\n组：' + group.name : '')
+          + (isMuted ? '\n已静音' : isAudible ? '\n正在播放声音' : '');
+        applyTabFavicon(item, tab.id, IC_GLOBE, tab.url);
+        if (rt.loading) item.classList.add('loading');
+        if (isAudible || isMuted) {
+          if (isAudible) item.classList.add('is-audible');
+          if (isMuted) item.classList.add('is-muted');
+          item.append(createTabAudioButton(tab, 'bw-rail-audio', isAudible, isMuted));
+        }
+        item.onclick = () => activateTab(tab.id);
+        item.onkeydown = event => {
+          if (event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+            event.preventDefault();
+            cycleTab(event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : 1);
+            document.querySelector('#bw-rail-tabs .bw-rail-tab.active')?.focus({ preventScroll: true });
+          } else if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            activateTab(tab.id);
+          }
+        };
+        item.onauxclick = event => { if (event.button === 1) { event.preventDefault(); closeTabs([tab.id]); } };
+        item.oncontextmenu = event => { event.preventDefault(); event.stopPropagation(); openTabMenu(tab.id, event.clientX, event.clientY); };
+        item.ondragstart = event => {
+          draggingTab = tab.id;
+          try { event.dataTransfer?.setData('text/plain', tab.id); if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'; } catch {}
+          item.classList.add('dragging');
+        };
+        item.ondragover = event => {
+          if (!draggingTab || draggingTab === tab.id) return;
+          event.preventDefault(); event.stopPropagation();
+          if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+          const r = item.getBoundingClientRect();
+          const after = !!r.height && event.clientY - r.top > r.height / 2;
+          clearRailDropMarks();
+          item.classList.add(after ? 'drop-after' : 'drop-before');
+        };
+        item.ondragleave = () => item.classList.remove('drop-before', 'drop-after');
+        item.ondrop = event => {
+          if (!draggingTab) return;
+          event.preventDefault(); event.stopPropagation();
+          const moving = draggingTab; draggingTab = null;
+          const r = item.getBoundingClientRect();
+          const after = !!r.height && event.clientY - r.top > r.height / 2;
+          clearRailDropMarks();
+          if (moving === tab.id) return;
+          const movingTab = state.tabs.find(t => t.id === moving);
+          if (movingTab && (movingTab.groupId || null) !== (tab.groupId || null)) {
+            if (tab.groupId) tabStore.addToGroup(tab.groupId, [moving]);
+            else tabStore.removeFromGroup([moving]);
+          }
+          reorderAfter(moving, tab.id, after);
+          renderTabs(); renderGroups(); storageStatus();
+        };
+        item.ondragend = () => { draggingTab = null; clearRailDropMarks(); };
+        list.append(item);
+      }
+      list.scrollTop = scroll;
+      if (reveal || previousActive !== state.active) revealActiveRailTab();
+      if (focusId && visible && tabLayout === 'vertical' && !vtabsExpanded) list.querySelector('[data-tab-id="' + focusId + '"]')?.focus({ preventScroll: true });
+    }
+    renderHorizontalTabs(reveal);
   }
   function presentTab() {
     const tab = tabStore.active, runtime = tabRuntime.get(tab.id) || {};
@@ -986,6 +1225,7 @@ const BrowserPanel = (() => {
             ],
           },
       { icon: I.group, label: '将所有标签加入新组…', disabled: !state.tabs.some(t => t.url), run: () => saveTabGroup(state.tabs.filter(t => t.url)) },
+      { icon: tabLayout === 'horizontal' ? IC_LAYOUT_SIDE : IC_LAYOUT_TOP, label: tabLayout === 'horizontal' ? '切换为侧边垂直标签页' : '切换为顶部水平标签页', run: toggleTabLayout },
       { separator: true },
       // ④ 恢复与关闭
       { icon: I.undo, label: '重新打开关闭的标签', disabled: !state.closed.length, run: reopenTab },
@@ -2999,13 +3239,35 @@ const BrowserPanel = (() => {
     // 一次性把旧的「快照组」（带 tabs 数组的那种）迁移成活标签组：打开其中的网页
     // 并归入同名组。失败不阻断启动 —— 旧的浏览器不该因为一组数据迁移失败就打不开。
     try { tabStore.migrateLegacyGroups(); } catch {}
+    let savedTabLayout = 'vertical';
+    try {
+      const raw = localStorage.getItem(TAB_LAYOUT_KEY);
+      if (raw === 'horizontal' || raw === 'vertical') savedTabLayout = raw;
+    } catch {}
     setVtabsExpanded(false, { sync: false });
     switchSidebar('groups'); storageStatus();
+    setTabLayout(savedTabLayout, { persist: false, sync: false });
     const vtabsEl = document.getElementById('bw-vtabs');
     const toggleVtabsBtn = document.getElementById('bw-vtabs-toggle');
     if (toggleVtabsBtn) toggleVtabsBtn.onclick = () => setVtabsExpanded(!vtabsExpanded);
     const railFavsBtn = document.getElementById('bw-rail-favs');
     if (railFavsBtn) railFavsBtn.onclick = () => { switchSidebar('favorites'); setVtabsExpanded(true); };
+    const layoutBtn = document.getElementById('bw-tab-layout-btn');
+    if (layoutBtn) layoutBtn.onclick = toggleTabLayout;
+    const htabsLayoutBtn = document.getElementById('bw-htabs-layout-btn');
+    if (htabsLayoutBtn) htabsLayoutBtn.onclick = toggleTabLayout;
+    const htabsNewBtn = document.getElementById('bw-htabs-new');
+    if (htabsNewBtn) htabsNewBtn.onclick = () => newTab();
+    const htabsFavsBtn = document.getElementById('bw-htabs-favs');
+    if (htabsFavsBtn) htabsFavsBtn.onclick = () => setHorizontalFavDrawer(!htabsFavDrawerOpen);
+    const htabsListEl = document.getElementById('bw-htabs-list');
+    if (htabsListEl) {
+      htabsListEl.oncontextmenu = event => { if (event.target.closest('.bw-htab, .bw-htab-group')) return; event.preventDefault(); event.stopPropagation(); openTabMenu(tabStore.active.id, event.clientX, event.clientY); };
+      htabsListEl.addEventListener('wheel', event => {
+        if (!event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+        htabsListEl.scrollLeft += event.deltaY;
+      }, { passive: true });
+    }
     document.getElementById('bw-tab-new').onclick = () => newTab();
     document.getElementById('bw-side-groups').onclick = () => switchSidebar('groups');
     document.getElementById('bw-side-favorites').onclick = () => switchSidebar('favorites');
@@ -3272,6 +3534,7 @@ const BrowserPanel = (() => {
     setFullscreen,get fullscreen(){return fullscreen;},
     setImmersive,get immersive(){return immersive;},
     setVtabsExpanded, get vtabsExpanded() { return vtabsExpanded; },
+    setTabLayout, toggleTabLayout, get tabLayout() { return tabLayout; },
     // 仅自检用：从 localStorage 重新读一遍标签（验证截断列表、老数据迁移等
     // 需要「先塞数据再加载」的场景；正常流程只在启动时 load 一次）
     __testReloadTabs: () => { tabStore.load(window.App?.root || null); renderTabs(); renderGroups(); storageStatus(); return tabStore.state; },

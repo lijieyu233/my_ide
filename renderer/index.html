@@ -324,6 +324,7 @@
     <div id="browser-panel" class="hidden">
       <div class="browser-toolbar">
         <div class="bw-nav-group">
+          <button id="bw-tab-layout-btn" type="button" class="vt-btn bw-layout-btn" title="切换为顶部水平标签页" aria-label="切换为顶部水平标签页" aria-pressed="false"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.6" width="12" height="10.8" rx="1.4"/><path d="M2 6h12"/></svg></button>
           <button id="bw-back" class="vt-btn" title="后退 (Alt+←)" aria-label="后退"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8H3.5M7 4.2L3.2 8 7 11.8"/></svg></button>
           <button id="bw-fwd" class="vt-btn" title="前进 (Alt+→)" aria-label="前进"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9.5M9 4.2L12.8 8 9 11.8"/></svg></button>
           <button id="bw-reload" class="vt-btn" title="刷新 (Ctrl+R / F5)" aria-label="刷新"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 3.2v3.2H9.8"/></svg></button>
@@ -366,6 +367,14 @@
             <button id="bw-proxy-save" class="tb-btn primary" type="submit">保存</button>
           </div>
         </form>
+      </div>
+      <div id="bw-htabs" class="bw-htabs hidden" aria-label="顶部标签栏">
+        <button id="bw-htabs-layout-btn" type="button" class="vt-btn bw-layout-btn" title="切换为侧边垂直标签页" aria-label="切换为侧边垂直标签页" aria-pressed="true"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.6" width="12" height="10.8" rx="1.4"/><path d="M5.6 2.6v10.8"/></svg></button>
+        <div id="bw-htabs-list" class="bw-htabs-list" role="tablist" aria-orientation="horizontal" aria-label="已打开标签"></div>
+        <button id="bw-htabs-new" type="button" class="vt-btn bw-htabs-new" title="新标签页 (Ctrl+T)" aria-label="新标签页"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
+        <div class="bw-htabs-right">
+          <button id="bw-htabs-favs" type="button" class="vt-btn bw-htabs-favs" title="收藏" aria-label="收藏" aria-pressed="false"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l1.85 3.75 4.14.6-3 2.92.71 4.13L8 11.45 4.3 13.4l.71-4.13-3-2.92 4.14-.6z"/></svg></button>
+        </div>
       </div>
       <div id="bw-save-status" role="status" hidden></div>
       <div class="browser-prog"><div id="bw-prog"></div></div>
