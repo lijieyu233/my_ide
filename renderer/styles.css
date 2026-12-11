@@ -509,18 +509,21 @@ body.side-panel-empty #sidebar-resizer { display: none; }
   left: auto; right: -2px; top: 8px; bottom: 8px; width: 2.5px;
 }
 
-/* 底部状态栏停靠工具条（与左侧 #tool-strip 双向自由拖拽互移；空态非拖拽时完全隐身） */
+/* 底部状态栏停靠工具条（与左侧 #tool-strip 双向自由拖拽互移；相对整条状态栏严格水平居中） */
 #tool-strip-bottom {
-  flex: 1 1 auto; min-width: 0; height: 100%;
+  position: absolute; left: 50%; top: 0; bottom: 0; transform: translateX(-50%);
+  z-index: 2; max-width: calc(100% - 220px); min-width: 0;
   display: flex; align-items: center; justify-content: center; gap: 5px;
-  padding: 0 8px; margin: 0 4px;
+  padding: 0 8px; margin: 0;
   overflow-x: auto; scrollbar-width: none;
   border-radius: 5px;
   outline: 1px dashed transparent; outline-offset: -2px;
   transition: background-color .12s, outline-color .12s;
 }
+#tool-strip-bottom:not(.has-items) { min-width: 120px; }
 #tool-strip-bottom::-webkit-scrollbar { display: none; }
 body.tool-dock-dragging #tool-strip-bottom {
+  min-width: min(360px, calc(100% - 240px));
   outline-color: color-mix(in srgb, var(--accent) 42%, transparent);
   background: color-mix(in srgb, var(--accent) 5%, transparent);
 }
@@ -4020,6 +4023,7 @@ body.theme-light-family .cm-md-mermaid-card {
 
 /* ---------- 状态栏 ---------- */
 #statusbar {
+  position: relative;
   height: 23px; flex-shrink: 0;
   display: flex; align-items: center;
   padding: 0 10px; font-size: 11px; color: var(--text-dim);

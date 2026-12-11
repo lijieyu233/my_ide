@@ -603,7 +603,7 @@ async function test(name,fn){const f=fixture();try{await fn(f);passed++;console.
 
   // 验证多主题 CSS 规则覆盖 #tool-strip-bottom
   const css=read('styles.css');
-  assert(/#tool-strip-bottom\s*\{[^}]*flex:\s*1 1 auto/.test(css),'#tool-strip-bottom 使用 flex: 1 1 auto 居中弹性布局');
+  assert(/#tool-strip-bottom\s*\{[^}]*position:\s*absolute[^}]*left:\s*50%[^}]*translateX\(-50%\)/.test(css),'#tool-strip-bottom 在状态栏中严格水平居中');
   assert(/body\.tool-dock-dragging\s+#tool-strip-bottom/.test(css),'拖拽态提示规则存在');
   assert(/#tool-strip-bottom\s+\.tool-btn\.active::before/.test(css),'底部停靠图标使用水平底部激活指示条');
   for(const family of ['theme-antigravity','style-jelly','style-construct','style-pixel','style-pop','style-atom','style-cyber']){
