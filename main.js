@@ -2386,6 +2386,43 @@ ipcMain.handle('fs:fileSize', async (_e, p) => {
   }
 });
 
+// 原生文件图标（Windows 资源管理器同源 .exe/.msi/.lnk/.ico/.url 嵌入图标，按路径+size+mtime 缓存）
+const FILE_ICON_EXT_RE = /\.(?:exe|msi|lnk|ico|url|appref-ms)$/i;
+const fileIconCache = new Map();
+const fileIconPending = new Map();
+ipcMain.handle('fs:fileIcon', async (_e, p) => {
+  if (typeof p !== 'string' || !p || /^remote:\/\//i.test(p) || !FILE_ICON_EXT_RE.test(p)) {
+    return { ok: true, data: '' };
+  }
+  let st;
+  try { st = await fs.promises.stat(p); } catch { return { ok: true, data: '' }; }
+  if (!st || !st.isFile()) return { ok: true, data: '' };
+  const key = p.toLowerCase() + ':' + st.size + ':' + Math.trunc(st.mtimeMs);
+  if (fileIconCache.has(key)) {
+    const cached = fileIconCache.get(key);
+    fileIconCache.delete(key); fileIconCache.set(key, cached);
+    return { ok: true, data: cached };
+  }
+  let job = fileIconPending.get(key);
+  if (!job) {
+    job = (async () => {
+      try {
+        const img = await app.getFileIcon(p, { size: 'small' });
+        const data = img && !img.isEmpty() ? img.toDataURL() : '';
+        if (fileIconCache.size >= 256) fileIconCache.delete(fileIconCache.keys().next().value);
+        fileIconCache.set(key, data);
+        return data;
+      } catch {
+        return '';
+      } finally {
+        fileIconPending.delete(key);
+      }
+    })();
+    fileIconPending.set(key, job);
+  }
+  return { ok: true, data: await job };
+});
+
 ipcMain.handle('fs:fileVersion', async (_e, p) => {
   const remote = await remoteFs.fileVersion(p);
   if (remote) return remote;

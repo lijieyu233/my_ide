@@ -732,6 +732,10 @@ body.rsb-collapsed #ai-panel { display: none !important; }
   display: inline-flex; align-items: center; justify-content: center;
 }
 .tree-row .ic svg { width: 14px; height: 14px; }
+.tree-row .ic .ft-native-ic {
+  width: 14px; height: 14px; object-fit: contain; display: block;
+  flex-shrink: 0; border-radius: 2px;
+}
 /* 目录三角：略小弱化，hover 提亮提示可点 */
 .tree-row .ic.ic-dir { color: var(--text-dim); }
 .tree-row .ic.ic-dir svg { width: 12px; height: 12px; }

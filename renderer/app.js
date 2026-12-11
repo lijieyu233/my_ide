@@ -846,22 +846,36 @@ const App = (() => {
     audio: ['#c9a227', '<path d="M6.2 11.4V4.8l5.6-1.2v6.4"/><circle cx="4.6" cy="11.8" r="1.7"/><circle cx="10.2" cy="10.4" r="1.7"/>'],
     data: ['#56b6c2', '<rect x="2.4" y="3" width="11.2" height="10" rx="1.3"/><path d="M2.4 6.4h11.2M6.6 6.4V13"/>'],
     zip: ['#c678dd', '<rect x="4.4" y="2.2" width="7.2" height="11.6" rx="1.2"/><path d="M8 3.6v2.2M8 7.2v2.2"/>'],
+    apk: ['#7ec699', '<path d="M5.4 4.6l-1.2-1.8M10.6 4.6l1.2-1.8M4.2 8.2a3.8 3.8 0 0 1 7.6 0v3.4a1.2 1.2 0 0 1-1.2 1.2H5.4a1.2 1.2 0 0 1-1.2-1.2zM4.2 8.2h7.6"/><circle cx="6.5" cy="6.5" r=".55" fill="currentColor" stroke="none"/><circle cx="9.5" cy="6.5" r=".55" fill="currentColor" stroke="none"/>'],
+    exe: ['#61afef', '<rect x="2.4" y="3" width="11.2" height="10" rx="1.5"/><path d="M2.4 6h11.2M6.6 8.3l2.6 1.5-2.6 1.5z"/>'],
+    doc: ['#5b9bd5', '<path d="M4.2 2.2h4.6l3 3v8.6H4.2z"/><path d="M8.8 2.2v3h3M5.8 7.8h4.4M5.8 9.9h4.4M5.8 11.9h2.8"/>'],
+    pdf: ['#e06c75', '<path d="M4.2 2.2h4.6l3 3v8.6H4.2z"/><path d="M8.8 2.2v3h3M5.8 10.6c1-2.4 2.1-3.8 2.4-3.8.5 0 .6 2.6 2 3.4-.9-.1-2.8.1-4.4.4z"/>'],
+    ppt: ['#d19a66', '<rect x="2.4" y="3.2" width="11.2" height="8" rx="1.3"/><path d="M8 11.2v2.4M5.6 13.6h4.8M6.2 7.2h3.6"/>'],
+    db: ['#e5c07b', '<ellipse cx="8" cy="4.4" rx="4.4" ry="1.8"/><path d="M3.6 4.4v7.2c0 1 2 1.8 4.4 1.8s4.4-.8 4.4-1.8V4.4M3.6 8c0 1 2 1.8 4.4 1.8s4.4-.8 4.4-1.8"/>'],
+    book: ['#b392f0', '<path d="M3.6 3.2h7.6a1.2 1.2 0 0 1 1.2 1.2v8.4H4.8a1.2 1.2 0 0 0-1.2 1.2z"/><path d="M3.6 11.6h8.8M6 5.8h4"/>'],
     file: ['', '<path d="M4.4 2.3h4.2l3 3v8.4H4.4z"/><path d="M8.6 2.3v3h3"/>'],
   };
   function ftIcon(name) {
     const ext = String(name || '').split('.').pop().toLowerCase();
     let k = 'file';
     if (['md', 'markdown'].includes(ext)) k = 'md';
-    else if (ext === 'json') k = 'json';
-    else if (['html', 'htm'].includes(ext)) k = 'html';
+    else if (['json', 'yaml', 'yml', 'toml', 'xml', 'ini', 'env'].includes(ext)) k = 'json';
+    else if (['html', 'htm', 'vue', 'svelte'].includes(ext)) k = 'html';
     else if (['css', 'scss', 'less'].includes(ext)) k = 'css';
-    else if (['js', 'mjs', 'cjs', 'ts', 'jsx', 'tsx', 'py', 'java', 'c', 'cpp', 'h', 'go', 'rs', 'sh', 'bat', 'ps1'].includes(ext)) k = 'code';
+    else if (['js', 'mjs', 'cjs', 'ts', 'jsx', 'tsx', 'py', 'java', 'kt', 'swift', 'dart', 'c', 'cpp', 'h', 'go', 'rs', 'php', 'rb', 'lua', 'sh', 'bat', 'cmd', 'ps1'].includes(ext)) k = 'code';
     else if (['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'ico', 'bmp'].includes(ext)) k = 'img';
     // 音视频原本落进通用文档图标，和 .mp4 能直接播放的事实不符（用户指出「这里应该显示视频的图标」）。
     else if (['mp4', 'webm', 'ogv', 'm4v', 'mkv', 'mov', 'avi', 'wmv', 'flv'].includes(ext)) k = 'video';
     else if (['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac', 'opus', 'wma'].includes(ext)) k = 'audio';
     else if (['csv', 'xlsx', 'xls'].includes(ext)) k = 'data';
-    else if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext)) k = 'zip';
+    else if (['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz'].includes(ext)) k = 'zip';
+    else if (['apk', 'aab'].includes(ext)) k = 'apk';
+    else if (['exe', 'msi', 'lnk', 'url', 'appref-ms'].includes(ext)) k = 'exe';
+    else if (['docx', 'doc', 'rtf', 'odt'].includes(ext)) k = 'doc';
+    else if (ext === 'pdf') k = 'pdf';
+    else if (['pptx', 'ppt'].includes(ext)) k = 'ppt';
+    else if (['db', 'sqlite', 'sqlite3', 'sql'].includes(ext)) k = 'db';
+    else if (['epub', 'cbz', 'cbr', 'mobi', 'azw3'].includes(ext)) k = 'book';
     const pair = FT_SVG[k];
     return '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"'
       + (pair[0] ? ' style="color:' + pair[0] + '"' : '') + '>' + pair[1] + '</svg>';

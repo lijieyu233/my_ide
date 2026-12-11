@@ -89,6 +89,8 @@ contextBridge.exposeInMainWorld('myIDE', {
     fileVersion: (p) => ipcRenderer.invoke('fs:fileVersion', p),
     // 文件大小（状态栏）：只 stat 不读内容，大文件也无开销
     fileSize: (p) => ipcRenderer.invoke('fs:fileSize', p),
+    // 原生文件图标（.exe/.lnk/.msi/.ico 等系统嵌入图标）
+    fileIcon: (p) => ipcRenderer.invoke('fs:fileIcon', p),
     decryptShield: (project, p) => ipcRenderer.invoke('fs:shield-decrypt', project, p),
     onShieldProgress: cb => { const listener = (_e, state) => cb(state); ipcRenderer.on('fs:shield-progress', listener); return () => ipcRenderer.removeListener('fs:shield-progress', listener); },
     checkLocks: (p) => ipcRenderer.invoke('fs:check-locks', p),

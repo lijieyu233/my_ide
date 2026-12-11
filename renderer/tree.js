@@ -384,6 +384,13 @@ const Tree = (() => {
         delete nodeCache[cached];
       }
     }
+    for (const iconPath of [...nativeIconCache.keys()]) {
+      const ik = DocumentPaths.key(iconPath);
+      const dirK = ik.replace(/\/[^/]+$/, '');
+      if (exactKeys.has(dirK) || subKeys.some((k) => dirK === k || dirK.startsWith(k + '/'))) {
+        nativeIconCache.delete(iconPath);
+      }
+    }
     fileIndex = null;
     if (searchState) { searchState.files = null; searchState.loading = false; searchState.request = null; searchState.error = ''; }
   }
@@ -500,6 +507,68 @@ const Tree = (() => {
     paint(focusedPath);
   }
 
+  // Windows 原生应用图标（.exe/.lnk/.msi/.ico/.url）：异步提取并按路径 LRU 缓存，
+  // 命中缓存时同步渲染零闪烁，大目录限并发避免阻塞主线程。
+  const NATIVE_ICON_RE = /\.(?:exe|msi|lnk|ico|url|appref-ms)$/i;
+  const nativeIconCache = new Map();
+  const nativeIconWaiters = new Map();
+  const nativeIconQueue = [];
+  let nativeIconActive = 0;
+
+  function setNativeIconImg(el, dataUrl) {
+    const img = document.createElement('img');
+    img.className = 'ft-native-ic';
+    img.src = dataUrl;
+    img.alt = '';
+    img.draggable = false;
+    el.replaceChildren(img);
+  }
+  function pumpNativeIcons() {
+    while (nativeIconActive < 4 && nativeIconQueue.length) {
+      const filePath = nativeIconQueue.shift();
+      nativeIconActive++;
+      Promise.resolve(window.myIDE?.fs?.fileIcon?.(filePath))
+        .then((res) => (res && res.ok && typeof res.data === 'string' ? res.data : ''))
+        .catch(() => '')
+        .then((data) => {
+          if (nativeIconCache.size >= 256) nativeIconCache.delete(nativeIconCache.keys().next().value);
+          nativeIconCache.set(filePath, data);
+          const targets = nativeIconWaiters.get(filePath);
+          nativeIconWaiters.delete(filePath);
+          if (data && targets) {
+            for (const el of targets) {
+              if (el.isConnected && el.dataset.iconPath === filePath) setNativeIconImg(el, data);
+            }
+          }
+        })
+        .finally(() => {
+          nativeIconActive--;
+          pumpNativeIcons();
+        });
+    }
+  }
+  function applyFileIcon(icEl, filePath, fileName) {
+    if (filePath && NATIVE_ICON_RE.test(fileName || filePath) && !/^remote:\/\//i.test(filePath)) {
+      icEl.dataset.iconPath = filePath;
+      if (nativeIconCache.has(filePath)) {
+        const cached = nativeIconCache.get(filePath);
+        if (cached) { setNativeIconImg(icEl, cached); return; }
+      } else if (typeof window.myIDE?.fs?.fileIcon === 'function') {
+        icEl.innerHTML = window.App?.ftIcon ? App.ftIcon(fileName) : fileIcon(fileName);
+        let waiters = nativeIconWaiters.get(filePath);
+        if (!waiters) {
+          waiters = new Set();
+          nativeIconWaiters.set(filePath, waiters);
+          nativeIconQueue.push(filePath);
+          pumpNativeIcons();
+        }
+        waiters.add(icEl);
+        return;
+      }
+    }
+    icEl.innerHTML = window.App?.ftIcon ? App.ftIcon(fileName) : fileIcon(fileName);
+  }
+
   function makeFileResult(file, selected, tag = 'div') {
     const row = document.createElement(tag);
     row.className = 'tree-row tree-search-row' + (selected ? ' selected' : '');
@@ -508,7 +577,7 @@ const Tree = (() => {
     const icon = document.createElement('span');
     icon.className = 'ic';
     icon.setAttribute('aria-hidden', 'true');
-    icon.innerHTML = window.App?.ftIcon ? App.ftIcon(file.name) : fileIcon(file.name);
+    applyFileIcon(icon, file.path, file.name);
     const name = document.createElement('span');
     name.className = 'nm';
     name.textContent = file.name;
@@ -706,9 +775,11 @@ const Tree = (() => {
     ic.className = 'ic';
     // 图标列：目录的折叠三角就是它的标志（与文件图标同列对齐），文件显示类型图标
     // 图标统一走 SVG（emoji 与 ▶▼ 字符在不同字号下宽度/基线都不一致，一列看下来就"乱"）
-    ic.innerHTML = item.type === 'dir'
-      ? ((window.App && App.dirIcon) ? App.dirIcon(expanded.has(item.path)) : (expanded.has(item.path) ? '▼' : '▶'))
-      : ((window.App && App.ftIcon) ? App.ftIcon(item.name) : fileIcon(item.name));
+    if (item.type === 'dir') {
+      ic.innerHTML = (window.App && App.dirIcon) ? App.dirIcon(expanded.has(item.path)) : (expanded.has(item.path) ? '▼' : '▶');
+    } else {
+      applyFileIcon(ic, item.path, item.name);
+    }
     ic.classList.add(item.type === 'dir' ? 'ic-dir' : 'ic-file');
     rowEl.appendChild(ic);
 
