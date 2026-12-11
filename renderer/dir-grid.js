@@ -29,10 +29,11 @@ const DirGrid = (() => {
   const ICO_PLAY = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path class="fill" d="M5 3.2v9.6L12.2 8z"/></svg>';
   const ICO_VIDEO = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="3.6" width="8.6" height="8.8" rx="1.4"/><path d="M10.8 7.1l3-1.7v5.2l-3-1.7"/></svg>';
   const ICO_CHEV_R = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg>';
-  // 经典双层实体感文件夹图标（参考 macOS Finder / Fluent，高辨识度且简洁）
-  const ICO_FOLDER_TILE = '<svg class="dg-svg-folder" viewBox="0 0 28 24" aria-hidden="true">'
-    + '<path class="dg-f-back" d="M2.5 5.2A2.2 2.2 0 0 1 4.7 3h5.4c.7 0 1.35.34 1.75.92l.95 1.38h10.5a2.2 2.2 0 0 1 2.2 2.2v1.6H2.5z"/>'
-    + '<rect class="dg-f-front" x="2.5" y="6.8" width="23" height="14.2" rx="2.4"/>'
+  // 经典双层实体感文件夹图标（与折角文档图标同源尺寸与质感）
+  const ICO_FOLDER_TILE = '<svg class="dg-svg-folder" viewBox="0 0 56 46" aria-hidden="true">'
+    + '<path class="dg-f-back" d="M4 9a5 5 0 0 1 5-5h11.5c1.5 0 2.9.7 3.8 1.9l2.1 2.9H47a5 5 0 0 1 5 5v4H4z"/>'
+    + '<rect class="dg-f-front" x="4" y="12.5" width="48" height="29.5" rx="5"/>'
+    + '<rect class="dg-f-sheen" x="6" y="13.5" width="44" height="1.2" rx=".6"/>'
     + '</svg>';
 
   const mounted = new Map();
@@ -806,118 +807,72 @@ const DirGrid = (() => {
       list.forEach((item, index) => frag.append(buildListRow(item, index)));
       ctx.gridEl.append(frag);
     } else {
-      const dirEntries = [];
-      const fileEntries = [];
-      list.forEach((item, index) => {
-        if (item.type === 'dir') dirEntries.push([item, index]);
-        else fileEntries.push([item, index]);
-      });
-      const showSectionLabels = dirEntries.length > 0 && fileEntries.length > 0;
       const frag = document.createDocumentFragment();
+      const tileWrap = document.createElement('div');
+      tileWrap.className = 'dg-file-grid';
+      list.forEach((item, index) => {
+        const k = keyOf(item.path);
+        const isDir = item.type === 'dir';
+        const cat = categoryOf(item);
+        const ext = extOf(item.name);
+        const isMedia = !isDir && (cat === 'img' || cat === 'video');
+        const card = document.createElement('div');
+        card.className = 'dg-card dg-tile' + (isDir ? ' is-dir' : isMedia ? ' is-media' : ' is-icon') + (st.selected.has(k) ? ' selected' : '');
+        card.dataset.path = item.path;
+        card.dataset.type = item.type;
+        card.tabIndex = 0;
+        const tipParts = [item.subDir ? item.subDir + '/' + item.name : item.name];
+        if (!isDir && item.size >= 0) tipParts.push(formatSize(item.size));
+        if (item.mtime) tipParts.push(formatTime(item.mtime));
+        card.title = tipParts.filter(Boolean).join(' · ');
 
-      if (dirEntries.length) {
-        if (showSectionLabels) {
-          const lb = document.createElement('div');
-          lb.className = 'dg-sec-label';
-          lb.textContent = '文件夹';
-          frag.append(lb);
-        }
-        const dirWrap = document.createElement('div');
-        dirWrap.className = 'dg-folder-grid';
-        for (const [item, index] of dirEntries) {
-          const k = keyOf(item.path);
-          const card = document.createElement('div');
-          card.className = 'dg-card dg-folder-tile is-dir' + (st.selected.has(k) ? ' selected' : '');
-          card.dataset.path = item.path;
-          card.dataset.type = 'dir';
-          card.tabIndex = 0;
-          card.title = item.name + (item.mtime ? ' · ' + formatTime(item.mtime) : '');
-
+        const thumb = document.createElement('div');
+        thumb.className = 'dg-thumb dg-cat-' + cat;
+        if (isDir) {
           const ic = document.createElement('div');
           ic.className = 'dg-folder-ic';
           ic.innerHTML = ICO_FOLDER_TILE;
-
-          const nameEl = document.createElement('div');
-          nameEl.className = 'dg-name';
-          nameEl.textContent = item.name;
-
-          const countEl = document.createElement('span');
-          countEl.className = 'dg-meta-right dg-folder-count';
-
-          card.append(ic, nameEl, countEl);
-          bindCardInteractions(card, item, index, list, tab, ctx);
-          dirWrap.append(card);
+          thumb.append(ic);
           toHydrate.push([card, card, item]);
+        } else if (cat === 'img') {
+          const fb = document.createElement('div');
+          fb.className = 'dg-thumb-fallback dg-icon-wrap';
+          fb.innerHTML = window.App?.ftIcon ? App.ftIcon(item.name) : '';
+          thumb.append(fb);
+          toHydrate.push([card, thumb, item]);
+        } else if (cat === 'video') {
+          const fb = document.createElement('div');
+          fb.className = 'dg-thumb-fallback dg-icon-wrap';
+          fb.innerHTML = ICO_VIDEO;
+          const play = document.createElement('span');
+          play.className = 'dg-play';
+          play.innerHTML = ICO_PLAY;
+          thumb.append(fb, play);
+          toHydrate.push([card, thumb, item]);
+        } else if (NATIVE_ICON_EXTS.has(ext)) {
+          const wrap = document.createElement('div');
+          wrap.className = 'dg-icon-wrap is-native-slot';
+          wrap.append(createFileSheetEl(item.name));
+          thumb.append(wrap);
+          toHydrate.push([card, thumb, item]);
+        } else {
+          thumb.append(createFileSheetEl(item.name));
         }
-        frag.append(dirWrap);
-      }
 
-      if (fileEntries.length) {
-        if (showSectionLabels) {
-          const lb = document.createElement('div');
-          lb.className = 'dg-sec-label';
-          lb.textContent = '文件';
-          frag.append(lb);
-        }
-        const fileWrap = document.createElement('div');
-        fileWrap.className = 'dg-file-grid';
-        for (const [item, index] of fileEntries) {
-          const k = keyOf(item.path);
-          const cat = categoryOf(item);
-          const ext = extOf(item.name);
-          const isMedia = cat === 'img' || cat === 'video';
-          const card = document.createElement('div');
-          card.className = 'dg-card dg-file-tile' + (isMedia ? ' is-media' : ' is-icon') + (st.selected.has(k) ? ' selected' : '');
-          card.dataset.path = item.path;
-          card.dataset.type = 'file';
-          card.tabIndex = 0;
-          const tipParts = [item.subDir ? item.subDir + '/' + item.name : item.name];
-          if (item.size >= 0) tipParts.push(formatSize(item.size));
-          if (item.mtime) tipParts.push(formatTime(item.mtime));
-          card.title = tipParts.filter(Boolean).join(' · ');
-
-          const thumb = document.createElement('div');
-          thumb.className = 'dg-thumb dg-cat-' + cat;
-          if (cat === 'img') {
-            const fb = document.createElement('div');
-            fb.className = 'dg-thumb-fallback dg-icon-wrap';
-            fb.innerHTML = window.App?.ftIcon ? App.ftIcon(item.name) : '';
-            thumb.append(fb);
-            toHydrate.push([card, thumb, item]);
-          } else if (cat === 'video') {
-            const fb = document.createElement('div');
-            fb.className = 'dg-thumb-fallback dg-icon-wrap';
-            fb.innerHTML = ICO_VIDEO;
-            const play = document.createElement('span');
-            play.className = 'dg-play';
-            play.innerHTML = ICO_PLAY;
-            thumb.append(fb, play);
-            toHydrate.push([card, thumb, item]);
-          } else if (NATIVE_ICON_EXTS.has(ext)) {
-            const wrap = document.createElement('div');
-            wrap.className = 'dg-icon-wrap is-native-slot';
-            wrap.append(createFileSheetEl(item.name));
-            thumb.append(wrap);
-            toHydrate.push([card, thumb, item]);
-          } else {
-            thumb.append(createFileSheetEl(item.name));
-          }
-
-          const info = document.createElement('div');
-          info.className = 'dg-info';
-          const nameEl = document.createElement('div');
-          nameEl.className = 'dg-name';
-          nameEl.textContent = item.name;
-          const subEl = document.createElement('div');
-          subEl.className = 'dg-sub';
-          subEl.textContent = item.subDir || formatSize(item.size);
-          info.append(nameEl, subEl);
-          card.append(thumb, info);
-          bindCardInteractions(card, item, index, list, tab, ctx);
-          fileWrap.append(card);
-        }
-        frag.append(fileWrap);
-      }
+        const info = document.createElement('div');
+        info.className = 'dg-info';
+        const nameEl = document.createElement('div');
+        nameEl.className = 'dg-name';
+        nameEl.textContent = item.name;
+        const subEl = document.createElement('div');
+        subEl.className = isDir ? 'dg-sub dg-meta-right' : 'dg-sub';
+        subEl.textContent = isDir ? '' : (item.subDir || formatSize(item.size));
+        info.append(nameEl, subEl);
+        card.append(thumb, info);
+        bindCardInteractions(card, item, index, list, tab, ctx);
+        tileWrap.append(card);
+      });
+      frag.append(tileWrap);
       ctx.gridEl.append(frag);
     }
 

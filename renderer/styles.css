@@ -10881,26 +10881,12 @@ body.style-cyber .ai-input-box:focus-within {
 .dg-icon-btn svg.ic { width: 13px; height: 13px; }
 .dg-icon-btn.spinning svg.ic { animation: git-status-spin .9s linear infinite; }
 
-/* 主画布区域：通透留白，无多余横线与重框 */
+/* 主画布区域：文件夹与文件统一垂直瓦片网格（macOS Finder / Apple Files 同源体系） */
 .dg-scroll {
   flex: 1; min-height: 0; overflow: auto;
   padding: 12px 16px 28px;
 }
 .dg-grid { display: flex; flex-direction: column; }
-
-.dg-sec-label {
-  font-size: 11px; font-weight: 500; color: var(--text-dim); opacity: .66;
-  letter-spacing: .2px; margin: 2px 4px 8px;
-}
-.dg-folder-grid + .dg-sec-label { margin-top: 20px; }
-
-/* 文件夹区：Google Drive / 飞书云文档式紧凑横卡 */
-.dg-folder-grid {
-  display: grid; gap: 8px;
-  grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
-}
-.dg-grid.size-sm .dg-folder-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 7px; }
-.dg-grid.size-lg .dg-folder-grid { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
 
 .dg-card {
   position: relative; cursor: pointer; outline: none;
@@ -10908,59 +10894,25 @@ body.style-cyber .ai-input-box:focus-within {
 }
 .dg-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-.dg-folder-tile {
-  height: 40px; padding: 0 10px; border-radius: 9px;
-  display: flex; align-items: center; gap: 9px; min-width: 0;
-  background: transparent;
-  border: 1px solid transparent;
-}
-.dg-folder-tile:hover {
-  background: color-mix(in srgb, var(--text) 5.5%, transparent);
-}
-.dg-folder-tile.selected {
-  background: color-mix(in srgb, var(--accent) 13%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 38%, transparent);
-}
-.dg-folder-tile.is-empty-dir .dg-folder-ic { opacity: .55; }
-.dg-folder-ic {
-  width: 24px; height: 22px; flex-shrink: 0;
-  display: inline-flex; align-items: center; justify-content: center;
-}
-.dg-svg-folder { width: 24px; height: 21px; display: block; }
-.dg-svg-folder .dg-f-back { fill: color-mix(in srgb, var(--accent) 68%, #2b3545); }
-.dg-svg-folder .dg-f-front { fill: color-mix(in srgb, var(--accent) 92%, #7bb8f7); }
-body.theme-light-family .dg-svg-folder .dg-f-back { fill: color-mix(in srgb, var(--accent) 76%, #64748b); }
-body.theme-light-family .dg-svg-folder .dg-f-front { fill: color-mix(in srgb, var(--accent) 88%, #ffffff); }
-
-.dg-folder-tile .dg-name {
-  flex: 0 1 auto; min-width: 0; font-size: 12.5px; font-weight: 500; color: var(--text-bright);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.dg-folder-count {
-  flex-shrink: 0; font-size: 11px; color: var(--text-dim); opacity: .62;
-  font-variant-numeric: tabular-nums;
-}
-
-/* 文件区：macOS Finder / Apple Files 通透无重框网格 */
 .dg-file-grid {
   display: grid; gap: 10px 8px;
-  grid-template-columns: repeat(auto-fill, minmax(var(--dg-min, 148px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(var(--dg-min, 138px), 1fr));
 }
-.dg-grid.size-sm .dg-file-grid { --dg-min: 116px; gap: 6px; }
-.dg-grid.size-md .dg-file-grid { --dg-min: 148px; gap: 10px 8px; }
-.dg-grid.size-lg .dg-file-grid { --dg-min: 196px; gap: 14px 12px; }
+.dg-grid.size-sm .dg-file-grid { --dg-min: 112px; gap: 6px; }
+.dg-grid.size-md .dg-file-grid { --dg-min: 142px; gap: 10px 8px; }
+.dg-grid.size-lg .dg-file-grid { --dg-min: 188px; gap: 14px 12px; }
 
-.dg-file-tile {
+.dg-tile {
   display: flex; flex-direction: column; align-items: center;
   padding: 10px 8px 9px; border-radius: 10px;
   background: transparent; border: 1px solid transparent;
 }
-.dg-file-tile:hover {
+.dg-tile:hover {
   background: color-mix(in srgb, var(--text) 5%, transparent);
 }
-.dg-file-tile.selected {
+.dg-tile.selected {
   background: color-mix(in srgb, var(--accent) 13%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 38%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
 }
 
 .dg-thumb {
@@ -10968,53 +10920,79 @@ body.theme-light-family .dg-svg-folder .dg-f-front { fill: color-mix(in srgb, va
   display: flex; align-items: center; justify-content: center;
   border-radius: 8px; overflow: hidden;
 }
-.dg-file-tile.is-media .dg-thumb {
+.dg-tile.is-media .dg-thumb {
   background: color-mix(in srgb, var(--text) 4%, var(--bg));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 8%, transparent);
 }
-.dg-file-tile.is-icon .dg-thumb {
-  background: transparent;
-}
+.dg-tile.is-icon .dg-thumb,
+.dg-tile.is-dir .dg-thumb { background: transparent; }
 .dg-thumb-img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
-/* 折角纸页文档矢量图标（彩色类型标，简单有辨识度，零文字堆叠） */
-.dg-file-sheet {
-  position: relative; width: 52px; height: 60px;
+/* 文件夹图标：与折角文档图标同视觉体量与柔和质感 */
+.dg-folder-ic {
   display: inline-flex; align-items: center; justify-content: center;
-  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, .22));
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, .24));
 }
-.dg-grid.size-sm .dg-file-sheet { width: 42px; height: 48px; }
-.dg-grid.size-lg .dg-file-sheet { width: 64px; height: 74px; }
+body.theme-light-family .dg-folder-ic {
+  filter: drop-shadow(0 2px 5px rgba(15, 23, 42, .12));
+}
+.dg-tile.is-empty-dir .dg-folder-ic { opacity: .52; }
+.dg-svg-folder { width: 58px; height: 48px; display: block; }
+.dg-grid.size-sm .dg-svg-folder { width: 48px; height: 40px; }
+.dg-grid.size-lg .dg-svg-folder { width: 70px; height: 58px; }
+.dg-svg-folder .dg-f-back { fill: color-mix(in srgb, var(--accent) 62%, var(--bg-panel)); }
+.dg-svg-folder .dg-f-front { fill: color-mix(in srgb, var(--accent) 84%, var(--bg)); }
+.dg-svg-folder .dg-f-sheen { fill: rgba(255, 255, 255, .18); }
+body.theme-light-family .dg-svg-folder .dg-f-back { fill: color-mix(in srgb, var(--accent) 72%, #64748b); }
+body.theme-light-family .dg-svg-folder .dg-f-front { fill: color-mix(in srgb, var(--accent) 86%, #ffffff); }
+
+/* 折角纸页文档矢量图标：深色原生柔石板纸页 + 低饱和柔彩类型标，浅色自动切白纸 */
+.dg-file-sheet {
+  position: relative; width: 48px; height: 56px;
+  display: inline-flex; align-items: center; justify-content: center;
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, .26));
+}
+.dg-grid.size-sm .dg-file-sheet { width: 40px; height: 47px; }
+.dg-grid.size-lg .dg-file-sheet { width: 60px; height: 70px; }
 body.theme-light-family .dg-file-sheet {
   filter: drop-shadow(0 2px 6px rgba(15, 23, 42, .12));
 }
 .dg-sheet-svg { width: 100%; height: 100%; display: block; }
 .dg-sheet-body {
-  fill: color-mix(in srgb, var(--text) 14%, var(--bg-panel));
-  stroke: color-mix(in srgb, var(--text) 20%, transparent);
+  fill: color-mix(in srgb, var(--text) 10%, var(--bg));
+  stroke: color-mix(in srgb, var(--text) 20%, var(--bg));
   stroke-width: 1;
 }
+.dg-sheet-fold {
+  fill: color-mix(in srgb, var(--text) 17%, var(--bg));
+}
+.dg-sheet-bar { fill: color-mix(in srgb, var(--text) 28%, var(--bg)); }
+.dg-sheet-bar.dim { fill: color-mix(in srgb, var(--text) 18%, var(--bg)); }
+.dg-sheet-tag {
+  position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%);
+  min-width: 28px; padding: 1px 5px; border-radius: 4px; text-align: center;
+  background: color-mix(in srgb, var(--dg-sheet-color, var(--accent)) 22%, var(--bg-panel));
+  color: color-mix(in srgb, var(--dg-sheet-color, var(--accent)) 76%, var(--text-bright));
+  border: 1px solid color-mix(in srgb, var(--dg-sheet-color, var(--accent)) 34%, transparent);
+  font-size: 9px; font-weight: 700; line-height: 1.3; letter-spacing: .35px;
+}
+.dg-grid.size-sm .dg-sheet-tag { bottom: 6px; min-width: 24px; padding: 1px 4px; font-size: 8px; }
+.dg-grid.size-lg .dg-sheet-tag { bottom: 10px; min-width: 34px; padding: 1.5px 6px; font-size: 10px; }
+
 body.theme-light-family .dg-sheet-body {
   fill: #ffffff;
-  stroke: rgba(15, 23, 42, .12);
-}
-.dg-sheet-fold {
-  fill: color-mix(in srgb, var(--dg-sheet-color, var(--accent)) 28%, var(--bg-panel));
+  stroke: rgba(15, 23, 42, .13);
 }
 body.theme-light-family .dg-sheet-fold {
-  fill: color-mix(in srgb, var(--dg-sheet-color, var(--accent)) 18%, #e2e8f0);
+  fill: color-mix(in srgb, var(--dg-sheet-color, var(--accent)) 14%, #e2e8f0);
 }
-.dg-sheet-bar { fill: color-mix(in srgb, var(--text) 22%, transparent); }
-.dg-sheet-bar.dim { fill: color-mix(in srgb, var(--text) 13%, transparent); }
-.dg-sheet-tag {
-  position: absolute; left: 50%; bottom: 9px; transform: translateX(-50%);
-  min-width: 30px; padding: 1.5px 5px; border-radius: 4px; text-align: center;
-  background: var(--dg-sheet-color, var(--accent));
-  color: #ffffff; font-size: 9.5px; font-weight: 700; line-height: 1.25;
-  letter-spacing: .35px; box-shadow: 0 1px 2px rgba(0, 0, 0, .2);
+body.theme-light-family .dg-sheet-bar { fill: rgba(15, 23, 42, .16); }
+body.theme-light-family .dg-sheet-bar.dim { fill: rgba(15, 23, 42, .1); }
+body.theme-light-family .dg-sheet-tag {
+  background: color-mix(in srgb, var(--dg-sheet-color, var(--accent)) 14%, #ffffff);
+  color: color-mix(in srgb, var(--dg-sheet-color, var(--accent)) 84%, #0f172a);
+  border-color: color-mix(in srgb, var(--dg-sheet-color, var(--accent)) 26%, transparent);
 }
-.dg-grid.size-sm .dg-sheet-tag { bottom: 7px; min-width: 24px; padding: 1px 4px; font-size: 8.5px; }
-.dg-grid.size-lg .dg-sheet-tag { bottom: 11px; min-width: 36px; padding: 2px 6px; font-size: 10.5px; }
 
 .dg-icon-wrap {
   display: inline-flex; align-items: center; justify-content: center;
@@ -11025,7 +11003,7 @@ body.theme-light-family .dg-sheet-fold {
   width: 44px; height: 44px; object-fit: contain; display: block;
   filter: drop-shadow(0 2px 4px rgba(0, 0, 0, .24));
 }
-.dg-grid.size-sm .dg-native-img { width: 34px; height: 34px; }
+.dg-grid.size-sm .dg-native-img { width: 36px; height: 36px; }
 .dg-grid.size-lg .dg-native-img { width: 54px; height: 54px; }
 
 .dg-play {
@@ -11045,17 +11023,17 @@ body.theme-light-family .dg-sheet-fold {
   font-variant-numeric: tabular-nums; pointer-events: none;
 }
 
-.dg-file-tile .dg-info {
+.dg-tile .dg-info {
   width: 100%; padding: 7px 2px 0;
   display: flex; flex-direction: column; align-items: center; gap: 2px;
   text-align: center; min-width: 0;
 }
-.dg-file-tile .dg-name {
+.dg-tile .dg-name {
   width: 100%; font-size: 12px; font-weight: 500; color: var(--text-bright); line-height: 1.35;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
   overflow: hidden; overflow-wrap: anywhere;
 }
-.dg-file-tile .dg-sub {
+.dg-tile .dg-sub {
   max-width: 100%; font-size: 10.5px; color: var(--text-dim); opacity: .68;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-variant-numeric: tabular-nums;

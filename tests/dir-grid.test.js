@@ -92,9 +92,9 @@ test('DirGrid mounts, hydrates native exe icons, live folder/doc previews, filte
     assert.equal(cards[0].dataset.type, 'dir', 'directories sort first');
     // Breadcrumb matches file bar cleanly without redundant up-arrow button
     assert.equal(viewerEl.querySelector('.dg-up-btn'), null, 'no redundant up-arrow shifting breadcrumb');
-    // Compact folder tiles hydrate item counts cleanly
+    // Unified vertical folder tiles hydrate item counts cleanly
     const dirCard = cards.find(c => c.dataset.path === 'C:/proj/心理/其他');
-    assert.ok(dirCard.classList.contains('dg-folder-tile'), 'folder renders as compact horizontal tile');
+    assert.ok(dirCard.classList.contains('dg-tile') && dirCard.classList.contains('is-dir'), 'folder renders in unified tile grid');
     assert.equal(dirCard.querySelector('.dg-meta-right').textContent, '2 项');
     const emptyDirCard = cards.find(c => c.dataset.path === 'C:/proj/心理/空目录');
     assert.ok(emptyDirCard.classList.contains('is-empty-dir'));
