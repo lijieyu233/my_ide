@@ -643,3 +643,166 @@ test('desktop sidebar clears unread green dot immediately on click even with leg
     w.close();
   }
 });
+
+test('desktop transcript live updates preserve reading scroll position and nav tick without jumping to top', async () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'index.html'), 'utf8');
+  const source = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'ai-panel.js'), 'utf8');
+  const dom = new JSDOM(html, { url: 'http://localhost', runScripts: 'outside-only' });
+  const w = dom.window;
+  const noop = () => {};
+  let desktopListener = null;
+
+  const baseEntries = [
+    { kind: 'message', role: 'user', text: '第一轮需求', createdAt: 1000 },
+    { kind: 'message', role: 'assistant', text: '第一轮回复正文', createdAt: 2000 },
+    { kind: 'message', role: 'user', text: '第二轮需求', createdAt: 3000 },
+    { kind: 'message', role: 'assistant', text: '第二轮回复正文', createdAt: 4000 },
+    { kind: 'message', role: 'user', text: '第三轮需求', createdAt: 5000 },
+    { kind: 'tool', name: 'run_command', status: 'RUNNING', args: '{"cmd":"npm test"}', output: '', createdAt: 6000 },
+    { kind: 'message', role: 'assistant', text: '第三轮初步进度', createdAt: 7000 },
+  ];
+
+  w.requestAnimationFrame = fn => setTimeout(() => fn(0), 0);
+  w.cancelAnimationFrame = id => clearTimeout(id);
+  w.ResizeObserver = class { observe() {} disconnect() {} };
+  w.HTMLElement.prototype.scrollIntoView = noop;
+  w.localStorage.setItem('myide-ai-cfg', JSON.stringify({ engine: 'antigravity-desktop', model: '' }));
+  w.App = {
+    root: 'C:/fixture/A',
+    rootName: 'A',
+    aiVisible: true,
+    active: () => null,
+    getContent: () => '',
+    isBrowserTab: () => false,
+    showAi: noop,
+    hideAi: noop,
+    openBrowserTab: noop,
+    openFile: noop,
+    revealInTree: noop,
+    refreshTree: noop,
+  };
+  w.MI = { toast: noop, copyText: noop };
+  w.Modal = { show() {}, hide() {}, confirm: async () => true };
+  w.myIDE = {
+    fs: { readFile: async () => ({ error: 'missing' }), readDir: async () => [] },
+    ai: {
+      permissions: async root => ({ ok: true, root, config: { permWrite: 'ask', permRun: 'ask' }, revision: 0 }),
+      onPermissionsChanged() {}, onStopped() {}, onChunk() {}, onDone() {},
+      finish: async () => ({ ok: true }), clearSession: async () => ({ ok: true }),
+      antigravityDesktopList: async () => ({
+        ok: true, scope: 'all', projectCount: 1, totalCount: 1,
+        projects: [{ id: 'p-1', name: 'A', roots: ['C:/fixture/A'] }],
+        items: [
+          { id: 'desk-scroll', title: '司令部', preview: '运行中', projectName: 'A', roots: ['C:/fixture/A'], inCurrentProject: true, running: true, stepCount: 7, updatedAt: Date.now(), hasTranscript: true },
+        ],
+      }),
+      antigravityDesktopRead: async () => ({
+        ok: true, conversationId: 'desk-scroll', title: '司令部', model: 'gemini-4-hydrogen-high',
+        hasTranscript: true, running: true, entries: baseEntries.map(e => ({ ...e })), artifacts: [],
+      }),
+      antigravityDesktopWatch: async () => ({ ok: true }),
+      antigravityDesktopBridgeStatus: async () => ({ ok: true, installed: false, sidecarAlive: false }),
+      onAntigravityDesktopEvent: fn => { desktopListener = fn; return () => {}; },
+    },
+  };
+
+  try {
+    w.eval(source);
+    w.AiPanel.init();
+    const box = w.document.getElementById('ai-msgs');
+    const nav = w.document.getElementById('ai-message-nav');
+    const latest = w.document.getElementById('ai-message-latest');
+
+    // Simulate realistic layout metrics for children (each child 200px tall) and viewport (300px tall)
+    const rowH = 200;
+    Object.defineProperty(box, 'clientHeight', { configurable: true, get: () => 300 });
+    Object.defineProperty(box, 'scrollHeight', { configurable: true, get: () => box.children.length * rowH });
+    const patchOffsets = () => {
+      Array.from(box.children).forEach((child, idx) => {
+        Object.defineProperty(child, 'offsetTop', { configurable: true, get: () => idx * rowH });
+        Object.defineProperty(child, 'offsetHeight', { configurable: true, get: () => rowH });
+      });
+    };
+    let scrollPos = 0;
+    Object.defineProperty(box, 'scrollTop', {
+      configurable: true,
+      get: () => scrollPos,
+      set: v => {
+        const max = Math.max(0, box.scrollHeight - box.clientHeight);
+        scrollPos = Math.max(0, Math.min(Number(v) || 0, max));
+      },
+    });
+    // Mirror browser clamping scrollTop to 0 whenever replaceChildren empties the container
+    const origReplace = box.replaceChildren.bind(box);
+    box.replaceChildren = (...args) => { origReplace(...args); if (!box.children.length) scrollPos = 0; };
+
+    w.AiPanel.onProjectChange();
+    await new Promise(r => setTimeout(r, 60));
+    patchOffsets();
+
+    // User scrolls up to read the 2nd user turn ("第二轮需求", child index 2 -> offsetTop 400)
+    const firstUserNode = box.querySelectorAll('.ai-msg.ai-user')[0];
+    const secondUserNode = box.querySelectorAll('.ai-msg.ai-user')[1];
+    box.scrollTop = 415;
+    box.dispatchEvent(new w.Event('scroll'));
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(box.scrollTop, 415);
+    assert.equal(latest.hidden, false, 'manual scroll up should show jump-to-latest button');
+    assert.equal(nav.querySelector('button[aria-current="true"]')?.dataset.index, '1');
+
+    // 1. Identical transcript push must be a no-op (preserve exact DOM nodes and scrollTop)
+    desktopListener({
+      type: 'transcript',
+      conversationId: 'desk-scroll',
+      data: { ok: true, conversationId: 'desk-scroll', title: '司令部', running: true, entries: baseEntries.map(e => ({ ...e })), artifacts: [] },
+    });
+    await new Promise(r => setTimeout(r, 30));
+    assert.equal(box.querySelectorAll('.ai-msg.ai-user')[0], firstUserNode, 'identical transcript must not rebuild DOM');
+    assert.equal(box.scrollTop, 415, 'identical transcript must not move scrollTop');
+
+    // 2. Tail timeline append must append incrementally without replacing nodes or yanking scrollTop
+    const grownEntries = [
+      ...baseEntries.map(e => ({ ...e })),
+      { kind: 'message', role: 'assistant', text: '第三轮新增后续输出', createdAt: 8000 },
+    ];
+    desktopListener({
+      type: 'transcript',
+      conversationId: 'desk-scroll',
+      data: { ok: true, conversationId: 'desk-scroll', title: '司令部', running: true, entries: grownEntries, artifacts: [] },
+    });
+    patchOffsets();
+    await new Promise(r => setTimeout(r, 30));
+    assert.equal(box.querySelectorAll('.ai-msg.ai-user')[1], secondUserNode, 'tail append must preserve existing user nodes');
+    assert.equal(box.scrollTop, 415, 'tail append while reading history must not jump to top or bottom');
+    assert.equal(nav.querySelector('button[aria-current="true"]')?.dataset.index, '1');
+
+    // 3. Sliding window drop + earlier tool status change (forces full rebuild):
+    //    must anchor to the exact paragraph ("第二轮需求", now child index 0 after 2 head entries dropped) instead of jumping to 0 or resetting active tick!
+    const shiftedEntries = [
+      { kind: 'message', role: 'user', text: '第二轮需求', createdAt: 3000 },
+      { kind: 'message', role: 'assistant', text: '第二轮回复正文', createdAt: 4000 },
+      { kind: 'message', role: 'user', text: '第三轮需求', createdAt: 5000 },
+      { kind: 'tool', name: 'run_command', status: 'COMPLETED', args: '{"cmd":"npm test"}', output: 'ok', createdAt: 6000 },
+      { kind: 'message', role: 'assistant', text: '第三轮初步进度', createdAt: 7000 },
+      { kind: 'message', role: 'assistant', text: '第三轮新增后续输出', createdAt: 8000 },
+    ];
+    // Anchor before shift: child index 2 ("第二轮需求", offsetTop 400), delta = 15.
+    // After shift, "第二轮需求" is child index 0 (offsetTop 0) -> restored scrollTop = 15 (still inside "第二轮需求", NOT jumping to bottom or wrong turn).
+    // Let's also test anchoring on child index 3 ("第二轮回复正文", offsetTop 600 -> after shift child index 1, offsetTop 200 -> scrollTop 215)!
+    box.scrollTop = 615;
+    box.dispatchEvent(new w.Event('scroll'));
+    await new Promise(r => setTimeout(r, 20));
+    const origAppend = box.appendChild.bind(box);
+    box.appendChild = node => { const r = origAppend(node); patchOffsets(); return r; };
+    desktopListener({
+      type: 'transcript',
+      conversationId: 'desk-scroll',
+      data: { ok: true, conversationId: 'desk-scroll', title: '司令部', running: false, entries: shiftedEntries, artifacts: [] },
+    });
+    await new Promise(r => setTimeout(r, 30));
+    assert.equal(box.scrollTop, 215, 'sliding-window rebuild must stay anchored on the same reading paragraph');
+    assert.equal(latest.hidden, false, 'in-place rebuild must preserve paused reading state');
+  } finally {
+    w.close();
+  }
+});

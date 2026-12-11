@@ -2516,8 +2516,12 @@ const AiPanel = (() => {
   let agyDesktopCatalog = { items: [], projects: [], archivedCount: 0, archivedMode: 'active', fetchedAt: 0 }, agyDesktopCatalogRequest = null, agyDesktopArchiveOnly = false;
   let agyDesktopBridgeStatus = null, agyDesktopLatestHook = null;
   let agyDesktopActiveId = '', agyDesktopActiveData = null, agyDesktopSending = false, agyDesktopLoadTicket = 0;
+  let agyDesktopRenderedKeys = [], agyDesktopRenderedArtifactsKey = '';
   let agyDesktopRunTimer = null, agyDesktopRunHideTimer = null, agyDesktopObservedGroup = null, agyDesktopWasRunning = false;
   const agyDesktopHookRunning = new Map();
+  const agyDesktopArtifactsSig = list => Array.isArray(list) && list.length
+    ? list.map(a => `${a.name}:${a.size || 0}:${a.updatedAt || 0}`).join('|')
+    : '';
 
   function agyDesktopRunning(id = agyDesktopActiveId) {
     if (!id) return false;
@@ -2693,10 +2697,14 @@ const AiPanel = (() => {
     flushTimeline();
     return out;
   }
-  function renderAgyDesktopArtifacts() {
+  function renderAgyDesktopArtifacts(force = false) {
     if (!msgsEl || !isAgyDesktop()) return;
-    msgsEl.querySelector('.ai-agy-artifacts')?.remove();
     const artifacts = agyDesktopActiveData?.artifacts;
+    const sig = agyDesktopArtifactsSig(artifacts);
+    const existing = msgsEl.querySelector('.ai-agy-artifacts');
+    if (!force && sig === agyDesktopRenderedArtifactsKey && Boolean(existing) === Boolean(sig)) return;
+    existing?.remove();
+    agyDesktopRenderedArtifactsKey = sig;
     if (!Array.isArray(artifacts) || !artifacts.length) return;
     const bar = document.createElement('div');
     bar.className = 'ai-agy-artifacts ai-perm-item';
@@ -2852,6 +2860,8 @@ const AiPanel = (() => {
     if (!nativeId) {
       agyDesktopActiveId = '';
       agyDesktopActiveData = null;
+      agyDesktopRenderedKeys = [];
+      agyDesktopRenderedArtifactsKey = '';
       curSessionId = target?.id || curSessionId;
       void window.myIDE?.ai?.antigravityDesktopWatch?.('');
       msgs = []; clearMessageView(); showWelcome();
@@ -2876,10 +2886,12 @@ const AiPanel = (() => {
     agyDesktopActiveData = res;
     if (showNotice || !res.running) clearAgyDesktopUnread(nativeId, target?.rootDir || '');
     msgs = agyDesktopEntriesToMsgs(res);
+    agyDesktopRenderedKeys = msgs.map(m => JSON.stringify(m));
+    agyDesktopRenderedArtifactsKey = agyDesktopArtifactsSig(res.artifacts);
     renderCurrentSessionTitle();
-    clearMessageView();
+    messageNavigation?.resume();
     replayMsgs(false, true);
-    renderAgyDesktopArtifacts();
+    renderAgyDesktopArtifacts(true);
     void window.myIDE?.ai?.antigravityDesktopWatch?.(nativeId);
     dshOptionsState = 'ready';
     refreshModelSel(); setBusyUI(false); antigravityDesktopConnectionInfo(); syncAgyDesktopRunState(); refreshHistInPlace();
@@ -2915,12 +2927,67 @@ const AiPanel = (() => {
       return;
     }
     if (payload.type === 'transcript' && isAgyDesktop() && payload.conversationId === agyDesktopActiveId && payload.data?.ok) {
-      const nearBottom = msgsEl ? msgsEl.scrollHeight - msgsEl.scrollTop - msgsEl.clientHeight < 80 : true;
       agyDesktopActiveData = payload.data;
       if (!payload.data.running) agyDesktopHookRunning.delete(payload.conversationId);
-      msgs = agyDesktopEntriesToMsgs(payload.data);
-      replayMsgs(true, nearBottom);
-      renderAgyDesktopArtifacts();
+      const nextMsgs = agyDesktopEntriesToMsgs(payload.data);
+      const nextKeys = nextMsgs.map(m => JSON.stringify(m));
+      const nextArtKey = agyDesktopArtifactsSig(payload.data.artifacts);
+      const prevLen = agyDesktopRenderedKeys.length;
+      const sameLen = prevLen === nextKeys.length;
+      const sameAll = sameLen && agyDesktopRenderedKeys.every((k, i) => k === nextKeys[i]);
+      if (!sameAll || nextArtKey !== agyDesktopRenderedArtifactsKey) {
+        const box = msgsEl;
+        const follow = !messageNavigation?.paused() && (!box || box.scrollHeight - box.scrollTop - box.clientHeight < 80);
+        const samePrefix = prevLen > 0 && nextKeys.length > prevLen && agyDesktopRenderedKeys.every((k, i) => k === nextKeys[i]);
+        const tailTimelineGrow = !sameAll && sameLen && prevLen > 0
+          && agyDesktopRenderedKeys.slice(0, -1).every((k, i) => k === nextKeys[i])
+          && Array.isArray(msgs[prevLen - 1]?._dshTimeline)
+          && Array.isArray(nextMsgs[prevLen - 1]?._dshTimeline)
+          && msgs[prevLen - 1]._dshTimeline.length < nextMsgs[prevLen - 1]._dshTimeline.length
+          && msgs[prevLen - 1]._dshTimeline.every((p, j) => JSON.stringify(p) === JSON.stringify(nextMsgs[prevLen - 1]._dshTimeline[j]));
+
+        if (sameAll) {
+          const beforeH = box ? box.scrollHeight : 0;
+          const beforeTop = box ? box.scrollTop : 0;
+          renderAgyDesktopArtifacts(true);
+          if (box && !follow && beforeTop > 0) box.scrollTop = Math.max(0, beforeTop + (box.scrollHeight - beforeH));
+        } else if (samePrefix) {
+          msgs = nextMsgs;
+          agyDesktopRenderedKeys = nextKeys;
+          appendMsgsSlice(prevLen, follow);
+          if (nextArtKey !== agyDesktopRenderedArtifactsKey) {
+            const beforeH = box ? box.scrollHeight : 0;
+            const beforeTop = box ? box.scrollTop : 0;
+            renderAgyDesktopArtifacts(true);
+            if (box && !follow && beforeTop > 0) box.scrollTop = Math.max(0, beforeTop + (box.scrollHeight - beforeH));
+          }
+        } else if (tailTimelineGrow) {
+          const prevPartsLen = msgs[prevLen - 1]._dshTimeline.length;
+          msgs = nextMsgs;
+          agyDesktopRenderedKeys = nextKeys;
+          appendTimelineParts(prevLen - 1, prevPartsLen, follow);
+          if (nextArtKey !== agyDesktopRenderedArtifactsKey) {
+            const beforeH = box ? box.scrollHeight : 0;
+            const beforeTop = box ? box.scrollTop : 0;
+            renderAgyDesktopArtifacts(true);
+            if (box && !follow && beforeTop > 0) box.scrollTop = Math.max(0, beforeTop + (box.scrollHeight - beforeH));
+          }
+        } else {
+          const anchor = !follow ? captureScrollAnchor(box) : null;
+          const rebuild = () => {
+            msgs = nextMsgs;
+            agyDesktopRenderedKeys = nextKeys;
+            replayMsgs(true, false);
+            renderAgyDesktopArtifacts(true);
+            if (box) {
+              if (follow) box.scrollTop = box.scrollHeight;
+              else restoreScrollAnchor(box, anchor);
+            }
+          };
+          if (messageNavigation?.withPreservedPosition) messageNavigation.withPreservedPosition(rebuild);
+          else rebuild();
+        }
+      }
       renderCurrentSessionTitle();
       antigravityDesktopConnectionInfo();
       syncAgyDesktopRunState();
@@ -3600,6 +3667,59 @@ const AiPanel = (() => {
     });
   }
 
+  function scrollAnchorSig(el) {
+    if (!el) return '';
+    if (el.classList.contains('ai-user')) return 'u:' + (el.querySelector('.ai-md')?.textContent || '').trim().slice(0, 120);
+    if (el.classList.contains('ai-assistant')) return 'a:' + (el.querySelector('.ai-md')?.textContent || '').trim().slice(0, 120);
+    if (el.classList.contains('ai-tool-group')) return 'g:' + (el.dataset.groupKey || el.querySelector('.ai-tool-tx')?.textContent || '').slice(0, 120);
+    return 'x:' + (el.textContent || '').trim().slice(0, 80);
+  }
+  function captureScrollAnchor(box) {
+    if (!box) return null;
+    const top = box.scrollTop;
+    const anchor = { top, sig: '', occ: 0, delta: 0 };
+    if (top <= 0 || !box.clientHeight) return anchor;
+    const seen = new Map();
+    for (const child of box.children) {
+      if (child.classList.contains('ai-agy-artifacts')) continue;
+      const sig = scrollAnchorSig(child);
+      const occ = seen.get(sig) || 0;
+      seen.set(sig, occ + 1);
+      if (child.offsetTop + child.offsetHeight > top) {
+        anchor.sig = sig;
+        anchor.occ = occ;
+        anchor.delta = top - child.offsetTop;
+        break;
+      }
+    }
+    return anchor;
+  }
+  function restoreScrollAnchor(box, anchor) {
+    if (!box || !anchor) return;
+    if (anchor.sig) {
+      const seen = new Map();
+      let fallback = null;
+      for (const child of box.children) {
+        if (child.classList.contains('ai-agy-artifacts')) continue;
+        const sig = scrollAnchorSig(child);
+        const occ = seen.get(sig) || 0;
+        seen.set(sig, occ + 1);
+        if (sig === anchor.sig) {
+          if (occ === anchor.occ) {
+            box.scrollTop = Math.max(0, child.offsetTop + anchor.delta);
+            return;
+          }
+          if (!fallback) fallback = child;
+        }
+      }
+      if (fallback) {
+        box.scrollTop = Math.max(0, fallback.offsetTop + anchor.delta);
+        return;
+      }
+    }
+    box.scrollTop = Math.max(0, anchor.top);
+  }
+
   let messageNavigation;
   function initMessageNavigation() {
     const box = msgsEl;
@@ -3610,9 +3730,10 @@ const AiPanel = (() => {
     const transcript = box.parentElement;
     const selector = '.ai-msg.ai-user';
     let rows = [], active, selected, selectedTop, held, scrollFrame, frame, listDirty = true;
+    let userScrolledUp = false, inPlaceDepth = 0, preserveNextSync = false, savedRailTop = 0;
     const buttons = new Map();
-    const atLatest = () => box.scrollHeight - box.clientHeight - box.scrollTop <= 8;
-    const paused = () => scrollFrame != null || held?.parentElement === box;
+    const atLatest = () => box.scrollHeight - box.clientHeight - box.scrollTop <= 24;
+    const paused = () => scrollFrame != null || held?.parentElement === box || userScrolledUp;
     const motionAllowed = () => !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
     function showPreview(button) {
@@ -3633,12 +3754,23 @@ const AiPanel = (() => {
     function syncRows() {
       const next = Array.from(box.children).filter(row => row.matches(selector));
       const append = rows.every((row, index) => row === next[index]);
+      const preserving = !append && (inPlaceDepth > 0 || preserveNextSync);
+      let restoreRailTop = null;
       if (!append) {
+        const heldIdx = held ? rows.indexOf(held) : -1;
+        restoreRailTop = preserving ? (savedRailTop || rail.scrollTop) : null;
         rail.replaceChildren();
         buttons.clear();
         active = null;
         preview.hidden = true;
-        resume();
+        if (preserving) {
+          preserveNextSync = false;
+          savedRailTop = 0;
+          held = heldIdx >= 0 && heldIdx < next.length ? next[heldIdx] : null;
+          selected = null;
+        } else {
+          resume();
+        }
       }
       const additions = document.createDocumentFragment();
       next.slice(append ? rows.length : 0).forEach((row, offset) => {
@@ -3652,6 +3784,7 @@ const AiPanel = (() => {
         additions.append(button);
       });
       rail.append(additions);
+      if (restoreRailTop != null) rail.scrollTop = restoreRailTop;
       rows = next;
       rail.hidden = rows.length === 0;
       if (selected?.parentElement !== box) selected = null;
@@ -3660,8 +3793,9 @@ const AiPanel = (() => {
 
     function refresh() {
       frame = null;
+      if (inPlaceDepth > 0) return;
       if (listDirty) { syncRows(); listDirty = false; }
-      latest.hidden = !held;
+      latest.hidden = !(held || userScrolledUp);
       if (!rows.length || !box.clientHeight) return;
       let low = 0, high = rows.length - 1;
       const top = box.scrollTop + 20;
@@ -3694,7 +3828,24 @@ const AiPanel = (() => {
     function resume() {
       cancelScroll();
       held = selected = null;
+      userScrolledUp = false;
+      preserveNextSync = false;
       schedule();
+    }
+    function withPreservedPosition(fn) {
+      inPlaceDepth++;
+      preserveNextSync = true;
+      savedRailTop = rail.scrollTop;
+      try {
+        return fn();
+      } finally {
+        inPlaceDepth--;
+        syncRows();
+        listDirty = false;
+        preserveNextSync = false;
+        savedRailTop = 0;
+        refresh();
+      }
     }
     function scrollTo(top, done) {
       const from = box.scrollTop;
@@ -3768,9 +3919,19 @@ const AiPanel = (() => {
       }
     });
     box.addEventListener('scroll', () => {
+      if (inPlaceDepth > 0) return;
       if (scrollFrame == null) {
         if (selected && Math.abs(selectedTop - box.scrollTop) > 1) selected = null;
-        if (!selected && atLatest()) held = null;
+        if (box.clientHeight > 0) {
+          if (atLatest()) {
+            userScrolledUp = false;
+            if (!selected) held = null;
+          } else if (box.scrollHeight > box.clientHeight + 24) {
+            userScrolledUp = true;
+          }
+        } else if (!selected && atLatest()) {
+          held = null;
+        }
       }
       schedule();
     }, { passive: true });
@@ -3792,7 +3953,7 @@ const AiPanel = (() => {
       schedule();
     }).observe(box, { childList: true });
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(schedule).observe(box);
-    messageNavigation = { paused, resume };
+    messageNavigation = { paused, resume, withPreservedPosition };
     schedule();
   }
 
@@ -5681,6 +5842,64 @@ const AiPanel = (() => {
     rememberSession();
     if(backgroundView||nativeEngine())localStorage.removeItem(sessKey()+':draft');
   }
+  function appendTimelineParts(msgIndex, partStart, follow = true) {
+    const m = msgs[msgIndex];
+    if (!m || !Array.isArray(m._dshTimeline) || partStart >= m._dshTimeline.length) return;
+    const previousPosition = replayActivityPosition;
+    replayDepth++;
+    try {
+      for (let j = partStart; j < m._dshTimeline.length; j++) {
+        const part = m._dshTimeline[j];
+        replayActivityPosition = [msgIndex, j];
+        if (part.kind === 'text') decorateCodeBlocks(addMsg('assistant', part.text || ''));
+        else if (part.kind === 'tool' && part.call) renderDshActivity(part);
+        else if (part.kind === 'codexMedia') renderCodexMedia(part.images, part.label, part.id);
+        else if (['thought', 'reasoning', 'projection'].includes(part.kind)) renderDshThought(part);
+      }
+    } finally {
+      replayActivityPosition = previousPosition;
+      if (!--replayDepth && follow) scrollBottom();
+    }
+  }
+  function appendMsgsSlice(startIndex, follow = true) {
+    if (startIndex >= msgs.length) return;
+    const previousPosition = replayActivityPosition;
+    replayDepth++;
+    try {
+      for (let i = startIndex; i < msgs.length; i++) {
+        const m = msgs[i];
+        if (m._codexActivity) { renderCodexHistoryActivity(m._codexActivity); continue; }
+        if (Array.isArray(m._dshTimeline)) {
+          for (let j = 0; j < m._dshTimeline.length; j++) {
+            const part = m._dshTimeline[j];
+            replayActivityPosition = [i, j];
+            if (part.kind === 'text') decorateCodeBlocks(addMsg('assistant', part.text || ''));
+            else if (part.kind === 'tool' && part.call) renderDshActivity(part);
+            else if (part.kind === 'codexMedia') renderCodexMedia(part.images, part.label, part.id);
+            else if (['thought', 'reasoning', 'projection'].includes(part.kind)) renderDshThought(part);
+          }
+          continue;
+        }
+        if (m._dshTool || m.role === 'tool' || m.tool_calls) continue;
+        if (m.role === 'user') {
+          const t = m._text ?? (typeof m.content === 'string' ? m.content : '（含图片的消息）');
+          const row = addMsg('user', t, { imgs: m._imgs || [] });
+          if (m._ui) row.dataset.mid = m._ui;
+          lastUserAt = i;
+        } else if (m._codexMedia) {
+          replayActivityPosition = [i, 0];
+          renderCodexMedia(m._imgs, m._codexMedia, m._codexMediaId);
+        } else if (m.role === 'assistant') {
+          const row = addMsg('assistant', m.content || '', { imgs: m._imgs });
+          decorateCodeBlocks(row);
+        }
+      }
+      if (lastUserAt != null) markRegen();
+    } finally {
+      replayActivityPosition = previousPosition;
+      if (!--replayDepth && follow) scrollBottom();
+    }
+  }
   function replayMsgs(preserveToolGroups = false, follow = true) {
     const previousChoices = replayToolGroupChoices, previousPosition = replayActivityPosition;
     // 一次扫描接回本地选择；折叠details只取滚动缓存，测量其scrollTop会逐组强制布局。
@@ -6128,9 +6347,18 @@ const AiPanel = (() => {
         const appendFrom = samePrefix ? msgs.length : 0;
         const container = msgsEl, top = container.scrollTop;
         const follow = !messageNavigation?.paused() && container.scrollHeight - container.clientHeight - top < 36;
+        const anchor = !follow && !appendFrom ? captureScrollAnchor(container) : null;
         msgs = appendFrom ? msgs.concat(next.slice(appendFrom)) : next;
-        if (!await replayHistory(wanted, !appendFrom, appendFrom, follow)) return;
-        if (!follow && !appendFrom) container.scrollTop = top;
+        const ok = !appendFrom && !historyNeedsYield(msgs) && messageNavigation?.withPreservedPosition
+          ? messageNavigation.withPreservedPosition(() => {
+              replayMsgs(true, false);
+              if (follow) container.scrollTop = container.scrollHeight;
+              else restoreScrollAnchor(container, anchor);
+              return wanted();
+            })
+          : await replayHistory(wanted, !appendFrom, appendFrom, follow);
+        if (!ok) return;
+        if (!follow && !appendFrom && historyNeedsYield(msgs)) restoreScrollAnchor(container, anchor);
         // Updating an observed history must not clear the user's unsent input or change the active session.
         const key = codexHistoryKey(result.rootDir);
         saveSessions(loadSessions(key).map(session => session.id === result.localId
@@ -8048,17 +8276,27 @@ const AiPanel = (() => {
         msgs=next;watch.renderKey=key;watch.messageKeys=keys;watch.viewMessages=msgs;
         // 旁听的首帧常与已载正文相同，后续通常只追加。不要为补一行拆掉上千个已有节点。
         if(!unchanged){
+          const box = msgsEl;
+          const wasFollowing = !messageNavigation?.paused() && (!box || box.scrollHeight - box.scrollTop - box.clientHeight < 48);
+          const anchor = !wasFollowing ? captureScrollAnchor(box) : null;
           for(const entry of watch.pending.values())entry.element.remove();
           if(appendFrom){watch.preview?.remove();watch.preview=null;watch.thinkingChoice={open:watch.thinking?.open,group:toolRows.get(watch.thinking)?.group.open};removeDshThought(watch.thinking);watch.thinking=null;}
           if(large){
             watch.replaying=true;
-            replayHistory(()=>dshWatchWanted(watch)&&!dshOwnRun(),!appendFrom,appendFrom).then(complete=>{
+            replayHistory(()=>dshWatchWanted(watch)&&!dshOwnRun(),!appendFrom,appendFrom,wasFollowing).then(complete=>{
               watch.replaying=false;if(!complete)return;
+              if(!wasFollowing && !appendFrom) restoreScrollAnchor(box, anchor);
               persistSession();renderUsage();renderDshWatch(watch);
             }).catch(error=>{watch.replaying=false;if(dshWatchWanted(watch)){blockDshSession('会话显示失败：'+error.message);MI.toast('会话显示失败：'+error.message,'err');}});
             updateDshWatchStatus(watch);return;
           }
-          replayMsgs(true);persistSession();renderUsage();
+          const run = () => {
+            replayMsgs(true, wasFollowing);
+            if (!wasFollowing) restoreScrollAnchor(box, anchor);
+          };
+          if (messageNavigation?.withPreservedPosition) messageNavigation.withPreservedPosition(run);
+          else run();
+          persistSession();renderUsage();
         }
       }
     }
