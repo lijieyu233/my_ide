@@ -40,6 +40,7 @@ function createFixture(options = {}) {
   const biliRates = [];
   const biliSubCalls = [];
   const biliDockCalls = [];
+  const biliOpenBgCalls = [];
   const biliStopCalls = [];
   const browserCalls = [];
   const shellCalls = [];
@@ -385,8 +386,8 @@ function createFixture(options = {}) {
         };
       },
       biliCapture: async () => ({ ok: true, dataUrl: fakePng, width: 640, height: 360 }),
-      biliDockMount: async (rect) => {
-        biliDockCalls.push({ op: 'mount', rect });
+      biliDockMount: async (rect, targetUrl, seekSec) => {
+        biliDockCalls.push({ op: 'mount', rect, targetUrl, seekSec });
         return { ok: true };
       },
       biliDockBounds: async (rect) => {
@@ -399,6 +400,10 @@ function createFixture(options = {}) {
       },
       biliDockHide: async () => {
         biliDockCalls.push({ op: 'hide' });
+        return { ok: true };
+      },
+      biliOpenBackground: async (url, tabId, seekSec) => {
+        biliOpenBgCalls.push({ url, tabId, seekSec });
         return { ok: true };
       },
       biliStop: async () => {
@@ -492,7 +497,7 @@ function createFixture(options = {}) {
 
   return {
     w, d, files, dirs, binaryFiles, cacheStore, cacheWrites, getScopeInfo, openedFiles, toasts, aiCalls,
-    biliSeeks, biliRates, biliSubCalls, biliDockCalls, biliStopCalls, popoutCalls, browserCalls, shellCalls, openProjectCalls,
+    biliSeeks, biliRates, biliSubCalls, biliDockCalls, biliOpenBgCalls, biliStopCalls, popoutCalls, browserCalls, shellCalls, openProjectCalls,
     promptCalls, promptQueue, confirmQueue,
     getBiliStateCalls: () => biliStateCalls,
     triggerFsChanged: (info) => fsChangedCbs.forEach((cb) => cb(info)),
@@ -1555,7 +1560,65 @@ async function runTest(name, fn, options) {
     }
   );
 
-  console.log(`\n全部通过 (${passed}/16)`);
+  {
+    let bgLoaded = false;
+    await runTest(
+      '17. 禁止无交互自动播放：非学习空间不后台加载 B 站、离开学习空间暂停非浮窗、主进程 autoplay 策略与双保险锁',
+      async ({ w, biliDockCalls, biliOpenBgCalls, biliSeeks }) => {
+        // 1) 初始化处于不可见（开发空间）且已缓存上次 B 站视频清单时：绝不后台调用 biliOpenBackground
+        assert.equal(biliOpenBgCalls.length, 0, '非学习空间启动时禁止后台加载 B 站视频');
+        assert.equal(w.StudyPanel.getState().mode, 'bilibili');
+        assert.equal(w.StudyPanel.getState().currentTime, 245);
+        assert.equal(w.StudyPanel.getState().paused, true);
+
+        // 2) 进入学习空间后才按需挂载 dock 并透传上次断点 seekSec，仍保持暂停状态
+        biliDockCalls.length = 0;
+        w.StudyPanel.syncVisible(true);
+        await tick(25);
+        const mountCall = biliDockCalls.find((c) => c.op === 'mount');
+        assert(mountCall, '进入学习空间后触发 biliDockMount');
+        assert.equal(mountCall.seekSec, 245, '挂载时透传上次断点进度用于暂停定位');
+
+        // 3) 正在播放时调用 pauseIfNotPopout()：非浮窗立即暂停，浮窗模式保护不暂停
+        await w.StudyPanel.seek(250, { pause: false });
+        assert.equal(w.StudyPanel.getState().paused, false);
+        biliSeeks.length = 0;
+        const pRes1 = await w.StudyPanel.pauseIfNotPopout();
+        assert.equal(pRes1.paused, true);
+        assert(biliSeeks.some((s) => s.pause === true), '离开学习空间时发送 pause:true 暂停 B 站视频');
+        assert.equal(w.StudyPanel.getState().paused, true);
+
+        await w.StudyPanel.setPopoutMode(true);
+        await w.StudyPanel.seek(260, { pause: false });
+        biliSeeks.length = 0;
+        const pRes2 = await w.StudyPanel.pauseIfNotPopout();
+        assert.equal(pRes2.preserved, 'popout', '独立浮窗播放受保护不被暂停');
+        assert.equal(biliSeeks.length, 0);
+
+        // 4) 静态契约：全局 autoplay-policy + 双保险自动暂停守卫
+        const mainSrc = readRoot('main.js');
+        assert(mainSrc.includes("app.commandLine.appendSwitch('autoplay-policy', 'document-user-gesture-required')"), 'main.js 配置全局禁止无交互自动播放');
+        assert(mainSrc.includes('function installStudyAutoPauseGuard('), 'main.js 实现页面级防自动播放守卫');
+        assert(mainSrc.includes('function releaseStudyAutoPauseLock('), 'main.js 实现真实交互解锁辅助函数');
+        assert(/studyBiliAutoPauseLock\s*=\s*true/.test(mainSrc), 'loadStudyBiliUrl 默认开启防自动播放锁（seekSec===0 同样拦截）');
+      },
+      {
+        biliStateOverride: async () => (bgLoaded
+          ? { ok: true, url: 'https://www.bilibili.com/video/BV1NoAutoPlay99/?p=1', title: '防自动播放测试', currentTime: 245, duration: 900, paused: true, playbackRate: 1, hasVideo: true }
+          : { ok: false, errorCode: 'BILI_NOT_OPEN' }),
+        seedFiles: ({ cacheStore, getScopeInfo, normKey }) => {
+          const { scopeDir } = getScopeInfo('D:\\study_proj');
+          cacheStore.set(normKey(scopeDir + '\\playlist.json'), JSON.stringify({
+            version: 2,
+            activeId: 'v1',
+            videos: [{ id: 'v1', mode: 'bilibili', url: 'https://www.bilibili.com/video/BV1NoAutoPlay99/?p=1', title: '防自动播放测试', duration: 900, lastTime: 245 }],
+          }));
+        },
+      }
+    );
+  }
+
+  console.log(`\n全部通过 (${passed}/17)`);
 })().catch((err) => {
   console.error(err);
   process.exit(1);

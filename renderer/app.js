@@ -1912,7 +1912,10 @@ const App = (() => {
       const wasStudy = spaceMode === 'study';
       const prevTool = activeTool;
       if (wasOtherSpace) {
-        if (wasStudy) { try { await window.StudyPanel?.flushPersistence?.(); } catch {} }
+        if (wasStudy) {
+          try { await window.StudyPanel?.pauseIfNotPopout?.(); } catch {}
+          try { await window.StudyPanel?.flushPersistence?.(); } catch {}
+        }
         if (spaceMode === 'bookshelf') {
           try { await window.Reader?.sync?.(); } catch {}
           window.Bookshelf?.hide?.();
@@ -2026,6 +2029,7 @@ const App = (() => {
       }
       if (!await saveBeforeLeaving()) return false;
       if (root && !saveProjectState()) return false;
+      try { await window.StudyPanel?.pauseIfNotPopout?.(); } catch {}
       try { await window.StudyPanel?.flushPersistence?.(); } catch {}
       const prevTool = activeTool;
       if (prevTool && prevTool !== 'study') applyToolChange(prevTool, null);
@@ -2116,6 +2120,7 @@ const App = (() => {
       if (spaceMode === 'dev' && root && !saveProjectState()) return false;
       if (spaceMode === 'study') {
         if (root && !saveProjectState()) return false;
+        try { await window.StudyPanel?.pauseIfNotPopout?.(); } catch {}
         try { await window.StudyPanel?.flushPersistence?.(); } catch {}
       } else if (spaceMode === 'dev') {
         lastDevSnapshot = {
