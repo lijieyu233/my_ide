@@ -1597,7 +1597,7 @@ async function runTest(name, fn, options) {
 
         // 4) 静态契约：全局 autoplay-policy + 双保险自动暂停守卫
         const mainSrc = readRoot('main.js');
-        assert(mainSrc.includes("app.commandLine.appendSwitch('autoplay-policy', 'document-user-gesture-required')"), 'main.js 配置全局禁止无交互自动播放');
+        assert(mainSrc.includes("app.commandLine.appendSwitch('autoplay-policy', 'document-user-activation-required')"), 'main.js 配置全局禁止无交互自动播放');
         assert(mainSrc.includes('function installStudyAutoPauseGuard('), 'main.js 实现页面级防自动播放守卫');
         assert(mainSrc.includes('function releaseStudyAutoPauseLock('), 'main.js 实现真实交互解锁辅助函数');
         assert(/studyBiliAutoPauseLock\s*=\s*true/.test(mainSrc), 'loadStudyBiliUrl 默认开启防自动播放锁（seekSec===0 同样拦截）');

@@ -3,7 +3,7 @@ const { app, BrowserWindow, WebContentsView, ipcMain, dialog, clipboard, shell, 
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-app.commandLine.appendSwitch('autoplay-policy', 'document-user-gesture-required');
+app.commandLine.appendSwitch('autoplay-policy', 'document-user-activation-required');
 const windowToggle = require('./src/main/app/window-toggle');
 const HtmlPreview = require('./src/main/browser/html-preview');
 const htmlPreview = HtmlPreview.createService();
@@ -1873,7 +1873,7 @@ async function controlBiliPlayer(event, { seconds, pause, rate, targetUrl } = {}
         paused: !!v.paused,
         playbackRate: Number.isFinite(v.playbackRate) ? v.playbackRate : 1,
       };
-    })(${JSON.stringify(target)}, ${JSON.stringify(pauseArg)}, ${JSON.stringify(rateArg)})`, true);
+    })(${JSON.stringify(target)}, ${JSON.stringify(pauseArg)}, ${JSON.stringify(rateArg)})`, pauseArg === false);
     if (res?.ok) wakeStudyMiniView(view);
     return res;
   } catch (e) {
@@ -1903,7 +1903,7 @@ function scheduleBiliInitialSeek(view, targetUrl, seekSec, revision) {
         }
         v.pause();
         return { ready: true };
-      })(${JSON.stringify(sec)})`, true);
+      })(${JSON.stringify(sec)})`, false);
       if (res?.ready) {
         wakeStudyMiniView(view);
         return;
