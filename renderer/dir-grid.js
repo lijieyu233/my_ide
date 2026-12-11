@@ -1,10 +1,10 @@
 // dir-grid.js —— 文件夹网格浏览视图（挂载在 Viewer 的只读目录标签页 mode='dir'）
-// 设计要点：
-//   · 单行极简控制条（合并面包屑、筛选、搜索、含子目录、排序、密度），消除多行工具栏堆叠；
-//   · 卡片真实内容预览提升辨识度：
-//       - 文件夹：视口懒加载真实子项数 + 图片拼贴（含图目录）或前 4 项内容速览；
-//       - Markdown / 文本 / 代码：视口懒加载正文前数行微缩文档页预览；
-//       - 图片 / 视频 / 原生应用：视口懒加载真实缩略图、首帧时长与 Windows 原生图标。
+// 设计原则（参考 macOS Finder / Google Drive / Apple Files 成熟文件视图）：
+//   1. 面包屑与文件顶条像素级对齐（去掉多余 ↑ 按钮），在目录与文件间来回跳转零位移；
+//   2. 视觉极致克制、一眼可辨：
+//      - 文件夹：紧凑横卡（经典双层文件夹图标 + 名称 + 轻量项数），与文件自然分区；
+//      - 图片 / 视频：纯净 16:10 实图封面（视频仅右下角轻时长，无冗余后缀角标）；
+//      - 文档 / 代码 / 应用：无重框通透排布 + 精致折角纸页彩色类型图标 / Windows 原生应用图标 + 清晰文件名。
 const DirGrid = (() => {
   const PREFS_KEY = 'myide-dir-grid-prefs:v1';
   const IMG_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg']);
@@ -12,30 +12,33 @@ const DirGrid = (() => {
   const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac', 'opus', 'wma']);
   const APP_EXTS = new Set(['exe', 'msi', 'lnk', 'url', 'appref-ms', 'apk', 'aab']);
   const NATIVE_ICON_EXTS = new Set(['exe', 'msi', 'lnk', 'ico', 'url', 'appref-ms']);
-  const MD_EXTS = new Set(['md', 'markdown']);
-  const TEXT_PREVIEW_EXTS = new Set([
-    'md', 'markdown', 'txt', 'log', 'json', 'yaml', 'yml', 'toml', 'xml', 'ini', 'env', 'csv',
-    'js', 'mjs', 'cjs', 'ts', 'jsx', 'tsx', 'vue', 'svelte', 'html', 'htm', 'css', 'scss', 'less',
-    'py', 'java', 'kt', 'go', 'rs', 'c', 'cpp', 'h', 'sql', 'sh', 'bat', 'cmd', 'ps1',
-  ]);
   const DOC_EXTS = new Set([
-    ...TEXT_PREVIEW_EXTS, 'pdf', 'docx', 'doc', 'rtf', 'odt', 'xlsx', 'xls', 'pptx', 'ppt',
-    'epub', 'cbz', 'cbr', 'db', 'sqlite', 'sqlite3',
+    'md', 'markdown', 'txt', 'log', 'pdf', 'docx', 'doc', 'rtf', 'odt', 'xlsx', 'xls', 'csv',
+    'pptx', 'ppt', 'epub', 'cbz', 'cbr', 'json', 'yaml', 'yml', 'toml', 'xml', 'ini', 'env',
+    'js', 'mjs', 'cjs', 'ts', 'jsx', 'tsx', 'vue', 'svelte', 'html', 'htm', 'css', 'scss', 'less',
+    'py', 'java', 'kt', 'go', 'rs', 'c', 'cpp', 'h', 'sql', 'db', 'sqlite', 'sqlite3', 'sh', 'bat', 'cmd', 'ps1',
+  ]);
+  const ARCHIVE_EXTS = new Set(['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz']);
+  const CODE_EXTS = new Set([
+    'js', 'mjs', 'cjs', 'ts', 'jsx', 'tsx', 'vue', 'svelte', 'html', 'htm', 'css', 'scss', 'less',
+    'py', 'java', 'kt', 'go', 'rs', 'c', 'cpp', 'h', 'sh', 'bat', 'cmd', 'ps1', 'json', 'yaml', 'yml', 'toml', 'xml',
   ]);
 
   const ICO_SEARCH = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.8" cy="6.8" r="4"/><path d="m10 10 3.5 3.5"/></svg>';
   const ICO_REFRESH = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 3.2v3.2H9.8"/></svg>';
-  const ICO_FOLDER = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.8 4h4l1.2 1.6h7.2v6.9a1 1 0 0 1-1 1H2.8a1 1 0 0 1-1-1z"/></svg>';
   const ICO_PLAY = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path class="fill" d="M5 3.2v9.6L12.2 8z"/></svg>';
   const ICO_VIDEO = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="3.6" width="8.6" height="8.8" rx="1.4"/><path d="M10.8 7.1l3-1.7v5.2l-3-1.7"/></svg>';
-  const ICO_UP = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12.5V3.8M4.2 7.4L8 3.6l3.8 3.8"/></svg>';
   const ICO_CHEV_R = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg>';
+  // 经典双层实体感文件夹图标（参考 macOS Finder / Fluent，高辨识度且简洁）
+  const ICO_FOLDER_TILE = '<svg class="dg-svg-folder" viewBox="0 0 28 24" aria-hidden="true">'
+    + '<path class="dg-f-back" d="M2.5 5.2A2.2 2.2 0 0 1 4.7 3h5.4c.7 0 1.35.34 1.75.92l.95 1.38h10.5a2.2 2.2 0 0 1 2.2 2.2v1.6H2.5z"/>'
+    + '<rect class="dg-f-front" x="2.5" y="6.8" width="23" height="14.2" rx="2.4"/>'
+    + '</svg>';
 
   const mounted = new Map();
   const videoThumbCache = new Map();
   const appIconCache = new Map();
-  const dirPeekCache = new Map();   // key -> { total, dirs, files, images, sample }
-  const textPeekCache = new Map();  // key -> { kind, title, lines, empty }
+  const dirCountCache = new Map(); // key -> { total }
 
   const videoQueue = [];
   const videoQueuedKeys = new Set();
@@ -45,13 +48,9 @@ const DirGrid = (() => {
   const appIconWaiters = new Map();
   let appIconActive = 0;
 
-  const dirPeekQueue = [];
-  const dirPeekWaiters = new Map();
-  let dirPeekActive = 0;
-
-  const textPeekQueue = [];
-  const textPeekWaiters = new Map();
-  let textPeekActive = 0;
+  const dirCountQueue = [];
+  const dirCountWaiters = new Map();
+  let dirCountActive = 0;
 
   function loadPrefs() {
     try {
@@ -116,257 +115,97 @@ const DirGrid = (() => {
     if (DOC_EXTS.has(ext)) return 'doc';
     return 'other';
   }
-  function badgeColorFor(item) {
-    const ext = extOf(item.name);
-    if (item.type === 'dir') return 'var(--accent)';
-    if (ext === 'apk' || ext === 'aab') return '#7ec699';
-    if (NATIVE_ICON_EXTS.has(ext)) return '#61afef';
-    if (ext === 'docx' || ext === 'doc' || ext === 'rtf' || ext === 'odt') return '#5b9bd5';
-    if (ext === 'pdf') return '#e06c75';
-    if (ext === 'pptx' || ext === 'ppt') return '#d19a66';
-    if (ext === 'xlsx' || ext === 'xls' || ext === 'csv') return '#56b6c2';
-    if (ext === 'db' || ext === 'sqlite' || ext === 'sqlite3' || ext === 'sql') return '#e5c07b';
-    if (ext === 'zip' || ext === 'rar' || ext === '7z' || ext === 'tar' || ext === 'gz') return '#c678dd';
-    if (ext === 'epub' || ext === 'cbz' || ext === 'cbr') return '#b392f0';
-    if (AUDIO_EXTS.has(ext)) return '#c9a227';
-    if (MD_EXTS.has(ext)) return '#7c9cf5';
-    if (VIDEO_EXTS.has(ext)) return '#e08fb0';
-    if (IMG_EXTS.has(ext)) return '#98c379';
-    return 'var(--text-dim)';
+
+  // 每种文件类型的极简识别色与短标（参考 macOS Finder / Dropbox 折角文档图标）
+  function fileSheetSpec(name) {
+    const ext = extOf(name);
+    if (ext === 'md' || ext === 'markdown') return { tag: 'MD', color: '#5c8df6', accent: 'md' };
+    if (ext === 'docx' || ext === 'doc' || ext === 'rtf' || ext === 'odt') return { tag: 'DOC', color: '#4589e6', accent: 'doc' };
+    if (ext === 'pdf') return { tag: 'PDF', color: '#e05b65', accent: 'pdf' };
+    if (ext === 'xlsx' || ext === 'xls' || ext === 'csv') return { tag: ext === 'csv' ? 'CSV' : 'XLS', color: '#39b07a', accent: 'xls' };
+    if (ext === 'pptx' || ext === 'ppt') return { tag: 'PPT', color: '#e08544', accent: 'ppt' };
+    if (ext === 'apk' || ext === 'aab') return { tag: 'APK', color: '#52bd82', accent: 'apk' };
+    if (NATIVE_ICON_EXTS.has(ext)) return { tag: ext.toUpperCase().slice(0, 4), color: '#58a6ff', accent: 'app' };
+    if (ARCHIVE_EXTS.has(ext)) return { tag: ext.toUpperCase().slice(0, 4), color: '#a872e0', accent: 'zip' };
+    if (ext === 'db' || ext === 'sqlite' || ext === 'sqlite3' || ext === 'sql') return { tag: ext === 'sql' ? 'SQL' : 'DB', color: '#d8aa45', accent: 'db' };
+    if (ext === 'epub' || ext === 'cbz' || ext === 'cbr') return { tag: 'BOOK', color: '#9c7ce8', accent: 'book' };
+    if (AUDIO_EXTS.has(ext)) return { tag: ext.toUpperCase().slice(0, 4), color: '#d6a438', accent: 'audio' };
+    if (CODE_EXTS.has(ext)) return { tag: ext.toUpperCase().slice(0, 4), color: '#4db6ac', accent: 'code' };
+    if (ext === 'txt' || ext === 'log') return { tag: ext.toUpperCase(), color: '#8a94a6', accent: 'txt' };
+    return { tag: (ext || 'FILE').toUpperCase().slice(0, 4), color: '#8a94a6', accent: 'other' };
   }
 
-  // ---------- 1. 文件夹内容速览（子项列表 / 图片拼贴 + 真实计数） ----------
-  function applyDirPeek(card, thumbEl, peek, isList) {
-    if (!card || !card.isConnected || !thumbEl || !thumbEl.isConnected || !peek) return;
-    const rightMeta = card.querySelector('.dg-meta-right');
-    if (rightMeta) {
-      if (peek.total === 0) rightMeta.textContent = '空文件夹';
-      else if (peek.dirs > 0 && peek.files > 0) rightMeta.textContent = `${peek.dirs} 目录 · ${peek.files} 文件`;
-      else rightMeta.textContent = `${peek.total} 项`;
-    }
-    if (isList) return;
-    if (peek.total === 0) {
-      thumbEl.classList.add('is-empty-dir');
-      return;
-    }
-    if (peek.images.length >= 2) {
-      const collage = document.createElement('div');
-      collage.className = 'dg-collage count-' + Math.min(4, peek.images.length);
-      for (const imgPath of peek.images.slice(0, 4)) {
-        const img = document.createElement('img');
-        img.src = toFileUrl(imgPath);
-        img.loading = 'lazy';
-        img.decoding = 'async';
-        img.alt = '';
-        img.draggable = false;
-        collage.append(img);
-      }
-      const badge = document.createElement('span');
-      badge.className = 'dg-dur';
-      badge.textContent = peek.total + ' 项';
-      thumbEl.replaceChildren(collage, badge);
-      return;
-    }
-    const list = document.createElement('div');
-    list.className = 'dg-dir-peek';
-    for (const child of peek.sample.slice(0, 4)) {
-      const row = document.createElement('div');
-      row.className = 'dg-peek-row';
-      const dot = document.createElement('span');
-      dot.className = 'dg-peek-dot' + (child.type === 'dir' ? ' is-dir' : '');
-      dot.style.background = badgeColorFor(child);
-      const nm = document.createElement('span');
-      nm.className = 'dg-peek-nm';
-      nm.textContent = child.name;
-      row.append(dot, nm);
-      list.append(row);
-    }
-    if (peek.total > 4) {
-      const more = document.createElement('div');
-      more.className = 'dg-peek-more';
-      more.textContent = `+${peek.total - 4} 项`;
-      list.append(more);
-    }
-    thumbEl.replaceChildren(list);
+  function createFileSheetEl(name) {
+    const spec = fileSheetSpec(name);
+    const wrap = document.createElement('div');
+    wrap.className = 'dg-file-sheet';
+    wrap.style.setProperty('--dg-sheet-color', spec.color);
+    wrap.innerHTML =
+      '<svg class="dg-sheet-svg" viewBox="0 0 48 56" aria-hidden="true">'
+      + '<path class="dg-sheet-body" d="M8 3h22l12 12v35a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4z"/>'
+      + '<path class="dg-sheet-fold" d="M30 3v9a3 3 0 0 0 3 3h9z"/>'
+      + '<rect class="dg-sheet-bar" x="11" y="21" width="16" height="2.4" rx="1.2"/>'
+      + '<rect class="dg-sheet-bar dim" x="11" y="27" width="24" height="2.2" rx="1.1"/>'
+      + '</svg>'
+      + '<span class="dg-sheet-tag"></span>';
+    wrap.querySelector('.dg-sheet-tag').textContent = spec.tag;
+    return wrap;
   }
 
-  function pumpDirPeekQueue() {
-    while (dirPeekActive < 4 && dirPeekQueue.length) {
-      const { cacheKey, path } = dirPeekQueue.shift();
-      dirPeekActive++;
+  // ---------- 1. 文件夹项数轻查询（仅统计子项数，不堆叠内容列表） ----------
+  function applyDirCount(card, info) {
+    if (!card || !card.isConnected || !info) return;
+    const el = card.querySelector('.dg-meta-right');
+    if (el) el.textContent = info.total === 0 ? '空' : info.total + ' 项';
+    card.classList.toggle('is-empty-dir', info.total === 0);
+  }
+
+  function pumpDirCountQueue() {
+    while (dirCountActive < 4 && dirCountQueue.length) {
+      const { cacheKey, path } = dirCountQueue.shift();
+      dirCountActive++;
       Promise.resolve(window.myIDE?.fs?.readDir?.(path, false))
-        .then((rows) => {
-          const list = Array.isArray(rows) ? rows : [];
-          let dirs = 0, files = 0;
-          const images = [];
-          const sorted = list.slice().sort((a, b) => {
-            if (a.type === 'dir' && b.type !== 'dir') return -1;
-            if (a.type !== 'dir' && b.type === 'dir') return 1;
-            return a.name.localeCompare(b.name, 'zh-CN', { numeric: true });
-          });
-          for (const it of sorted) {
-            if (it.type === 'dir') dirs++;
-            else {
-              files++;
-              if (images.length < 4 && IMG_EXTS.has(extOf(it.name))) images.push(it.path);
-            }
-          }
-          return { total: list.length, dirs, files, images, sample: sorted.slice(0, 4) };
-        })
+        .then(rows => ({ total: Array.isArray(rows) ? rows.length : 0 }))
         .catch(() => null)
-        .then((peek) => {
-          if (peek) {
-            if (dirPeekCache.size >= 200) dirPeekCache.delete(dirPeekCache.keys().next().value);
-            dirPeekCache.set(cacheKey, peek);
+        .then((info) => {
+          if (info) {
+            if (dirCountCache.size >= 240) dirCountCache.delete(dirCountCache.keys().next().value);
+            dirCountCache.set(cacheKey, info);
           }
-          const targets = dirPeekWaiters.get(cacheKey);
-          dirPeekWaiters.delete(cacheKey);
-          if (peek && targets) {
-            for (const { card, thumbEl, isList } of targets) {
-              if (thumbEl.dataset.dirPeekKey === cacheKey) applyDirPeek(card, thumbEl, peek, isList);
+          const targets = dirCountWaiters.get(cacheKey);
+          dirCountWaiters.delete(cacheKey);
+          if (info && targets) {
+            for (const card of targets) {
+              if (card.dataset.dirCountKey === cacheKey) applyDirCount(card, info);
             }
           }
         })
         .finally(() => {
-          dirPeekActive--;
-          pumpDirPeekQueue();
+          dirCountActive--;
+          pumpDirCountQueue();
         });
     }
   }
 
-  function enqueueDirPeek(item, card, thumbEl, isList) {
+  function enqueueDirCount(item, card) {
     if (typeof window.myIDE?.fs?.readDir !== 'function') return;
     const cacheKey = keyOf(item.path) + ':' + Math.trunc(item.mtime || 0);
-    thumbEl.dataset.dirPeekKey = cacheKey;
-    if (dirPeekCache.has(cacheKey)) {
-      applyDirPeek(card, thumbEl, dirPeekCache.get(cacheKey), isList);
+    card.dataset.dirCountKey = cacheKey;
+    if (dirCountCache.has(cacheKey)) {
+      applyDirCount(card, dirCountCache.get(cacheKey));
       return;
     }
-    let waiters = dirPeekWaiters.get(cacheKey);
+    let waiters = dirCountWaiters.get(cacheKey);
     if (!waiters) {
       waiters = [];
-      dirPeekWaiters.set(cacheKey, waiters);
-      dirPeekQueue.push({ cacheKey, path: item.path });
-      pumpDirPeekQueue();
+      dirCountWaiters.set(cacheKey, waiters);
+      dirCountQueue.push({ cacheKey, path: item.path });
+      pumpDirCountQueue();
     }
-    waiters.push({ card, thumbEl, isList });
+    waiters.push(card);
   }
 
-  // ---------- 2. 文本 / Markdown / 代码微缩文档页预览 ----------
-  function parseTextPeek(content, ext) {
-    let raw = String(content || '').replace(/^\uFEFF/, '');
-    const isMd = MD_EXTS.has(ext);
-    if (isMd && raw.startsWith('---')) {
-      const end = raw.indexOf('\n---', 3);
-      if (end > 0 && end < 1200) raw = raw.slice(end + 4);
-    }
-    const rawLines = raw.split(/\r?\n/).map(l => l.trimEnd());
-    const clean = [];
-    let title = '';
-    for (const line of rawLines) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      if (isMd && !title && /^#{1,3}\s+/.test(trimmed)) {
-        title = trimmed.replace(/^#{1,6}\s+/, '').replace(/[*_`~]/g, '').slice(0, 64);
-        continue;
-      }
-      const readable = isMd
-        ? trimmed.replace(/^#{1,6}\s+/, '').replace(/^[-*+]\s+\[[ xX]\]\s+/, '☐ ').replace(/^[-*+]\s+/, '· ').replace(/!\[[^\]]*\]\([^)]*\)/g, '[图片]').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_`]/g, '')
-        : line;
-      if (readable.trim()) clean.push(readable.slice(0, 96));
-      if (clean.length >= (title ? 5 : 6)) break;
-    }
-    if (!title && !clean.length) return { kind: isMd ? 'md' : 'code', title: '', lines: [], empty: true };
-    return { kind: isMd ? 'md' : 'code', title, lines: clean, empty: false };
-  }
-
-  function applyTextPeek(thumbEl, peek, ext) {
-    if (!thumbEl || !thumbEl.isConnected || !peek) return;
-    if (peek.empty) {
-      let tag = thumbEl.querySelector('.dg-dir-empty-tag');
-      if (!tag) {
-        tag = document.createElement('span');
-        tag.className = 'dg-dir-empty-tag';
-        tag.textContent = '空文档';
-        thumbEl.append(tag);
-      }
-      return;
-    }
-    const sheet = document.createElement('div');
-    sheet.className = 'dg-doc-sheet' + (peek.kind === 'code' ? ' is-code' : '');
-    if (peek.title) {
-      const h = document.createElement('div');
-      h.className = 'dg-doc-h';
-      h.textContent = peek.title;
-      sheet.append(h);
-    }
-    for (const line of peek.lines) {
-      const p = document.createElement('div');
-      p.className = 'dg-doc-line';
-      p.textContent = line;
-      sheet.append(p);
-    }
-    const nodes = [sheet];
-    if (ext) {
-      const kind = document.createElement('span');
-      kind.className = 'dg-kind';
-      kind.textContent = ext.toUpperCase();
-      nodes.push(kind);
-    }
-    thumbEl.replaceChildren(...nodes);
-  }
-
-  function pumpTextPeekQueue() {
-    while (textPeekActive < 4 && textPeekQueue.length) {
-      const { cacheKey, path, ext } = textPeekQueue.shift();
-      textPeekActive++;
-      Promise.resolve(window.myIDE?.fs?.readFile?.(path))
-        .then((res) => {
-          if (!res || res.error || res.binary || res.tooLarge || typeof res.content !== 'string') return null;
-          return parseTextPeek(res.content.slice(0, 4096), ext);
-        })
-        .catch(() => null)
-        .then((peek) => {
-          if (peek) {
-            if (textPeekCache.size >= 200) textPeekCache.delete(textPeekCache.keys().next().value);
-            textPeekCache.set(cacheKey, peek);
-          }
-          const targets = textPeekWaiters.get(cacheKey);
-          textPeekWaiters.delete(cacheKey);
-          if (peek && targets) {
-            for (const thumbEl of targets) {
-              if (thumbEl.dataset.textPeekKey === cacheKey) applyTextPeek(thumbEl, peek, ext);
-            }
-          }
-        })
-        .finally(() => {
-          textPeekActive--;
-          pumpTextPeekQueue();
-        });
-    }
-  }
-
-  function enqueueTextPeek(item, thumbEl) {
-    if (typeof window.myIDE?.fs?.readFile !== 'function') return;
-    if (typeof item.size === 'number' && item.size > 512 * 1024) return;
-    const ext = extOf(item.name);
-    const cacheKey = keyOf(item.path) + ':' + (item.size || 0) + ':' + Math.trunc(item.mtime || 0);
-    thumbEl.dataset.textPeekKey = cacheKey;
-    if (textPeekCache.has(cacheKey)) {
-      applyTextPeek(thumbEl, textPeekCache.get(cacheKey), ext);
-      return;
-    }
-    let waiters = textPeekWaiters.get(cacheKey);
-    if (!waiters) {
-      waiters = [];
-      textPeekWaiters.set(cacheKey, waiters);
-      textPeekQueue.push({ cacheKey, path: item.path, ext });
-      pumpTextPeekQueue();
-    }
-    waiters.push(thumbEl);
-  }
-
-  // ---------- 3. 视频抽帧 & 原生应用图标 ----------
+  // ---------- 2. 视频抽帧 & Windows 原生应用图标 ----------
   let sharedVideo = null;
   let sharedCanvas = null;
   function captureVideoFrame(filePath) {
@@ -470,15 +309,18 @@ const DirGrid = (() => {
 
   function applyAppIcon(thumbEl, dataUrl) {
     if (!thumbEl || !thumbEl.isConnected || !dataUrl) return;
-    const wrap = thumbEl.querySelector('.dg-icon-wrap');
-    if (!wrap) return;
     const img = document.createElement('img');
     img.className = 'dg-native-img';
     img.src = dataUrl;
     img.alt = '';
     img.draggable = false;
-    wrap.replaceChildren(img);
-    wrap.classList.add('has-native');
+    const wrap = thumbEl.querySelector('.dg-icon-wrap');
+    if (wrap) {
+      wrap.replaceChildren(img);
+      wrap.classList.add('has-native');
+    } else {
+      thumbEl.replaceChildren(img);
+    }
   }
 
   function pumpAppIconQueue() {
@@ -739,19 +581,9 @@ const DirGrid = (() => {
     const st = ensureState(tab);
     const all = ctx.items || [];
 
-    // 1. 面包屑（仅在有多层或作为当前定位时展示，不重复叠加顶部文件条）
+    // 1. 面包屑与文件顶条像素对齐（无多余 ↑ 按钮，点击任意上级直接回退）
     const segs = buildBreadcrumbSegments(st.rootDir, st.currentDir);
     ctx.crumbEl.replaceChildren();
-    if (segs.length > 1) {
-      const upBtn = document.createElement('button');
-      upBtn.type = 'button';
-      upBtn.className = 'dg-up-btn';
-      upBtn.title = '返回上级目录 (Backspace)';
-      upBtn.setAttribute('aria-label', '返回上级目录');
-      upBtn.innerHTML = ICO_UP;
-      upBtn.onclick = () => navigateDir(tab, ctx, segs[segs.length - 2].path);
-      ctx.crumbEl.append(upBtn);
-    }
     segs.forEach((seg, idx) => {
       if (idx > 0) {
         const sep = document.createElement('span');
@@ -762,7 +594,7 @@ const DirGrid = (() => {
       }
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'dg-crumb-btn' + (idx === segs.length - 1 ? ' cur' : '');
+      btn.className = 'dg-crumb-btn' + (idx === 0 ? ' is-root' : '') + (idx === segs.length - 1 ? ' cur' : '');
       btn.textContent = seg.label;
       btn.title = idx === segs.length - 1 ? seg.path + '（点击复制路径）' : seg.path;
       btn.onclick = () => {
@@ -772,7 +604,7 @@ const DirGrid = (() => {
       ctx.crumbEl.append(btn);
     });
 
-    // 2. 类型筛选（至少有 2 种内容类别时才展示，避免单一类型目录占空间）
+    // 2. 类型筛选（至少有 2 种内容类别时才展示）
     const counts = { all: all.length, dir: 0, video: 0, img: 0, app: 0, audio: 0, doc: 0 };
     for (const it of all) {
       const c = categoryOf(it);
@@ -814,6 +646,41 @@ const DirGrid = (() => {
     renderCards(tab, ctx);
   }
 
+  function bindCardInteractions(card, item, index, list, tab, ctx) {
+    const st = ensureState(tab);
+    const k = keyOf(item.path);
+    card.addEventListener('click', (ev) => {
+      if (ev.shiftKey && st.lastKey) {
+        const lastIdx = list.findIndex(x => keyOf(x.path) === st.lastKey);
+        if (lastIdx >= 0) {
+          const lo = Math.min(lastIdx, index), hi = Math.max(lastIdx, index);
+          if (!ev.ctrlKey && !ev.metaKey) st.selected.clear();
+          for (let i = lo; i <= hi; i++) st.selected.add(keyOf(list[i].path));
+        } else { st.selected.clear(); st.selected.add(k); }
+      } else if (ev.ctrlKey || ev.metaKey) {
+        if (st.selected.has(k)) st.selected.delete(k); else st.selected.add(k);
+        st.lastKey = k;
+      } else {
+        st.selected.clear();
+        st.selected.add(k);
+        st.lastKey = k;
+      }
+      syncSelectionUI(tab, ctx);
+    });
+    card.addEventListener('dblclick', () => {
+      if (item.type === 'dir') navigateDir(tab, ctx, item.path);
+      else window.Viewer?.openFile?.(item.path, { intent: 'regular' });
+    });
+    card.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        if (item.type === 'dir') navigateDir(tab, ctx, item.path);
+        else window.Viewer?.openFile?.(item.path, { intent: 'regular' });
+      }
+    });
+    card.addEventListener('contextmenu', (ev) => openContextMenu(ev, tab, ctx, item));
+  }
+
   function renderCards(tab, ctx) {
     const st = ensureState(tab);
     const q = st.query.trim().toLowerCase();
@@ -834,6 +701,7 @@ const DirGrid = (() => {
     if (ctx.observer) ctx.observer.disconnect();
     const hasIO = typeof IntersectionObserver === 'function';
     const isList = st.density === 'list';
+
     const hydrateThumb = (card, thumb, item) => {
       const cat = categoryOf(item);
       const ext = extOf(item.name);
@@ -850,30 +718,28 @@ const DirGrid = (() => {
       } else if (cat === 'video') {
         enqueueVideoThumb(item, thumb);
       } else if (item.type === 'dir') {
-        enqueueDirPeek(item, card, thumb, isList);
+        enqueueDirCount(item, card);
       } else if (NATIVE_ICON_EXTS.has(ext)) {
         enqueueAppIcon(item, thumb);
-      } else if (!isList && TEXT_PREVIEW_EXTS.has(ext)) {
-        enqueueTextPeek(item, thumb);
       }
     };
 
     ctx.observer = hasIO ? new IntersectionObserver((entries) => {
       for (const entry of entries) {
         if (!entry.isIntersecting) continue;
-        const thumb = entry.target;
-        ctx.observer.unobserve(thumb);
-        if (thumb.__dgItem) hydrateThumb(thumb.__dgCard, thumb, thumb.__dgItem);
+        const target = entry.target;
+        ctx.observer.unobserve(target);
+        if (target.__dgItem) hydrateThumb(target.__dgCard, target.__dgThumb || target, target.__dgItem);
       }
     }, { root: ctx.scrollEl, rootMargin: '180px 0px' }) : null;
 
-    ctx.gridEl.className = 'dg-grid ' + (st.density === 'list' ? 'mode-list' : 'size-' + st.density);
+    ctx.gridEl.className = 'dg-grid ' + (isList ? 'mode-list' : 'size-' + st.density);
     ctx.gridEl.replaceChildren();
 
     if (!list.length) {
       const empty = document.createElement('div');
       empty.className = 'dg-empty';
-      empty.innerHTML = '<div class="dg-empty-ic">' + ICO_FOLDER + '</div>'
+      empty.innerHTML = '<div class="dg-empty-ic">' + ICO_FOLDER_TILE + '</div>'
         + '<div class="dg-empty-title">' + (q || st.filter !== 'all' ? '没有匹配的文件' : '该文件夹暂无可显示项') + '</div>'
         + '<div class="dg-empty-sub">' + (q || st.filter !== 'all' ? '尝试清空筛选条件或开启「含子目录」' : '可从左侧目录树或系统拖入文件') + '</div>';
       ctx.gridEl.append(empty);
@@ -881,9 +747,8 @@ const DirGrid = (() => {
       return;
     }
 
-    const frag = document.createDocumentFragment();
     const toHydrate = [];
-    list.forEach((item, index) => {
+    const buildListRow = (item, index) => {
       const k = keyOf(item.path);
       const cat = categoryOf(item);
       const ext = extOf(item.name);
@@ -895,128 +760,173 @@ const DirGrid = (() => {
 
       const thumb = document.createElement('div');
       thumb.className = 'dg-thumb dg-cat-' + cat;
-      thumb.__dgItem = item;
-      thumb.__dgCard = card;
-
-      if (cat === 'img') {
+      if (item.type === 'dir') {
+        const wrap = document.createElement('div');
+        wrap.className = 'dg-icon-wrap is-folder';
+        wrap.innerHTML = ICO_FOLDER_TILE;
+        thumb.append(wrap);
+        toHydrate.push([card, thumb, item]);
+      } else if (cat === 'img') {
         const fb = document.createElement('div');
         fb.className = 'dg-thumb-fallback dg-icon-wrap';
-        fb.style.setProperty('--dg-ic-color', '#98c379');
         fb.innerHTML = window.App?.ftIcon ? App.ftIcon(item.name) : '';
         thumb.append(fb);
-        if (ext) {
-          const kind = document.createElement('span');
-          kind.className = 'dg-kind';
-          kind.textContent = ext.toUpperCase();
-          thumb.append(kind);
-        }
-        toHydrate.push([card, thumb, item]);
-      } else if (cat === 'video') {
-        const fb = document.createElement('div');
-        fb.className = 'dg-thumb-fallback dg-icon-wrap';
-        fb.style.setProperty('--dg-ic-color', '#e08fb0');
-        fb.innerHTML = ICO_VIDEO;
-        const play = document.createElement('span');
-        play.className = 'dg-play';
-        play.innerHTML = ICO_PLAY;
-        const kind = document.createElement('span');
-        kind.className = 'dg-kind';
-        kind.textContent = (ext || 'VIDEO').toUpperCase();
-        thumb.append(fb, kind, play);
-        toHydrate.push([card, thumb, item]);
-      } else if (item.type === 'dir') {
-        const wrap = document.createElement('div');
-        wrap.className = 'dg-icon-wrap';
-        wrap.style.setProperty('--dg-ic-color', 'var(--accent)');
-        wrap.innerHTML = ICO_FOLDER;
-        thumb.append(wrap);
         toHydrate.push([card, thumb, item]);
       } else {
-        const color = badgeColorFor(item);
         const wrap = document.createElement('div');
         wrap.className = 'dg-icon-wrap';
-        wrap.style.setProperty('--dg-ic-color', color);
         wrap.innerHTML = window.App?.ftIcon ? App.ftIcon(item.name) : '';
         thumb.append(wrap);
-        if (ext) {
-          const kind = document.createElement('span');
-          kind.className = 'dg-kind';
-          kind.textContent = ext.toUpperCase();
-          thumb.append(kind);
-        }
-        if (NATIVE_ICON_EXTS.has(ext) || (!isList && TEXT_PREVIEW_EXTS.has(ext))) {
-          toHydrate.push([card, thumb, item]);
-        }
+        if (NATIVE_ICON_EXTS.has(ext) || cat === 'video') toHydrate.push([card, thumb, item]);
       }
 
       const info = document.createElement('div');
       info.className = 'dg-info';
-      const nameRow = document.createElement('div');
-      nameRow.className = 'dg-name-row';
-      if (item.type === 'dir') {
-        const fi = document.createElement('span');
-        fi.className = 'dg-dir-mini-ic';
-        fi.innerHTML = ICO_FOLDER;
-        nameRow.append(fi);
-      }
       const nameEl = document.createElement('div');
       nameEl.className = 'dg-name';
       nameEl.textContent = item.name;
       nameEl.title = item.subDir ? item.subDir + '/' + item.name : item.name;
-      nameRow.append(nameEl);
-
       const metaEl = document.createElement('div');
       metaEl.className = 'dg-meta';
       const leftSpan = document.createElement('span');
       leftSpan.className = 'dg-meta-left';
       leftSpan.textContent = item.subDir || formatTime(item.mtime);
-      if (item.subDir) leftSpan.title = item.subDir;
       const rightSpan = document.createElement('span');
       rightSpan.className = 'dg-meta-right';
       rightSpan.textContent = item.type === 'dir' ? '' : formatSize(item.size);
       metaEl.append(leftSpan, rightSpan);
-      info.append(nameRow, metaEl);
+      info.append(nameEl, metaEl);
       card.append(thumb, info);
+      bindCardInteractions(card, item, index, list, tab, ctx);
+      return card;
+    };
 
-      card.addEventListener('click', (ev) => {
-        if (ev.shiftKey && st.lastKey) {
-          const lastIdx = list.findIndex(x => keyOf(x.path) === st.lastKey);
-          if (lastIdx >= 0) {
-            const lo = Math.min(lastIdx, index), hi = Math.max(lastIdx, index);
-            if (!ev.ctrlKey && !ev.metaKey) st.selected.clear();
-            for (let i = lo; i <= hi; i++) st.selected.add(keyOf(list[i].path));
-          } else { st.selected.clear(); st.selected.add(k); }
-        } else if (ev.ctrlKey || ev.metaKey) {
-          if (st.selected.has(k)) st.selected.delete(k); else st.selected.add(k);
-          st.lastKey = k;
-        } else {
-          st.selected.clear();
-          st.selected.add(k);
-          st.lastKey = k;
+    if (isList) {
+      const frag = document.createDocumentFragment();
+      list.forEach((item, index) => frag.append(buildListRow(item, index)));
+      ctx.gridEl.append(frag);
+    } else {
+      const dirEntries = [];
+      const fileEntries = [];
+      list.forEach((item, index) => {
+        if (item.type === 'dir') dirEntries.push([item, index]);
+        else fileEntries.push([item, index]);
+      });
+      const showSectionLabels = dirEntries.length > 0 && fileEntries.length > 0;
+      const frag = document.createDocumentFragment();
+
+      if (dirEntries.length) {
+        if (showSectionLabels) {
+          const lb = document.createElement('div');
+          lb.className = 'dg-sec-label';
+          lb.textContent = '文件夹';
+          frag.append(lb);
         }
-        syncSelectionUI(tab, ctx);
-      });
+        const dirWrap = document.createElement('div');
+        dirWrap.className = 'dg-folder-grid';
+        for (const [item, index] of dirEntries) {
+          const k = keyOf(item.path);
+          const card = document.createElement('div');
+          card.className = 'dg-card dg-folder-tile is-dir' + (st.selected.has(k) ? ' selected' : '');
+          card.dataset.path = item.path;
+          card.dataset.type = 'dir';
+          card.tabIndex = 0;
+          card.title = item.name + (item.mtime ? ' · ' + formatTime(item.mtime) : '');
 
-      card.addEventListener('dblclick', () => {
-        if (item.type === 'dir') navigateDir(tab, ctx, item.path);
-        else window.Viewer?.openFile?.(item.path, { intent: 'regular' });
-      });
+          const ic = document.createElement('div');
+          ic.className = 'dg-folder-ic';
+          ic.innerHTML = ICO_FOLDER_TILE;
 
-      card.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter') {
-          ev.preventDefault();
-          if (item.type === 'dir') navigateDir(tab, ctx, item.path);
-          else window.Viewer?.openFile?.(item.path, { intent: 'regular' });
+          const nameEl = document.createElement('div');
+          nameEl.className = 'dg-name';
+          nameEl.textContent = item.name;
+
+          const countEl = document.createElement('span');
+          countEl.className = 'dg-meta-right dg-folder-count';
+
+          card.append(ic, nameEl, countEl);
+          bindCardInteractions(card, item, index, list, tab, ctx);
+          dirWrap.append(card);
+          toHydrate.push([card, card, item]);
         }
-      });
+        frag.append(dirWrap);
+      }
 
-      card.addEventListener('contextmenu', (ev) => openContextMenu(ev, tab, ctx, item));
-      frag.append(card);
-    });
-    ctx.gridEl.append(frag);
-    for (const [card, thumb, item] of toHydrate) {
-      if (ctx.observer) ctx.observer.observe(thumb);
-      else hydrateThumb(card, thumb, item);
+      if (fileEntries.length) {
+        if (showSectionLabels) {
+          const lb = document.createElement('div');
+          lb.className = 'dg-sec-label';
+          lb.textContent = '文件';
+          frag.append(lb);
+        }
+        const fileWrap = document.createElement('div');
+        fileWrap.className = 'dg-file-grid';
+        for (const [item, index] of fileEntries) {
+          const k = keyOf(item.path);
+          const cat = categoryOf(item);
+          const ext = extOf(item.name);
+          const isMedia = cat === 'img' || cat === 'video';
+          const card = document.createElement('div');
+          card.className = 'dg-card dg-file-tile' + (isMedia ? ' is-media' : ' is-icon') + (st.selected.has(k) ? ' selected' : '');
+          card.dataset.path = item.path;
+          card.dataset.type = 'file';
+          card.tabIndex = 0;
+          const tipParts = [item.subDir ? item.subDir + '/' + item.name : item.name];
+          if (item.size >= 0) tipParts.push(formatSize(item.size));
+          if (item.mtime) tipParts.push(formatTime(item.mtime));
+          card.title = tipParts.filter(Boolean).join(' · ');
+
+          const thumb = document.createElement('div');
+          thumb.className = 'dg-thumb dg-cat-' + cat;
+          if (cat === 'img') {
+            const fb = document.createElement('div');
+            fb.className = 'dg-thumb-fallback dg-icon-wrap';
+            fb.innerHTML = window.App?.ftIcon ? App.ftIcon(item.name) : '';
+            thumb.append(fb);
+            toHydrate.push([card, thumb, item]);
+          } else if (cat === 'video') {
+            const fb = document.createElement('div');
+            fb.className = 'dg-thumb-fallback dg-icon-wrap';
+            fb.innerHTML = ICO_VIDEO;
+            const play = document.createElement('span');
+            play.className = 'dg-play';
+            play.innerHTML = ICO_PLAY;
+            thumb.append(fb, play);
+            toHydrate.push([card, thumb, item]);
+          } else if (NATIVE_ICON_EXTS.has(ext)) {
+            const wrap = document.createElement('div');
+            wrap.className = 'dg-icon-wrap is-native-slot';
+            wrap.append(createFileSheetEl(item.name));
+            thumb.append(wrap);
+            toHydrate.push([card, thumb, item]);
+          } else {
+            thumb.append(createFileSheetEl(item.name));
+          }
+
+          const info = document.createElement('div');
+          info.className = 'dg-info';
+          const nameEl = document.createElement('div');
+          nameEl.className = 'dg-name';
+          nameEl.textContent = item.name;
+          const subEl = document.createElement('div');
+          subEl.className = 'dg-sub';
+          subEl.textContent = item.subDir || formatSize(item.size);
+          info.append(nameEl, subEl);
+          card.append(thumb, info);
+          bindCardInteractions(card, item, index, list, tab, ctx);
+          fileWrap.append(card);
+        }
+        frag.append(fileWrap);
+      }
+      ctx.gridEl.append(frag);
+    }
+
+    for (const [card, target, item] of toHydrate) {
+      target.__dgItem = item;
+      target.__dgCard = card;
+      target.__dgThumb = target;
+      if (ctx.observer) ctx.observer.observe(target);
+      else hydrateThumb(card, target, item);
     }
     renderFooter(tab, ctx);
   }
@@ -1050,7 +960,6 @@ const DirGrid = (() => {
     root.className = 'dir-grid-view';
     root.tabIndex = -1;
 
-    // 单行紧凑工具条：左（面包屑 + 类型筛选）| 右（搜索 + 含子目录 + 排序 + 密度 + 刷新）
     const head = document.createElement('div');
     head.className = 'dg-head';
 
@@ -1164,10 +1073,10 @@ const DirGrid = (() => {
       savePrefs({ density: st.density });
       renderHeaderAndCards(tab, ctx);
     });
-    refreshBtn.addEventListener('click', () => { dirPeekCache.clear(); textPeekCache.clear(); reloadDir(tab, ctx); });
+    refreshBtn.addEventListener('click', () => { dirCountCache.clear(); reloadDir(tab, ctx); });
 
     scrollEl.addEventListener('click', (ev) => {
-      if (ev.target === scrollEl || ev.target === gridEl) {
+      if (ev.target === scrollEl || ev.target === gridEl || ev.target.classList?.contains('dg-folder-grid') || ev.target.classList?.contains('dg-file-grid')) {
         if (st.selected.size) { st.selected.clear(); syncSelectionUI(tab, ctx); }
       }
     });
@@ -1220,8 +1129,7 @@ const DirGrid = (() => {
   }
 
   function refreshVisible() {
-    dirPeekCache.clear();
-    textPeekCache.clear();
+    dirCountCache.clear();
     for (const [tab, ctx] of [...mounted.entries()]) {
       if (!ctx.root.isConnected) { release(tab); continue; }
       void reloadDir(tab, ctx);

@@ -90,18 +90,19 @@ test('DirGrid mounts, hydrates native exe icons, live folder/doc previews, filte
     const cards = [...viewerEl.querySelectorAll('.dg-card')];
     assert.equal(cards.length, 5, 'should render 5 items in root dir');
     assert.equal(cards[0].dataset.type, 'dir', 'directories sort first');
-    // Folder peek hydrates live child preview & real item counts
+    // Breadcrumb matches file bar cleanly without redundant up-arrow button
+    assert.equal(viewerEl.querySelector('.dg-up-btn'), null, 'no redundant up-arrow shifting breadcrumb');
+    // Compact folder tiles hydrate item counts cleanly
     const dirCard = cards.find(c => c.dataset.path === 'C:/proj/心理/其他');
-    assert.ok(dirCard.querySelector('.dg-dir-peek'), 'non-empty folder hydrates child peek list');
+    assert.ok(dirCard.classList.contains('dg-folder-tile'), 'folder renders as compact horizontal tile');
     assert.equal(dirCard.querySelector('.dg-meta-right').textContent, '2 项');
     const emptyDirCard = cards.find(c => c.dataset.path === 'C:/proj/心理/空目录');
-    assert.ok(emptyDirCard.querySelector('.dg-thumb').classList.contains('is-empty-dir'));
-    assert.equal(emptyDirCard.querySelector('.dg-meta-right').textContent, '空文件夹');
-    // Markdown peek strips frontmatter and renders miniature document sheet
+    assert.ok(emptyDirCard.classList.contains('is-empty-dir'));
+    assert.equal(emptyDirCard.querySelector('.dg-meta-right').textContent, '空');
+    // Document card uses clean dog-eared sheet icon with color-coded tag (no noisy raw text dump)
     const mdCard = cards.find(c => c.dataset.path === 'C:/proj/心理/说明.md');
-    assert.ok(mdCard.querySelector('.dg-doc-sheet'), 'markdown card hydrates miniature doc sheet');
-    assert.equal(mdCard.querySelector('.dg-doc-h').textContent, '心理模块说明');
-    assert.match(mdCard.querySelector('.dg-doc-line').textContent, /第一条记录/);
+    assert.ok(mdCard.querySelector('.dg-file-sheet'), 'markdown card renders clean dog-eared sheet icon');
+    assert.equal(mdCard.querySelector('.dg-sheet-tag').textContent, 'MD');
     // Native exe icon requested with size='normal'
     assert.ok(iconCalls.some(([p, size]) => p === 'C:/proj/心理/Phantom_win.exe' && size === 'normal'));
     const exeCard = cards.find(c => c.dataset.path === 'C:/proj/心理/Phantom_win.exe');
