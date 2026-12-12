@@ -1970,7 +1970,7 @@ function assert_(cond, msg) { if (!cond) throw new Error(msg || 'assertion faile
     assert_($(dom, 'body').classList.contains('theme-codex'), '默认 Codex 主题: ' + cls());
     assert_(g(dom, 'Theme.current()') === 'codex', '初始 current 为 codex');
     const expectedOrder = [
-      'codex', 'antigravity',
+      'codex', 'antigravity', 'workbuddy',
       'jelly-light', 'jelly-dark',
       'construct-red', 'construct-bauhaus', 'construct-iron',
       'impress-monet', 'impress-sunrise', 'impress-starry',
@@ -1979,8 +1979,9 @@ function assert_(cond, msg) { if (!cond) throw new Error(msg || 'assertion faile
       'atom-googie', 'atom-vault', 'atom-phosphor',
       'cyber-nightcity', 'cyber-ghost', 'cyber-2049',
     ];
-    assert_(JSON.stringify(g(dom, 'Theme.ORDER')) === JSON.stringify(expectedOrder), 'ORDER 应包含全部 22 套内置主题');
+    assert_(JSON.stringify(g(dom, 'Theme.ORDER')) === JSON.stringify(expectedOrder), 'ORDER 应包含全部 23 套内置主题');
     const lightIds = new Set([
+      'workbuddy',
       'jelly-light',
       'construct-red', 'construct-bauhaus',
       'impress-monet', 'impress-sunrise',
@@ -3676,9 +3677,11 @@ assert_(panel, 'CM6 搜索面板出现');
     assert_(g(dom, 'Theme.current()') === 'codex', '打开下拉时主题未切换');
     assert_(menu.querySelector('[aria-checked=true]').dataset.theme === 'codex', '显示当前主题');
     assert_(menu.querySelectorAll('.theme-menu-group').length === 9, '下拉菜单应渲染 8 个内置分组 + 1 个自定义主题分组');
-    assert_(menu.querySelectorAll('button[role="menuitemradio"]').length === 23, '下拉菜单应包含全部 22 套内置主题 + 1 套自定义主题');
+    assert_(menu.querySelectorAll('button[role="menuitemradio"]').length === 24, '下拉菜单应包含全部 23 套内置主题 + 1 套自定义主题');
     const antigravity = menu.querySelector('[data-theme="antigravity"]');
     assert_(antigravity?.textContent === '反重力深色' && antigravity.querySelector('[data-theme-base="antigravity"]'), '反重力深色有独立主题色卡');
+    const workbuddyItem = menu.querySelector('[data-theme="workbuddy"]');
+    assert_(workbuddyItem?.textContent === 'WorkBuddy' && workbuddyItem.querySelector('[data-theme-base="workbuddy"]'), 'WorkBuddy 有独立主题色卡');
     const popItem = menu.querySelector('[data-theme="pop-warhol"]');
     assert_(popItem?.textContent === '波普 · 沃霍尔丝网' && popItem.querySelector('[data-theme-base="pop-warhol"]'), '波普 · 沃霍尔丝网有独立主题色卡');
     const cyberItem = menu.querySelector('[data-theme="cyber-nightcity"]');
@@ -3686,9 +3689,14 @@ assert_(panel, 'CM6 搜索面板出现');
     // 方向键应跳过分组标题聚焦到下一个 menuitemradio
     menu.querySelector('[data-theme="antigravity"]').focus();
     dom.window.document.activeElement.dispatchEvent(new dom.window.KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true, cancelable:true}));
+    assert_(dom.window.document.activeElement?.dataset?.theme === 'workbuddy', '方向键应先聚焦到 workbuddy');
+    dom.window.document.activeElement.dispatchEvent(new dom.window.KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true, cancelable:true}));
     assert_(dom.window.document.activeElement?.dataset?.theme === 'jelly-light', '方向键应跳过分组标题聚焦到 jelly-light');
     click(antigravity);
     assert_(g(dom, 'Theme.current()') === 'antigravity' && menu.hidden, '直接切到反重力深色');
+    click(trigger);
+    click(menu.querySelector('[data-theme="workbuddy"]'));
+    assert_(g(dom, 'Theme.current()') === 'workbuddy' && $(dom, 'body').classList.contains('theme-workbuddy') && $(dom, 'body').classList.contains('theme-light-family') && g(dom, 'Theme.isLight()') === true && menu.hidden, '直接切到 WorkBuddy 浅色主题');
     click(trigger);
     click(menu.querySelector('[data-theme="pop-warhol"]'));
     assert_(g(dom, 'Theme.current()') === 'pop-warhol' && $(dom, 'body').classList.contains('theme-pop-warhol') && $(dom, 'body').classList.contains('style-pop') && menu.hidden, '直接切到波普 · 沃霍尔丝网');
@@ -3716,10 +3724,10 @@ assert_(panel, 'CM6 搜索面板出现');
     assert_($(dom, '#set-pet-fold') && $allIn($(dom, '#set-pet-gallery'), '.pet-card').length === 4, '设置页外观包含玩宠折叠卡与 4 个内置角色包');
     const sel = $allIn(dom.window.document, '.theme-opt').find((b) => b.classList.contains('sel'));
     assert_(sel && sel.dataset.th === 'codex', '当前主题高亮: ' + (sel && sel.dataset.th));
-    // 应展示全部 22 张内置主题卡片
+    // 应展示全部 23 张内置主题卡片
     const ids = $allIn(dom.window.document, '.theme-opt').filter((b) => b.dataset.th).map((b) => b.dataset.th);
     const expectedIds = [
-      'codex', 'antigravity',
+      'codex', 'antigravity', 'workbuddy',
       'jelly-light', 'jelly-dark',
       'construct-red', 'construct-bauhaus', 'construct-iron',
       'impress-monet', 'impress-sunrise', 'impress-starry',
@@ -3728,7 +3736,7 @@ assert_(panel, 'CM6 搜索面板出现');
       'atom-googie', 'atom-vault', 'atom-phosphor',
       'cyber-nightcity', 'cyber-ghost', 'cyber-2049',
     ];
-    assert_(JSON.stringify(ids) === JSON.stringify(expectedIds), '内置主题应包含 22 套，实有 ' + ids.join(','));
+    assert_(JSON.stringify(ids) === JSON.stringify(expectedIds), '内置主题应包含 23 套，实有 ' + ids.join(','));
     for (const [id, wantStyle, wantLight] of [
       ['jelly-dark', 'style-jelly', false],
       ['construct-bauhaus', 'style-construct', true],

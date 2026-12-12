@@ -25,7 +25,7 @@
       return true;
     },
     keys:{
-      'appearance.theme':{type:'string',label:'主题',description:'codex / antigravity / jelly-light / jelly-dark / construct-* / impress-* / pixel-* / pop-* / atom-* / cyber-*，或 user:<id> 自建主题',param:'theme'},
+      'appearance.theme':{type:'string',label:'主题',description:'codex / antigravity / workbuddy / jelly-light / jelly-dark / construct-* / impress-* / pixel-* / pop-* / atom-* / cyber-*，或 user:<id> 自建主题',param:'theme'},
       'appearance.fontSize':{type:'number',label:'正文字号',minimum:10,maximum:20,param:'fontSize'},
     },
   });
@@ -114,7 +114,7 @@
     // 但它们是常量；真正不能进哈希的是各键的实时值（宽度会被窗口夹回去，
     // 只要哈希含它就必然误报 STATE_CHANGED）。键值统一由 settings_keys 读。
     return {theme:Theme.current(),custom:Theme.getCustom(),
-      themes:(Theme.ORDER||['codex','antigravity','jelly-light','jelly-dark','construct-red','construct-bauhaus','construct-iron','impress-monet','impress-sunrise','impress-starry','pixel-parchment','pixel-gameboy','pixel-arcade','pop-lichtenstein','pop-warhol','pop-noir','atom-googie','atom-vault','atom-phosphor','cyber-nightcity','cyber-ghost','cyber-2049']).concat(Theme.getUserThemes().map(t=>'user:'+t.id)),
+      themes:(Theme.ORDER||['codex','antigravity','workbuddy','jelly-light','jelly-dark','construct-red','construct-bauhaus','construct-iron','impress-monet','impress-sunrise','impress-starry','pixel-parchment','pixel-gameboy','pixel-arcade','pop-lichtenstein','pop-warhol','pop-noir','atom-googie','atom-vault','atom-phosphor','cyber-nightcity','cyber-ghost','cyber-2049']).concat(Theme.getUserThemes().map(t=>'user:'+t.id)),
       fontSize:parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--editor-font-size'))||13,
       layout:layoutRead(),shortcuts:Shortcuts.bindings(),stored:stored(),
       modules:SettingKeys.modules,

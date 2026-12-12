@@ -4,10 +4,10 @@ const Theme = (() => {
   const A_KEY = 'myide-accent';        // 旧版单独强调色键（首次加载迁移后删除）
   const C_KEY = 'myide-custom-theme';  // 当前覆盖层颜色 JSON（用户主题激活时含其配色）
   const UT_KEY = 'myide-user-themes';  // 用户自定义主题列表 [{id, name, base, colors}]
-  // 内置 2 套经典深色主题 + 7 大视觉风格共 20 套子主题（合计 22 套）；未知主题回退 Codex
+  // 内置 3 套经典工作台主题 + 7 大视觉风格共 20 套子主题（合计 23 套）；未知主题回退 Codex
   const DEFAULT = 'codex';
   const ORDER = [
-    'codex', 'antigravity',
+    'codex', 'antigravity', 'workbuddy',
     'jelly-light', 'jelly-dark',
     'construct-red', 'construct-bauhaus', 'construct-iron',
     'impress-monet', 'impress-sunrise', 'impress-starry',
@@ -19,6 +19,7 @@ const Theme = (() => {
   const NAMES = {
     codex: 'Codex',
     antigravity: '反重力深色',
+    workbuddy: 'WorkBuddy',
     'jelly-light': '果冻 · 晴空糖果',
     'jelly-dark': '果冻 · 夜间葡萄',
     'construct-red': '构成 · 先锋红黑',
@@ -51,7 +52,7 @@ const Theme = (() => {
     'cyber-nightcity': 'style-cyber', 'cyber-ghost': 'style-cyber', 'cyber-2049': 'style-cyber',
   };
   const GROUPS = [
-    { id: 'builtin', label: '默认内置', ids: ['codex', 'antigravity'] },
+    { id: 'builtin', label: '默认内置', ids: ['codex', 'antigravity', 'workbuddy'] },
     { id: 'jelly', label: '软弹果冻', ids: ['jelly-light', 'jelly-dark'] },
     { id: 'construct', label: '构成主义', ids: ['construct-red', 'construct-bauhaus', 'construct-iron'] },
     { id: 'impress', label: '印象派', ids: ['impress-monet', 'impress-sunrise', 'impress-starry'] },
@@ -61,6 +62,7 @@ const Theme = (() => {
     { id: 'cyber', label: '赛博朋克', ids: ['cyber-nightcity', 'cyber-ghost', 'cyber-2049'] },
   ];
   const LIGHT = [
+    'workbuddy',
     'jelly-light',
     'construct-red', 'construct-bauhaus',
     'impress-monet', 'impress-sunrise',
