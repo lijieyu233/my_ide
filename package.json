@@ -161,6 +161,7 @@
     "appId": "local.myide.app",
     "productName": "KiraKira",
     "afterPack": "./scripts/check-package.js",
+    "npmRebuild": false,
     "files": [
       "main.js",
       "preload.js",
