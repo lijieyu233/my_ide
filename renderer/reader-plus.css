@@ -1668,4 +1668,11 @@ body[data-app-space="bookshelf"] #reading-space{
   font-size: 10.5px;
 }
 
+/* 极简启动/空态卡：紧凑去冗余 */
+.empty-card{ max-width: 420px; }
+.empty-head{ align-items: center; }
+.empty-mark{ width: 34px; height: 34px; border-radius: 9px; }
+.empty-mark svg.ic{ width: 18px; height: 18px; }
+.empty-cta, .empty-sec-btn{ justify-content: center; }
+
 

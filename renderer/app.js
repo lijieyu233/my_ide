@@ -1262,15 +1262,11 @@ const App = (() => {
     const card = box.closest('.empty-card');
     if (card) card.dataset.space = isStudy ? 'study' : 'dev';
     const pill = document.getElementById('empty-space-pill');
-    if (pill) pill.textContent = isStudy ? '学习空间' : '工作区';
-    const sub = document.getElementById('empty-sub');
-    if (sub) sub.textContent = isStudy ? '绑定本地学习目录，配合左侧视频与 AI 同步记笔记' : '轻量本地工作台 · 选择或拖入项目目录开始';
+    if (pill) pill.textContent = isStudy ? '学习空间' : '开发空间';
     const ctaLabel = document.querySelector('#btn-open2 .empty-cta-label');
-    if (ctaLabel) ctaLabel.textContent = isStudy ? '打开学习目录' : '打开项目';
+    if (ctaLabel) ctaLabel.textContent = isStudy ? '打开目录' : '打开项目';
     const secLabel = document.querySelector('#btn-empty-new .empty-sec-label');
-    if (secLabel) secLabel.textContent = isStudy ? '新建学习目录' : '新建项目';
-    const footTip = document.getElementById('empty-foot-tip');
-    if (footTip) footTip.textContent = isStudy ? '左侧看视频 · 右侧 AI 随问随记' : '拖入文件夹即可直接打开';
+    if (secLabel) secLabel.textContent = isStudy ? '新建目录' : '新建项目';
     // 项目栏的顺序由用户拖动决定；不能让这个顺序冒充最近访问的先后。
     const shown = isStudy ? knownStudyProjects() : knownDevProjects();
     const openMenu = (anchorEl) => {
@@ -1281,7 +1277,7 @@ const App = (() => {
     const head = document.createElement('div');
     head.className = 'empty-list-head';
     const t = document.createElement('span');
-    t.textContent = isStudy ? '最近学习目录' : '最近项目';
+    t.textContent = '最近';
     const line = document.createElement('span');
     line.className = 'empty-list-line';
     head.appendChild(t);
@@ -1301,10 +1297,7 @@ const App = (() => {
       none.className = 'empty-list-none';
       none.innerHTML =
         `<span class="empty-none-ic" aria-hidden="true">${isStudy ? EMPTY_VIDEO_IC : EMPTY_DROP_IC}</span>` +
-        `<span class="empty-none-tx">` +
-          `<span class="empty-none-title">${isStudy ? '尚未绑定学习目录' : '还没有打开过项目'}</span>` +
-          `<span class="empty-none-desc">${isStudy ? '可先在左侧看视频，或点上方按钮打开 / 新建学习目录' : '点上方按钮选择目录，或直接把文件夹拖进窗口'}</span>` +
-        `</span>`;
+        `<span class="empty-none-tx"><span class="empty-none-title">暂无最近记录</span></span>`;
       box.appendChild(none);
       return;
     }
