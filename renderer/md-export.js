@@ -236,6 +236,13 @@ window.MdExport = (() => {
     const mmdHoverBorder = withAlpha(t.accent, 0.45);
     const scrollThumb = withAlpha(t.text, 0.16);
     const scrollThumbHover = withAlpha(t.text, 0.30);
+    const outlineBorder = withAlpha(t.text, t.isLight ? 0.10 : 0.08);
+    const outlineGuide = withAlpha(t.text, t.isLight ? 0.10 : 0.08);
+    const outlineHoverBg = withAlpha(t.text, t.isLight ? 0.055 : 0.06);
+    const outlineActiveBg = withAlpha(t.accent, t.isLight ? 0.13 : 0.16);
+    const outlineInputBg = mixColors(t.text, t.bgPanel, t.isLight ? 0.04 : 0.05);
+    const outlineCountBg = withAlpha(t.text, t.isLight ? 0.08 : 0.09);
+    const outlineShadow = t.isLight ? '0 6px 24px rgba(15, 23, 42, 0.12)' : '0 8px 28px rgba(0, 0, 0, 0.42)';
 
     const calloutRules = [
       ['.co-note', t.callouts.note],
@@ -553,9 +560,263 @@ img.zoomable:hover { opacity: .88; }
 }
 .lightbox .lb-close:hover { background: rgba(255, 255, 255, .24); }
 
+/* ---------- 文档大纲侧栏（与 KiraKira 左侧大纲同源：搜索过滤 / 层级折叠 / 滚动跟随 / 可收起） ---------- */
+.md-export-layout {
+  display: flex;
+  min-height: 100vh;
+}
+.md-outline {
+  position: fixed;
+  top: 0; left: 0; bottom: 0;
+  width: 268px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  background: ${t.bgPanel};
+  border-right: 1px solid ${outlineBorder};
+  color: ${t.text};
+  font-size: 12.5px;
+  user-select: none;
+  transition: transform .18s ease;
+}
+.md-outline-resizer {
+  position: absolute;
+  top: 0; right: -3px; bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 2;
+}
+.md-outline-resizer:hover,
+.md-outline-resizer.dragging {
+  background: ${withAlpha(t.accent, 0.45)};
+}
+.md-outline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 10px 8px 14px;
+  flex-shrink: 0;
+}
+.md-outline-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.md-outline-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: ${t.textBright};
+}
+.md-outline-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: ${outlineCountBg};
+  color: ${t.textDim};
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.md-outline-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.md-outline-btn {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: ${t.textDim};
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background .12s ease, color .12s ease;
+}
+.md-outline-btn:hover {
+  background: ${outlineHoverBg};
+  color: ${t.textBright};
+}
+.md-outline-search-wrap {
+  position: relative;
+  margin: 0 10px 8px;
+  flex-shrink: 0;
+}
+.md-outline-search-ic {
+  position: absolute;
+  left: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: ${t.textDim};
+  pointer-events: none;
+}
+.md-outline-search {
+  width: 100%;
+  height: 28px;
+  padding: 0 10px 0 28px;
+  border: 1px solid ${outlineBorder};
+  border-radius: 6px;
+  background: ${outlineInputBg};
+  color: ${t.textBright};
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+  transition: border-color .14s ease;
+}
+.md-outline-search::placeholder { color: ${t.textDim}; }
+.md-outline-search:focus { border-color: ${t.accent}; }
+.md-outline-tree {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 6px 18px;
+}
+.md-outline-empty {
+  padding: 20px 10px;
+  text-align: center;
+  color: ${t.textDim};
+  font-size: 12px;
+}
+.ol-node.ol-hidden { display: none; }
+.ol-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 3px 8px 3px 4px;
+  border-radius: 5px;
+  cursor: pointer;
+  color: ${t.text};
+  transition: background .12s ease, color .12s ease;
+}
+.ol-row:hover {
+  background: ${outlineHoverBg};
+  color: ${t.textBright};
+}
+.ol-row.active {
+  background: ${outlineActiveBg};
+  color: ${t.textBright};
+  font-weight: 500;
+}
+.ol-row.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 5px;
+  bottom: 5px;
+  width: 2px;
+  border-radius: 2px;
+  background: ${t.accent};
+}
+.ol-row.ol-h1 .ol-link { font-weight: 600; color: ${t.textBright}; }
+.ol-tog {
+  width: 18px;
+  height: 18px;
+  border: 0;
+  padding: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: ${t.textDim};
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: transform .14s ease, color .12s ease, background .12s ease;
+}
+.ol-tog:hover { color: ${t.textBright}; background: ${outlineHoverBg}; }
+.ol-tog.leaf { visibility: hidden; pointer-events: none; }
+.ol-node.collapsed > .ol-row > .ol-tog svg { transform: rotate(-90deg); }
+.ol-node.collapsed > .ol-children { display: none; }
+.ol-link {
+  flex: 1;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.45;
+}
+.ol-lvl {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-family: ${t.fontMono};
+  color: ${t.textDim};
+  opacity: 0.65;
+  margin-left: 4px;
+}
+.ol-children {
+  margin-left: 12px;
+  padding-left: 6px;
+  border-left: 1px solid ${outlineGuide};
+}
+.md-export-main {
+  flex: 1;
+  min-width: 0;
+  margin-left: 268px;
+  transition: margin-left .18s ease;
+}
+body.outline-collapsed .md-outline {
+  transform: translateX(-100%);
+}
+body.outline-collapsed .md-export-main {
+  margin-left: 0;
+}
+.md-outline-open {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 38;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid ${outlineBorder};
+  border-radius: 7px;
+  background: ${withAlpha(t.bgPanel, 0.92)};
+  color: ${t.text};
+  font: inherit;
+  font-size: 12px;
+  display: none;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  box-shadow: ${outlineShadow};
+  transition: background .12s ease, color .12s ease, border-color .12s ease;
+}
+.md-outline-open:hover {
+  color: ${t.textBright};
+  border-color: ${withAlpha(t.accent, 0.5)};
+}
+body.outline-collapsed .md-outline-open {
+  display: inline-flex;
+}
+.md-outline-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+  background: rgba(0, 0, 0, .42);
+  display: none;
+}
+@media (max-width: 960px) {
+  .md-export-main { margin-left: 0 !important; }
+  .md-outline { box-shadow: ${outlineShadow}; }
+  .md-outline-resizer { display: none; }
+  body:not(.outline-collapsed) .md-outline-backdrop { display: block; }
+}
+
 @media print {
   :root { color-scheme: light; }
   body { padding: 0; background: #fff; color: #1f2328; }
+  .md-outline, .md-outline-open, .md-outline-backdrop { display: none !important; }
+  .md-export-main { margin-left: 0 !important; }
   .md-view { max-width: none; padding: 0; }
   .md-view h1, .md-view h2, .md-view h3, .md-view h4, .md-view h5, .md-view h6 { color: #111; }
   .md-view code { background: #f3f4f6; color: #1f2328; }
@@ -877,6 +1138,250 @@ img.zoomable:hover { opacity: .88; }
     return { inlined, failed, total: images.length, remote, skipped };
   }
 
+  /**
+   * 提取正文标题（h1–h6），补齐唯一锚点 id，供大纲树与跳转使用。
+   * 放在 stripInteractive 之后执行，确保标题文本干净无应用内按钮噪音。
+   */
+  function extractOutlineHeadings(root) {
+    if (!root || !root.querySelectorAll) return [];
+    const seen = new Set();
+    const list = [];
+    let seq = 0;
+    for (const el of root.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
+      if (el.closest?.('.mermaid-box, svg')) continue;
+      const text = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!text) continue;
+      seq++;
+      let id = (el.getAttribute('id') || '').trim();
+      if (!id || seen.has(id)) {
+        id = 'sec-' + seq;
+        while (seen.has(id)) id = 'sec-' + (++seq);
+        el.setAttribute('id', id);
+      }
+      seen.add(id);
+      list.push({ id, level: Number(el.tagName[1]) || 1, text });
+    }
+    return list;
+  }
+
+  /** 将平铺标题列表折叠为按层级嵌套的树，并生成静态大纲侧栏 HTML（无 JS 也可点击锚点跳转）。 */
+  function buildOutlineHtml(headings) {
+    if (!headings || !headings.length) return '';
+    const roots = [];
+    const stack = [];
+    for (const h of headings) {
+      const node = { ...h, children: [] };
+      while (stack.length && stack[stack.length - 1].level >= node.level) stack.pop();
+      if (stack.length) stack[stack.length - 1].children.push(node);
+      else roots.push(node);
+      stack.push(node);
+    }
+
+    const chevSvg = '<svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5"/></svg>';
+    const renderNode = (node) => {
+      const hasKids = node.children.length > 0;
+      const togClass = hasKids ? 'ol-tog' : 'ol-tog leaf';
+      const togBtn = '<button type="button" class="' + togClass + '" tabindex="' + (hasKids ? '0' : '-1')
+        + '" aria-label="' + (hasKids ? '展开或收起子标题' : '') + '">' + (hasKids ? chevSvg : '') + '</button>';
+      const row = '<div class="ol-row ol-h' + node.level + '" data-target="' + esc(node.id) + '" data-level="' + node.level + '">'
+        + togBtn
+        + '<a class="ol-link" href="#' + esc(node.id) + '" title="' + esc(node.text) + '">' + esc(node.text) + '</a>'
+        + '<span class="ol-lvl">H' + node.level + '</span>'
+        + '</div>';
+      const kidsHtml = hasKids ? '<div class="ol-children">' + node.children.map(renderNode).join('') + '</div>' : '';
+      return '<div class="ol-node" data-id="' + esc(node.id) + '">' + row + kidsHtml + '</div>';
+    };
+
+    return '<button type="button" class="md-outline-open" id="md-outline-open" aria-label="展开大纲" title="展开大纲">'
+      + '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2.8 4.2h10.4M2.8 8h10.4M2.8 11.8h6.4"/></svg>'
+      + '<span>大纲</span></button>'
+      + '<div class="md-outline-backdrop" id="md-outline-backdrop" aria-hidden="true"></div>'
+      + '<aside class="md-outline" id="md-outline" aria-label="文档大纲">'
+      + '<div class="md-outline-head">'
+      + '<span class="md-outline-title-wrap"><span class="md-outline-title">大纲</span><span class="md-outline-count" id="md-outline-count">' + headings.length + '</span></span>'
+      + '<span class="md-outline-acts">'
+      + '<button type="button" class="md-outline-btn" id="md-outline-fold-all" title="收起 / 展开全部" aria-label="收起或展开全部"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6.2 8 3.2l3 3M5 9.8 8 12.8l3-3"/></svg></button>'
+      + '<button type="button" class="md-outline-btn" id="md-outline-close" title="收起大纲" aria-label="收起大纲"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6"/></svg></button>'
+      + '</span></div>'
+      + '<div class="md-outline-search-wrap">'
+      + '<svg class="md-outline-search-ic" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.4"/><path d="M10.4 10.4L14 14"/></svg>'
+      + '<input type="search" class="md-outline-search" id="md-outline-filter" placeholder="过滤标题…" autocomplete="off" spellcheck="false" aria-label="过滤标题">'
+      + '</div>'
+      + '<nav class="md-outline-tree" id="md-outline-tree">' + roots.map(renderNode).join('') + '<div class="md-outline-empty" id="md-outline-empty" style="display:none">无匹配标题</div></nav>'
+      + '<div class="md-outline-resizer" id="md-outline-resizer" title="拖动调整大纲宽度"></div>'
+      + '</aside>';
+  }
+
+  // ---------- 导出页大纲交互（纯原生零依赖：筛选 / 折叠 / 全部展开收起 / 拖拽宽度 / 滚动跟随） ----------
+  const OUTLINE_JS = `<script>
+(function(){
+  var aside = document.getElementById('md-outline');
+  var tree = document.getElementById('md-outline-tree');
+  if (!aside || !tree) return;
+  var main = document.querySelector('.md-export-main');
+  var filterInput = document.getElementById('md-outline-filter');
+  var emptyEl = document.getElementById('md-outline-empty');
+  var countEl = document.getElementById('md-outline-count');
+  var foldAllBtn = document.getElementById('md-outline-fold-all');
+  var closeBtn = document.getElementById('md-outline-close');
+  var openBtn = document.getElementById('md-outline-open');
+  var backdrop = document.getElementById('md-outline-backdrop');
+  var resizer = document.getElementById('md-outline-resizer');
+  var rows = Array.prototype.slice.call(tree.querySelectorAll('.ol-row'));
+  var totalCount = rows.length;
+  var targets = rows.map(function(r){ return document.getElementById(r.getAttribute('data-target')); });
+  var isNarrow = function(){ return window.innerWidth <= 960; };
+  var outlineWidth = 268;
+
+  function applyWidth(w){
+    outlineWidth = Math.max(200, Math.min(460, Math.round(w)));
+    aside.style.width = outlineWidth + 'px';
+    if (main && !document.body.classList.contains('outline-collapsed') && !isNarrow()) {
+      main.style.marginLeft = outlineWidth + 'px';
+    }
+  }
+  function setCollapsed(collapsed){
+    document.body.classList.toggle('outline-collapsed', !!collapsed);
+    if (main) main.style.marginLeft = (!collapsed && !isNarrow()) ? outlineWidth + 'px' : '';
+  }
+  if (isNarrow()) setCollapsed(true);
+
+  if (closeBtn) closeBtn.addEventListener('click', function(){ setCollapsed(true); });
+  if (openBtn) openBtn.addEventListener('click', function(){ setCollapsed(false); });
+  if (backdrop) backdrop.addEventListener('click', function(){ setCollapsed(true); });
+
+  function setActive(id, scrollOutline){
+    for (var i = 0; i < rows.length; i++) {
+      var act = rows[i].getAttribute('data-target') === id;
+      rows[i].classList.toggle('active', act);
+      if (act && scrollOutline) {
+        var p = rows[i].parentElement;
+        while (p && p !== tree) {
+          if (p.classList && p.classList.contains('ol-node')) p.classList.remove('collapsed');
+          p = p.parentElement;
+        }
+        try { rows[i].scrollIntoView({ block: 'nearest' }); } catch (e) {}
+      }
+    }
+  }
+
+  tree.addEventListener('click', function(e){
+    var tog = e.target.closest('.ol-tog');
+    if (tog && !tog.classList.contains('leaf')) {
+      e.preventDefault();
+      e.stopPropagation();
+      var node = tog.closest('.ol-node');
+      if (node) node.classList.toggle('collapsed');
+      return;
+    }
+    var row = e.target.closest('.ol-row');
+    if (!row) return;
+    e.preventDefault();
+    var id = row.getAttribute('data-target');
+    var el = id ? document.getElementById(id) : null;
+    if (el) {
+      try { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (err) { el.scrollIntoView(); }
+      try { history.replaceState(null, '', '#' + id); } catch (err) {}
+      setActive(id, false);
+      if (isNarrow()) setCollapsed(true);
+    }
+  });
+
+  tree.addEventListener('dblclick', function(e){
+    var row = e.target.closest('.ol-row');
+    if (!row) return;
+    var node = row.closest('.ol-node');
+    if (node && node.querySelector(':scope > .ol-children')) {
+      node.classList.toggle('collapsed');
+    }
+  });
+
+  if (foldAllBtn) {
+    foldAllBtn.addEventListener('click', function(){
+      var parents = Array.prototype.slice.call(tree.querySelectorAll('.ol-node')).filter(function(n){
+        return !!n.querySelector(':scope > .ol-children');
+      });
+      if (!parents.length) return;
+      var anyExpanded = parents.some(function(n){ return !n.classList.contains('collapsed'); });
+      parents.forEach(function(n){ n.classList.toggle('collapsed', anyExpanded); });
+    });
+  }
+
+  if (filterInput) {
+    filterInput.addEventListener('input', function(){
+      var kw = (filterInput.value || '').trim().toLowerCase();
+      var allNodes = Array.prototype.slice.call(tree.querySelectorAll('.ol-node'));
+      if (!kw) {
+        allNodes.forEach(function(n){ n.classList.remove('ol-hidden'); });
+        if (emptyEl) emptyEl.style.display = 'none';
+        if (countEl) countEl.textContent = String(totalCount);
+        return;
+      }
+      var matched = 0;
+      allNodes.forEach(function(n){ n.classList.add('ol-hidden'); });
+      rows.forEach(function(r){
+        var link = r.querySelector('.ol-link');
+        var txt = (link ? link.textContent : '').toLowerCase();
+        if (txt.indexOf(kw) === -1) return;
+        matched++;
+        var cur = r.closest('.ol-node');
+        while (cur && cur !== tree) {
+          if (cur.classList && cur.classList.contains('ol-node')) {
+            cur.classList.remove('ol-hidden');
+            cur.classList.remove('collapsed');
+          }
+          cur = cur.parentElement;
+        }
+      });
+      if (emptyEl) emptyEl.style.display = matched ? 'none' : '';
+      if (countEl) countEl.textContent = String(matched);
+    });
+  }
+
+  if (resizer) {
+    var drag = false;
+    resizer.addEventListener('mousedown', function(e){
+      if (e.button !== 0 || isNarrow()) return;
+      drag = true;
+      resizer.classList.add('dragging');
+      document.body.style.cursor = 'col-resize';
+      e.preventDefault();
+    });
+    window.addEventListener('mousemove', function(e){
+      if (!drag) return;
+      applyWidth(e.clientX);
+    });
+    window.addEventListener('mouseup', function(){
+      if (!drag) return;
+      drag = false;
+      resizer.classList.remove('dragging');
+      document.body.style.cursor = '';
+    });
+  }
+
+  var raf = 0;
+  function updateScrollSpy(){
+    raf = 0;
+    var activeId = '';
+    for (var i = 0; i < targets.length; i++) {
+      var el = targets[i];
+      if (!el) continue;
+      if (el.getBoundingClientRect().top <= 96) activeId = el.id;
+      else break;
+    }
+    if (!activeId && targets[0]) activeId = targets[0].id;
+    if (activeId) setActive(activeId, false);
+  }
+  window.addEventListener('scroll', function(){
+    if (!raf) raf = requestAnimationFrame(updateScrollSpy);
+  }, { passive: true });
+  window.addEventListener('resize', function(){
+    if (main) main.style.marginLeft = (!document.body.classList.contains('outline-collapsed') && !isNarrow()) ? outlineWidth + 'px' : '';
+  });
+  updateScrollSpy();
+})();
+</script>`;
+
   /** 生成完整 HTML 文本。 */
   async function build(tab) {
     const render = window.MI?.renderFor?.({ name: tab.name, path: tab.path });
@@ -898,17 +1403,24 @@ img.zoomable:hover { opacity: .88; }
     const imgStats = await inlineImages(root, tab.path);
     // 清掉应用内的交互部件（运行/复制按钮、Mermaid 浮条、图片拖拽角点等）
     const stripped = stripInteractive(root);
+    const headings = extractOutlineHeadings(root);
+    const outlineHtml = buildOutlineHtml(headings);
     const tokens = snapshotThemeTokens();
     const exportCss = buildExportCss(tokens);
     const title = (tab.content || '').match(/^\s*#\s+(.+)$/m)?.[1]?.trim() || tab.name.replace(/\.md$/i, '');
+    const contentHtml = root?.outerHTML || '<div class="md-view"><pre>' + esc(tab.content) + '</pre></div>';
+    const bodyInner = outlineHtml
+      ? '<div class="md-export-layout">' + outlineHtml + '<main class="md-export-main">' + contentHtml + '</main></div>'
+      : contentHtml;
+    const bodyTag = outlineHtml ? '<body class="has-outline">' : '<body>';
     const html = '<!doctype html>\n<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n'
       + '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
       + '<title>' + esc(title) + '</title>\n'
       + '<meta name="generator" content="KiraKira Markdown 导出">\n'
-      + '<style>' + exportCss + '</style>\n</head>\n<body>\n'
-      + (root?.outerHTML || '<div class="md-view"><pre>' + esc(tab.content) + '</pre></div>')
-      + '\n' + LIGHTBOX_JS + '\n</body>\n</html>\n';
-    return { html, title, imgStats, mermaidStats, stripped };
+      + '<style>' + exportCss + '</style>\n</head>\n' + bodyTag + '\n'
+      + bodyInner
+      + '\n' + (outlineHtml ? OUTLINE_JS + '\n' : '') + LIGHTBOX_JS + '\n</body>\n</html>\n';
+    return { html, title, imgStats, mermaidStats, stripped, outlineStats: { count: headings.length } };
   }
 
   /** 导出当前标签为 HTML。 */

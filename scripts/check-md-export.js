@@ -112,7 +112,7 @@ const wait = async (s, ms = 10000) => { const end = Date.now() + ms; while (Date
     // ① 生成 HTML（不写盘，直接验内容）
     const built = await probe(`(async () => {
       const r = await window.MdExport.build(window.Viewer.activeTab);
-      return { html: r.html, title: r.title, imgStats: r.imgStats, mermaidStats: r.mermaidStats };
+      return { html: r.html, title: r.title, imgStats: r.imgStats, mermaidStats: r.mermaidStats, outlineStats: r.outlineStats };
     })()`);
     const headCss = built.html.split('<body')[0];
     check('生成的 HTML 有 doctype 与 <html>', /^<!doctype html>/i.test(built.html) && /<html/i.test(built.html));
@@ -135,6 +135,12 @@ const wait = async (s, ms = 10000) => { const end = Date.now() + ms; while (Date
     check('含引用块与 Callout', /<blockquote>/.test(built.html) && /class="md-callout co-tip"/.test(built.html));
     check('Mermaid 已渲染为内联 SVG（非空壳）', /<div class="mermaid-box">[\s\S]*<svg[\s\S]*<\/svg>[\s\S]*<\/div>/.test(built.html) && built.mermaidStats?.rendered === 1, JSON.stringify(built.mermaidStats));
     check('含高亮与删除线（marked 扩展生效）', /<mark>(?:<span>)?高亮/.test(built.html) && /<del>(?:<span>)?删除线/.test(built.html));
+    check('导出 HTML 含大纲侧栏与标题层级树',
+      built.outlineStats?.count === 6
+      && built.html.includes('id="md-outline"')
+      && built.html.includes('class="ol-children"')
+      && /<h1[^>]+id="sec-1"/.test(built.html),
+      JSON.stringify(built.outlineStats));
     check('图片被转成 base64 内嵌', /<img[^>]+src="data:image\/png;base64,/.test(built.html), JSON.stringify(built.imgStats));
     check('图片内嵌统计正确', built.imgStats.inlined === 1 && built.imgStats.failed === 0, JSON.stringify(built.imgStats));
     check('导出文件不再引用本地相对路径', !/<img[^>]+src="img\//.test(built.html));
@@ -189,6 +195,42 @@ const wait = async (s, ms = 10000) => { const end = Date.now() + ms; while (Date
         };
       })()`, true);
       check('导出 HTML 点击 Mermaid 放大后 SVG 正常渲染且可继续缩放', zoomCheck.ok, JSON.stringify(zoomCheck));
+
+      const outlineCheck = await previewWin.webContents.executeJavaScript(`(() => {
+        const aside = document.getElementById('md-outline');
+        const count = document.getElementById('md-outline-count')?.textContent;
+        const rows = [...document.querySelectorAll('#md-outline-tree .ol-row')];
+        const filter = document.getElementById('md-outline-filter');
+        const foldAll = document.getElementById('md-outline-fold-all');
+        const closeBtn = document.getElementById('md-outline-close');
+        const openBtn = document.getElementById('md-outline-open');
+        if (!aside || rows.length !== 6) return { ok: false, reason: 'rows=' + rows.length };
+        // 全部收起 -> 再展开
+        foldAll.click();
+        const folded = document.querySelector('#md-outline-tree .ol-node')?.classList.contains('collapsed');
+        foldAll.click();
+        const expanded = !document.querySelector('#md-outline-tree .ol-node')?.classList.contains('collapsed');
+        // 关键词过滤
+        filter.value = '流程';
+        filter.dispatchEvent(new Event('input', { bubbles: true }));
+        const filteredCount = document.getElementById('md-outline-count')?.textContent;
+        filter.value = '';
+        filter.dispatchEvent(new Event('input', { bubbles: true }));
+        // 点击大纲项跳转高亮
+        const targetRow = rows.find(r => r.textContent.includes('表格'));
+        targetRow.click();
+        const activeOk = targetRow.classList.contains('active');
+        // 收起与重新展开大纲侧栏
+        closeBtn.click();
+        const collapsedBody = document.body.classList.contains('outline-collapsed');
+        openBtn.click();
+        const reopenedBody = !document.body.classList.contains('outline-collapsed');
+        return {
+          ok: !!(count === '6' && folded && expanded && filteredCount === '1' && activeOk && collapsedBody && reopenedBody),
+          count, folded, expanded, filteredCount, activeOk, collapsedBody, reopenedBody,
+        };
+      })()`, true);
+      check('导出 HTML 大纲支持折叠、筛选、点击高亮及侧栏收起展开', outlineCheck.ok, JSON.stringify(outlineCheck));
     } finally {
       previewWin.destroy();
     }
