@@ -18,7 +18,19 @@
       Reader.setListed(a.book,true);await Reader.sync();return {ok:true,restored:a.book,total:Reader.library().length};
     }
     if(call.name==='reader_read'){
-      if(a.query==='toc'){const state=Reader.state(),offset=a.offset||0,limit=Math.min(a.limit||200,200),chapters=Viewer.activeTab.readerInfo.chapters;return {ok:true,...state,chapters:chapters.slice(offset,offset+limit),offset,nextOffset:Math.min(chapters.length,offset+limit)};}
+      if(a.query==='toc'){
+        const state=Reader.state(),offset=a.offset||0,limit=Math.min(a.limit||200,200);
+        let chapters=[];
+        if(Viewer.activeTab?.readerInfo?.chapters){
+          chapters=Viewer.activeTab.readerInfo.chapters;
+        }else if(state.kind==='pdf'&&Viewer.activeTab?.path){
+          const flat=[];
+          const walk=(items,depth=0)=>{for(const it of items||[]){flat.push({title:it.title,pageIndex:it.pageIndex,depth});if(it.items?.length)walk(it.items,depth+1);}};
+          walk(Reader.getPdfOutline?.(Viewer.activeTab.path)||[]);
+          chapters=flat;
+        }
+        return {ok:true,...state,chapters:chapters.slice(offset,offset+limit),offset,nextOffset:Math.min(chapters.length,offset+limit)};
+      }
       return {ok:true,...await Reader.read(a.offset||0,a.limit||12000)};
     }
     const state=Reader.state();

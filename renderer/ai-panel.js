@@ -10633,8 +10633,8 @@ const AiPanel = (() => {
     return true;
   }
 
-  // 阅读器伴读联动：展开右侧 AI 面板，在不破坏阅读页独立会话隔离的前提下附带当前书名/章节/正文片段
-  function askWithReaderContext({ prompt, bookTitle = '', chapterTitle = '', excerpt = '', bookPath = '', autoSend = true } = {}) {
+  // 阅读器伴读联动：展开右侧 AI 面板，在不破坏阅读页独立会话隔离的前提下附带当前书名/章节/正文片段与可选图摘截图
+  function askWithReaderContext({ prompt, bookTitle = '', chapterTitle = '', excerpt = '', imageDataUrl = '', bookPath = '', autoSend = true } = {}) {
     const v = String(prompt || '').trim();
     if (!v) return false;
     if (window.App && App.showAi) App.showAi();
@@ -10648,6 +10648,12 @@ const AiPanel = (() => {
         const label = (bookTitle ? '《' + bookTitle + '》' : '当前书籍') + (chapterTitle ? ' · ' + chapterTitle : '');
         addCtx({ path: bookPath ? bookPath + '#reader-context' : label, name: label, content: parts.join('\n').slice(0, MAX_CTX), isDir: false, special: 'reader' });
       } catch {}
+    }
+    if (imageDataUrl && /^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(imageDataUrl)) {
+      if (pendingImages.length < 4) {
+        pendingImages.push(imageDataUrl);
+        renderImages();
+      }
     }
     const el2 = document.getElementById('ai-input');
     if (el2) {

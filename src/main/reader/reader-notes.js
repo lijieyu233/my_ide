@@ -14,8 +14,11 @@ function validate(notes){
   if(!Number.isSafeInteger(anchor.block)||anchor.block<0||anchor.block>1000000||!Number.isFinite(anchor.fraction)||anchor.fraction<0||anchor.fraction>1)throw Error('笔记位置无效');
   if(!Number.isFinite(note.created)||!Number.isFinite(note.updated))throw Error('笔记日期无效');
   let range;if(source.range!=null){range=source.range;for(const field of ['startBlock','endBlock','startOffset','endOffset'])if(!Number.isSafeInteger(range[field])||range[field]<0||range[field]>1000000)throw Error('摘录范围无效');if(range.endBlock<range.startBlock||(range.endBlock===range.startBlock&&range.endOffset<=range.startOffset))throw Error('摘录范围无效');range={startBlock:range.startBlock,endBlock:range.endBlock,startOffset:range.startOffset,endOffset:range.endOffset};}
+  let rects;if(source.rects!=null){if(!Array.isArray(source.rects)||source.rects.length>64)throw Error('高亮区域无效');rects=source.rects.map(r=>{if(!r||typeof r!=='object')throw Error('高亮区域无效');const x=Number(r.x),y=Number(r.y),w=Number(r.w),h=Number(r.h);if(![x,y,w,h].every(Number.isFinite)||x<0||y<0||w<=0||h<=0||x>1||y>1||w>1||h>1)throw Error('高亮坐标超出范围');return {x,y,w,h};});}
+  let areaImage;if(source.areaImage!=null){if(typeof source.areaImage!=='string'||source.areaImage.length>600000||!/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(source.areaImage))throw Error('图摘图片数据无效');areaImage=source.areaImage;}
+  let color;if(note.color!=null){if(!['yellow','green','blue','pink'].includes(note.color))throw Error('高亮颜色无效');color=note.color;}
   if(note.kind==='excerpt'&&!quote.trim())throw Error('摘录需要原文');
-  return {id:note.id,kind:note.kind==='note'&&quote?'excerpt':note.kind,title,body,quote,source:{index:source.index,version:source.version,chapterTitle:text(source.chapterTitle,300),anchor:{block:anchor.block,fraction:anchor.fraction},...(range?{range}:{})},created:note.created,updated:note.updated};
+  return {id:note.id,kind:note.kind==='note'&&quote?'excerpt':note.kind,...(color?{color}:{}),title,body,quote,source:{index:source.index,version:source.version,chapterTitle:text(source.chapterTitle,300),anchor:{block:anchor.block,fraction:anchor.fraction},...(range?{range}:{}),...(rects?{rects}:{}),...(areaImage?{areaImage}:{})},created:note.created,updated:note.updated};
  });
 }
 async function locate(root,book,create=false){

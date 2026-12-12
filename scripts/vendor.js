@@ -65,6 +65,29 @@ async function main() {
   });
   fs.writeFileSync(path.join(vendor, 'pptx-preview.min.js'), resPptx.outputFiles[0].text);
 
+  // 7. pdfjs-dist → IIFE（window.pdfjsLib）+ 原生 ESM Worker + CJK CMap 字库
+  const resPdf = await esbuild.build({
+    entryPoints: [path.join(root, 'node_modules', 'pdfjs-dist', 'legacy', 'build', 'pdf.mjs')],
+    bundle: true,
+    format: 'iife',
+    globalName: 'pdfjsLib',
+    minify: true,
+    platform: 'browser',
+    write: false,
+    logLevel: 'silent',
+  });
+  fs.writeFileSync(path.join(vendor, 'pdf.min.js'), resPdf.outputFiles[0].text);
+  fs.copyFileSync(
+    path.join(root, 'node_modules', 'pdfjs-dist', 'legacy', 'build', 'pdf.worker.min.mjs'),
+    path.join(vendor, 'pdf.worker.min.mjs')
+  );
+  const cmapsDst = path.join(vendor, 'pdfjs', 'cmaps');
+  fs.mkdirSync(cmapsDst, { recursive: true });
+  const cmapsSrc = path.join(root, 'node_modules', 'pdfjs-dist', 'cmaps');
+  for (const f of fs.readdirSync(cmapsSrc)) {
+    if (f.endsWith('.bcmap')) fs.copyFileSync(path.join(cmapsSrc, f), path.join(cmapsDst, f));
+  }
+
   for (const f of fs.readdirSync(vendor)) {
     console.log('vendor:', f, fs.statSync(path.join(vendor, f)).size, 'bytes');
   }

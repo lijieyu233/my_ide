@@ -8,7 +8,7 @@ window.Reader=(()=>{
   if(!store||typeof store!=='object'||Array.isArray(store))store={};
   store.books=store.books&&typeof store.books==='object'&&!Array.isArray(store.books)?store.books:{};
   store.preferences={...defaults,...sanitize(store.preferences&&typeof store.preferences==='object'?store.preferences:{})};let live=null,warning=false;
-  const legacy=store,workspaces=new Map(),loading=new Map(),coverPending=new Map(),allNotesCache=new Map(),pendingPdfPage=new Map();
+  const legacy=store,workspaces=new Map(),loading=new Map(),coverPending=new Map(),allNotesCache=new Map(),pendingPdfPage=new Map(),pdfOutlines=new Map();
   let comicLayout='single';try{const cl=localStorage.getItem(COMIC_LAYOUT_KEY);if(cl==='single'||cl==='double'||cl==='strip')comicLayout=cl;}catch{}
   let ttsRate=1;try{const tr=Number(localStorage.getItem(TTS_RATE_KEY));if([0.8,1,1.25,1.5,2].includes(tr))ttsRate=tr;}catch{}
   const tts={active:false,paused:false,rate:ttsRate,bookPath:'',bookTitle:'',chapterIndex:0,totalChapters:0,chapters:[],paragraphs:[],paraIndex:0,bgSession:null,workspaceRoot:null,spaceMode:'dev',utterance:null,seq:0};
@@ -55,8 +55,78 @@ window.Reader=(()=>{
   function syncPdfProgress(file,index,total=null){const found=findRecordByPath(file);if(!found?.r)return null;const {store:s,r}=found;const nextIdx=Math.max(0,Number.isSafeInteger(index)?index:parseInt(index,10)||0);r.index=Number.isSafeInteger(total)&&total>0?Math.min(nextIdx,total-1):nextIdx;if(Number.isSafeInteger(total)&&total>0)r.total=total;r.chapterTitle='第 '+(r.index+1)+' 页';r.updated=Date.now();if(r.inShelf===false)r.inShelf=true;persist(s);renderCurrentOutline();return getPdfState(file);}
   function addPdfBookmark(file,index){const found=findRecordByPath(file);if(!found?.r)throw Error('请先将 PDF 放入当前书库后再添加书签');const {store:s,r}=found;r.bookmarks=Array.isArray(r.bookmarks)?r.bookmarks:[];if(r.bookmarks.length>=200)throw Error('每本书最多200个书签');const pageIdx=Math.max(0,Number.isSafeInteger(index)?index:(r.index||0));r.bookmarks.push({id:crypto.randomUUID(),index:pageIdx,anchor:{block:0,fraction:0},title:'第 '+(pageIdx+1)+' 页'});persist(s);renderCurrentOutline();return r.bookmarks;}
   function removePdfBookmark(file,id){const found=findRecordByPath(file);if(!found?.r)return [];found.r.bookmarks=(found.r.bookmarks||[]).filter(b=>b.id!==id);persist(found.store);renderCurrentOutline();return found.r.bookmarks;}
-  function gotoPdfPage(file,index){const nextIdx=Math.max(0,Number.isSafeInteger(index)?index:parseInt(index,10)||0);syncPdfProgress(file,nextIdx);const nf=normalize(file);const shell=[...document.querySelectorAll('.pdf-reader-shell')].find(el=>normalize(el.dataset.pdfPath)===nf);if(shell?.__pdfGoto)shell.__pdfGoto(nextIdx);return getPdfState(file);}
-  function renderPdfOutline(el,tab){const st=getPdfState(tab.path);el.replaceChildren();const heading=document.createElement('div');heading.className='reader-outline-title';heading.textContent=tab.name+(st.total?' · 共 '+st.total+' 页':'');el.append(heading);const curRow=document.createElement('div');curRow.className='reader-bookmark';curRow.append(button('当前：第 '+(st.index+1)+' 页',()=>gotoPdfPage(tab.path,st.index)));el.append(curRow);if(st.bookmarks.length){const label=document.createElement('div');label.className='reader-outline-title';label.textContent='书签';el.append(label);for(const b of st.bookmarks){const row=document.createElement('div');row.className='reader-bookmark';row.append(button(b.title,()=>gotoPdfPage(tab.path,b.index)),button('删除',()=>removePdfBookmark(tab.path,b.id)));el.append(row);}}}
+  function setPdfOutline(file,items){const nf=normalize(file);if(!nf)return;pdfOutlines.set(nf,Array.isArray(items)?items:[]);renderCurrentOutline();}
+  function getPdfOutline(file){const nf=normalize(file);return nf?(pdfOutlines.get(nf)||[]):[];}
+  function findPdfShell(file){const nf=normalize(file);return [...document.querySelectorAll('.pdf-reader-shell')].find(el=>normalize(el.dataset.pdfPath)===nf)||null;}
+  function gotoPdfPage(file,index){const nextIdx=Math.max(0,Number.isSafeInteger(index)?index:parseInt(index,10)||0);syncPdfProgress(file,nextIdx);const shell=findPdfShell(file);if(shell?.__pdfGoto)shell.__pdfGoto(nextIdx);return getPdfState(file);}
+  function renderPdfOutline(el,tab){
+    const st=getPdfState(tab.path);
+    el.replaceChildren();
+    const heading=document.createElement('div');
+    heading.className='reader-outline-title';
+    heading.textContent=tab.name+(st.total?' · 共 '+st.total+' 页':'');
+    el.append(heading);
+    const curRow=document.createElement('div');
+    curRow.className='reader-bookmark';
+    curRow.append(button('当前：第 '+(st.index+1)+' 页',()=>gotoPdfPage(tab.path,st.index)));
+    el.append(curRow);
+    const toc=getPdfOutline(tab.path);
+    if(toc.length){
+      const tocLabel=document.createElement('div');
+      tocLabel.className='reader-outline-title';
+      tocLabel.textContent='目录';
+      el.append(tocLabel);
+      const tree=document.createElement('div');
+      tree.className='pdf-outline-tree';
+      const build=(nodes)=>{
+        const frag=document.createDocumentFragment();
+        for(const item of nodes){
+          const nodeEl=document.createElement('div');
+          nodeEl.className='pdf-outline-node';
+          const row=document.createElement('button');
+          row.type='button';
+          row.className='pdf-outline-row'+(item.pageIndex===st.index?' active':'');
+          const lbl=document.createElement('span');
+          lbl.className='pdf-outline-label';
+          lbl.textContent=item.title;
+          lbl.title=item.title;
+          row.append(lbl);
+          if(Number.isSafeInteger(item.pageIndex)){
+            const pg=document.createElement('span');
+            pg.className='pdf-outline-pg';
+            pg.textContent='P'+(item.pageIndex+1);
+            row.append(pg);
+            row.onclick=()=>gotoPdfPage(tab.path,item.pageIndex);
+          }else{
+            row.disabled=true;
+          }
+          nodeEl.append(row);
+          if(item.items?.length){
+            const kids=document.createElement('div');
+            kids.className='pdf-outline-kids';
+            kids.append(build(item.items));
+            nodeEl.append(kids);
+          }
+          frag.append(nodeEl);
+        }
+        return frag;
+      };
+      tree.append(build(toc));
+      el.append(tree);
+    }
+    if(st.bookmarks.length){
+      const label=document.createElement('div');
+      label.className='reader-outline-title';
+      label.textContent='书签';
+      el.append(label);
+      for(const b of st.bookmarks){
+        const row=document.createElement('div');
+        row.className='reader-bookmark';
+        row.append(button(b.title,()=>gotoPdfPage(tab.path,b.index)),button('删除',()=>removePdfBookmark(tab.path,b.id)));
+        el.append(row);
+      }
+    }
+  }
 
   function getComicLayout(){return comicLayout;}
   function setComicLayout(mode){if(!['single','double','strip'].includes(mode))return comicLayout;comicLayout=mode;try{localStorage.setItem(COMIC_LAYOUT_KEY,mode);}catch{}if(live&&!live.disposed&&live.tab?.readerInfo?.kind==='comic'){for(const btn of live.host.querySelectorAll('[data-comic-layout]'))btn.setAttribute('aria-pressed',String(btn.dataset.comicLayout===mode));paint(live,null).catch(e=>showError(live,e));}return comicLayout;}
@@ -479,8 +549,26 @@ window.Reader=(()=>{
     const draw=()=>{list.replaceChildren();if(start>0)list.append(button('上一组目录',()=>{start=Math.max(0,start-200);draw();}));const end=Math.min(info.chapters.length,start+200);for(let i=start;i<end;i++){const c=info.chapters[i],b=button((i+1)+'. '+c.title,()=>goto(i));b.classList.toggle('active',i===tab.readerIndex);if(i===tab.readerIndex)b.setAttribute('aria-current','page');list.append(b);}if(end<info.chapters.length)list.append(button('下一组目录',()=>{start=end;draw();}));};draw();el.append(list);
     const marks=record(tab)?.bookmarks||[];if(marks.length){const label=document.createElement('div');label.className='reader-outline-title';label.textContent='书签';el.append(label);for(const b of marks){const row=document.createElement('div');row.className='reader-bookmark';row.append(button(b.title,()=>goto(b.index,b.anchor)),button('删除',()=>bookmark(true,b.id)));el.append(row);}}
   }
-  function state(){const tab=Viewer.activeTab;if(!tab?.readerInfo||!tab.reader||window.App?.getPageContext?.().id!=='reader')throw Error('当前标签不是已就绪的书籍');return {book:String(tab.id),title:tab.readerInfo.title,kind:tab.readerInfo.kind,segmentation:tab.readerInfo.segmentation||null,version:tab.readerInfo.version,libraryBook:record(tab)?.id||null,dataDirectory:record(tab)?.dataDirectory||null,index:tab.readerIndex||0,total:tab.readerInfo.chapters.length,position:anchor(),workspace:tab.readerWorkspace||null,preferences:{...context(tab).preferences},bookmarks:record(tab)?.bookmarks||[]};}
-  async function read(offset=0,limit=12000){const s=state(),tab=Viewer.activeTab,page=await myIDE.reader.page(tab.readerInfo.session,s.index);if(!page.ok)throw Error(page.error);if(Viewer.activeTab!==tab||tab.readerIndex!==s.index)throw Error('阅读标签或章节已切换');const text=page.blocks.filter(b=>b.type==='text').map(b=>b.text).join('\n');return {...s,text:text.slice(offset,offset+limit),offset,nextOffset:Math.min(text.length,offset+limit),textLength:text.length,images:page.blocks.filter(b=>b.type==='image').length};}
+  function state(){
+    const tab=Viewer.activeTab;
+    if(tab&&!tab.readerInfo&&/\.pdf$/i.test(tab.path||'')){
+      const st=getPdfState(tab.path),shell=findPdfShell(tab.path);
+      const total=shell?.__pdfApi?.getTotalPages?.()||st.total||0;
+      const index=shell?.__pdfApi?.getCurrentPage?.()??st.index??0;
+      return {book:String(tab.id),title:tab.name.replace(/\.pdf$/i,''),kind:'pdf',segmentation:null,version:st.version||'pdf-v1',libraryBook:st.bookId||null,dataDirectory:null,index,total,position:{block:0,fraction:0},workspace:st.root||null,preferences:{...context().preferences},bookmarks:st.bookmarks||[],outlineCount:getPdfOutline(tab.path).length};
+    }
+    if(!tab?.readerInfo||!tab.reader||window.App?.getPageContext?.().id!=='reader')throw Error('当前标签不是已就绪的书籍');
+    return {book:String(tab.id),title:tab.readerInfo.title,kind:tab.readerInfo.kind,segmentation:tab.readerInfo.segmentation||null,version:tab.readerInfo.version,libraryBook:record(tab)?.id||null,dataDirectory:record(tab)?.dataDirectory||null,index:tab.readerIndex||0,total:tab.readerInfo.chapters.length,position:anchor(),workspace:tab.readerWorkspace||null,preferences:{...context(tab).preferences},bookmarks:record(tab)?.bookmarks||[]};
+  }
+  async function read(offset=0,limit=12000){
+    const s=state(),tab=Viewer.activeTab;
+    if(s.kind==='pdf'){
+      const shell=findPdfShell(tab.path);
+      const text=shell?.__pdfApi?.getPageText ? await shell.__pdfApi.getPageText(s.index) : '';
+      return {...s,text:text.slice(offset,offset+limit),offset,nextOffset:Math.min(text.length,offset+limit),textLength:text.length,images:0};
+    }
+    const page=await myIDE.reader.page(tab.readerInfo.session,s.index);if(!page.ok)throw Error(page.error);if(Viewer.activeTab!==tab||tab.readerIndex!==s.index)throw Error('阅读标签或章节已切换');const text=page.blocks.filter(b=>b.type==='text').map(b=>b.text).join('\n');return {...s,text:text.slice(offset,offset+limit),offset,nextOffset:Math.min(text.length,offset+limit),textLength:text.length,images:page.blocks.filter(b=>b.type==='image').length};
+  }
   // 旧版只有阅读历史，升级时补稳定ID；保留未知字段和已隐藏记录，不靠标题识别书籍。
   let migrated=false;
   for(const r of Object.values(store.books))if(r&&typeof r.path==='string'&&/\.(txt|epub|cbz)$/i.test(r.path)&&!r.id){r.id=crypto.randomUUID();r.inShelf=true;migrated=true;}
@@ -522,5 +610,5 @@ window.Reader=(()=>{
   let closing=false;
   async function prepareClose(){await sync();for(const c of workspaces.values()){await drain(c);if(c.error)throw Error(c.error);}closing=true;}
   window.addEventListener('beforeunload',()=>{if(!closing)flush();});
-  return {archive,load,release,open,mount,renderOutline,renderPdfOutline,state,read,goto,reload,bookmark,turnPage,setPreferences,getComicLayout,setComicLayout,getPdfState,syncPdfProgress,addPdfBookmark,removePdfBookmark,gotoPdfPage,setPendingPdfPage,consumePendingPdfPage,startTts,stopTts,toggleTtsPause,setTtsRate,ttsState:()=>({...tts}),askAiWithContext,library,libraryBook,setListed,setBatchListed,updateBookMeta,shelvesList,createShelf,renameShelf,deleteShelf,setBatchShelf,getBookCover,setBookCover,getAllNotes,getCachedNotesMap,invalidateAllNotesCache,importBook,addToLibrary,getCustomLibraryRoot,setLibraryRoot,getScanOptions,setScanOptions,workbenchState,flush,ensureWorkspace,workspaceInfo,sync,syncProgress,notesContext,selectedText,retrySave,prepareClose};
+  return {archive,load,release,open,mount,renderOutline,renderPdfOutline,setPdfOutline,getPdfOutline,state,read,goto,reload,bookmark,turnPage,setPreferences,getComicLayout,setComicLayout,getPdfState,syncPdfProgress,addPdfBookmark,removePdfBookmark,gotoPdfPage,setPendingPdfPage,consumePendingPdfPage,startTts,stopTts,toggleTtsPause,setTtsRate,ttsState:()=>({...tts}),askAiWithContext,library,libraryBook,setListed,setBatchListed,updateBookMeta,shelvesList,createShelf,renameShelf,deleteShelf,setBatchShelf,getBookCover,setBookCover,getAllNotes,getCachedNotesMap,invalidateAllNotesCache,importBook,addToLibrary,getCustomLibraryRoot,setLibraryRoot,getScanOptions,setScanOptions,workbenchState,flush,ensureWorkspace,workspaceInfo,sync,syncProgress,notesContext,selectedText,retrySave,prepareClose};
 })();

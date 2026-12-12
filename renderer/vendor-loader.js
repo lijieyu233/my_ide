@@ -6,6 +6,7 @@ window.VendorLoader = (() => {
     docx: ['vendor/docx-preview.min.js', 'docxPreview'],
     xlsx: ['vendor/xlsx.min.js', 'XLSX'],
     pptx: ['vendor/pptx-preview.min.js', 'pptxPreview'],
+    pdfjs: ['vendor/pdf.min.js', 'pdfjsLib'],
   };
   const pending = new Map();
   function load(name) {
