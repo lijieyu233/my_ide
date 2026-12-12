@@ -5645,9 +5645,12 @@ const StudyPanel = (() => {
     if (colBtn) colBtn.onclick = () => { closeMenu(); window.App?.toggleSidebar?.(true); };
     document.addEventListener('pointerdown', (e) => {
       if (!menu.hidden && !card.contains(e.target)) closeMenu();
-    });
+    }, true);
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && !menu.hidden) closeMenu();
+    }, true);
+    window.addEventListener('blur', () => {
+      if (!menu.hidden) closeMenu();
     });
     const contentEl = document.getElementById('content');
     if (contentEl && !studyDirExpandBtn) {
@@ -5673,9 +5676,9 @@ const StudyPanel = (() => {
     const list = (window.App?.getStudyProjects?.() || []).map((x) => (typeof x === 'string' ? x : x?.path)).filter(Boolean);
     if (active && !list.some((p) => normPath(p) === activeKey)) list.unshift(active);
 
-    const activeName = active ? (active.split(/[\\/]/).filter(Boolean).pop() || active) : '仅视频模式';
+    const activeName = active ? (active.split(/[\\/]/).filter(Boolean).pop() || active) : '未选学习目录';
     labelEl.textContent = activeName;
-    labelEl.title = active || '仅视频模式（不绑定本地学习目录）';
+    labelEl.title = active || '未选学习目录（可直接播放视频与 AI 伴学）';
 
     menu.replaceChildren();
     const closeMenu = () => {
@@ -5699,7 +5702,7 @@ const StudyPanel = (() => {
       btn.onclick = () => { closeMenu(); onClick(); };
       return btn;
     };
-    menu.appendChild(mkItem('仅视频模式', '不绑定目录，仅播放与记 AI 笔记', !active, () => {
+    menu.appendChild(mkItem('未选学习目录', '不绑定本地文件夹，直接看视频与 AI 伴学', !active, () => {
       void window.App?.clearStudyProject?.();
     }));
     for (const p of list) {
@@ -5732,7 +5735,7 @@ const StudyPanel = (() => {
       <div class="rs-lib-card study-dir-card" id="study-dir-card">
         <span class="rs-lib-icon" aria-hidden="true">${SVG.video}</span>
         <button type="button" class="rs-lib-trigger" id="study-dir-trigger" data-study-dir-trigger aria-haspopup="menu" aria-expanded="false">
-          <span class="rs-lib-label" id="study-dir-label">仅视频模式</span>
+          <span class="rs-lib-label" id="study-dir-label">未选学习目录</span>
           <svg class="ic rs-lib-caret" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg>
         </button>
         <button type="button" class="rs-icon-btn" id="study-dir-add" title="打开本地学习目录" aria-label="打开学习目录">${SVG.plus}</button>

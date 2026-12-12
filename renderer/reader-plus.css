@@ -895,6 +895,7 @@ body[data-app-space="bookshelf"] #reading-space{
   flex-direction: column;
   gap: 2px;
 }
+.rs-lib-menu[hidden]{ display: none !important; }
 .rs-lib-menu-item{
   display: flex;
   align-items: center;

@@ -127,9 +127,12 @@ window.ReadingSpace = (() => {
     };
     document.addEventListener('pointerdown', (e) => {
       if (libMenuEl && !libMenuEl.hidden && !rootEl.querySelector('.rs-lib-card')?.contains(e.target)) closeLibMenu();
-    });
+    }, true);
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && libMenuEl && !libMenuEl.hidden) closeLibMenu();
+    }, true);
+    window.addEventListener('blur', () => {
+      if (libMenuEl && !libMenuEl.hidden) closeLibMenu();
     });
 
     libSelectEl.onchange = () => {

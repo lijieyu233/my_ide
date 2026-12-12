@@ -387,7 +387,10 @@ function createSpaceFixture() {
     assert.equal(d.getElementById('study-dir-label').textContent, 'study-a');
     dirTrigger.click();
     assert.equal(dirMenu.hidden, false, '点击学习目录卡展开自定义浮岛下拉菜单');
-    assert(dirMenu.textContent.includes('仅视频模式') && dirMenu.textContent.includes('study-a'));
+    assert(dirMenu.textContent.includes('未选学习目录') && dirMenu.textContent.includes('study-a'));
+    d.body.dispatchEvent(new w.Event('pointerdown', { bubbles: true }));
+    assert.equal(dirMenu.hidden, true, '点击外部自动收起学习目录菜单');
+    assert(/\.rs-lib-menu\[hidden\]\s*\{\s*display:\s*none\s*!important;?\s*\}/.test(read('renderer/reader-plus.css')), '.rs-lib-menu[hidden] 规则在 #reading-space 外同样生效');
 
     // 切回开发空间：0ms 还原 main.js 标签，不触发 Tree/Git 重建、不重置 AI
     viewerEvents.length = 0;
