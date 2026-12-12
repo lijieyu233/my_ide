@@ -809,8 +809,26 @@ body[data-app-space="study"] #sb-info{
 body[data-app-space="study"] #main{
   padding-left: var(--seam, 6px);
 }
+/* 学习空间顶部极简轻顶栏（34px 无重框，释放垂直空间） */
 .study-dir-card{
-  margin: 8px 8px 2px;
+  margin: 0 !important;
+  height: 34px;
+  padding: 0 6px 0 10px !important;
+  border-radius: 0 !important;
+  border: 0 !important;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 62%, transparent) !important;
+  background: transparent !important;
+}
+.study-dir-card .rs-lib-icon{
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-dim);
+}
+.study-dir-card .rs-lib-menu{
+  left: 8px;
+  right: 8px;
 }
 .study-rail-expand{
   display: none !important;

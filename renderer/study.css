@@ -477,12 +477,21 @@
 }
 
 .study-bili-corner-bar {
-  height: 26px;
+  height: 23px;
   padding: 0 4px 0 8px;
   display: flex;
   align-items: center;
-  gap: 6px;
-  background: var(--bg-title);
+  gap: 5px;
+  background: color-mix(in srgb, var(--bg-title) 92%, var(--bg-panel));
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 40%, transparent);
+}
+.study-bili-corner-acts {
+  opacity: .72;
+  transition: opacity .14s;
+}
+.study-bili-stage:hover .study-bili-corner-acts,
+.study-bili-corner-acts:focus-within {
+  opacity: 1;
 }
 
 .study-conn-dot {
@@ -515,6 +524,20 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 速记条：默认折叠（点 ✎ 展开），绝不常驻占高 */
+.study-quick-note.is-collapsed {
+  display: none;
+}
+.study-sub-tab-cnt {
+  margin-left: 3px;
+  font-size: 10.5px;
+  opacity: .72;
+  font-variant-numeric: tabular-nums;
+}
+.study-sub-tab-cnt[data-zero="1"] {
+  display: none;
 }
 
 .study-bili-corner-acts {

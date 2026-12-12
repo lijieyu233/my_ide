@@ -3117,10 +3117,16 @@ const StudyPanel = (() => {
     });
     const curStudyRoot = getStudyRoot();
     const rootItemsCount = curStudyRoot ? (fileTreeCache.get(normPath(curStudyRoot))?.length || 0) : 0;
-    if (subVideosCountEl) subVideosCountEl.textContent = String(playlist.videos.length);
-    if (subCuesCountEl) subCuesCountEl.textContent = String(state.cues.length || 0);
-    if (subOutlineCountEl) subOutlineCountEl.textContent = String(state.outline.length || 0);
-    if (subFilesCountEl) subFilesCountEl.textContent = String(rootItemsCount);
+    const setTabCount = (el, n) => {
+      if (!el) return;
+      const num = Math.max(0, Number(n) || 0);
+      el.textContent = String(num);
+      el.dataset.zero = num > 0 ? '0' : '1';
+    };
+    setTabCount(subVideosCountEl, playlist.videos.length);
+    setTabCount(subCuesCountEl, state.cues.length || 0);
+    setTabCount(subOutlineCountEl, state.outline.length || 0);
+    setTabCount(subFilesCountEl, rootItemsCount);
 
     if (playlistAddBtn) {
       playlistAddBtn.classList.toggle('hidden', state.subView !== 'videos');
@@ -3231,7 +3237,7 @@ const StudyPanel = (() => {
       if (normPath(getStudyRoot()) === normPath(scopeAtStart) && (seq <= fileTreeLoadSeq)) {
         const curStudyRoot = getStudyRoot();
         const cnt = curStudyRoot ? (fileTreeCache.get(normPath(curStudyRoot))?.length || 0) : 0;
-        if (subFilesCountEl) subFilesCountEl.textContent = String(cnt);
+        if (subFilesCountEl) { subFilesCountEl.textContent = String(cnt); subFilesCountEl.dataset.zero = cnt > 0 ? '0' : '1'; }
         if (state.subView === 'files') renderFileTree();
       }
     }
@@ -3242,7 +3248,7 @@ const StudyPanel = (() => {
     if (!studyRoot) {
       fileTreeCache.clear();
       fileTreeErrors.clear();
-      if (subFilesCountEl) subFilesCountEl.textContent = '0';
+      if (subFilesCountEl) { subFilesCountEl.textContent = '0'; subFilesCountEl.dataset.zero = '1'; }
       if (state.subView === 'files') renderFileTree();
       return { ok: true, count: 0 };
     }
@@ -5845,17 +5851,11 @@ const StudyPanel = (() => {
               <div class="study-ctrl-right">
                 <button type="button" class="study-speed-btn" id="study-speed" title="切换倍速">1.0x</button>
                 <button type="button" class="study-ic-btn study-local-only" id="study-mute" title="静音 (M)" aria-label="静音">${SVG.volOn}</button>
-                <button type="button" class="study-ic-btn" id="study-snap" title="截帧插入当前笔记" aria-label="截帧">${SVG.camera}</button>
-                <button type="button" class="study-ic-btn" id="study-more-btn" title="导入字幕 / 打开原网页 / 三栏布局" aria-label="更多操作" aria-expanded="false">${SVG.more}</button>
+                <button type="button" class="study-ic-btn" id="study-snap" title="截帧插入当前笔记" aria-label="截帧" hidden>${SVG.camera}</button>
+                <button type="button" class="study-ic-btn" id="study-more-btn" title="截帧 / 导入字幕 / 打开原网页 / 三栏布局" aria-label="更多操作" aria-expanded="false">${SVG.more}</button>
               </div>
             </div>
           </div>
-        </div>
-
-        <div class="study-quick-note">
-          <span class="study-note-ts" id="study-note-ts" title="当前时间戳">00:00</span>
-          <input type="text" class="study-quick-input" id="study-quick-note" spellcheck="false" autocomplete="off" placeholder="记一条笔记，Enter 写入…" aria-label="时间戳速记">
-          <button type="button" class="study-ic-btn" id="study-quick-submit" title="写入速记 (Enter)" aria-label="写入速记">${SVG.enter}</button>
         </div>
 
         <div class="study-action-strip">
@@ -5865,18 +5865,25 @@ const StudyPanel = (() => {
           </div>
           <div class="study-assets-group">
             <button type="button" class="study-ic-btn study-frame-toggle active" id="study-with-frame" aria-pressed="true" aria-label="提问附带当前画面" title="提问附带当前画面（已开启，点击关闭）">${SVG.camera}</button>
+            <button type="button" class="study-ic-btn" id="study-quick-toggle" aria-expanded="false" title="展开 / 收起时间戳速记框" aria-label="时间戳速记">${SVG.edit}</button>
             <button type="button" class="study-ic-btn" id="study-open-notes" title="打开当前笔记（或新建 notes.md）" aria-label="打开笔记">${SVG.note}</button>
           </div>
+        </div>
+
+        <div class="study-quick-note is-collapsed" id="study-quick-note-row">
+          <span class="study-note-ts" id="study-note-ts" title="当前时间戳">00:00</span>
+          <input type="text" class="study-quick-input" id="study-quick-note" spellcheck="false" autocomplete="off" placeholder="记一条笔记，Enter 写入…" aria-label="时间戳速记">
+          <button type="button" class="study-ic-btn" id="study-quick-submit" title="写入速记 (Enter)" aria-label="写入速记">${SVG.enter}</button>
         </div>
       </div>
 
       <div class="study-sub-section" id="study-sub-section">
         <div class="study-sub-head">
           <div class="study-seg" role="tablist" aria-label="文件、视频清单、章节大纲与字幕">
-            <button type="button" class="study-sub-tab" data-sub-view="files" role="tab" aria-selected="false">文件(<span class="study-sub-tab-cnt" id="study-sub-files-count">0</span>)</button>
-            <button type="button" class="study-sub-tab active" data-sub-view="videos" role="tab" aria-selected="true">视频(<span class="study-sub-tab-cnt" id="study-sub-videos-count">0</span>)</button>
-            <button type="button" class="study-sub-tab" data-sub-view="outline" role="tab" aria-selected="false">大纲(<span class="study-sub-tab-cnt" id="study-sub-outline-count">0</span>)</button>
-            <button type="button" class="study-sub-tab" data-sub-view="cues" role="tab" aria-selected="false">字幕(<span class="study-sub-tab-cnt" id="study-sub-cues-count">0</span>)</button>
+            <button type="button" class="study-sub-tab" data-sub-view="files" role="tab" aria-selected="false">文件<span class="study-sub-tab-cnt" id="study-sub-files-count" data-zero="1">0</span></button>
+            <button type="button" class="study-sub-tab active" data-sub-view="videos" role="tab" aria-selected="true">视频<span class="study-sub-tab-cnt" id="study-sub-videos-count" data-zero="1">0</span></button>
+            <button type="button" class="study-sub-tab" data-sub-view="outline" role="tab" aria-selected="false">大纲<span class="study-sub-tab-cnt" id="study-sub-outline-count" data-zero="1">0</span></button>
+            <button type="button" class="study-sub-tab" data-sub-view="cues" role="tab" aria-selected="false">字幕<span class="study-sub-tab-cnt" id="study-sub-cues-count" data-zero="1">0</span></button>
           </div>
           <div class="study-sub-head-acts">
             <button type="button" class="study-ic-btn" id="study-playlist-add-btn" title="添加视频到专题清单" aria-label="添加视频" aria-expanded="false">${SVG.plus}</button>
@@ -5976,6 +5983,18 @@ const StudyPanel = (() => {
     moreBtn = rootEl.querySelector('#study-more-btn');
     quickNoteTsEl = rootEl.querySelector('#study-note-ts');
     quickNoteInputEl = rootEl.querySelector('#study-quick-note');
+    const quickNoteRow = rootEl.querySelector('#study-quick-note-row');
+    const quickToggleBtn = rootEl.querySelector('#study-quick-toggle');
+    if (quickToggleBtn && quickNoteRow) {
+      quickToggleBtn.onclick = () => {
+        const willOpen = quickNoteRow.classList.contains('is-collapsed');
+        quickNoteRow.classList.toggle('is-collapsed', !willOpen);
+        quickToggleBtn.classList.toggle('active', willOpen);
+        quickToggleBtn.setAttribute('aria-expanded', String(willOpen));
+        if (willOpen) quickNoteInputEl?.focus();
+        scheduleDockSync();
+      };
+    }
     withFrameBtn = rootEl.querySelector('#study-with-frame');
     openNotesBtn = rootEl.querySelector('#study-open-notes');
     subSectionEl = rootEl.querySelector('#study-sub-section');
