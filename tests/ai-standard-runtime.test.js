@@ -812,6 +812,252 @@ function waitForEvent(events, predicate, timeoutMs = 4000) {
 
       await runtime.disposeAll();
     });
+
+    // ── 11. 同步主进程权威权限：allowPaths / wipe / full / deny ───────────
+    await test('同步主进程权威权限（写入）：allowPaths 免审批、auto 清空文件仍触发危险审批、full 全免、deny 拒绝', async () => {
+      const { ws, ckptDir, memDir } = makeSubDirs('case11');
+      fs.mkdirSync(path.join(ws, 'docs'), { recursive: true });
+      fs.writeFileSync(path.join(ws, 'docs', 'keep.md'), 'non-empty-content\n', 'utf8');
+      fs.writeFileSync(path.join(ws, 'secret.txt'), 'secret-data\n', 'utf8');
+
+      let currentPolicy = {
+        config: { permWrite: 'confirm', permRun: 'confirm', allowPaths: ['docs/**'], denyCmds: [] },
+        permissions: { write: false, run: false, cmds: [] },
+      };
+
+      const events = [];
+      let call = 0;
+      const mockAiService = {
+        getModelContextWindow,
+        async chatStream() {
+          call++;
+          if (call === 1) {
+            // 1) confirm 模式下，allowPaths 命中 docs/new.md -> 直接免审批写入
+            return {
+              ok: true,
+              status: 'completed',
+              content: '',
+              toolCalls: [{ id: 'aw1', name: 'write_file', args: { path: 'docs/new.md', content: 'allowed via glob' } }],
+            };
+          }
+          if (call === 2) {
+            // 2) confirm 模式下，非白名单文件 other.txt -> 必须触发审批
+            return {
+              ok: true,
+              status: 'completed',
+              content: '',
+              toolCalls: [{ id: 'aw2', name: 'write_file', args: { path: 'other.txt', content: 'need confirm' } }],
+            };
+          }
+          if (call === 3) {
+            // 3) 切换为 permWrite=auto 后清空已有非空文件 -> 仍必须触发危险审批
+            currentPolicy = {
+              config: { permWrite: 'auto', permRun: 'confirm', allowPaths: [], denyCmds: [] },
+              permissions: { write: true, run: false, cmds: [] },
+            };
+            return {
+              ok: true,
+              status: 'completed',
+              content: '',
+              toolCalls: [{ id: 'aw3', name: 'write_file', args: { path: 'docs/keep.md', content: '   ' } }],
+            };
+          }
+          if (call === 4) {
+            // 4) 切换为 permWrite=full 后清空已有非空文件 -> 跳过确认直接执行
+            currentPolicy = {
+              config: { permWrite: 'full', permRun: 'confirm', allowPaths: [], denyCmds: [] },
+              permissions: { write: false, run: false, cmds: [] },
+            };
+            return {
+              ok: true,
+              status: 'completed',
+              content: '',
+              toolCalls: [{ id: 'aw4', name: 'write_file', args: { path: 'docs/keep.md', content: '' } }],
+            };
+          }
+          if (call === 5) {
+            // 5) 切换为 permWrite=deny -> 直接拒绝，不弹审批
+            currentPolicy = {
+              config: { permWrite: 'deny', permRun: 'confirm', allowPaths: ['**'], denyCmds: [] },
+              permissions: { write: true, run: false, cmds: [] },
+            };
+            return {
+              ok: true,
+              status: 'completed',
+              content: '',
+              toolCalls: [{ id: 'aw5', name: 'write_file', args: { path: 'blocked.txt', content: 'nope' } }],
+            };
+          }
+          return { ok: true, status: 'completed', content: '写入权威权限测试完成', toolCalls: [] };
+        },
+      };
+
+      const runtime = createStandardAgentRuntime({
+        aiService: mockAiService,
+        checkpointStore: createCheckpointStore({ baseDir: ckptDir }),
+        memoryStore: createMemoryStore({ baseDir: memDir }),
+        shellJobs: createShellJobManager(),
+        readAuthorityPolicy: () => currentPolicy,
+        emitEvent: ev => events.push(ev),
+      });
+
+      runtime.startRun({
+        sessionId: 'sess-auth-write',
+        projectRoot: ws,
+        cfg: { model: 'gpt-4o', filePolicy: 'auto' }, // 权威策略应覆盖 cfg
+        prompt: '测试写入权威权限',
+      });
+
+      // aw1 应自动放行，直接等到 aw2 的审批
+      const apr2 = await waitForEvent(events, e => e.type === 'approval_request' && e.callId === 'aw2');
+      assert.equal(apr2.danger, false);
+      assert.equal(events.some(e => e.type === 'approval_request' && e.callId === 'aw1'), false);
+      runtime.resolveApproval('sess-auth-write', apr2.approvalId, { approved: true });
+
+      // aw3 在 auto 下清空文件仍触发危险审批，拒绝之
+      const apr3 = await waitForEvent(events, e => e.type === 'approval_request' && e.callId === 'aw3');
+      assert.equal(apr3.danger, true);
+      runtime.resolveApproval('sess-auth-write', apr3.approvalId, { approved: false, reason: '禁止清空' });
+
+      const finalState = await runtime.waitForRun('sess-auth-write');
+      assert.equal(finalState.status, 'done');
+      assert.equal(fs.readFileSync(path.join(ws, 'docs', 'new.md'), 'utf8'), 'allowed via glob');
+      assert.equal(fs.readFileSync(path.join(ws, 'other.txt'), 'utf8'), 'need confirm');
+      // aw4 在 full 下跳过审批完成清空
+      assert.equal(events.some(e => e.type === 'approval_request' && e.callId === 'aw4'), false);
+      assert.equal(fs.readFileSync(path.join(ws, 'docs', 'keep.md'), 'utf8'), '');
+      // aw5 在 deny 下直接被拒且未落盘
+      assert.equal(events.some(e => e.type === 'approval_request' && e.callId === 'aw5'), false);
+      assert.equal(fs.existsSync(path.join(ws, 'blocked.txt')), false);
+      const aw5End = events.find(e => e.type === 'tool_end' && e.callId === 'aw5');
+      assert.equal(aw5End.ok, false);
+      assert.equal(aw5End.denied, true);
+
+      await runtime.disposeAll();
+    });
+
+    // ── 12. 同步主进程权威权限：permissions.cmds / denyCmds / full / deny ─
+    await test('同步主进程权威权限（命令）：permissions.cmds 词边界放行、denyCmds 强制危险审批、full 全免、deny 拒绝', async () => {
+      const { ws, ckptDir, memDir } = makeSubDirs('case12');
+      const executedCmds = [];
+      const mockShellJobs = {
+        async runCommand({ command }) {
+          executedCmds.push(command);
+          return { ok: true, status: 'completed', exitCode: 0, stdout: 'RAN:' + command, stderr: '', durationMs: 5 };
+        },
+        async disposeAll() {},
+      };
+
+      let currentPolicy = {
+        config: { permWrite: 'auto', permRun: 'confirm', allowPaths: [], denyCmds: ['npm publish'] },
+        permissions: { write: false, run: false, cmds: ['node'] },
+      };
+
+      const events = [];
+      let call = 0;
+      const mockAiService = {
+        getModelContextWindow,
+        async chatStream() {
+          call++;
+          if (call === 1) {
+            // 1) permissions.cmds 包含 'node' -> 'node -v' 免审批
+            return {
+              ok: true,
+              status: 'completed',
+              content: '',
+              toolCalls: [{ id: 'ac1', name: 'run_command', args: { command: 'node -v' } }],
+            };
+          }
+          if (call === 2) {
+            // 2) 词边界保护：'nodeevil -v' 不应匹配 'node' -> 必须触发审批
+            return {
+              ok: true,
+              status: 'completed',
+              content: '',
+              toolCalls: [{ id: 'ac2', name: 'run_command', args: { command: 'nodeevil -v' } }],
+            };
+          }
+          if (call === 3) {
+            // 3) 即使 permRun=auto 且 permissions.run=true，命中 denyCmds 仍强制危险审批
+            currentPolicy = {
+              config: { permWrite: 'auto', permRun: 'auto', allowPaths: [], denyCmds: ['npm publish'] },
+              permissions: { write: false, run: true, cmds: ['npm'] },
+            };
+            return {
+              ok: true,
+              status: 'completed',
+              content: '',
+              toolCalls: [{ id: 'ac3', name: 'run_command', args: { command: 'npm publish --access public' } }],
+            };
+          }
+          if (call === 4) {
+            // 4) permRun=full -> 完全跳过确认（包括黑名单与危险命令）
+            currentPolicy = {
+              config: { permWrite: 'auto', permRun: 'full', allowPaths: [], denyCmds: ['npm publish'] },
+              permissions: { write: false, run: false, cmds: [] },
+            };
+            return {
+              ok: true,
+              status: 'completed',
+              content: '',
+              toolCalls: [{ id: 'ac4', name: 'run_command', args: { command: 'npm publish --dry-run' } }],
+            };
+          }
+          if (call === 5) {
+            // 5) permRun=deny -> 直接拒绝
+            currentPolicy = {
+              config: { permWrite: 'auto', permRun: 'deny', allowPaths: [], denyCmds: [] },
+              permissions: { write: false, run: true, cmds: ['node'] },
+            };
+            return {
+              ok: true,
+              status: 'completed',
+              content: '',
+              toolCalls: [{ id: 'ac5', name: 'run_command', args: { command: 'node -e 1' } }],
+            };
+          }
+          return { ok: true, status: 'completed', content: '命令权威权限测试完成', toolCalls: [] };
+        },
+      };
+
+      const runtime = createStandardAgentRuntime({
+        aiService: mockAiService,
+        checkpointStore: createCheckpointStore({ baseDir: ckptDir }),
+        memoryStore: createMemoryStore({ baseDir: memDir }),
+        shellJobs: mockShellJobs,
+        readAuthorityPolicy: () => currentPolicy,
+        emitEvent: ev => events.push(ev),
+      });
+
+      runtime.startRun({
+        sessionId: 'sess-auth-cmd',
+        projectRoot: ws,
+        cfg: { model: 'gpt-4o', cmdPolicy: 'auto' },
+        prompt: '测试命令权威权限',
+      });
+
+      // ac1 应免审批，直接等到 ac2
+      const apr2 = await waitForEvent(events, e => e.type === 'approval_request' && e.callId === 'ac2');
+      assert.equal(apr2.danger, false);
+      assert.equal(events.some(e => e.type === 'approval_request' && e.callId === 'ac1'), false);
+      runtime.resolveApproval('sess-auth-cmd', apr2.approvalId, { approved: false });
+
+      // ac3 命中 denyCmds，在 auto + rememberedRun 下仍强制危险审批
+      const apr3 = await waitForEvent(events, e => e.type === 'approval_request' && e.callId === 'ac3');
+      assert.equal(apr3.danger, true);
+      runtime.resolveApproval('sess-auth-cmd', apr3.approvalId, { approved: false });
+
+      const finalState = await runtime.waitForRun('sess-auth-cmd');
+      assert.equal(finalState.status, 'done');
+      assert.deepEqual(executedCmds, ['node -v', 'npm publish --dry-run']);
+      assert.equal(events.some(e => e.type === 'approval_request' && e.callId === 'ac4'), false);
+      assert.equal(events.some(e => e.type === 'approval_request' && e.callId === 'ac5'), false);
+      const ac5End = events.find(e => e.type === 'tool_end' && e.callId === 'ac5');
+      assert.equal(ac5End.ok, false);
+      assert.equal(ac5End.denied, true);
+
+      await runtime.disposeAll();
+    });
   } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true });
   }

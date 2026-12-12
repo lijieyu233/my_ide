@@ -101,6 +101,7 @@ function createBridge({ ipcMain, WebContentsView, tools, ownerOf, windowFor, pol
     reviewAntigravityCliRules: (owner, before, after) => ui.open({ type: 'antigravity-cli-rules', owner, before, after }, new AbortController().signal),
     codexPermission: () => store.view('').config.codexPermission,
     antigravityPermission: () => store ? store.view('').config.antigravityPermission : antigravity.defaultMode,
+    view: root => { try { return store ? store.view(root || '') : null; } catch { return null; } },
     protect: target => { if (store && [path.resolve(store.file), fs.realpathSync(store.file)].some(file => path.relative(file, path.resolve(target)) === '')) throw Object.assign(Error('AI工具不能修改自身授权存储'), { code: 'AI_PERMISSION_DENIED' }); } };
 }
 module.exports = { createBridge };

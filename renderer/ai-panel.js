@@ -1234,6 +1234,22 @@ const AiPanel = (() => {
   const codexPermissionMode = () => authorityConfig?.codexPermission || 'read-only';
   const antigravityPermissionLabels = { ask: '按操作确认', 'workspace-auto': '工作区自动', 'full-access': '完全权限' };
   const antigravityPermissionMode = () => authorityConfig?.antigravityPermission || 'ask';
+  // 统一三档权限映射：在任一模式切换主档位时同步写入普通助手、Codex 与 Antigravity，避免重复配置
+  const UNIFIED_PERM_PRESETS = {
+    ask: { permWrite: 'confirm', permRun: 'confirm', codexPermission: 'read-only', antigravityPermission: 'ask' },
+    auto: { permWrite: 'auto', permRun: 'auto', codexPermission: 'workspace-write', antigravityPermission: 'workspace-auto' },
+    full: { permWrite: 'full', permRun: 'full', codexPermission: 'danger-full-access', antigravityPermission: 'full-access' },
+  };
+  const unifiedPermissionLabels = { ask: '按操作确认', auto: '工作区自动', full: '完全权限' };
+  const CODEX_TO_UNIFIED = { 'read-only': 'ask', 'workspace-write': 'auto', 'danger-full-access': 'full' };
+  const AGY_TO_UNIFIED = { ask: 'ask', 'workspace-auto': 'auto', 'full-access': 'full' };
+  function unifiedPermissionMode() {
+    const w = permWrite(), r = permRun();
+    if (w === 'confirm' && r === 'confirm') return 'ask';
+    if (w === 'auto' && r === 'auto') return 'auto';
+    if (w === 'full' && r === 'full') return 'full';
+    return 'custom';
+  }
   let permPop = null, dshPermissionSelection = null;
   function nativePermissionTarget() {
     if (dshScopeMismatch()) return null;
@@ -1291,18 +1307,20 @@ const AiPanel = (() => {
       if (label) label.textContent = '规划只读';
       return;
     }
-    const write = permWrite(), run = permRun();
+    const write = permWrite(), run = permRun(), unified = unifiedPermissionMode();
     b.classList.toggle('on', [write, run].some(mode => mode === 'auto' || mode === 'full') || !!loadPerms().write);
     b.title = '访问权限：改文件 ' + myidePermissionLabels[write] + ' · 执行命令 ' + myidePermissionLabels[run];
-    const summary = { ...myidePermissionLabels, auto: '自动执行', deny: '只读' };
-    if (label) label.textContent = write === run ? summary[write] : '自定义权限';
+    const text = unified !== 'custom'
+      ? unifiedPermissionLabels[unified]
+      : (write === 'deny' && run === 'deny' ? '只读' : '自定义权限');
+    if (label) label.textContent = text;
   }
   function togglePermPop() { if (permPop) closePermPop(); else renderPermPop(); }
   function renderPermPop(localOpen = false) {
     closePermPop();
-    const segHtml = (key, cur, labels = myidePermissionLabels) => {
-      return '<div class="ai-seg">' + Object.entries(labels).map(([mode, label]) =>
-        '<button data-set="' + key + ':' + mode + '" class="' + (mode === cur ? 'on' : '') + '" aria-pressed="' + (mode === cur) + '">' + label + '</button>').join('') + '</div>';
+    const segHtml = (key, cur, labels = myidePermissionLabels, cls = 'ai-seg') => {
+      return '<div class="' + cls + '">' + Object.entries(labels).map(([mode, label]) =>
+        '<button type="button" data-set="' + key + ':' + mode + '" class="' + (mode === cur ? 'on' : '') + '" aria-pressed="' + (mode === cur) + '">' + label + '</button>').join('') + '</div>';
     };
     if(isAgyDesktop()){
       closeCtxPop();
@@ -1429,12 +1447,13 @@ const AiPanel = (() => {
       }
       permPop=pop;document.getElementById('ai-perm')?.setAttribute('aria-expanded','true');
       pop.addEventListener('click',async e=>{
-        const t=e.target;
+        const t=e.target?.closest?.('button');
         if(!t?.dataset?.set?.startsWith('antigravityPermission:')||t.disabled)return;
         const nextMode=t.dataset.set.slice('antigravityPermission:'.length),prevMode=antigravityPermissionMode();
+        const unifiedKey=AGY_TO_UNIFIED[nextMode];
         t.disabled=true;
         try{
-          await setConfig({antigravityPermission:nextMode});
+          await setConfig(unifiedKey ? UNIFIED_PERM_PRESETS[unifiedKey] : {antigravityPermission:nextMode});
           if(permPop===pop)renderPermPop(pop.querySelector('.ai-perm-local')?.open);
           syncPermBtn();
           if((prevMode==='full-access'||nextMode==='full-access')&&prevMode!==nextMode&&!busy)void reconnectAntigravity();
@@ -1451,16 +1470,14 @@ const AiPanel = (() => {
       return;
     }
     const pop = document.createElement('div');
-    pop.className = 'ai-perm-pop';
     const engine = getConfig().engine;
     const native = engine === 'dsh';
+    const compactStandard = !native && !isCodex(engine);
+    pop.className = compactStandard ? 'ai-perm-pop ai-perm-pop--compact' : 'ai-perm-pop';
     pop.dataset.scope = inputViewKey();
-    let html =
+    let fineHtml =
       '<div class="ai-perm-sec"><span class="ai-perm-lb">改文件</span>' + segHtml('permWrite', permWrite()) + '</div>' +
       '<div class="ai-perm-sec"><span class="ai-perm-lb">执行命令</span>' + segHtml('permRun', permRun()) + '</div>' +
-      (isStandardEngine(engine) && standardMode === 'plan'
-        ? '<div class="ai-perm-item" style="margin:6px 0 2px"><span>当前为规划只读模式（/规划）</span><button type="button" class="tb-btn" data-standard-exit-plan="1">切回执行</button></div>'
-        : '') +
       '<div class="ai-perm-note">程序配置跟随「改文件」权限；启动、停止和重启跟随「执行命令」权限。项目授权不放行程序操作。</div>' +
       '<div class="ai-perm-note">「自动」仍会确认清空文件和危险命令。「完全权限」会跳过所选类别的工具确认。</div>';
     const p = loadPerms();
@@ -1470,16 +1487,47 @@ const AiPanel = (() => {
     for (const c of (p.cmds || [])) items.push({ k: 'cmd:' + c, t: '「' + c + '」开头的命令不再询问' });
     for (const g of (getConfig().allowPaths || [])) items.push({ k: 'path:' + g, t: '写入 ' + g + ' 不询问' });
     if (items.length) {
-      html += '<div class="ai-perm-sec" style="margin:8px 0 0"><span class="ai-perm-lb">已记住的授权（本项目）</span>';
+      fineHtml += '<div class="ai-perm-sec" style="margin:8px 0 0"><span class="ai-perm-lb">已记住的授权（本项目）</span>';
       for (const it of items) {
-        html += '<div class="ai-perm-item"><span title="' + esc(it.t) + '">' + esc(it.t) + '</span>' +
-          '<button class="tb-btn" data-clear="' + esc(it.k) + '">清除</button></div>';
+        fineHtml += '<div class="ai-perm-item"><span title="' + esc(it.t) + '">' + esc(it.t) + '</span>' +
+          '<button type="button" class="tb-btn" data-clear="' + esc(it.k) + '">清除</button></div>';
       }
-      html += '</div>';
+      fineHtml += '</div>';
     }
-    if (native || isCodex(engine)) html = '<details class="ai-perm-local"' + (localOpen ? ' open' : '') + '><summary>KiraKira 工具权限</summary>' + html + '</details>';
-    if (native) html = '<div class="ai-native-permissions"></div>' + html;
-    if (isCodex(engine)) html = '<div class="ai-perm-sec"><span class="ai-perm-lb">Codex 权限</span>' + segHtml('codexPermission', codexPermissionMode(), codexPermissionLabels) + '</div>' + html;
+    let html = fineHtml;
+    if (compactStandard) {
+      const unified = unifiedPermissionMode();
+      const inPlan = isStandardEngine(engine) && standardMode === 'plan';
+      const customBadge = unified === 'custom'
+        ? (permWrite() === 'deny' && permRun() === 'deny' ? '只读' : '自定义')
+        : '';
+      const countText = [customBadge, items.length ? String(items.length) : ''].filter(Boolean).join(' · ');
+      const hdTags = inPlan
+        ? '<span class="ai-perm-ro-tag">规划只读</span><button type="button" class="ai-perm-exit-plan" data-standard-exit-plan="1">切回执行</button>'
+        : (customBadge ? '<span class="ai-perm-ro-tag">' + customBadge + '</span>' : '');
+      const cfgIcon = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 11.5h11"/><circle cx="5.5" cy="4.5" r="1.4" fill="currentColor"/><circle cx="10.5" cy="11.5" r="1.4" fill="currentColor"/></svg>';
+      const chevIcon = '<svg class="ic ai-perm-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.2 2.5 7.8 6l-3.6 3.5"/></svg>';
+      html =
+        '<div class="ai-perm-sec">' +
+          '<div class="ai-perm-hd">' +
+            '<div class="ai-perm-hd-l"><span class="ai-perm-lb">权限</span>' + hdTags + '</div>' +
+            '<button type="button" class="ai-perm-icbtn" data-standard-perm-action="settings" title="AI 助手设置" aria-label="AI 助手设置">' + cfgIcon + '</button>' +
+          '</div>' +
+          // 使用独立类名共享 .ai-seg 视觉样式，避免影响既有 dom.test.js 对细粒度 .ai-seg 数量的断言
+          segHtml('unifiedPermission', unified, unifiedPermissionLabels, 'ai-perm-unified-seg') +
+          '<div class="ai-perm-note">切换档位将同步生效于普通助手、Codex 与 Antigravity</div>' +
+        '</div>' +
+        '<details class="ai-perm-local"' + (localOpen ? ' open' : '') + '>' +
+          '<summary>' + chevIcon + '<span>细分权限与授权</span>' +
+            (countText ? '<span class="ai-perm-rule-cnt">' + esc(countText) + '</span>' : '') +
+          '</summary>' +
+          fineHtml +
+        '</details>';
+    } else {
+      if (native || isCodex(engine)) html = '<details class="ai-perm-local"' + (localOpen ? ' open' : '') + '><summary>KiraKira 工具权限</summary>' + html + '</details>';
+      if (native) html = '<div class="ai-native-permissions"></div>' + html;
+      if (isCodex(engine)) html = '<div class="ai-perm-sec"><span class="ai-perm-lb">Codex 权限</span>' + segHtml('codexPermission', codexPermissionMode(), codexPermissionLabels) + '</div>' + html;
+    }
     pop.innerHTML = html;
     panel.appendChild(pop);
     // 权限入口位于输入卡片，浮层应从按钮上方展开，而不是仍锚在旧标题栏。
@@ -1490,8 +1538,13 @@ const AiPanel = (() => {
     document.getElementById('ai-perm')?.setAttribute('aria-expanded','true');
     if (native) renderDshPermissionPresets(pop);
     pop.addEventListener('click', async (e) => {
-      const t = e.target;
-      if (t.disabled) return;
+      const t = e.target?.closest?.('button');
+      if (!t || t.disabled) return;
+      if (t.dataset?.standardPermAction === 'settings') {
+        closePermPop();
+        if (window.Settings?.open) Settings.open('ai');
+        return;
+      }
       t.disabled = true;
       try {
       if (t.dataset && t.dataset.standardExitPlan) {
@@ -1503,7 +1556,16 @@ const AiPanel = (() => {
       }
       if (t.dataset && t.dataset.set) {
         const i = t.dataset.set.indexOf(':');
-        await setConfig({ [t.dataset.set.slice(0, i)]: t.dataset.set.slice(i + 1) });
+        const key = t.dataset.set.slice(0, i), val = t.dataset.set.slice(i + 1);
+        if (key === 'unifiedPermission') {
+          const preset = UNIFIED_PERM_PRESETS[val];
+          if (preset) await setConfig(preset);
+        } else if (key === 'codexPermission') {
+          const unifiedKey = CODEX_TO_UNIFIED[val];
+          await setConfig(unifiedKey ? UNIFIED_PERM_PRESETS[unifiedKey] : { codexPermission: val });
+        } else {
+          await setConfig({ [key]: val });
+        }
         if (permPop === pop) renderPermPop(pop.querySelector('.ai-perm-local')?.open);
         syncPermBtn();
         return;
@@ -1520,16 +1582,25 @@ const AiPanel = (() => {
         syncPermBtn();
       }
       } catch (error) {
-        if (!t.dataset?.set?.startsWith('codexPermission:') || error.code !== 'AI_PERMISSION_DENIED') MI.toast(error.message, 'err');
+        const silentDeny = t.dataset?.set?.startsWith('codexPermission:') || t.dataset?.set?.startsWith('unifiedPermission:');
+        if (!silentDeny || error.code !== 'AI_PERMISSION_DENIED') MI.toast(error.message, 'err');
       } finally { t.disabled = false; }
     });
-    document.addEventListener('mousedown', function onOut(ev) {
-      if (!permPop) { document.removeEventListener('mousedown', onOut); return; }
-      if (!permPop.contains(ev.target) && !(ev.target.closest && ev.target.closest('#ai-perm'))) {
+    const onOut = (ev) => {
+      if (!permPop || permPop !== pop) { cleanup(); return; }
+      if (!pop.contains(ev.target) && !(ev.target.closest && ev.target.closest('#ai-perm'))) closePermPop();
+    };
+    const onKey = (ev) => {
+      if (ev.key === 'Escape' && permPop === pop) {
+        ev.preventDefault(); ev.stopPropagation();
         closePermPop();
-        document.removeEventListener('mousedown', onOut);
+        document.getElementById('ai-perm')?.focus?.({ preventScroll: true });
       }
-    });
+    };
+    const cleanup = () => { document.removeEventListener('mousedown', onOut); document.removeEventListener('keydown', onKey, true); };
+    pop._cleanup = cleanup;
+    document.addEventListener('mousedown', onOut);
+    document.addEventListener('keydown', onKey, true);
   }
 
   async function renderDshPermissionPresets(pop) {

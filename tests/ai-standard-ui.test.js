@@ -86,7 +86,8 @@ function createPanelFixture(extraFiles = {}) {
   };
   w.Shortcuts = { cancelCapture() {}, onChanged: () => () => {} };
 
-  const policy = { permWrite: 'confirm', permRun: 'confirm', allowPaths: [], denyCmds: [] };
+  const policy = { permWrite: 'confirm', permRun: 'confirm', codexPermission: 'read-only', antigravityPermission: 'ask', allowPaths: [], denyCmds: [] };
+  state.permissionUpdates = [];
   w.myIDE = {
     fs: {
       readFile: async p => {
@@ -100,12 +101,13 @@ function createPanelFixture(extraFiles = {}) {
       remove: async () => ({ ok: true }),
     },
     ai: {
-      permissions: async () => ({ ok: true, config: { ...policy }, remembered: {} }),
+      permissions: async () => ({ ok: true, root: projectRoot, config: { ...policy }, permissions: {} }),
       updatePermissions: async (_root, cfg) => {
+        state.permissionUpdates.push({ ...cfg });
         Object.assign(policy, cfg);
-        return { ok: true, config: { ...policy }, remembered: {} };
+        return { ok: true, root: projectRoot, config: { ...policy }, permissions: {} };
       },
-      forgetPermission: async () => ({ ok: true, config: { ...policy }, remembered: {} }),
+      forgetPermission: async () => ({ ok: true, root: projectRoot, config: { ...policy }, permissions: {} }),
       clearSession: async () => ({ ok: true }),
       grantSession: async () => ({ ok: true }),
       onPermissionsChanged() {},
@@ -425,11 +427,12 @@ async function test(name, fn) {
     }
   });
 
-  await test('3. /规划 切换只读模式与 /压缩上下文 命令分发，且保持 .ai-perm-pop 分段按钮', async () => {
+  await test('3. /规划 切换只读模式、统一紧凑权限浮层与跨模式双向同步以及 /压缩上下文', async () => {
     const f = createPanelFixture();
     try {
       await f.w.AiPanel.setConfig({ baseUrl: 'https://api.example.com/v1', model: 'gpt-4o' });
       assert.equal(f.w.AiPanel.getStandardMode(), 'agent');
+      assert.equal(f.w.document.querySelector('#ai-perm .ai-perm-text').textContent, '按操作确认');
 
       const input = f.w.document.getElementById('ai-input');
       input.value = '/规划';
@@ -439,15 +442,56 @@ async function test(name, fn) {
       assert.equal(f.w.document.querySelector('#ai-perm .ai-perm-text').textContent, '规划只读');
       assert.match(input.placeholder, /规划模式（只读）/);
 
-      // 确认 .ai-perm-pop 仍使用 .ai-seg 分段按钮而非 <select>
+      // 验证普通模式 .ai-perm-pop 采用紧凑 3 档统一布局，细粒度改文件/执行命令收折在 .ai-perm-local
       f.w.document.getElementById('ai-perm').click();
-      const permPop = f.w.document.querySelector('.ai-perm-pop');
+      let permPop = f.w.document.querySelector('.ai-perm-pop');
       assert(permPop, '应打开权限气泡');
-      assert.equal(permPop.querySelectorAll('.ai-seg').length, 2, '应保留 2 组 .ai-seg 分段按钮');
+      assert(permPop.classList.contains('ai-perm-pop--compact'), '应使用 ai-perm-pop--compact 紧凑样式');
+      const unifiedBtns = [...permPop.querySelectorAll('[data-set^="unifiedPermission:"]')];
+      assert.deepEqual(unifiedBtns.map(b => b.textContent), ['按操作确认', '工作区自动', '完全权限']);
+      const localFold = permPop.querySelector('details.ai-perm-local');
+      assert(localFold, '细粒度权限应折叠在 .ai-perm-local');
+      assert.equal(localFold.open, false, '细粒度权限默认收起');
+      assert.equal(localFold.querySelectorAll('.ai-seg').length, 2, '折叠区内保留改文件 / 执行命令 2 组 .ai-seg');
       assert.equal(permPop.querySelectorAll('select').length, 0, '严禁把权限气泡改为 <select>');
+      assert.match(permPop.textContent, /规划只读/);
+
+      // 切回执行模式
       permPop.querySelector('[data-standard-exit-plan]').click();
       await tick();
       assert.equal(f.w.AiPanel.getStandardMode(), 'agent');
+      assert.equal(f.w.document.querySelector('#ai-perm .ai-perm-text').textContent, '按操作确认');
+
+      // 点击统一 3 档「工作区自动」：一次同步 permWrite / permRun / codexPermission / antigravityPermission
+      permPop = f.w.document.querySelector('.ai-perm-pop');
+      permPop.querySelector('[data-set="unifiedPermission:auto"]').click();
+      await until(() => f.w.document.querySelector('#ai-perm .ai-perm-text').textContent === '工作区自动');
+      assert.equal(f.state.permissionUpdates.length, 1);
+      assert.deepEqual(f.state.permissionUpdates[0], {
+        permWrite: 'auto',
+        permRun: 'auto',
+        codexPermission: 'workspace-write',
+        antigravityPermission: 'workspace-auto',
+      });
+
+      // 点击统一 3 档「完全权限」：同步所有 4 个权限字段
+      permPop = f.w.document.querySelector('.ai-perm-pop');
+      permPop.querySelector('[data-set="unifiedPermission:full"]').click();
+      await until(() => f.w.document.querySelector('#ai-perm .ai-perm-text').textContent === '完全权限');
+      assert.equal(f.state.permissionUpdates.length, 2);
+      assert.deepEqual(f.state.permissionUpdates[1], {
+        permWrite: 'full',
+        permRun: 'full',
+        codexPermission: 'danger-full-access',
+        antigravityPermission: 'full-access',
+      });
+
+      // 单独修改折叠区内的改文件档位为 deny：按钮文案变为「自定义权限」
+      permPop = f.w.document.querySelector('.ai-perm-pop');
+      permPop.querySelector('[data-set="permWrite:deny"]').click();
+      await until(() => f.w.document.querySelector('#ai-perm .ai-perm-text').textContent === '自定义权限');
+      assert.equal(f.state.permissionUpdates.length, 3);
+      assert.match(f.w.document.querySelector('.ai-perm-pop .ai-perm-local summary').textContent, /自定义/);
 
       // /压缩上下文 应触发 standard.compact 并更新会话消息
       input.value = '/压缩上下文';
@@ -479,6 +523,11 @@ async function test(name, fn) {
     const mcpServers = [
       { id: 'docs', name: 'Docs MCP', transport: 'http', url: 'http://127.0.0.1:9000/mcp', enabled: true },
     ];
+    const externalMcpServers = [
+      { id: 'agy-memory', name: 'Local Memory', transport: 'stdio', command: 'node', args: ['mem.js'], source: 'antigravity', readonly: true, enabled: true },
+      { id: 'proj-github', name: 'GitHub', transport: 'http', url: 'https://mcp.github.invalid', source: 'project', readonly: true, enabled: true },
+    ];
+    let disabledExternalIds = [];
     let memories = [
       { id: 'mem_1', title: '代码风格', content: '使用简体中文注释' },
     ];
@@ -507,17 +556,43 @@ async function test(name, fn) {
           models: async () => ({ ok: true, models: [{ id: 'claude-sonnet-4-5' }, { id: 'deepseek-reasoner' }] }),
           modelMeta: async cfg => ({ ok: true, model: cfg.model, protocol: cfg.protocol === 'anthropic' ? 'anthropic' : 'openai', contextWindow: 200000, supportsReasoning: true }),
           mcp: {
-            getConfig: async () => ({ ok: true, config: { servers: mcpServers.slice() } }),
-            saveConfig: async cfg => { mcpServers.splice(0, mcpServers.length, ...(cfg.servers || [])); ops.push({ op: 'mcpSave', cfg }); return { ok: true, config: cfg }; },
-            status: async () => ({ ok: true, servers: mcpServers.map(s => ({ ...s, status: 'connected', toolsCount: 3 })) }),
+            getConfig: async () => ({ ok: true, config: { servers: mcpServers.slice(), disabledExternalIds: disabledExternalIds.slice() } }),
+            saveConfig: async cfg => {
+              mcpServers.splice(0, mcpServers.length, ...(cfg.servers || []));
+              disabledExternalIds = Array.isArray(cfg.disabledExternalIds) ? cfg.disabledExternalIds.slice() : [];
+              ops.push({ op: 'mcpSave', cfg });
+              return { ok: true, config: { servers: mcpServers.slice(), disabledExternalIds: disabledExternalIds.slice() } };
+            },
+            status: async () => ({
+              ok: true,
+              servers: [
+                ...mcpServers.map(s => ({ ...s, status: 'connected', toolsCount: 3 })),
+                ...externalMcpServers.map(s => ({
+                  ...s,
+                  enabled: !disabledExternalIds.includes(s.id),
+                  status: disabledExternalIds.includes(s.id) ? 'disconnected' : 'connected',
+                  toolsCount: disabledExternalIds.includes(s.id) ? 0 : 5,
+                })),
+              ],
+            }),
             connect: async id => { ops.push({ op: 'mcpConnect', id }); return { ok: true }; },
             disconnect: async id => { ops.push({ op: 'mcpDisconnect', id }); return { ok: true }; },
           },
           skills: {
             list: async () => ({
               ok: true,
-              skills: [{ name: 'release-check', scope: 'project', description: '发布前检查流程', path: '.myide/skills/release-check/SKILL.md' }],
-              rules: { text: '规则', sources: [{ relPath: 'AGENTS.md' }] },
+              skills: [
+                { name: 'release-check', scope: 'project', source: 'project', description: '发布前检查流程', path: '.myide/skills/release-check/SKILL.md' },
+                { name: 'agent-browser', scope: 'global', source: 'agents', description: '浏览器自动化技能', path: 'C:/Users/demo/.agents/skills/agent-browser/SKILL.md' },
+                { name: 'plugin-dev', scope: 'global', source: 'antigravity', description: '插件开发指南', path: 'C:/Users/demo/.gemini/antigravity/builtin/skills/plugin/SKILL.md' },
+              ],
+              rules: {
+                text: '规则',
+                sources: [
+                  { relPath: 'AGENTS.md', scope: 'project', source: 'project' },
+                  { relPath: '~/.gemini/GEMINI.md', scope: 'global', source: 'antigravity' },
+                ],
+              },
             }),
           },
           memory: {
@@ -532,9 +607,39 @@ async function test(name, fn) {
     try {
       w.eval(settingsSource);
       w.Settings.open('ai');
-      await until(() => w.document.querySelectorAll('[data-mcp-id]').length === 1);
+      await until(() => w.document.querySelectorAll('[data-mcp-id]').length === 3);
       await until(() => w.document.getElementById('ai-std-skills-list').textContent.includes('release-check'));
       await until(() => w.document.querySelectorAll('[data-mem-id]').length === 1);
+
+      // 校验外部同步 MCP 条目展示来源徽章，不显示「删除」，支持「停用 / 启用」切换并写入 disabledExternalIds
+      const extRow = w.document.querySelector('[data-mcp-id="agy-memory"]');
+      assert(extRow, '应渲染外部同步 MCP 条目');
+      assert.match(extRow.textContent, /同步 · Antigravity/);
+      assert.equal(extRow.querySelector('[data-mcp-op="delete"]'), null, '外部同步 MCP 不得显示删除按钮');
+      const disableBtn = extRow.querySelector('[data-mcp-op="disable-external"]');
+      assert(disableBtn, '外部同步 MCP 应显示停用按钮');
+      disableBtn.click();
+      await until(() => disabledExternalIds.includes('agy-memory'));
+      await until(() => w.document.querySelector('[data-mcp-id="agy-memory"] [data-mcp-op="enable-external"]'));
+      assert.equal(mcpServers.length, 1, '停用外部 MCP 不得误改本地 servers 列表');
+
+      // 重新启用外部同步 MCP
+      w.document.querySelector('[data-mcp-id="agy-memory"] [data-mcp-op="enable-external"]').click();
+      await until(() => !disabledExternalIds.includes('agy-memory'));
+      await until(() => w.document.querySelector('[data-mcp-id="agy-memory"] [data-mcp-op="disable-external"]'));
+
+      // 项目 .mcp.json 来源徽章与本地删除按钮均正常
+      const projRow = w.document.querySelector('[data-mcp-id="proj-github"]');
+      assert.match(projRow.textContent, /项目 \.mcp\.json/);
+      const localRow = w.document.querySelector('[data-mcp-id="docs"]');
+      assert(localRow.querySelector('[data-mcp-op="delete"]'), '本地添加 MCP 保留删除按钮');
+
+      // 校验 Skills 与规则来源徽章展示
+      const skillsText = w.document.getElementById('ai-std-skills-list').textContent;
+      assert.match(skillsText, /Antigravity/);
+      assert.match(skillsText, /Agents/);
+      assert.match(skillsText, /项目/);
+      assert.match(skillsText, /~\/\.gemini\/GEMINI\.md/);
 
       // injectMyideRules 默认开启
       assert.equal(w.document.getElementById('ai-cfg-inject-rules').checked, true);

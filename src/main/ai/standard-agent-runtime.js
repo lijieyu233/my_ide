@@ -139,8 +139,35 @@ function normalizePolicy(raw, fallback = 'auto') {
   const v = String(raw || '').trim().toLowerCase();
   if (v === 'deny') return 'deny';
   if (v === 'ask' || v === 'confirm') return 'ask';
-  if (v === 'auto' || v === 'full') return 'auto';
+  if (v === 'full') return 'full';
+  if (v === 'auto') return 'auto';
   return fallback;
+}
+
+function matchAllowPathGlob(pattern, relPath) {
+  const p = String(pattern || '').replace(/\\/g, '/').replace(/^\.\//, '').trim();
+  if (!p) return false;
+  const escape = text => text.replace(/[\\^$.|?+()[\]{}]/g, '\\$&');
+  const rx = '^' + p.split('**').map(part => part.split('*').map(escape).join('[^/]*')).join('.*') + '$';
+  return new RegExp(rx).test(String(relPath || '').replace(/\\/g, '/').replace(/^\.\//, ''));
+}
+
+// 与 ai-tool-authority.js 保持一致：命令前缀按词边界匹配，避免记住 node 时误放行 nodeevil
+function matchCommandPrefix(command, allowedPrefix) {
+  const cmd = String(command || '').trim();
+  const pref = String(allowedPrefix || '').trim();
+  if (!cmd || !pref) return false;
+  return cmd === pref || (cmd.startsWith(pref) && /\s/.test(cmd[pref.length] || ''));
+}
+
+function isDeniedCommand(command, denyCmds) {
+  if (!Array.isArray(denyCmds) || !denyCmds.length) return false;
+  const lower = String(command || '').trim().toLowerCase();
+  if (!lower) return false;
+  return denyCmds.some(item => {
+    const p = String(item || '').trim().toLowerCase();
+    return Boolean(p) && lower.startsWith(p);
+  });
 }
 
 function normalizeMode(raw) {
@@ -336,7 +363,8 @@ function assembleSystemPrompt({ projectRoot, mode, cfg, skills, rules, memoryTex
       '当任务与以下技能高度相关时，请先调用 `read_file` 按需读取对应 `SKILL.md` 全文并遵循其流程：',
     ];
     for (const s of skills) {
-      skillLines.push(`- **${s.name}**（${s.scope === 'project' ? '项目级' : '全局'}）：${s.description || '无描述'}［路径：\`${s.path}\`］`);
+      const tag = `${s.scope === 'project' ? '项目级' : '全局'}${s.synced && s.source ? `/${s.source}` : ''}`;
+      skillLines.push(`- **${s.name}**（${tag}）：${s.description || '无描述'}［路径：\`${s.path}\`］`);
     }
     sections.push(skillLines.join('\n'));
   }
@@ -388,10 +416,57 @@ function createStandardAgentRuntime(deps = {}) {
   const skillsModule = deps.skillsModule || defaultSkillsMemory;
   const emitEventCb = typeof deps.emitEvent === 'function' ? deps.emitEvent : () => {};
   const dispatchRendererTool = typeof deps.dispatchRendererTool === 'function' ? deps.dispatchRendererTool : null;
+  const readAuthorityPolicy = typeof deps.readAuthorityPolicy === 'function' ? deps.readAuthorityPolicy : null;
   const fetcher = deps.fetcher;
 
   // sessionId -> runState
   const runs = new Map();
+
+  // 合并主进程权威权限存储（若挂载）与本次 run.cfg，保证策略口径单一权威
+  function resolveEffectivePolicy(run) {
+    let auth = null;
+    if (readAuthorityPolicy) {
+      try {
+        auth = readAuthorityPolicy(run.projectRoot || '');
+      } catch {
+        auth = null;
+      }
+    }
+    const authCfg = auth && auth.config && typeof auth.config === 'object' ? auth.config : null;
+    const authPerms = auth && auth.permissions && typeof auth.permissions === 'object' ? auth.permissions : null;
+
+    const rawWrite = authCfg?.permWrite ?? authCfg?.write ?? run.cfg?.permWrite ?? run.cfg?.filePolicy;
+    const rawRun = authCfg?.permRun ?? authCfg?.run ?? run.cfg?.permRun ?? run.cfg?.cmdPolicy;
+
+    const writeMode = normalizePolicy(rawWrite, 'auto');
+    const runMode = normalizePolicy(rawRun, 'ask');
+
+    const allowPaths = Array.isArray(authCfg?.allowPaths)
+      ? authCfg.allowPaths
+      : (Array.isArray(run.cfg?.allowPaths) ? run.cfg.allowPaths : []);
+    const denyCmds = Array.isArray(authCfg?.denyCmds)
+      ? authCfg.denyCmds
+      : (Array.isArray(authCfg?.denyCommands)
+        ? authCfg.denyCommands
+        : (Array.isArray(run.cfg?.denyCmds) ? run.cfg.denyCmds : []));
+
+    const rememberedWrite = Boolean(authPerms?.write);
+    const rememberedRun = Boolean(authPerms?.run);
+    const allowedCmds = Array.isArray(authPerms?.cmds)
+      ? authPerms.cmds
+      : (Array.isArray(authPerms?.commands) ? authPerms.commands : []);
+
+    return {
+      writeMode,
+      runMode,
+      allowPaths,
+      denyCmds,
+      rememberedWrite,
+      rememberedRun,
+      allowedCmds,
+      yolo: Boolean(run.cfg?.yolo),
+    };
+  }
 
   function emit(event) {
     try {
@@ -876,7 +951,7 @@ function createStandardAgentRuntime(deps = {}) {
     };
   }
 
-  async function checkWritePermission(run, { callId, toolName, relPath, absPath, summary, detail }) {
+  async function checkWritePermission(run, { callId, toolName, relPath, absPath, summary, detail, wipe = false }) {
     if (run.mode === 'ask' || run.mode === 'plan') {
       return {
         allowed: false,
@@ -884,19 +959,31 @@ function createStandardAgentRuntime(deps = {}) {
         text: `当前处于 ${run.mode === 'plan' ? '规划（Plan）' : '问答（Ask）'} 只读模式，禁止执行 ${toolName} 写入文件 ${relPath}。`,
       };
     }
-    const filePolicy = normalizePolicy(run.cfg?.filePolicy, 'auto');
-    const yolo = Boolean(run.cfg?.yolo);
-    if (filePolicy === 'deny') {
-      return { allowed: false, denied: true, text: `当前权限策略禁止 AI 修改文件（filePolicy=deny），已拒绝写入 ${relPath}。` };
+    const pol = resolveEffectivePolicy(run);
+    if (pol.writeMode === 'deny') {
+      return { allowed: false, denied: true, text: `当前权限策略禁止 AI 修改文件（permWrite=deny），已拒绝写入 ${relPath}。` };
     }
-    if (filePolicy === 'ask' && !yolo && !run.sessionApprovedWrite) {
+    if (pol.writeMode === 'full') {
+      return { allowed: true };
+    }
+
+    const pathAllowed = pol.allowPaths.some(g => matchAllowPathGlob(g, relPath));
+    const autoAllowed = !wipe && (
+      pol.writeMode === 'auto'
+      || pol.rememberedWrite
+      || pol.yolo
+      || run.sessionApprovedWrite
+      || pathAllowed
+    );
+
+    if (!autoAllowed) {
       const decision = await requestApproval(run, {
         callId,
         kind: 'write',
         toolName,
-        summary,
-        detail,
-        danger: false,
+        summary: wipe ? `[清空文件] ${summary}` : summary,
+        detail: wipe ? { ...detail, wipe: true } : detail,
+        danger: Boolean(wipe),
       });
       if (!decision.approved) {
         return {
@@ -964,6 +1051,7 @@ function createStandardAgentRuntime(deps = {}) {
     }
 
     const afterText = args.content;
+    const wipe = existed && beforeText.trim() !== '' && afterText.trim() === '';
     const perm = await checkWritePermission(run, {
       callId,
       toolName: 'write_file',
@@ -971,6 +1059,7 @@ function createStandardAgentRuntime(deps = {}) {
       absPath,
       summary: `${existed ? '覆写' : '新建'}文件 ${relPath}`,
       detail: { relPath, absPath, existed, bytes: Buffer.byteLength(afterText, 'utf8') },
+      wipe,
     });
     if (!perm.allowed) return { ok: false, denied: perm.denied, text: perm.text };
 
@@ -1053,6 +1142,7 @@ function createStandardAgentRuntime(deps = {}) {
       totalReplacements += count;
     }
 
+    const wipe = beforeText.trim() !== '' && workingText.trim() === '';
     const perm = await checkWritePermission(run, {
       callId,
       toolName: 'replace_edit',
@@ -1060,6 +1150,7 @@ function createStandardAgentRuntime(deps = {}) {
       absPath,
       summary: `局部修改文件 ${relPath}（${editList.length} 项替换）`,
       detail: { relPath, absPath, editCount: editList.length, totalReplacements },
+      wipe,
     });
     if (!perm.allowed) return { ok: false, denied: perm.denied, text: perm.text };
 
@@ -1090,31 +1181,48 @@ function createStandardAgentRuntime(deps = {}) {
     }
 
     const { absPath: workdir, relPath } = resolveProjectPath(run.projectRoot, args?.cwd || '.', { allowRoot: true });
-    const cmdPolicy = normalizePolicy(run.cfg?.cmdPolicy, 'ask');
-    const yolo = Boolean(run.cfg?.yolo);
-    const danger = isDangerousCommand(command);
+    const pol = resolveEffectivePolicy(run);
 
-    if (cmdPolicy === 'deny') {
-      return { ok: false, denied: true, text: '当前权限策略禁止 AI 执行命令（cmdPolicy=deny）。' };
+    if (pol.runMode === 'deny') {
+      return { ok: false, denied: true, text: '当前权限策略禁止 AI 执行命令（permRun=deny）。' };
     }
 
-    // 高危破坏命令即使在 auto 下也必须强制审批
-    const needApproval = danger || (cmdPolicy === 'ask' && !yolo && !run.sessionApprovedCmd);
-    if (needApproval) {
-      const decision = await requestApproval(run, {
-        callId,
-        kind: 'command',
-        toolName: 'run_command',
-        summary: `${danger ? '[高危命令] ' : ''}执行命令: ${command.slice(0, 120)}`,
-        detail: { command, cwd: workdir, relCwd: relPath || '.', background: Boolean(args?.background), danger },
-        danger,
-      });
-      if (!decision.approved) {
-        return {
-          ok: false,
-          denied: true,
-          text: `用户拒绝执行命令: ${command}` + (decision.reason ? `（原因：${decision.reason}）` : ''),
-        };
+    if (pol.runMode !== 'full') {
+      const deniedByBlacklist = isDeniedCommand(command, pol.denyCmds);
+      const danger = isDangerousCommand(command) || deniedByBlacklist;
+      const cmdPrefixAllowed = pol.allowedCmds.some(p => matchCommandPrefix(command, p));
+      const autoAllowed = !danger && (
+        pol.runMode === 'auto'
+        || pol.rememberedRun
+        || pol.yolo
+        || run.sessionApprovedCmd
+        || cmdPrefixAllowed
+      );
+
+      // 高危破坏命令与黑名单命令即使在 auto / 已记住放行下也必须强制危险审批
+      if (!autoAllowed) {
+        const decision = await requestApproval(run, {
+          callId,
+          kind: 'command',
+          toolName: 'run_command',
+          summary: `${danger ? '[高危命令] ' : ''}执行命令: ${command.slice(0, 120)}`,
+          detail: {
+            command,
+            cwd: workdir,
+            relCwd: relPath || '.',
+            background: Boolean(args?.background),
+            danger,
+            ...(deniedByBlacklist ? { deniedByBlacklist: true } : {}),
+          },
+          danger,
+        });
+        if (!decision.approved) {
+          return {
+            ok: false,
+            denied: true,
+            text: `用户拒绝执行命令: ${command}` + (decision.reason ? `（原因：${decision.reason}）` : ''),
+          };
+        }
       }
     }
 
@@ -1301,13 +1409,13 @@ function createStandardAgentRuntime(deps = {}) {
       const serverId = rawDomain.slice(4).trim();
       if (!serverId) return { ok: false, text: '请提供具体的 MCP 服务名，例如 mcp:github' };
       run.activeToolkits.add('mcp:' + serverId.toLowerCase());
-      const statuses = mcpManager ? mcpManager.getStatus() : [];
+      const statuses = mcpManager ? mcpManager.getStatus(run.projectRoot || undefined) : [];
       const target = statuses.find(s => s.id === serverId || s.id.toLowerCase() === serverId.toLowerCase());
       if (!target) {
         return { ok: false, text: `未找到名为 "${serverId}" 的 MCP 服务器配置。` };
       }
       if (target.status !== 'connected') {
-        const conn = await mcpManager.connectServer(target.id);
+        const conn = await mcpManager.connectServer(target.id, run.projectRoot || undefined);
         if (!conn.ok) {
           return { ok: false, text: `连接 MCP 服务器 ${target.id} 失败: ${conn.error || '未知错误'}` };
         }
@@ -1538,12 +1646,11 @@ function createStandardAgentRuntime(deps = {}) {
     if (run.mode === 'ask' || run.mode === 'plan') {
       return { ok: false, denied: true, text: `当前处于只读模式，禁止调用外部 MCP 工具 ${name}。` };
     }
-    const cmdPolicy = normalizePolicy(run.cfg?.cmdPolicy, 'ask');
-    const yolo = Boolean(run.cfg?.yolo);
-    if (cmdPolicy === 'deny') {
-      return { ok: false, denied: true, text: `当前权限策略禁止调用外部 MCP 工具 ${name}（cmdPolicy=deny）。` };
+    const pol = resolveEffectivePolicy(run);
+    if (pol.runMode === 'deny') {
+      return { ok: false, denied: true, text: `当前权限策略禁止调用外部 MCP 工具 ${name}（permRun=deny）。` };
     }
-    if (cmdPolicy === 'ask' && !yolo && !run.sessionApprovedCmd) {
+    if (pol.runMode === 'ask' && !pol.rememberedRun && !pol.yolo && !run.sessionApprovedCmd) {
       const decision = await requestApproval(run, {
         callId,
         kind: 'mcp',
@@ -1569,12 +1676,11 @@ function createStandardAgentRuntime(deps = {}) {
       return { ok: false, denied: true, text: `当前处于只读模式，禁止调用有副作用的工作台工具 ${name}。` };
     }
     if (!readOnly) {
-      const cmdPolicy = normalizePolicy(run.cfg?.cmdPolicy, 'ask');
-      const yolo = Boolean(run.cfg?.yolo);
-      if (cmdPolicy === 'deny') {
+      const pol = resolveEffectivePolicy(run);
+      if (pol.runMode === 'deny') {
         return { ok: false, denied: true, text: `当前权限策略禁止执行工作台操作 ${name}。` };
       }
-      if (cmdPolicy === 'ask' && !yolo && !run.sessionApprovedCmd) {
+      if (pol.runMode === 'ask' && !pol.rememberedRun && !pol.yolo && !run.sessionApprovedCmd) {
         const decision = await requestApproval(run, {
           callId,
           kind: 'workbench',
@@ -2143,14 +2249,14 @@ function createStandardAgentRuntime(deps = {}) {
     const discoveredSkills = skillsModule.discoverSkills
       ? skillsModule.discoverSkills({ projectRoot: projectRoot || undefined })
       : [];
-    const rules = (projectRoot && cfg.injectMyideRules !== false && skillsModule.loadProjectRules)
-      ? skillsModule.loadProjectRules(projectRoot)
+    const rules = (cfg.injectMyideRules !== false && skillsModule.loadProjectRules)
+      ? skillsModule.loadProjectRules(projectRoot || '')
       : { text: '', sources: [], truncated: false };
     const memoryText = (projectRoot && memoryStore && typeof memoryStore.formatForPrompt === 'function')
       ? memoryStore.formatForPrompt(projectRoot)
       : '';
     const mcpServers = (mcpManager && typeof mcpManager.getStatus === 'function')
-      ? mcpManager.getStatus().map(s => ({
+      ? mcpManager.getStatus(projectRoot || undefined).map(s => ({
         id: s.id,
         name: s.name,
         connected: s.status === 'connected',

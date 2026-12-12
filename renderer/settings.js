@@ -1533,6 +1533,7 @@ const Settings = (() => {
           <details class="set-fold" id="ai-std-mcp-fold">
             <summary>${CHEV_SVG} MCP 服务器 <span class="set-fold-meta" id="ai-std-mcp-meta">外部工具扩展</span></summary>
             <div class="set-fold-body">
+              <div class="set-note" style="margin:0 0 8px">自动同步 Antigravity / Claude / Codex / 项目 .mcp.json 中的 MCP，也可在此追加本地服务。</div>
               <div id="ai-std-mcp-list"></div>
               <div class="ai-std-subform">
                 <div class="set-grid-2" style="margin-bottom:8px">
@@ -1572,10 +1573,9 @@ const Settings = (() => {
           <details class="set-fold" id="ai-std-skills-fold">
             <summary>${CHEV_SVG} 项目 Skills 与规则 <span class="set-fold-meta" id="ai-std-skills-meta">按需加载</span></summary>
             <div class="set-fold-body">
-              <div class="set-button-row" style="margin:0 0 8px">
-                <span class="set-note" style="margin:0">自动扫描当前项目与全局目录下的 SKILL.md 与项目规则文件。</span>
-                <span class="spacer"></span>
-                <button type="button" class="tb-btn set-ghost-btn set-btn-sm" id="ai-std-skills-refresh">刷新</button>
+              <div class="set-button-row" style="margin:0 0 8px;flex-wrap:nowrap;align-items:center">
+                <span class="set-note" style="margin:0;flex:1;min-width:0">自动同步本机已安装的 Skills（Antigravity / Agents / Claude / Codex）与项目/全局规则，无需重复配置。</span>
+                <button type="button" class="tb-btn set-ghost-btn set-btn-sm" id="ai-std-skills-refresh" style="flex:none">刷新</button>
               </div>
               <div id="ai-std-skills-list"></div>
             </div>
@@ -1613,7 +1613,7 @@ const Settings = (() => {
       <div id="ai-cfg-perms-wrap" class="set-group">
         <div class="set-group-head">
           <h3 class="set-group-title">KiraKira 工具权限</h3>
-          <span class="set-group-note">与输入框下方权限菜单同步</span>
+          <span class="set-group-note">与快捷权限浮层统一档位联动（同步生效于普通助手、Codex 与 Antigravity）</span>
         </div>
         <div class="set-card">
           <div class="set-item">
@@ -1830,6 +1830,26 @@ const Settings = (() => {
     mcpTransportSel?.addEventListener('change', syncMcpForm);
     syncMcpForm();
 
+    const MCP_SOURCE_LABELS = {
+      antigravity: '同步 · Antigravity',
+      claude: '同步 · Claude',
+      codex: '同步 · Codex',
+      project: '项目 .mcp.json',
+      'project-mcp': '项目 .mcp.json',
+      cursor: '同步 · Cursor',
+    };
+    const isExternalMcp = (item) => {
+      if (!item) return false;
+      if (item.readonly === true) return true;
+      const src = String(item.source || '').trim().toLowerCase();
+      return !!src && !['local', 'kirakira', 'user', 'myide'].includes(src);
+    };
+    const mcpSourceLabel = (item) => {
+      const src = String(item?.source || '').trim().toLowerCase();
+      if (!src || ['local', 'kirakira', 'user', 'myide'].includes(src)) return item?.readonly ? '同步 · 外部' : '';
+      return MCP_SOURCE_LABELS[src] || ('同步 · ' + String(item.source));
+    };
+
     const renderMcpList = async () => {
       const box = document.getElementById('ai-std-mcp-list');
       const meta = document.getElementById('ai-std-mcp-meta');
@@ -1843,32 +1863,51 @@ const Settings = (() => {
         if (!box.isConnected) return;
         const servers = Array.isArray(stRes?.servers) ? stRes.servers : [];
         const configured = Array.isArray(cfgRes?.config?.servers) ? cfgRes.config.servers : [];
+        const disabledExternalIds = Array.isArray(cfgRes?.config?.disabledExternalIds) ? cfgRes.config.disabledExternalIds : [];
         const connectedCount = servers.filter(s => s.status === 'connected').length;
-        if (meta) meta.textContent = servers.length ? `${connectedCount}/${servers.length} 已连接` : '未配置';
+        const syncedCount = servers.filter(s => isExternalMcp(s)).length;
+        if (meta) {
+          if (!servers.length) meta.textContent = '未配置';
+          else meta.textContent = syncedCount
+            ? `${connectedCount}/${servers.length} 已连接 · ${syncedCount} 项同步`
+            : `${connectedCount}/${servers.length} 已连接`;
+        }
         if (!servers.length) {
-          box.innerHTML = '<div class="set-note" style="margin:0 0 8px">尚未配置 MCP 服务器。</div>';
+          box.innerHTML = '<div class="set-note" style="margin:0 0 8px">尚未配置或同步到 MCP 服务器。</div>';
           return;
         }
         box.innerHTML = servers.map(s => {
           const online = s.status === 'connected';
-          const badge = esc((s.transport || 'stdio').toUpperCase());
           const cfgItem = configured.find(x => x.id === s.id);
-          const endpoint = cfgItem?.transport === 'http'
-            ? (cfgItem.url || '')
-            : [cfgItem?.command, ...(cfgItem?.args || [])].filter(Boolean).join(' ');
-          const subDetail = online
-            ? `${s.toolsCount || 0} 个可用工具`
-            : (s.error ? String(s.error).slice(0, 60) : (endpoint || '等待连接'));
-          return `<div class="ai-std-ext-row" data-mcp-id="${esc(s.id)}">
-            <span class="set-dot${online ? '' : ' muted'}" aria-hidden="true"></span>
+          const external = isExternalMcp(s) || isExternalMcp(cfgItem);
+          const enabled = external ? (s.enabled !== false && !disabledExternalIds.includes(s.id)) : (s.enabled !== false);
+          const badge = esc((s.transport || cfgItem?.transport || 'stdio').toUpperCase());
+          const srcLabel = mcpSourceLabel(s) || mcpSourceLabel(cfgItem);
+          const srcTag = srcLabel ? `<span class="ai-std-ext-tag is-sync" title="${esc(s.sourcePath || cfgItem?.sourcePath || srcLabel)}">${esc(srcLabel)}</span>` : '';
+          const transportType = s.transport || cfgItem?.transport || 'stdio';
+          const endpoint = transportType === 'http'
+            ? (s.url || cfgItem?.url || '')
+            : [s.command || cfgItem?.command, ...((s.args || cfgItem?.args) || [])].filter(Boolean).join(' ');
+          const statusPrefix = !enabled ? '已停用' : (online ? '已连接' : '未连接');
+          const subDetail = !enabled
+            ? (endpoint || '已停用，不会自动连接')
+            : (online
+              ? `${s.toolsCount || 0} 个可用工具`
+              : ((s.error || s.lastError) ? String(s.error || s.lastError).slice(0, 60) : (endpoint || '等待连接')));
+          const opsHtml = external
+            ? (enabled
+              ? `<button type="button" class="tb-btn set-btn-sm" data-mcp-op="${online ? 'disconnect' : 'connect'}">${online ? '断开' : '连接'}</button>
+                 <button type="button" class="tb-btn set-ghost-btn set-btn-sm" data-mcp-op="disable-external">停用</button>`
+              : `<button type="button" class="tb-btn set-btn-sm" data-mcp-op="enable-external">启用</button>`)
+            : `<button type="button" class="tb-btn set-btn-sm" data-mcp-op="${online ? 'disconnect' : 'connect'}">${online ? '断开' : '连接'}</button>
+               <button type="button" class="tb-btn set-ghost-btn set-danger-btn set-btn-sm" data-mcp-op="delete">删除</button>`;
+          return `<div class="ai-std-ext-row${enabled ? '' : ' is-disabled'}" data-mcp-id="${esc(s.id)}" data-mcp-external="${external ? '1' : '0'}">
+            <span class="set-dot${online && enabled ? '' : ' muted'}" aria-hidden="true"></span>
             <div class="ai-std-ext-copy">
-              <div class="ai-std-ext-title">${esc(s.name || s.id)} <span class="ai-std-ext-tag">${badge}</span></div>
-              <div class="ai-std-ext-sub">${online ? '已连接' : '未连接'} · ${esc(subDetail)}</div>
+              <div class="ai-std-ext-title">${esc(s.name || s.id)} <span class="ai-std-ext-tag">${badge}</span>${srcTag}</div>
+              <div class="ai-std-ext-sub">${statusPrefix} · ${esc(subDetail)}</div>
             </div>
-            <div class="ai-std-ext-ops">
-              <button type="button" class="tb-btn set-btn-sm" data-mcp-op="${online ? 'disconnect' : 'connect'}">${online ? '断开' : '连接'}</button>
-              <button type="button" class="tb-btn set-ghost-btn set-danger-btn set-btn-sm" data-mcp-op="delete">删除</button>
-            </div>
+            <div class="ai-std-ext-ops">${opsHtml}</div>
           </div>`;
         }).join('');
         box.querySelectorAll('[data-mcp-op]').forEach(btn => {
@@ -1883,10 +1922,24 @@ const Settings = (() => {
                 if (r?.ok === false) MI.toast('连接 MCP 失败：' + (r.error || '未知错误'), 'err');
               } else if (op === 'disconnect') {
                 await stdApi.mcp.disconnect(id);
+              } else if (op === 'disable-external') {
+                await stdApi.mcp.disconnect(id).catch(() => {});
+                const localServers = configured.filter(x => !isExternalMcp(x));
+                const nextDisabled = [...new Set([...disabledExternalIds, id])];
+                const r = await stdApi.mcp.saveConfig({ servers: localServers, disabledExternalIds: nextDisabled });
+                if (r?.ok === false) MI.toast('停用外部 MCP 失败：' + (r.error || '未知错误'), 'err');
+              } else if (op === 'enable-external') {
+                const localServers = configured.filter(x => !isExternalMcp(x));
+                const nextDisabled = disabledExternalIds.filter(x => x !== id);
+                const r = await stdApi.mcp.saveConfig({ servers: localServers, disabledExternalIds: nextDisabled });
+                if (r?.ok === false) MI.toast('启用外部 MCP 失败：' + (r.error || '未知错误'), 'err');
               } else if (op === 'delete') {
                 await stdApi.mcp.disconnect(id).catch(() => {});
-                const nextServers = configured.filter(x => x.id !== id);
-                const r = await stdApi.mcp.saveConfig({ servers: nextServers });
+                const nextServers = configured.filter(x => !isExternalMcp(x) && x.id !== id);
+                const payload = disabledExternalIds.length
+                  ? { servers: nextServers, disabledExternalIds }
+                  : { servers: nextServers };
+                const r = await stdApi.mcp.saveConfig(payload);
                 if (r?.ok === false) MI.toast('删除 MCP 失败：' + (r.error || '未知错误'), 'err');
               }
               await renderMcpList();
@@ -1920,8 +1973,12 @@ const Settings = (() => {
       btn.disabled = true;
       try {
         const cur = await stdApi.mcp.getConfig();
-        const existing = Array.isArray(cur?.config?.servers) ? cur.config.servers.filter(s => s.id !== slug) : [];
-        const saved = await stdApi.mcp.saveConfig({ servers: [...existing, newSrv] });
+        const curDisabled = Array.isArray(cur?.config?.disabledExternalIds) ? cur.config.disabledExternalIds : [];
+        const existing = Array.isArray(cur?.config?.servers) ? cur.config.servers.filter(s => !isExternalMcp(s) && s.id !== slug) : [];
+        const payload = curDisabled.length
+          ? { servers: [...existing, newSrv], disabledExternalIds: curDisabled }
+          : { servers: [...existing, newSrv] };
+        const saved = await stdApi.mcp.saveConfig(payload);
         if (saved?.ok === false) throw Error(saved.error || '保存 MCP 配置失败');
         document.getElementById('ai-std-mcp-name').value = '';
         document.getElementById('ai-std-mcp-cmd').value = '';
@@ -1935,6 +1992,28 @@ const Settings = (() => {
       }
     });
 
+    const SKILL_SOURCE_LABELS = {
+      antigravity: 'Antigravity',
+      'antigravity-builtin': 'Antigravity',
+      agents: 'Agents',
+      claude: 'Claude',
+      codex: 'Codex',
+      'project-agents': '项目 · Agents',
+      'project-claude': '项目 · Claude',
+      'project-gemini': '项目 · Gemini',
+      project: '项目',
+      global: '全局',
+      myide: '全局',
+      kirakira: '全局',
+    };
+    const skillSourceInfo = (item) => {
+      const raw = String(item?.source || '').trim().toLowerCase();
+      if (raw) {
+        const synced = !['project', 'global', 'local', 'myide', 'kirakira'].includes(raw);
+        return { label: SKILL_SOURCE_LABELS[raw] || String(item.source), synced };
+      }
+      return { label: item?.scope === 'project' ? '项目' : '全局', synced: false };
+    };
     const renderSkillsList = async () => {
       const box = document.getElementById('ai-std-skills-list');
       const meta = document.getElementById('ai-std-skills-meta');
@@ -1952,19 +2031,28 @@ const Settings = (() => {
         if (meta) meta.textContent = `${skills.length} 个 Skill · ${ruleSources.length} 条规则`;
         let out = '';
         if (ruleSources.length) {
-          out += '<div class="ai-std-ext-sec">已命中的项目规则</div>';
-          out += ruleSources.map(src => `<div class="ai-std-ext-row"><span class="set-dot" aria-hidden="true"></span><div class="ai-std-ext-copy"><div class="ai-std-ext-title">${esc(src.relPath || src.path || String(src))}</div></div></div>`).join('');
+          out += '<div class="ai-std-ext-sec">已命中的项目与全局规则</div>';
+          out += ruleSources.map(src => {
+            const label = typeof src === 'string' ? src : (src.relPath || src.path || String(src));
+            const hasMeta = typeof src === 'object' && src && (src.source || src.scope);
+            const info = hasMeta ? skillSourceInfo(src) : null;
+            const tagHtml = info ? ` <span class="ai-std-ext-tag${info.synced ? ' is-sync' : ''}">${esc(info.label)}</span>` : '';
+            return `<div class="ai-std-ext-row"><span class="set-dot" aria-hidden="true"></span><div class="ai-std-ext-copy"><div class="ai-std-ext-title">${esc(label)}${tagHtml}</div></div></div>`;
+          }).join('');
         }
         out += '<div class="ai-std-ext-sec">已发现的 Skills</div>';
         if (!skills.length) {
-          out += '<div class="set-note" style="margin:4px 0 0">未在项目或全局目录发现 SKILL.md 文件。</div>';
+          out += '<div class="set-note" style="margin:4px 0 0">未在项目或本机同步目录发现 SKILL.md 文件。</div>';
         } else {
-          out += skills.map(s => `<div class="ai-std-ext-row">
+          out += skills.map(s => {
+            const info = skillSourceInfo(s);
+            return `<div class="ai-std-ext-row" data-skill-name="${esc(s.name)}" data-skill-source="${esc(s.source || s.scope || '')}">
             <div class="ai-std-ext-copy">
-              <div class="ai-std-ext-title">${esc(s.name)} <span class="ai-std-ext-tag">${s.scope === 'project' ? '项目' : '全局'}</span></div>
+              <div class="ai-std-ext-title">${esc(s.name)} <span class="ai-std-ext-tag${info.synced ? ' is-sync' : ''}">${esc(info.label)}</span></div>
               <div class="ai-std-ext-sub" title="${esc(s.path || '')}">${esc(s.description || s.path || '无描述')}</div>
             </div>
-          </div>`).join('');
+          </div>`;
+          }).join('');
         }
         box.innerHTML = out;
       } catch (err) {

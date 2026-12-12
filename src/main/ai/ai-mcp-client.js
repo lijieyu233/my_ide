@@ -102,7 +102,394 @@ function validateConfig(cfg) {
     seen.add(normalized.id);
     return normalized;
   });
-  return { servers };
+  let disabledExternalIds = [];
+  if (cfg.disabledExternalIds !== undefined) {
+    if (!Array.isArray(cfg.disabledExternalIds)) {
+      throw new Error('MCP 配置的 disabledExternalIds 必须是字符串数组');
+    }
+    disabledExternalIds = [...new Set(
+      cfg.disabledExternalIds
+        .map((id) => String(id || '').trim())
+        .filter(Boolean)
+    )];
+  }
+  return { servers, disabledExternalIds };
+}
+
+function sanitizeExternalId(rawId) {
+  const trimmed = String(rawId || '').trim();
+  if (!trimmed) return '';
+  if (/^[A-Za-z0-9._-]+$/.test(trimmed)) return trimmed;
+  return trimmed.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^_+|_+$/g, '');
+}
+
+function cleanStringMap(obj) {
+  const out = {};
+  if (!isPlainObject(obj)) return out;
+  for (const [k, v] of Object.entries(obj)) {
+    out[String(k)] = v === undefined || v === null ? '' : String(v);
+  }
+  return out;
+}
+
+function normalizeExternalServer(rawId, rawDef, source, sourcePath, disabledSet) {
+  if (!isPlainObject(rawDef)) return null;
+  const id = sanitizeExternalId(rawId);
+  if (!id) return null;
+  const name = String(rawDef.name || rawId || id).trim() || id;
+  const rawDisabled = rawDef.disabled === true || rawDef.enabled === false;
+  const enabled = !rawDisabled && !disabledSet.has(id);
+
+  const rawUrl = rawDef.url || rawDef.serverUrl || rawDef.httpUrl;
+  if (rawUrl && typeof rawUrl === 'string' && rawUrl.trim()) {
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(rawUrl.trim());
+    } catch {
+      return null;
+    }
+    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+      return null;
+    }
+    const headers = cleanStringMap(rawDef.headers || rawDef.http_headers);
+    return {
+      id,
+      name,
+      transport: 'http',
+      url: parsedUrl.toString(),
+      headers,
+      enabled,
+      readonly: true,
+      synced: true,
+      source,
+      sourcePath,
+    };
+  }
+
+  const command = typeof rawDef.command === 'string' ? rawDef.command.trim() : '';
+  if (!command) return null;
+  const args = Array.isArray(rawDef.args) ? rawDef.args.map((a) => String(a)) : [];
+  const env = cleanStringMap(rawDef.env);
+  return {
+    id,
+    name,
+    transport: 'stdio',
+    command,
+    args,
+    env,
+    enabled,
+    readonly: true,
+    synced: true,
+    source,
+    sourcePath,
+  };
+}
+
+function stripTomlComment(line) {
+  let inSingle = false;
+  let inDouble = false;
+  let escaped = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (inDouble && ch === '\\') {
+      escaped = true;
+      continue;
+    }
+    if (!inSingle && ch === '"') {
+      inDouble = !inDouble;
+    } else if (!inDouble && ch === "'") {
+      inSingle = !inSingle;
+    } else if (!inSingle && !inDouble && ch === '#') {
+      return line.slice(0, i);
+    }
+  }
+  return line;
+}
+
+function parseTomlString(raw) {
+  const s = String(raw || '').trim();
+  if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
+    let out = '';
+    for (let i = 1; i < s.length - 1; i++) {
+      const ch = s[i];
+      if (ch === '\\' && i + 1 < s.length - 1) {
+        const next = s[++i];
+        if (next === 'n') out += '\n';
+        else if (next === 'r') out += '\r';
+        else if (next === 't') out += '\t';
+        else if (next === '"' || next === '\\') out += next;
+        else out += '\\' + next;
+      } else {
+        out += ch;
+      }
+    }
+    return out;
+  }
+  if (s.startsWith("'") && s.endsWith("'") && s.length >= 2) {
+    return s.slice(1, -1);
+  }
+  return s;
+}
+
+function splitTomlTopLevel(text, delimiter = ',') {
+  const items = [];
+  let current = '';
+  let inSingle = false;
+  let inDouble = false;
+  let escaped = false;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (escaped) {
+      current += ch;
+      escaped = false;
+      continue;
+    }
+    if (inDouble && ch === '\\') {
+      current += ch;
+      escaped = true;
+      continue;
+    }
+    if (!inSingle && ch === '"') {
+      inDouble = !inDouble;
+      current += ch;
+    } else if (!inDouble && ch === "'") {
+      inSingle = !inSingle;
+      current += ch;
+    } else if (!inSingle && !inDouble) {
+      if (ch === '[') bracketDepth++;
+      else if (ch === ']') bracketDepth = Math.max(0, bracketDepth - 1);
+      else if (ch === '{') braceDepth++;
+      else if (ch === '}') braceDepth = Math.max(0, braceDepth - 1);
+
+      if (ch === delimiter && bracketDepth === 0 && braceDepth === 0) {
+        items.push(current);
+        current = '';
+        continue;
+      }
+      current += ch;
+    } else {
+      current += ch;
+    }
+  }
+  if (current.trim()) items.push(current);
+  return items;
+}
+
+function parseTomlValue(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (s === 'true') return true;
+  if (s === 'false') return false;
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    return parseTomlString(s);
+  }
+  if (s.startsWith('[') && s.endsWith(']')) {
+    const inner = s.slice(1, -1).trim();
+    if (!inner) return [];
+    return splitTomlTopLevel(inner, ',')
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .map((part) => parseTomlValue(part));
+  }
+  if (s.startsWith('{') && s.endsWith('}')) {
+    const inner = s.slice(1, -1).trim();
+    const obj = {};
+    if (!inner) return obj;
+    for (const pair of splitTomlTopLevel(inner, ',')) {
+      const eq = pair.indexOf('=');
+      if (eq <= 0) continue;
+      const k = parseTomlString(pair.slice(0, eq).trim());
+      const v = parseTomlValue(pair.slice(eq + 1).trim());
+      if (k) obj[k] = v;
+    }
+    return obj;
+  }
+  if (/^-?\d+(?:\.\d+)?$/.test(s)) return Number(s);
+  return s;
+}
+
+function parseTomlSectionSegments(headerInner) {
+  return splitTomlTopLevel(headerInner, '.')
+    .map((seg) => parseTomlString(seg.trim()))
+    .filter(Boolean);
+}
+
+function countUnquotedBracketDelta(text) {
+  let delta = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (inDouble && ch === '\\') {
+      escaped = true;
+      continue;
+    }
+    if (!inSingle && ch === '"') inDouble = !inDouble;
+    else if (!inDouble && ch === "'") inSingle = !inSingle;
+    else if (!inSingle && !inDouble) {
+      if (ch === '[') delta++;
+      else if (ch === ']') delta--;
+    }
+  }
+  return delta;
+}
+
+function parseCodexMcpToml(tomlText) {
+  const servers = {};
+  const lines = String(tomlText || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n');
+  let currentServerId = null;
+  let currentSubtable = null; // null | 'env' | 'headers'
+
+  for (let i = 0; i < lines.length; i++) {
+    const cleaned = stripTomlComment(lines[i]).trim();
+    if (!cleaned) continue;
+
+    if (cleaned.startsWith('[')) {
+      if (cleaned.startsWith('[[') || !cleaned.endsWith(']')) {
+        currentServerId = null;
+        currentSubtable = null;
+        continue;
+      }
+      const segs = parseTomlSectionSegments(cleaned.slice(1, -1));
+      if (segs.length >= 2 && segs[0] === 'mcp_servers') {
+        currentServerId = segs[1];
+        if (!servers[currentServerId]) servers[currentServerId] = {};
+        if (segs.length === 2) {
+          currentSubtable = null;
+        } else if (segs.length === 3 && segs[2] === 'env') {
+          currentSubtable = 'env';
+          if (!isPlainObject(servers[currentServerId].env)) servers[currentServerId].env = {};
+        } else if (segs.length === 3 && (segs[2] === 'headers' || segs[2] === 'http_headers')) {
+          currentSubtable = 'headers';
+          if (!isPlainObject(servers[currentServerId].headers)) servers[currentServerId].headers = {};
+        } else {
+          // 忽略未知深层子表，避免污染主配置
+          currentServerId = null;
+          currentSubtable = null;
+        }
+      } else {
+        currentServerId = null;
+        currentSubtable = null;
+      }
+      continue;
+    }
+
+    if (!currentServerId) continue;
+    const eqIdx = cleaned.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = parseTomlString(cleaned.slice(0, eqIdx).trim());
+    if (!key) continue;
+    let rawVal = cleaned.slice(eqIdx + 1).trim();
+
+    // 兼容多行数组配置（如 args = [\n  "-y",\n  "pkg"\n]）
+    if (rawVal.startsWith('[')) {
+      let balance = countUnquotedBracketDelta(rawVal);
+      while (balance > 0 && i + 1 < lines.length) {
+        i++;
+        const nextPart = stripTomlComment(lines[i]).trim();
+        if (!nextPart) continue;
+        rawVal += ' ' + nextPart;
+        balance += countUnquotedBracketDelta(nextPart);
+      }
+    }
+
+    const val = parseTomlValue(rawVal);
+    const target = servers[currentServerId];
+    if (currentSubtable === 'env') {
+      target.env[key] = val === undefined || val === null ? '' : String(val);
+    } else if (currentSubtable === 'headers') {
+      target.headers[key] = val === undefined || val === null ? '' : String(val);
+    } else if (key === 'http_headers' && isPlainObject(val)) {
+      target.headers = { ...(target.headers || {}), ...val };
+    } else {
+      target[key] = val;
+    }
+  }
+
+  return servers;
+}
+
+function sameCanonicalPath(a, b) {
+  if (!a || !b) return false;
+  const resolveOne = (p) => {
+    let r = path.resolve(p);
+    try { r = fs.realpathSync(r); } catch {}
+    return process.platform === 'win32' ? r.toLowerCase() : r;
+  };
+  return resolveOne(a) === resolveOne(b);
+}
+
+function parseExternalMcpSource(sourceEntry, { projectRoot, disabledSet }) {
+  const filePath = sourceEntry && sourceEntry.path ? path.resolve(sourceEntry.path) : '';
+  const source = (sourceEntry && sourceEntry.source) || 'external';
+  if (!filePath || !fs.existsSync(filePath)) return [];
+
+  let rawText;
+  try {
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile()) return [];
+    rawText = fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
+  } catch {
+    return [];
+  }
+
+  const format = (sourceEntry.format || (filePath.toLowerCase().endsWith('.toml') ? 'toml' : 'json')).toLowerCase();
+  const collected = new Map();
+
+  try {
+    if (format === 'toml') {
+      const map = parseCodexMcpToml(rawText);
+      for (const [id, def] of Object.entries(map)) {
+        const norm = normalizeExternalServer(id, def, source, filePath, disabledSet);
+        if (norm) collected.set(norm.id, norm);
+      }
+    } else {
+      const parsed = JSON.parse(rawText);
+      if (isPlainObject(parsed) && isPlainObject(parsed.mcpServers)) {
+        for (const [id, def] of Object.entries(parsed.mcpServers)) {
+          const norm = normalizeExternalServer(id, def, source, filePath, disabledSet);
+          if (norm) collected.set(norm.id, norm);
+        }
+      }
+      // 兼容 ~/.claude.json 中按项目路径分组的 projects[projectRoot].mcpServers
+      if (source === 'claude' && projectRoot && isPlainObject(parsed) && isPlainObject(parsed.projects)) {
+        for (const [projKey, projVal] of Object.entries(parsed.projects)) {
+          if (!isPlainObject(projVal) || !isPlainObject(projVal.mcpServers)) continue;
+          if (!sameCanonicalPath(projKey, projectRoot)) continue;
+          for (const [id, def] of Object.entries(projVal.mcpServers)) {
+            const norm = normalizeExternalServer(id, def, source, filePath, disabledSet);
+            if (norm) collected.set(norm.id, norm);
+          }
+        }
+      }
+    }
+  } catch {
+    // 外部生态配置文件损坏时容错跳过，绝不阻塞主进程
+    return [];
+  }
+
+  return Array.from(collected.values());
+}
+
+function getDefaultExternalMcpSources() {
+  const home = os.homedir();
+  return [
+    { path: path.join(home, '.gemini', 'antigravity', 'mcp_config.json'), format: 'json', source: 'antigravity' },
+    { path: path.join(home, '.claude.json'), format: 'json', source: 'claude' },
+    { path: path.join(home, '.codex', 'config.toml'), format: 'toml', source: 'codex' },
+  ];
 }
 
 function appendRingText(prev, chunk, maxBytes) {
@@ -179,6 +566,7 @@ class StdioMcpTransport {
     this.stderrLog = '';
     this.closing = false;
     this.closed = false;
+    this.closeReason = null;
   }
 
   start() {
@@ -189,6 +577,9 @@ class StdioMcpTransport {
       windowsHide: true,
     });
 
+    if (this.proc.stdin) {
+      this.proc.stdin.on('error', () => {});
+    }
     this.proc.stdout.setEncoding('utf8');
     this.proc.stdout.on('data', (chunk) => this._onStdoutData(chunk));
     this.proc.stderr.on('data', (chunk) => {
@@ -238,6 +629,7 @@ class StdioMcpTransport {
   _handleExit(reason) {
     if (this.closed) return;
     this.closed = true;
+    this.closeReason = reason;
     const err = new Error(reason);
     for (const entry of this.pending.values()) {
       clearTimeout(entry.timer);
@@ -251,7 +643,7 @@ class StdioMcpTransport {
 
   request(method, params = {}, timeoutMs = this.requestTimeoutMs) {
     if (!this.proc || this.closed || !this.proc.stdin || this.proc.stdin.destroyed) {
-      return Promise.reject(new Error(`MCP 服务器 ${this.config.id} 未连接`));
+      return Promise.reject(new Error(this.closeReason || `MCP 服务器 ${this.config.id} 未连接`));
     }
     const id = this.nextId++;
     const payload = JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n';
@@ -452,6 +844,8 @@ function createMcpManager({
   configPath,
   fetcher,
   requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+  externalSources,
+  disableExternalSync = false,
 } = {}) {
   const cfgPath = path.resolve(
     configPath || path.join(os.homedir(), '.myide', 'ai-mcp.json')
@@ -459,16 +853,104 @@ function createMcpManager({
   // serverId -> { config, transport, status, tools, serverInfo, lastError, connectedAt }
   const connections = new Map();
 
-  function getConfig() {
-    if (!fs.existsSync(cfgPath)) return { servers: [] };
+  function readLocalConfig() {
+    if (!fs.existsSync(cfgPath)) return { servers: [], disabledExternalIds: [] };
     const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
     return validateConfig(raw);
   }
 
-  function saveConfig(cfg) {
-    const validated = validateConfig(cfg);
+  function discoverExternalServers(projectRoot, disabledExternalIds = []) {
+    if (disableExternalSync === true) return [];
+    const disabledSet = new Set(disabledExternalIds);
+    const sources = Array.isArray(externalSources)
+      ? externalSources.slice()
+      : getDefaultExternalMcpSources();
+
+    if (projectRoot && typeof projectRoot === 'string') {
+      const projMcpPath = path.join(path.resolve(projectRoot), '.mcp.json');
+      const alreadyListed = sources.some((s) => s && s.path && sameCanonicalPath(s.path, projMcpPath));
+      if (!alreadyListed) {
+        sources.push({ path: projMcpPath, format: 'json', source: 'project' });
+      }
+    }
+
+    const byId = new Map();
+    for (const src of sources) {
+      const items = parseExternalMcpSource(src, { projectRoot, disabledSet });
+      for (const item of items) {
+        byId.set(item.id, item);
+      }
+    }
+    return Array.from(byId.values());
+  }
+
+  function getConfig(projectRoot) {
+    const local = readLocalConfig();
+    const localIds = new Set(local.servers.map((s) => s.id));
+    const syncedServers = discoverExternalServers(projectRoot, local.disabledExternalIds)
+      .filter((s) => !localIds.has(s.id));
+    return {
+      servers: local.servers,
+      syncedServers,
+      disabledExternalIds: local.disabledExternalIds,
+    };
+  }
+
+  function saveConfig(cfg, projectRoot) {
+    let existingDisabled = [];
+    if (!cfg || cfg.disabledExternalIds === undefined) {
+      try {
+        existingDisabled = readLocalConfig().disabledExternalIds;
+      } catch {
+        existingDisabled = [];
+      }
+    }
+    const payload = isPlainObject(cfg) && cfg.disabledExternalIds === undefined
+      ? { ...cfg, disabledExternalIds: existingDisabled }
+      : cfg;
+    const validated = validateConfig(payload);
     writeFileAtomic(cfgPath, JSON.stringify(validated, null, 2));
-    return validated;
+    return getConfig(projectRoot);
+  }
+
+  function setExternalEnabled(id, enabled) {
+    const cleanId = String(id || '').trim();
+    if (!cleanId) {
+      return { ok: false, error: 'MCP 服务器 id 不能为空' };
+    }
+    let local;
+    try {
+      local = readLocalConfig();
+    } catch {
+      local = { servers: [], disabledExternalIds: [] };
+    }
+    const set = new Set(local.disabledExternalIds);
+    const nextEnabled = Boolean(enabled);
+    if (nextEnabled) set.delete(cleanId);
+    else set.add(cleanId);
+    const nextDisabled = Array.from(set);
+    const nextCfg = validateConfig({
+      servers: local.servers,
+      disabledExternalIds: nextDisabled,
+    });
+    writeFileAtomic(cfgPath, JSON.stringify(nextCfg, null, 2));
+    return {
+      ok: true,
+      id: cleanId,
+      enabled: nextEnabled,
+      disabledExternalIds: nextCfg.disabledExternalIds,
+    };
+  }
+
+  function getMergedServers(projectRoot) {
+    const cfg = getConfig(projectRoot);
+    const locals = cfg.servers.map((s) => ({
+      ...s,
+      source: 'myide',
+      readonly: false,
+      synced: false,
+    }));
+    return [...locals, ...cfg.syncedServers];
   }
 
   async function fetchAllTools(transport) {
@@ -509,9 +991,14 @@ function createMcpManager({
     return { ok: true, serverId: id, status: 'disconnected' };
   }
 
-  async function connectServer(id) {
-    const cfg = getConfig();
-    const serverCfg = cfg.servers.find((s) => s.id === id);
+  async function connectServer(id, projectRoot) {
+    let allServers = [];
+    try {
+      allServers = getMergedServers(projectRoot);
+    } catch (err) {
+      return { ok: false, serverId: id, error: err && err.message ? err.message : String(err) };
+    }
+    const serverCfg = allServers.find((s) => s.id === id);
     if (!serverCfg) {
       return { ok: false, serverId: id, error: `未找到 MCP 服务器配置: ${id}` };
     }
@@ -590,10 +1077,10 @@ function createMcpManager({
     }
   }
 
-  async function connectEnabledServers() {
-    const cfg = getConfig();
-    const targets = cfg.servers.filter((s) => s.enabled !== false);
-    const results = await Promise.all(targets.map((s) => connectServer(s.id)));
+  async function connectEnabledServers(projectRoot) {
+    const allServers = getMergedServers(projectRoot);
+    const targets = allServers.filter((s) => s.enabled !== false);
+    const results = await Promise.all(targets.map((s) => connectServer(s.id, projectRoot)));
     return results;
   }
 
@@ -677,10 +1164,10 @@ function createMcpManager({
     }
   }
 
-  function getStatus() {
+  function getStatus(projectRoot) {
     let configured = [];
     try {
-      configured = getConfig().servers;
+      configured = getMergedServers(projectRoot);
     } catch {
       configured = [];
     }
@@ -692,6 +1179,9 @@ function createMcpManager({
         name: s.name,
         transport: s.transport,
         enabled: s.enabled !== false,
+        source: s.source || 'myide',
+        readonly: Boolean(s.readonly),
+        synced: Boolean(s.synced),
         status: conn ? conn.status : 'disconnected',
         toolsCount: conn && conn.status === 'connected' ? conn.tools.length : 0,
         lastError: conn ? conn.lastError : null,
@@ -705,6 +1195,9 @@ function createMcpManager({
           name: conn.config.name,
           transport: conn.config.transport,
           enabled: conn.config.enabled !== false,
+          source: conn.config.source || 'myide',
+          readonly: Boolean(conn.config.readonly),
+          synced: Boolean(conn.config.synced),
           status: conn.status,
           toolsCount: conn.status === 'connected' ? conn.tools.length : 0,
           lastError: conn.lastError,
@@ -725,6 +1218,7 @@ function createMcpManager({
     configPath: cfgPath,
     getConfig,
     saveConfig,
+    setExternalEnabled,
     connectServer,
     disconnectServer,
     connectEnabledServers,
@@ -740,4 +1234,5 @@ module.exports = {
   validateConfig,
   parseSseJsonRpcMessages,
   formatMcpContent,
+  parseCodexMcpToml,
 };

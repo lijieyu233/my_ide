@@ -79,7 +79,44 @@ function parseSkillMarkdown(rawText, fallbackName) {
   };
 }
 
-function scanSkillsDirectory(dirPath, scope) {
+function getDefaultExternalGlobalSkillDirs() {
+  const home = os.homedir();
+  return [
+    { dir: path.join(home, '.gemini', 'antigravity', 'skills'), source: 'antigravity' },
+    { dir: path.join(home, '.agents', 'skills'), source: 'agents' },
+    { dir: path.join(home, '.claude', 'skills'), source: 'claude' },
+    { dir: path.join(home, '.codex', 'skills'), source: 'codex' },
+  ];
+}
+
+function getProjectExternalSkillDirs(resolvedRoot) {
+  return [
+    { dir: path.join(resolvedRoot, '.agents', 'skills'), source: 'project-agents' },
+    { dir: path.join(resolvedRoot, '.claude', 'skills'), source: 'project-claude' },
+    { dir: path.join(resolvedRoot, '.gemini', 'skills'), source: 'project-gemini' },
+  ];
+}
+
+function getDefaultGlobalRuleFiles() {
+  const home = os.homedir();
+  return [
+    { path: path.join(home, '.gemini', 'GEMINI.md'), label: '全局 GEMINI.md' },
+    { path: path.join(home, '.claude', 'CLAUDE.md'), label: '全局 CLAUDE.md' },
+    { path: path.join(home, '.codex', 'AGENTS.md'), label: '全局 AGENTS.md' },
+  ];
+}
+
+function canonicalPathKey(filePath) {
+  let resolved = path.resolve(filePath);
+  try {
+    resolved = fs.realpathSync(resolved);
+  } catch {
+    // 忽略 realpath 失败，回退至 path.resolve
+  }
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function scanSkillsDirectory(dirPath, scope, { source = 'myide', synced = false } = {}) {
   if (!dirPath || !fs.existsSync(dirPath)) return [];
   let entries;
   try {
@@ -90,8 +127,15 @@ function scanSkillsDirectory(dirPath, scope) {
 
   const found = [];
   for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
     const skillDir = path.join(dirPath, entry.name);
+    if (!entry.isDirectory()) {
+      if (!entry.isSymbolicLink()) continue;
+      try {
+        if (!fs.statSync(skillDir).isDirectory()) continue;
+      } catch {
+        continue;
+      }
+    }
     const skillFile = path.join(skillDir, 'SKILL.md');
     if (!fs.existsSync(skillFile)) continue;
     try {
@@ -112,6 +156,8 @@ function scanSkillsDirectory(dirPath, scope) {
         name: parsed.name,
         description: parsed.description,
         scope,
+        source,
+        synced: Boolean(synced),
         dir: skillDir,
         path: skillFile,
       });
@@ -122,21 +168,48 @@ function scanSkillsDirectory(dirPath, scope) {
   return found;
 }
 
-function discoverSkills({ projectRoot, globalSkillsDir } = {}) {
+function discoverSkills({ projectRoot, globalSkillsDir, includeExternal = true, externalGlobalDirs } = {}) {
+  const byName = new Map();
+
+  // 1. 全局外部生态目录（低优先级，仅在允许外部同步且未用自定义 globalSkillsDir 隔离时自动扫描本机默认目录）
+  if (includeExternal !== false) {
+    let extDirs = [];
+    if (Array.isArray(externalGlobalDirs)) {
+      extDirs = externalGlobalDirs
+        .map((item) => (typeof item === 'string'
+          ? { dir: item, source: 'external' }
+          : (item && item.dir ? { dir: item.dir, source: item.source || 'external' } : null)))
+        .filter(Boolean);
+    } else if (!globalSkillsDir) {
+      extDirs = getDefaultExternalGlobalSkillDirs();
+    }
+    for (const item of extDirs) {
+      for (const skill of scanSkillsDirectory(path.resolve(item.dir), 'global', { source: item.source, synced: true })) {
+        byName.set(skill.name.toLowerCase(), skill);
+      }
+    }
+  }
+
+  // 2. 全局 KiraKira 目录（覆盖全局外部生态同名 Skill）
   const globalDir = path.resolve(
     globalSkillsDir || path.join(os.homedir(), '.myide', 'skills')
   );
-  const projectDir = projectRoot
-    ? path.join(path.resolve(projectRoot), '.myide', 'skills')
-    : null;
-
-  const byName = new Map();
-  for (const skill of scanSkillsDirectory(globalDir, 'global')) {
+  for (const skill of scanSkillsDirectory(globalDir, 'global', { source: 'myide', synced: false })) {
     byName.set(skill.name.toLowerCase(), skill);
   }
-  if (projectDir) {
-    // 同名项目级 Skill 覆盖全局级
-    for (const skill of scanSkillsDirectory(projectDir, 'project')) {
+
+  // 3. 项目级目录（先项目外部生态，再 .myide/skills，同名高优先级覆盖低优先级）
+  if (projectRoot) {
+    const resolvedRoot = path.resolve(projectRoot);
+    if (includeExternal !== false) {
+      for (const item of getProjectExternalSkillDirs(resolvedRoot)) {
+        for (const skill of scanSkillsDirectory(item.dir, 'project', { source: item.source, synced: true })) {
+          byName.set(skill.name.toLowerCase(), skill);
+        }
+      }
+    }
+    const projectDir = path.join(resolvedRoot, '.myide', 'skills');
+    for (const skill of scanSkillsDirectory(projectDir, 'project', { source: 'project', synced: false })) {
       byName.set(skill.name.toLowerCase(), skill);
     }
   }
@@ -190,20 +263,73 @@ function readSkillBody(skillPath, { maxBytes = MAX_SKILL_BYTES } = {}) {
   };
 }
 
-function loadProjectRules(projectRoot, { maxChars = 12000 } = {}) {
-  if (!projectRoot || typeof projectRoot !== 'string') {
+function loadProjectRules(projectRoot, opts = {}) {
+  const {
+    maxChars = 12000,
+    includeGlobal = true,
+    globalRuleFiles,
+    externalGlobalRuleFiles,
+  } = opts || {};
+
+  const hasProject = Boolean(projectRoot && typeof projectRoot === 'string');
+  if (!hasProject && includeGlobal === false) {
     return { text: '', sources: [], truncated: false };
   }
-  const resolvedRoot = path.resolve(projectRoot);
+
   const limit = Math.max(100, Number(maxChars) || 12000);
+  const candidates = [];
+
+  if (hasProject) {
+    const resolvedRoot = path.resolve(projectRoot);
+    for (const relPath of RULE_CANDIDATES) {
+      candidates.push({
+        absPath: path.join(resolvedRoot, relPath),
+        relPath,
+        scope: 'project',
+      });
+    }
+  }
+
+  if (includeGlobal !== false) {
+    const injectedGlobals = globalRuleFiles ?? externalGlobalRuleFiles;
+    const rawGlobals = Array.isArray(injectedGlobals)
+      ? injectedGlobals
+      : getDefaultGlobalRuleFiles();
+    for (const entry of rawGlobals) {
+      if (!entry) continue;
+      if (typeof entry === 'string') {
+        const absPath = path.resolve(entry);
+        candidates.push({
+          absPath,
+          relPath: `全局 ${path.basename(absPath)}`,
+          scope: 'global',
+        });
+      } else if (typeof entry === 'object') {
+        const rawPath = entry.path || entry.filePath;
+        if (!rawPath) continue;
+        const absPath = path.resolve(rawPath);
+        candidates.push({
+          absPath,
+          relPath: entry.label || entry.relPath || `全局 ${path.basename(absPath)}`,
+          scope: 'global',
+        });
+      }
+    }
+  }
+
   const sections = [];
   const sources = [];
+  const seenPaths = new Set();
   let remaining = limit;
   let truncated = false;
 
-  for (const relPath of RULE_CANDIDATES) {
-    const absPath = path.join(resolvedRoot, relPath);
+  for (const item of candidates) {
+    const { absPath, relPath, scope } = item;
     if (!fs.existsSync(absPath)) continue;
+    const pathKey = canonicalPathKey(absPath);
+    if (seenPaths.has(pathKey)) continue;
+    seenPaths.add(pathKey);
+
     let stat;
     try {
       stat = fs.statSync(absPath);
@@ -239,7 +365,7 @@ function loadProjectRules(projectRoot, { maxChars = 12000 } = {}) {
     }
 
     sections.push(separator + header + chunk);
-    sources.push({ relPath, chars: chunk.length, truncated: fileTruncated });
+    sources.push({ relPath, chars: chunk.length, truncated: fileTruncated, scope });
     remaining -= overhead + chunk.length;
 
     if (fileTruncated) break;

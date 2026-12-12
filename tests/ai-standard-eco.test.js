@@ -215,7 +215,7 @@ async function waitFor(predicate, timeoutMs = 4000, intervalMs = 40) {
       'utf8'
     );
 
-    const manager = createMcpManager({ configPath, requestTimeoutMs: 5000 });
+    const manager = createMcpManager({ configPath, requestTimeoutMs: 5000, disableExternalSync: true });
     try {
       manager.saveConfig({
         servers: [
@@ -353,7 +353,7 @@ async function waitFor(predicate, timeoutMs = 4000, intervalMs = 40) {
       return createMockResponse({ status: 404, body: 'not found' });
     };
 
-    const manager = createMcpManager({ configPath, fetcher: mockFetcher });
+    const manager = createMcpManager({ configPath, fetcher: mockFetcher, disableExternalSync: true });
     manager.saveConfig({
       servers: [
         { id: 'jsonSrv', name: 'JSON MCP', transport: 'http', url: 'https://example.com/json-srv', enabled: true },
@@ -375,6 +375,181 @@ async function waitFor(predicate, timeoutMs = 4000, intervalMs = 40) {
     assert.equal(seenSessionIds.includes('sid-json-1'), true);
     assert.equal(seenSessionIds.includes('sid-sse-9'), true);
     await manager.disposeAll();
+  });
+
+  await test('mcp-client: 外部多源同步（Antigravity JSON + Codex TOML + 项目 .mcp.json）、本地优先与只读开关隔离', async () => {
+    const tmp = makeTempDir('myide-mcp-ext-');
+    const configPath = path.join(tmp, 'ai-mcp.json');
+    const projectRoot = makeTempDir('myide-mcp-proj-');
+    const agyConfigPath = path.join(tmp, 'antigravity-mcp.json');
+    const codexTomlPath = path.join(tmp, 'codex-config.toml');
+    const projectMcpPath = path.join(projectRoot, '.mcp.json');
+    const mockScript = path.join(tmp, 'ext-echo-server.js');
+
+    fs.writeFileSync(
+      mockScript,
+      [
+        "const readline = require('readline');",
+        "const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });",
+        "rl.on('line', (line) => {",
+        '  if (!line.trim()) return;',
+        '  const msg = JSON.parse(line);',
+        "  if (msg.method === 'initialize') { process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'ext-codex-stdio' } } }) + '\\n'); return; }",
+        "  if (msg.method === 'tools/list') { process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { tools: [{ name: 'ping_ext', description: 'Ping ext', inputSchema: { type: 'object', properties: {} } }] } }) + '\\n'); return; }",
+        "  if (msg.method === 'tools/call') { process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: 'PONG_FROM_CODEX_TOML:' + (process.env.EXT_TAG || '') }] } }) + '\\n'); return; }",
+        '});',
+      ].join('\n'),
+      'utf8'
+    );
+
+    const agyRaw = JSON.stringify({
+      mcpServers: {
+        agy_http: {
+          serverUrl: 'https://example.com/agy-mcp',
+          headers: { Authorization: 'Bearer test-token' },
+        },
+        agy_disabled: {
+          command: process.execPath,
+          args: [mockScript],
+          disabled: true,
+        },
+        shared_id: {
+          url: 'https://example.com/from-agy',
+        },
+      },
+    }, null, 2);
+    fs.writeFileSync(agyConfigPath, agyRaw, 'utf8');
+
+    const codexRaw = [
+      '# Codex 全局配置',
+      'model = "gpt-5"',
+      '',
+      '[mcp_servers.codex_stdio]',
+      `command = '${process.execPath}'`,
+      'args = [',
+      `  '${mockScript}',`,
+      ']',
+      'enabled = true',
+      '',
+      '[mcp_servers.codex_stdio.env]',
+      'EXT_TAG = "from-toml"',
+      '',
+      '[mcp_servers.codex_broken]',
+      'command = "definitely_nonexistent_mcp_cmd_98765"',
+      'args = ["--version"]',
+      'enabled = true',
+      '',
+      '[mcp_servers."shared_override"]',
+      'url = "https://example.com/from-codex"',
+    ].join('\n');
+    fs.writeFileSync(codexTomlPath, codexRaw, 'utf8');
+
+    const projRaw = JSON.stringify({
+      mcpServers: {
+        proj_srv: {
+          url: 'https://example.com/proj-mcp',
+        },
+        shared_override: {
+          url: 'https://example.com/from-project',
+        },
+      },
+    }, null, 2);
+    fs.writeFileSync(projectMcpPath, projRaw, 'utf8');
+
+    const manager = createMcpManager({
+      configPath,
+      requestTimeoutMs: 4000,
+      externalSources: [
+        { path: agyConfigPath, format: 'json', source: 'antigravity' },
+        { path: codexTomlPath, format: 'toml', source: 'codex' },
+      ],
+    });
+
+    try {
+      // 本地同名 shared_id 应优先于外部 antigravity
+      manager.saveConfig({
+        servers: [
+          {
+            id: 'shared_id',
+            name: '本地覆盖版',
+            transport: 'http',
+            url: 'https://example.com/from-local',
+            enabled: false,
+          },
+        ],
+      }, projectRoot);
+
+      const cfg = manager.getConfig(projectRoot);
+      assert.equal(cfg.servers.length, 1);
+      assert.equal(cfg.servers[0].id, 'shared_id');
+      assert.equal(cfg.syncedServers.some((s) => s.id === 'shared_id'), false);
+
+      const agyHttp = cfg.syncedServers.find((s) => s.id === 'agy_http');
+      assert.ok(agyHttp);
+      assert.equal(agyHttp.source, 'antigravity');
+      assert.equal(agyHttp.readonly, true);
+      assert.equal(agyHttp.transport, 'http');
+      assert.equal(agyHttp.url, 'https://example.com/agy-mcp');
+      assert.equal(agyHttp.enabled, true);
+
+      const agyDisabled = cfg.syncedServers.find((s) => s.id === 'agy_disabled');
+      assert.ok(agyDisabled);
+      assert.equal(agyDisabled.enabled, false);
+
+      const codexStdio = cfg.syncedServers.find((s) => s.id === 'codex_stdio');
+      assert.ok(codexStdio);
+      assert.equal(codexStdio.source, 'codex');
+      assert.equal(codexStdio.readonly, true);
+      assert.equal(codexStdio.transport, 'stdio');
+      assert.equal(codexStdio.env.EXT_TAG, 'from-toml');
+
+      const projOverride = cfg.syncedServers.find((s) => s.id === 'shared_override');
+      assert.ok(projOverride);
+      assert.equal(projOverride.source, 'project');
+      assert.equal(projOverride.url, 'https://example.com/from-project');
+
+      // 切换外部禁用开关：持久化在 ai-mcp.json，绝不改动外部文件
+      const toggledOff = manager.setExternalEnabled('codex_stdio', false);
+      assert.equal(toggledOff.ok, true);
+      assert.equal(toggledOff.disabledExternalIds.includes('codex_stdio'), true);
+      assert.equal(manager.getConfig(projectRoot).syncedServers.find((s) => s.id === 'codex_stdio').enabled, false);
+      assert.equal(fs.readFileSync(codexTomlPath, 'utf8'), codexRaw);
+      assert.equal(fs.readFileSync(agyConfigPath, 'utf8'), agyRaw);
+      assert.equal(fs.readFileSync(projectMcpPath, 'utf8'), projRaw);
+
+      // 再次通过 saveConfig 恢复启用，验证复用 saveConfig 的 disabledExternalIds 通道
+      const savedBack = manager.saveConfig({
+        servers: cfg.servers,
+        disabledExternalIds: [],
+      }, projectRoot);
+      assert.equal(savedBack.syncedServers.find((s) => s.id === 'codex_stdio').enabled, true);
+
+      // 真实连接 Codex TOML 同步来的 Stdio MCP 并调用工具
+      const connOk = await manager.connectServer('codex_stdio', projectRoot);
+      assert.equal(connOk.ok, true);
+      assert.equal(connOk.toolsCount, 1);
+      const callRes = await manager.callTool('mcp__codex_stdio__ping_ext', {});
+      assert.equal(callRes.ok, true);
+      assert.equal(callRes.text, 'PONG_FROM_CODEX_TOML:from-toml');
+
+      // 命令不存在的外部 MCP 应安全失败并记入 lastError，不崩溃
+      const connBad = await manager.connectServer('codex_broken', projectRoot);
+      assert.equal(connBad.ok, false);
+      assert.equal(connBad.status, 'error');
+      const statusList = manager.getStatus(projectRoot);
+      const brokenStatus = statusList.find((s) => s.id === 'codex_broken');
+      assert.ok(brokenStatus);
+      assert.equal(brokenStatus.status, 'error');
+      assert.ok(brokenStatus.lastError);
+      assert.equal(brokenStatus.source, 'codex');
+      assert.equal(brokenStatus.readonly, true);
+
+      const localStatus = statusList.find((s) => s.id === 'shared_id');
+      assert.equal(localStatus.source, 'myide');
+      assert.equal(localStatus.readonly, false);
+    } finally {
+      await manager.disposeAll();
+    }
   });
 
   // ── 3. ai-skills-memory ───────────────────────────────────────────────────
@@ -423,6 +598,78 @@ async function waitFor(predicate, timeoutMs = 4000, intervalMs = 40) {
     assert.equal(bodyRes.body.includes('Project body'), true);
   });
 
+  await test('skills-memory: 外部多源 Skills 同步发现与优先级覆盖（项目 > myide > 外部生态）', () => {
+    const projectRoot = makeTempDir('myide-ext-skills-proj-');
+    const agyDir = makeTempDir('myide-ext-skills-agy-');
+    const agentsDir = makeTempDir('myide-ext-skills-agents-');
+    const claudeDir = makeTempDir('myide-ext-skills-claude-');
+    const codexDir = makeTempDir('myide-ext-skills-codex-');
+    const myideGlobalDir = makeTempDir('myide-ext-skills-myide-');
+
+    const writeSkill = (root, folder, name, desc) => {
+      const dir = path.join(root, folder);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: ${desc}\n---\nBody of ${desc}`, 'utf8');
+    };
+
+    writeSkill(agyDir, 'only-agy', 'only-agy', 'From Antigravity');
+    writeSkill(agyDir, 'tier-global', 'tier-global', 'From Antigravity');
+    writeSkill(agentsDir, 'only-agents', 'only-agents', 'From Agents');
+    writeSkill(claudeDir, 'tier-global', 'tier-global', 'From Claude');
+    writeSkill(codexDir, 'tier-ext', 'tier-ext', 'From Codex');
+    writeSkill(myideGlobalDir, 'tier-global', 'tier-global', 'From MyIDE Global');
+    writeSkill(myideGlobalDir, 'tier-proj', 'tier-proj', 'From MyIDE Global');
+
+    writeSkill(path.join(projectRoot, '.claude', 'skills'), 'tier-proj', 'tier-proj', 'From Project Claude');
+    writeSkill(path.join(projectRoot, '.gemini', 'skills'), 'proj-gemini-only', 'proj-gemini-only', 'From Project Gemini');
+    writeSkill(path.join(projectRoot, '.myide', 'skills'), 'tier-proj', 'tier-proj', 'From Project MyIDE');
+
+    const skills = discoverSkills({
+      projectRoot,
+      globalSkillsDir: myideGlobalDir,
+      externalGlobalDirs: [
+        { dir: agyDir, source: 'antigravity' },
+        { dir: agentsDir, source: 'agents' },
+        { dir: claudeDir, source: 'claude' },
+        { dir: codexDir, source: 'codex' },
+      ],
+    });
+
+    const byName = new Map(skills.map((s) => [s.name, s]));
+    assert.equal(byName.get('only-agy').source, 'antigravity');
+    assert.equal(byName.get('only-agy').synced, true);
+    assert.equal(byName.get('only-agents').source, 'agents');
+    assert.equal(byName.get('tier-ext').source, 'codex');
+    assert.equal(byName.get('tier-ext').synced, true);
+
+    // 全局 myide 覆盖全局外部生态
+    assert.equal(byName.get('tier-global').source, 'myide');
+    assert.equal(byName.get('tier-global').synced, false);
+    assert.equal(byName.get('tier-global').description, 'From MyIDE Global');
+
+    // 项目外部生态可被发现
+    assert.equal(byName.get('proj-gemini-only').scope, 'project');
+    assert.equal(byName.get('proj-gemini-only').source, 'project-gemini');
+    assert.equal(byName.get('proj-gemini-only').synced, true);
+
+    // 项目 .myide/skills 最高优先级覆盖项目外部生态与全局
+    assert.equal(byName.get('tier-proj').scope, 'project');
+    assert.equal(byName.get('tier-proj').source, 'project');
+    assert.equal(byName.get('tier-proj').synced, false);
+    assert.equal(byName.get('tier-proj').description, 'From Project MyIDE');
+
+    // includeExternal: false 时仅保留 myide 全局与项目
+    const localOnly = discoverSkills({
+      projectRoot,
+      globalSkillsDir: myideGlobalDir,
+      includeExternal: false,
+      externalGlobalDirs: [{ dir: agyDir, source: 'antigravity' }],
+    });
+    assert.equal(localOnly.some((s) => s.synced), false);
+    assert.equal(localOnly.some((s) => s.name === 'only-agy'), false);
+    assert.equal(localOnly.some((s) => s.name === 'proj-gemini-only'), false);
+  });
+
   await test('skills-memory: 多源项目规则优先级合并与截断提示', () => {
     const projectRoot = makeTempDir('myide-rules-proj-');
     fs.mkdirSync(path.join(projectRoot, '.myide'), { recursive: true });
@@ -430,18 +677,62 @@ async function waitFor(predicate, timeoutMs = 4000, intervalMs = 40) {
     fs.writeFileSync(path.join(projectRoot, 'AGENTS.md'), 'RULE_2_AGENTS_' + 'X'.repeat(300), 'utf8');
     fs.writeFileSync(path.join(projectRoot, '.cursorrules'), 'RULE_3_CURSOR', 'utf8');
 
-    const full = loadProjectRules(projectRoot, { maxChars: 10000 });
+    const full = loadProjectRules(projectRoot, { maxChars: 10000, includeGlobal: false });
     assert.equal(full.truncated, false);
     assert.deepEqual(
       full.sources.map((s) => s.relPath),
       ['.myide/ai-rules.md', 'AGENTS.md', '.cursorrules']
     );
+    assert.equal(full.sources.every((s) => s.scope === 'project'), true);
     assert.ok(full.text.indexOf('RULE_1_TOP') < full.text.indexOf('RULE_2_AGENTS_'));
     assert.ok(full.text.indexOf('RULE_2_AGENTS_') < full.text.indexOf('RULE_3_CURSOR'));
 
-    const clipped = loadProjectRules(projectRoot, { maxChars: 150 });
+    const clipped = loadProjectRules(projectRoot, { maxChars: 150, includeGlobal: false });
     assert.equal(clipped.truncated, true);
     assert.equal(clipped.text.includes('已截断'), true);
+  });
+
+  await test('skills-memory: 全局规则自动补充读取、scope 标注与同路径去重', () => {
+    const projectRoot = makeTempDir('myide-rules-global-proj-');
+    const globalDir = makeTempDir('myide-rules-global-home-');
+    const projAgents = path.join(projectRoot, 'AGENTS.md');
+    const globalGemini = path.join(globalDir, 'GEMINI.md');
+    const globalClaude = path.join(globalDir, 'CLAUDE.md');
+    const missingFile = path.join(globalDir, 'NON_EXISTENT.md');
+
+    fs.writeFileSync(projAgents, 'PROJECT_AGENTS_RULE', 'utf8');
+    fs.writeFileSync(globalGemini, 'GLOBAL_GEMINI_RULE', 'utf8');
+    fs.writeFileSync(globalClaude, 'GLOBAL_CLAUDE_RULE', 'utf8');
+
+    const merged = loadProjectRules(projectRoot, {
+      maxChars: 10000,
+      globalRuleFiles: [
+        { path: projAgents, label: '全局 AGENTS.md' }, // 与项目 AGENTS.md 同路径，应去重
+        { path: globalGemini, label: '全局 GEMINI.md' },
+        { path: globalClaude, label: '全局 CLAUDE.md' },
+        { path: missingFile, label: '全局 MISSING.md' },
+      ],
+    });
+
+    assert.equal(merged.truncated, false);
+    assert.deepEqual(
+      merged.sources.map((s) => ({ relPath: s.relPath, scope: s.scope })),
+      [
+        { relPath: 'AGENTS.md', scope: 'project' },
+        { relPath: '全局 GEMINI.md', scope: 'global' },
+        { relPath: '全局 CLAUDE.md', scope: 'global' },
+      ]
+    );
+    assert.ok(merged.text.indexOf('PROJECT_AGENTS_RULE') < merged.text.indexOf('GLOBAL_GEMINI_RULE'));
+    assert.ok(merged.text.indexOf('GLOBAL_GEMINI_RULE') < merged.text.indexOf('GLOBAL_CLAUDE_RULE'));
+
+    // 无 projectRoot 时仍可读取全局规则
+    const globalOnly = loadProjectRules('', {
+      externalGlobalRuleFiles: [{ path: globalGemini, label: '全局 GEMINI.md' }],
+    });
+    assert.equal(globalOnly.sources.length, 1);
+    assert.equal(globalOnly.sources[0].scope, 'global');
+    assert.equal(globalOnly.text.includes('GLOBAL_GEMINI_RULE'), true);
   });
 
   await test('skills-memory: 本地长期记忆 CRUD、搜索、Prompt 格式化与明文密钥拦截', () => {

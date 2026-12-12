@@ -3628,6 +3628,7 @@ const standardAgentRuntime = require('./src/main/ai/standard-agent-runtime').cre
     }
   },
   dispatchRendererTool: dispatchStandardRendererTool,
+  readAuthorityPolicy: (projectRoot) => aiPermissionsBridge.view(projectRoot || ''),
 });
 
 function disposeStandardRuntime() {
@@ -3653,7 +3654,15 @@ const standardIpc = (channel, handler) => {
 };
 
 // 运行时控制
-standardIpc('ai:standard:run', (params) => standardAgentRuntime.startRun(params));
+ipcMain.handle('ai:standard:run', async (e, params) => {
+  try {
+    aiSender(e);
+    try { await aiPermissionsBridge.initialize(e.sender); } catch {}
+    return await standardAgentRuntime.startRun(params);
+  } catch (error) {
+    return { ok: false, error: error?.message || String(error), errorCode: error?.code };
+  }
+});
 standardIpc('ai:standard:continue', (sessionId, extraRounds) => standardAgentRuntime.continueRun(sessionId, extraRounds));
 standardIpc('ai:standard:abort', (sessionId) => standardAgentRuntime.abortRun(sessionId));
 standardIpc('ai:standard:steer', (sessionId, input) => standardAgentRuntime.steerRun(sessionId, input));
@@ -3697,20 +3706,25 @@ standardIpc('ai:standard:rollbackFile', (params) => standardCheckpointStore.roll
 standardIpc('ai:standard:rollbackTurn', (params) => standardCheckpointStore.rollbackTurn(params || {}));
 
 // MCP 管理
-standardIpc('ai:standard:mcp:getConfig', () => ({ ok: true, config: standardMcpManager.getConfig() }));
-standardIpc('ai:standard:mcp:saveConfig', (cfg) => ({ ok: true, config: standardMcpManager.saveConfig(cfg) }));
-standardIpc('ai:standard:mcp:connect', async (id) => (
-  id ? standardMcpManager.connectServer(id) : { ok: true, results: await standardMcpManager.connectEnabledServers() }
+standardIpc('ai:standard:mcp:getConfig', (projectRoot) => ({ ok: true, config: standardMcpManager.getConfig(projectRoot) }));
+standardIpc('ai:standard:mcp:saveConfig', (cfg, projectRoot) => ({ ok: true, config: standardMcpManager.saveConfig(cfg, projectRoot) }));
+standardIpc('ai:standard:mcp:toggleExternal', (id, enabled, projectRoot) => ({
+  ...standardMcpManager.setExternalEnabled(id, enabled),
+  config: standardMcpManager.getConfig(projectRoot),
+  servers: standardMcpManager.getStatus(projectRoot),
+}));
+standardIpc('ai:standard:mcp:connect', async (id, projectRoot) => (
+  id ? standardMcpManager.connectServer(id, projectRoot) : { ok: true, results: await standardMcpManager.connectEnabledServers(projectRoot) }
 ));
 standardIpc('ai:standard:mcp:disconnect', (id) => standardMcpManager.disconnectServer(id));
-standardIpc('ai:standard:mcp:status', () => ({ ok: true, servers: standardMcpManager.getStatus() }));
+standardIpc('ai:standard:mcp:status', (projectRoot) => ({ ok: true, servers: standardMcpManager.getStatus(projectRoot) }));
 standardIpc('ai:standard:mcp:tools', () => ({ ok: true, tools: standardMcpManager.listAllTools() }));
 
 // Skills / 项目规则 / 本地长期记忆
 standardIpc('ai:standard:skills:list', (projectRoot) => ({
   ok: true,
   skills: standardSkillsMemory.discoverSkills({ projectRoot: projectRoot || undefined }),
-  rules: projectRoot ? standardSkillsMemory.loadProjectRules(projectRoot) : { text: '', sources: [], truncated: false },
+  rules: standardSkillsMemory.loadProjectRules(projectRoot || ''),
 }));
 standardIpc('ai:standard:memory:list', (projectRoot) => ({ ok: true, items: standardMemoryStore.list(projectRoot) }));
 standardIpc('ai:standard:memory:add', (projectRoot, item) => standardMemoryStore.add(projectRoot, item));
