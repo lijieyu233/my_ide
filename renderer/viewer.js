@@ -1063,6 +1063,61 @@ const Viewer = (() => {
       closeDecisions.add(cancel);Modal.show(box);box.querySelector('.m-cancel').focus();
     });
   }
+  const tabWorkspaces = new Map();
+  let currentWorkspaceKey = 'dev';
+  // 空间隔离切换（dev <-> study）：无损暂存/恢复当前空间的标签、未保存正文、选区与滚动位置，绝不关闭或销毁另一空间的标签。
+  function swapWorkspace(nextKey = 'dev') {
+    const key = nextKey === 'study' ? 'study' : 'dev';
+    if (key === currentWorkspaceKey) return false;
+    closeFind();
+    clearTimeout(autosaveTimer);
+    storePane();
+    collapsePanes(activePane, true);
+    if (cmApi) {
+      rememberPaneEditor(activePane, cmApi);
+      cmApi.destroy();
+      cmApi = null;
+    }
+    for (const tab of tabs) {
+      if (tab.ta && viewer.contains(tab.ta)) {
+        tab.scrollTop = tab.ta.scrollTop;
+        tab.ta = null;
+      }
+    }
+    for (const child of [...viewer.children]) child.previewDispose?.();
+    viewer.replaceChildren();
+    tabWorkspaces.set(currentWorkspaceKey, {
+      tabs: tabs.slice(),
+      activeTabId,
+      focusedTabId,
+      states: new Map(activePane.states),
+      modes: new Map(activePane.modes),
+    });
+
+    currentWorkspaceKey = key;
+    const saved = tabWorkspaces.get(key) || {
+      tabs: [],
+      activeTabId: null,
+      focusedTabId: null,
+      states: new Map(),
+      modes: new Map(),
+    };
+    tabs.length = 0;
+    tabs.push(...saved.tabs);
+    activeTabId = saved.activeTabId;
+    focusedTabId = saved.focusedTabId;
+    activePane.states = new Map(saved.states);
+    activePane.modes = new Map(saved.modes);
+    activePane.tabId = activeTabId;
+    activePane.cm = null;
+    viewGeneration++;
+    previewSequence++;
+    previewFeedback = '';
+    syncEmptyState();
+    renderTabs();
+    renderView();
+    return true;
+  }
   // 欢迎卡片属于未打开项目的工作台；项目内关完文件应留出空白编辑区。
   function syncEmptyState() {
     empty.classList.toggle('visible', tabs.length === 0 && !window.App?.root);
@@ -3286,6 +3341,8 @@ const Viewer = (() => {
     get cm() { return cmApi; },
     renderActive: () => renderView(),
     syncEmptyState,
+    swapWorkspace,
+    getWorkspaceKey: () => currentWorkspaceKey,
     get activeTab() { return currentTab() || null; },
     get openTabs() { return tabs; },
   };

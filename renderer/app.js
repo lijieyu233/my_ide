@@ -1,8 +1,10 @@
 // app.js —— 应用入口：工具栏、工具窗口（PyCharm 式）、弹窗（Modal）、状态管理
 const App = (() => {
   let root = null;
+  let devRoot = null;
   let spaceMode = 'dev'; // 'dev' | 'study' | 'bookshelf'
   let studyRoot = '';
+  let studyInitialized = false;
   let lastDevSnapshot = { root: null, activeTool: 'project', sideTool: 'project', sideCollapsed: false };
   const DEV_SPACE_TOOLS = new Set(['project', 'git', 'outline', 'sessions', 'launch', 'db', 'remote', 'log']);
   // 书架空间内允许打开「大纲/目录」（书籍章节与书签），其余开发工具自动切回开发空间
@@ -1591,6 +1593,7 @@ const App = (() => {
         Viewer.closeAll();
         if (next) await activateProject(next.path, sessionSidebar);
         else {
+          devRoot = null;
           root = null;
           if(window.Bookshelf?.visible)Bookshelf.refresh();
           if (activeTool === 'browser') backToEditor();
@@ -2005,10 +2008,6 @@ const App = (() => {
     return queueProjectChange(async () => {
       if (spaceMode === 'dev' && p === root && !refreshCurrent) return true;
       if (!await projectAvailable(p)) return false;
-      if (!await saveBeforeLeaving()) return false;
-      // 保存可能等待很久；目录在这期间失效时，仍不能先清空旧标签。
-      if (!await projectAvailable(p)) return false;
-      if ((spaceMode === 'dev' || (spaceMode === 'study' && root)) && !saveProjectState()) return false; // 保存失败时保留当前视图，不能先关标签再离开。
       const wasOtherSpace = spaceMode !== 'dev';
       const wasStudy = spaceMode === 'study';
       const prevTool = activeTool;
@@ -2016,22 +2015,36 @@ const App = (() => {
         if (wasStudy) {
           try { await window.StudyPanel?.pauseIfNotPopout?.(); } catch {}
           try { await window.StudyPanel?.flushPersistence?.(); } catch {}
+          Viewer.swapWorkspace?.('dev');
+          root = devRoot;
+          MI.activeRoot = devRoot;
         }
         if (spaceMode === 'bookshelf') {
           try { await window.Reader?.sync?.(); } catch {}
-          window.Bookshelf?.hide?.();
+          if (window.ReadingSpace) window.ReadingSpace.leave();
+          else window.Bookshelf?.hide?.();
         }
         spaceMode = 'dev';
         delete document.body.dataset.appSpace;
         browserReturn = null;
         if (prevTool === 'browser' && window.BrowserPanel?.visible) BrowserPanel.hide();
       }
+      if (p === devRoot && !refreshCurrent && wasOtherSpace) {
+        renderProjectBar();
+        renderToolStrip();
+        renderEmptyRecent();
+        return true;
+      }
+      if (!await saveBeforeLeaving()) return false;
+      // 保存可能等待很久；目录在这期间失效时，仍不能先清空旧标签。
+      if (!await projectAvailable(p)) return false;
+      if (root && !saveProjectState()) return false; // 保存失败时保留当前视图，不能先关标签再离开。
       const sessionSidebar = !wasOtherSpace && (root || sideTool === 'sessions')
         ? { selected: getSidePanelTool() === 'sessions', collapsed: sideCollapsed }
         : null;
       window.AiPanel?.beforeProjectChange?.(p);
-      if (wasOtherSpace || p !== root) Viewer.closeAll();
-      await activateProject(p, sessionSidebar, { skipStudySync: wasStudy });
+      if (p !== devRoot || refreshCurrent) Viewer.closeAll();
+      await activateProject(p, sessionSidebar, { skipStudySync: true });
       return true;
     });
   }
@@ -2039,13 +2052,12 @@ const App = (() => {
   async function applyStudyRoot(nextPath, { reloadSession = true, reloadStudy = true } = {}) {
     const clean = nextPath ? String(nextPath) : '';
     studyRoot = clean;
+    studyInitialized = true;
     saveStudyActiveRoot(clean);
     root = clean || null;
     MI.activeRoot = root;
-    window.Bookshelf?.projectChanged?.();
     window.BrowserPanel?.setProject?.(root);
     Viewer.syncEmptyState?.();
-    NavigationHistory.reset(root);
     window.Shortcuts?.invalidateContext?.();
     if (window.MdEditor?.invalidateWikiIndex) MdEditor.invalidateWikiIndex();
 
@@ -2062,15 +2074,16 @@ const App = (() => {
       sideTool = 'study';
       sideCollapsed = false;
     }
-    window.AiPanel?.onEditorProjectChange?.();
     renderToolStrip();
     if (reloadStudy) await window.StudyPanel?.onStudyScopeChange?.(root || '');
+    window.StudyPanel?.refreshDirCard?.();
     renderProjectBar();
     renderToolStrip();
     renderEmptyRecent();
     requestAnimationFrame(() => window.StudyPanel?.syncDockBounds?.());
   }
 
+  // 零侵入独立学习空间：进入/离开不关闭开发代码标签、不覆盖开发目录、不触发 Tree/Git 重建、不打断右侧 AI 对话
   function enterStudySpace() {
     projectIntent++;
     return queueProjectChange(async () => {
@@ -2079,15 +2092,14 @@ const App = (() => {
         sideTool = 'study';
         sideCollapsed = false;
         if (!isMainOnlyActive()) activeTool = 'study';
+        window.StudyPanel?.refreshDirCard?.();
         renderProjectBar();
         renderToolStrip();
         return true;
       }
-      if (!await saveBeforeLeaving()) return false;
-      if (spaceMode === 'dev' && root && !saveProjectState()) return false;
       if (spaceMode === 'dev') {
         lastDevSnapshot = {
-          root,
+          root: devRoot,
           activeTool,
           sideTool,
           sideCollapsed,
@@ -2097,9 +2109,8 @@ const App = (() => {
         if (window.ReadingSpace) window.ReadingSpace.leave();
         else window.Bookshelf?.hide?.();
         if (bookshelfReturnSnap.prevSpace === 'dev') {
-          if (root && !saveProjectState()) return false;
           lastDevSnapshot = {
-            root,
+            root: devRoot,
             activeTool: bookshelfReturnSnap.activeTool,
             sideTool: bookshelfReturnSnap.sideTool,
             sideCollapsed: bookshelfReturnSnap.sideCollapsed,
@@ -2107,15 +2118,7 @@ const App = (() => {
         }
       }
       const prevTool = activeTool;
-      let nextStudyRoot = loadStudyActiveRoot();
-      if (nextStudyRoot) {
-        try {
-          const check = await window.myIDE.fs.inspectDirectory(nextStudyRoot);
-          if (!check?.ok) nextStudyRoot = '';
-        } catch { nextStudyRoot = ''; }
-      }
-      window.AiPanel?.beforeProjectChange?.(nextStudyRoot || '');
-      Viewer.closeAll();
+      Viewer.swapWorkspace?.('study');
       if (prevTool && prevTool !== 'study') applyToolChange(prevTool, 'study');
       spaceMode = 'study';
       document.body.dataset.appSpace = 'study';
@@ -2126,7 +2129,27 @@ const App = (() => {
       activeTool = 'study';
       sideTool = 'study';
       sideCollapsed = false;
-      await applyStudyRoot(nextStudyRoot, { reloadSession: true, reloadStudy: true });
+
+      if (!studyInitialized) {
+        let nextStudyRoot = loadStudyActiveRoot();
+        if (nextStudyRoot) {
+          try {
+            const check = await window.myIDE.fs.inspectDirectory(nextStudyRoot);
+            if (!check?.ok) nextStudyRoot = '';
+          } catch { nextStudyRoot = ''; }
+        }
+        await applyStudyRoot(nextStudyRoot, { reloadSession: !!nextStudyRoot, reloadStudy: true });
+      } else {
+        root = studyRoot || null;
+        MI.activeRoot = root;
+        Viewer.syncEmptyState?.();
+        window.Shortcuts?.invalidateContext?.();
+        window.StudyPanel?.refreshDirCard?.();
+        renderProjectBar();
+        renderToolStrip();
+        renderEmptyRecent();
+        requestAnimationFrame(() => window.StudyPanel?.syncDockBounds?.());
+      }
       return true;
     });
   }
@@ -2138,74 +2161,36 @@ const App = (() => {
         if (targetTool) showTool(targetTool);
         return true;
       }
-      if (!await saveBeforeLeaving()) return false;
-      if (root && !saveProjectState()) return false;
       try { await window.StudyPanel?.pauseIfNotPopout?.(); } catch {}
       try { await window.StudyPanel?.flushPersistence?.(); } catch {}
       const prevTool = activeTool;
       if (prevTool && prevTool !== 'study') applyToolChange(prevTool, null);
-      window.AiPanel?.beforeProjectChange?.(lastDevSnapshot.root || '');
-      Viewer.closeAll();
 
+      Viewer.swapWorkspace?.('dev');
       spaceMode = 'dev';
       delete document.body.dataset.appSpace;
       browserReturn = null;
+      root = devRoot;
+      MI.activeRoot = devRoot;
+      Viewer.syncEmptyState?.();
+      window.Shortcuts?.invalidateContext?.();
 
-      const devRoot = lastDevSnapshot.root;
-      let devAvailable = false;
-      if (devRoot) {
-        try {
-          const check = await window.myIDE.fs.inspectDirectory(devRoot);
-          devAvailable = !!check?.ok;
-        } catch { devAvailable = false; }
-      }
-
-      if (devAvailable) {
-        const desiredTool = targetTool || (lastDevSnapshot.activeTool !== 'study' ? lastDevSnapshot.activeTool : 'project');
-        const sessionSidebar = {
-          selected: desiredTool === 'sessions',
-          collapsed: targetTool ? false : !!lastDevSnapshot.sideCollapsed,
-        };
-        await activateProject(devRoot, sessionSidebar, { skipStudySync: true });
-        if (targetTool) {
-          showTool(targetTool);
-        } else {
-          const snapTool = lastDevSnapshot.activeTool;
-          const snapSide = lastDevSnapshot.sideTool || 'project';
-          if (snapTool && ALL_TOOLS.includes(snapTool) && snapTool !== 'study') {
-            activeTool = snapTool;
-            sideTool = SIDE_TOOLS.includes(snapSide) && snapSide !== 'study' && snapSide !== 'bookshelf' ? snapSide : 'project';
-            sideCollapsed = !!lastDevSnapshot.sideCollapsed;
-          } else {
-            activeTool = 'project';
-            sideTool = 'project';
-            sideCollapsed = false;
-          }
-          applyToolChange(null, activeTool, true);
-          renderToolStrip();
-        }
+      if (targetTool) {
+        showTool(targetTool);
       } else {
-        root = null;
-        MI.activeRoot = null;
-        window.Bookshelf?.projectChanged?.();
-        window.BrowserPanel?.setProject?.(null);
-        Viewer.syncEmptyState?.();
-        Tree.setRoot(null);
-        NavigationHistory.reset(null);
-        GitPanel.rootDir = null;
-        if (window.GitLog) GitLog.setRoot(null);
-        GitPanel.refresh();
-        window.AiPanel?.onEditorProjectChange?.();
-        await rememberActiveProject(null);
-        const fallbackTool = targetTool || (lastDevSnapshot.activeTool !== 'study' ? lastDevSnapshot.activeTool : 'project');
-        activeTool = fallbackTool || 'project';
-        sideTool = fallbackTool && SIDE_TOOLS.includes(fallbackTool) && fallbackTool !== 'bookshelf' ? fallbackTool : (lastDevSnapshot.sideTool !== 'study' && lastDevSnapshot.sideTool !== 'bookshelf' ? lastDevSnapshot.sideTool : 'project');
-        sideCollapsed = targetTool ? false : !!lastDevSnapshot.sideCollapsed;
-        if (targetTool) showTool(targetTool);
-        else {
-          applyToolChange(null, activeTool, true);
-          renderToolStrip();
+        const snapTool = lastDevSnapshot.activeTool;
+        const snapSide = lastDevSnapshot.sideTool || 'project';
+        if (snapTool && ALL_TOOLS.includes(snapTool) && snapTool !== 'study' && snapTool !== 'bookshelf') {
+          activeTool = snapTool;
+          sideTool = SIDE_TOOLS.includes(snapSide) && snapSide !== 'study' && snapSide !== 'bookshelf' ? snapSide : 'project';
+          sideCollapsed = !!lastDevSnapshot.sideCollapsed;
+        } else {
+          activeTool = 'project';
+          sideTool = 'project';
+          sideCollapsed = false;
         }
+        applyToolChange(null, activeTool, true);
+        renderToolStrip();
       }
       renderProjectBar();
       renderEmptyRecent();
@@ -2327,19 +2312,33 @@ const App = (() => {
     return queueProjectChange(async () => {
       if (spaceMode === 'study' && projectPathKey(p) === projectPathKey(root) && !refreshCurrent) return true;
       if (!await projectAvailable(p)) return false;
-      if (!await saveBeforeLeaving()) return false;
-      if (!await projectAvailable(p)) return false;
-      if (root && !saveProjectState()) return false;
-      if (spaceMode !== 'study') {
-        lastDevSnapshot = { root, activeTool, sideTool, sideCollapsed };
+      const wasStudy = spaceMode === 'study';
+      if (wasStudy) {
+        if (!await saveBeforeLeaving()) return false;
+        if (!await projectAvailable(p)) return false;
+        if (root && !saveProjectState()) return false;
+        Viewer.closeAll();
+      } else {
+        if (spaceMode === 'dev') {
+          lastDevSnapshot = { root: devRoot, activeTool, sideTool, sideCollapsed };
+        } else if (spaceMode === 'bookshelf') {
+          try { await window.Reader?.sync?.(); } catch {}
+          if (window.ReadingSpace) window.ReadingSpace.leave();
+          else window.Bookshelf?.hide?.();
+        }
+        Viewer.swapWorkspace?.('study');
         const prevTool = activeTool;
         if (prevTool && prevTool !== 'study') applyToolChange(prevTool, 'study');
         spaceMode = 'study';
         document.body.dataset.appSpace = 'study';
+        if (document.body.classList.contains('sidebar-collapsed')) {
+          document.body.classList.remove('sidebar-collapsed');
+        }
         browserReturn = null;
+        if (studyInitialized && projectPathKey(p) !== projectPathKey(studyRoot)) {
+          Viewer.closeAll();
+        }
       }
-      window.AiPanel?.beforeProjectChange?.(p);
-      Viewer.closeAll();
       await applyStudyRoot(p, { reloadSession: true, reloadStudy: true });
       return true;
     });
@@ -2352,7 +2351,6 @@ const App = (() => {
       if (!root) return true;
       if (!await saveBeforeLeaving()) return false;
       if (!saveProjectState()) return false;
-      window.AiPanel?.beforeProjectChange?.('');
       Viewer.closeAll();
       await applyStudyRoot('', { reloadSession: false, reloadStudy: true });
       return true;
@@ -2370,7 +2368,6 @@ const App = (() => {
         if (!await saveBeforeLeaving()) return false;
         if (next && !await projectAvailable(next.path)) return false;
         if (!saveProjectState()) return false;
-        window.AiPanel?.beforeProjectChange?.(next?.path || '');
         Viewer.closeAll();
         studyProjects = remaining;
         saveStudyProjects();
@@ -2379,6 +2376,7 @@ const App = (() => {
       }
       studyProjects = remaining;
       saveStudyProjects();
+      window.StudyPanel?.refreshDirCard?.();
       if (spaceMode === 'study') renderProjectBar();
       renderEmptyRecent();
       return true;
@@ -2470,6 +2468,7 @@ const App = (() => {
   function setRoot(p) { return openProject(p, true); }
   async function activateProject(p, sessionSidebar, { skipStudySync = false } = {}) {
     const t0 = performance.now();
+    devRoot = p;
     root = p;
     window.Bookshelf?.projectChanged?.();
     window.BrowserPanel?.setProject?.(p);

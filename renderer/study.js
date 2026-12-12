@@ -48,6 +48,8 @@ const StudyPanel = (() => {
     '#bw-dd:not(.hidden)',
     '#bw-proxy-settings:not([hidden])',
     '#theme-menu:not([hidden])',
+    '#space-switcher-menu:not([hidden])',
+    '#study-dir-menu:not([hidden])',
     '#toolbar-more-pop:not([hidden]):not(.hidden)',
     '.git-float-menu',
     '.diagram-context-menu',
@@ -2585,6 +2587,7 @@ const StudyPanel = (() => {
         localCollapsed = false;
       }
       ensureCenterStageDom();
+    wireStudyDirCard();
       if (centerHeightPx > 0) applyCenterHeight(centerHeightPx, { persist: false });
     }
 
@@ -5619,12 +5622,123 @@ const StudyPanel = (() => {
     }
   }
 
+  let studyDirExpandBtn = null;
+  function wireStudyDirCard() {
+    const card = document.getElementById('study-dir-card');
+    const trigger = document.getElementById('study-dir-trigger');
+    const menu = document.getElementById('study-dir-menu');
+    const addBtn = document.getElementById('study-dir-add');
+    const colBtn = document.getElementById('study-dir-collapse');
+    if (!card || !trigger || !menu) return;
+    const closeMenu = () => {
+      menu.hidden = true;
+      trigger.setAttribute('aria-expanded', 'false');
+    };
+    trigger.onclick = (e) => {
+      e.stopPropagation();
+      const willOpen = menu.hidden;
+      if (willOpen) refreshDirCard();
+      menu.hidden = !willOpen;
+      trigger.setAttribute('aria-expanded', String(willOpen));
+    };
+    if (addBtn) addBtn.onclick = () => { closeMenu(); void window.App?.openStudyFolder?.(); };
+    if (colBtn) colBtn.onclick = () => { closeMenu(); window.App?.toggleSidebar?.(true); };
+    document.addEventListener('pointerdown', (e) => {
+      if (!menu.hidden && !card.contains(e.target)) closeMenu();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !menu.hidden) closeMenu();
+    });
+    const contentEl = document.getElementById('content');
+    if (contentEl && !studyDirExpandBtn) {
+      studyDirExpandBtn = document.createElement('button');
+      studyDirExpandBtn.type = 'button';
+      studyDirExpandBtn.className = 'rs-floating-expand study-rail-expand';
+      studyDirExpandBtn.title = '展开学习侧栏';
+      studyDirExpandBtn.setAttribute('aria-label', '展开学习侧栏');
+      studyDirExpandBtn.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1.4"/><path d="M6 2.5v11"/></svg>';
+      studyDirExpandBtn.onclick = () => window.App?.toggleSidebar?.(false);
+      contentEl.appendChild(studyDirExpandBtn);
+    }
+    refreshDirCard();
+  }
+
+  function refreshDirCard() {
+    const labelEl = document.getElementById('study-dir-label');
+    const menu = document.getElementById('study-dir-menu');
+    const trigger = document.getElementById('study-dir-trigger');
+    if (!labelEl || !menu) return;
+    const active = getStudyRoot();
+    const activeKey = normPath(active);
+    const list = (window.App?.getStudyProjects?.() || []).map((x) => (typeof x === 'string' ? x : x?.path)).filter(Boolean);
+    if (active && !list.some((p) => normPath(p) === activeKey)) list.unshift(active);
+
+    const activeName = active ? (active.split(/[\\/]/).filter(Boolean).pop() || active) : '仅视频模式';
+    labelEl.textContent = activeName;
+    labelEl.title = active || '仅视频模式（不绑定本地学习目录）';
+
+    menu.replaceChildren();
+    const closeMenu = () => {
+      menu.hidden = true;
+      trigger?.setAttribute('aria-expanded', 'false');
+    };
+    const mkItem = (name, title, isCur, onClick, extraCls = '') => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'rs-lib-menu-item' + (isCur ? ' active' : '') + (extraCls ? ' ' + extraCls : '');
+      btn.setAttribute('role', 'menuitemradio');
+      btn.setAttribute('aria-checked', String(!!isCur));
+      if (title) btn.title = title;
+      const nm = document.createElement('span');
+      nm.className = 'rs-lib-menu-name';
+      nm.textContent = name;
+      const chk = document.createElement('span');
+      chk.className = 'rs-lib-menu-chk';
+      chk.textContent = isCur ? '✓' : '';
+      btn.append(nm, chk);
+      btn.onclick = () => { closeMenu(); onClick(); };
+      return btn;
+    };
+    menu.appendChild(mkItem('仅视频模式', '不绑定目录，仅播放与记 AI 笔记', !active, () => {
+      void window.App?.clearStudyProject?.();
+    }));
+    for (const p of list) {
+      const name = p.split(/[\\/]/).filter(Boolean).pop() || p;
+      menu.appendChild(mkItem(name, p, !!active && normPath(p) === activeKey, () => {
+        void window.App?.openStudyProject?.(p);
+      }));
+    }
+    const sep = document.createElement('div');
+    sep.className = 'rs-lib-menu-sep';
+    const openBtn = document.createElement('button');
+    openBtn.type = 'button';
+    openBtn.className = 'rs-lib-menu-item rs-lib-menu-add';
+    openBtn.textContent = '+ 打开本地学习目录…';
+    openBtn.onclick = () => { closeMenu(); void window.App?.openStudyFolder?.(); };
+    const newBtn = document.createElement('button');
+    newBtn.type = 'button';
+    newBtn.className = 'rs-lib-menu-item rs-lib-menu-add';
+    newBtn.textContent = '+ 新建学习目录…';
+    newBtn.onclick = () => { closeMenu(); void window.App?.createStudyProject?.(); };
+    menu.append(sep, openBtn, newBtn);
+  }
+
   function renderPanelDom() {
     rootEl = document.getElementById('panel-study');
     if (!rootEl || rootEl.dataset.studyMounted === '1') return;
     rootEl.dataset.studyMounted = '1';
     rootEl.tabIndex = -1;
     rootEl.innerHTML = `
+      <div class="rs-lib-card study-dir-card" id="study-dir-card">
+        <span class="rs-lib-icon" aria-hidden="true">${SVG.video}</span>
+        <button type="button" class="rs-lib-trigger" id="study-dir-trigger" data-study-dir-trigger aria-haspopup="menu" aria-expanded="false">
+          <span class="rs-lib-label" id="study-dir-label">仅视频模式</span>
+          <svg class="ic rs-lib-caret" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg>
+        </button>
+        <button type="button" class="rs-icon-btn" id="study-dir-add" title="打开本地学习目录" aria-label="打开学习目录">${SVG.plus}</button>
+        <button type="button" class="rs-icon-btn" id="study-dir-collapse" title="收起左侧学习栏" aria-label="收起左侧学习栏"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1.4"/><path d="M6 2.5v11"/></svg></button>
+        <div class="rs-lib-menu" id="study-dir-menu" data-study-dir-menu role="menu" aria-label="切换学习目录" hidden></div>
+      </div>
       <div class="study-stage">
         <div class="study-media-card" id="study-media-card">
           <div class="study-video-empty" id="study-video-empty">
@@ -5778,6 +5892,7 @@ const StudyPanel = (() => {
     `;
 
     ensureCenterStageDom();
+    wireStudyDirCard();
 
     videoEl = rootEl.querySelector('#study-video');
     mediaCardEl = rootEl.querySelector('#study-media-card');
@@ -6318,6 +6433,7 @@ const StudyPanel = (() => {
     onProjectChange,
     onStudyScopeChange,
     getStudyRoot,
+    refreshDirCard,
     flushPersistence,
     pauseIfNotPopout,
     refreshFileTree: () => refreshStudyFileTree({ silent: true, invalidateAll: true }),

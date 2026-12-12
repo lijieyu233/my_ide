@@ -75,13 +75,26 @@ function createSpaceFixture() {
     setExpandedPaths(list) { this.expanded = [...list]; },
     select() {},
   };
+  const viewerWorkspaces = new Map();
+  let viewerWsKey = 'dev';
   w.Viewer = {
     openTabs: [],
     activeTab: null,
     cm: null,
     async saveAllDirty() { return { ok: true }; },
+    swapWorkspace(nextKey = 'dev') {
+      const k = nextKey === 'study' ? 'study' : 'dev';
+      if (k === viewerWsKey) return false;
+      viewerWorkspaces.set(viewerWsKey, { openTabs: this.openTabs.slice(), activeTab: this.activeTab });
+      viewerWsKey = k;
+      const saved = viewerWorkspaces.get(k) || { openTabs: [], activeTab: null };
+      this.openTabs = saved.openTabs.slice();
+      this.activeTab = saved.activeTab;
+      viewerEvents.push({ op: 'swap', to: k });
+      return true;
+    },
     closeAll() {
-      viewerEvents.push({ op: 'closeAll', root: w.App?.root || null });
+      viewerEvents.push({ op: 'closeAll', ws: viewerWsKey, root: w.App?.root || null });
       this.openTabs = [];
       this.activeTab = null;
     },
@@ -343,7 +356,61 @@ function createSpaceFixture() {
     assert.equal(w.App.root, 'D:/dev-proj-2');
   });
 
-  console.log(`\n全部通过 (${passed}/2)`);
+  await run('3. 零侵入解耦：开发↔学习切换不关开发标签、不重建文件树/Git、不打断右侧 AI，且浮岛学习目录卡可切换', async ({ w, d, treeRoots, gitRefreshes, viewerEvents, aiEvents }) => {
+    await w.App.openProject('D:/dev-proj');
+    await tick(20);
+    await w.Viewer.openFile('D:/dev-proj/main.js');
+    assert.equal(w.Viewer.openTabs.length, 1);
+
+    treeRoots.length = 0;
+    gitRefreshes.length = 0;
+    viewerEvents.length = 0;
+    aiEvents.length = 0;
+
+    // 切入学习空间：不触发 closeAll、不打断 AI 对话、不扫描 Tree/Git
+    await w.App.enterStudySpace();
+    await tick(25);
+    assert.equal(w.App.getSpaceMode(), 'study');
+    assert.equal(viewerEvents.filter((e) => e.op === 'closeAll').length, 0, '进入学习空间不关闭开发代码标签');
+    assert.equal(aiEvents.length, 0, '进入学习空间不重置右侧 AI 对话');
+    assert.equal(w.Viewer.openTabs.length, 0, '学习空间拥有独立空标签区');
+
+    // 在学习空间通过左侧浮岛目录卡切换学习目录并打开笔记
+    await w.App.openStudyProject('D:/study-a');
+    await tick(20);
+    await w.Viewer.openFile('D:/study-a/notes.md');
+    assert.equal(w.Viewer.openTabs[0]?.path, 'D:/study-a/notes.md');
+
+    const dirTrigger = d.getElementById('study-dir-trigger');
+    const dirMenu = d.getElementById('study-dir-menu');
+    assert(dirTrigger && dirMenu, '渲染学习目录浮岛切换卡');
+    assert.equal(d.getElementById('study-dir-label').textContent, 'study-a');
+    dirTrigger.click();
+    assert.equal(dirMenu.hidden, false, '点击学习目录卡展开自定义浮岛下拉菜单');
+    assert(dirMenu.textContent.includes('仅视频模式') && dirMenu.textContent.includes('study-a'));
+
+    // 切回开发空间：0ms 还原 main.js 标签，不触发 Tree/Git 重建、不重置 AI
+    viewerEvents.length = 0;
+    aiEvents.length = 0;
+    await w.App.leaveStudySpace();
+    await tick(25);
+    assert.equal(w.App.getSpaceMode(), 'dev');
+    assert.equal(w.App.root, 'D:/dev-proj');
+    assert.equal(w.Viewer.openTabs.length, 1, '开发空间原代码标签完整保留');
+    assert.equal(w.Viewer.openTabs[0].path, 'D:/dev-proj/main.js');
+    assert.equal(viewerEvents.filter((e) => e.op === 'closeAll').length, 0, '离开学习空间不调用 closeAll');
+    assert.equal(treeRoots.length, 0, '返回开发空间不重建文件树');
+    assert.equal(gitRefreshes.length, 0, '返回开发空间不重扫 Git');
+    assert.equal(aiEvents.length, 0, '返回开发空间不打断右侧 AI 对话');
+
+    // 再次切回学习空间：notes.md 学习标签依然完整保留
+    await w.App.enterStudySpace();
+    await tick(20);
+    assert.equal(w.Viewer.openTabs.length, 1, '再次进入学习空间无缝恢复学习笔记标签');
+    assert.equal(w.Viewer.openTabs[0].path, 'D:/study-a/notes.md');
+  });
+
+  console.log(`\n全部通过 (${passed}/3)`);
 })().catch((err) => {
   console.error(err);
   process.exit(1);

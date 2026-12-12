@@ -677,16 +677,39 @@ body[data-app-space="dev"] #tool-bookshelf{
   display: none !important;
 }
 
-/* 学习空间：仅显示学习相关工具，隐藏 Git/数据库/SSH/服务/项目/书架 */
-body[data-app-space="study"] #tool-project,
-body[data-app-space="study"] #tool-sessions,
-body[data-app-space="study"] #tool-git,
-body[data-app-space="study"] #tool-bookshelf,
-body[data-app-space="study"] #tool-remote,
-body[data-app-space="study"] #tool-db,
-body[data-app-space="study"] #tool-launch,
-body[data-app-space="study"] #tool-log{
+/* 学习空间：独立浮岛工作台——彻底隐藏左侧开发工具条、顶栏开发项目/导航与底栏 Git/编码信息 */
+body[data-app-space="study"] #tool-strip,
+body[data-app-space="study"] #tool-strip-bottom,
+body[data-app-space="study"] #btn-open,
+body[data-app-space="study"] #project-bar-wrap,
+body[data-app-space="study"] #navigation-back,
+body[data-app-space="study"] #navigation-forward,
+body[data-app-space="study"] #navigation-status,
+body[data-app-space="study"] #closed-tab-status,
+body[data-app-space="study"] #btn-editor-collapse,
+body[data-app-space="study"] #sb-branch,
+body[data-app-space="study"] #sb-info{
   display: none !important;
+}
+body[data-app-space="study"] #main{
+  padding-left: var(--seam, 6px);
+}
+.study-dir-card{
+  margin: 8px 8px 2px;
+}
+.study-rail-expand{
+  display: none !important;
+  top: 5px;
+  left: 8px;
+}
+body[data-app-space="study"].sidebar-collapsed .study-rail-expand{
+  display: inline-flex !important;
+}
+body[data-app-space="study"].sidebar-collapsed #tabbar{
+  padding-left: 42px;
+}
+body[data-app-space="study"].sidebar-collapsed #content{
+  position: relative;
 }
 
 /* 阅读空间：彻底隐藏最左 40px 图标竖条（小幻阅读同款单侧栏），合并侧栏与编辑区，顶栏/底栏去开发噪点 */
