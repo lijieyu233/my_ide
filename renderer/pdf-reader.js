@@ -1235,6 +1235,9 @@ window.PdfReader = (() => {
       setTheme: (th) => { prefs.theme = th; savePrefs(prefs); syncToolbar(); },
     };
 
+    let loadingTask = null;
+    let rangeTransport = null;
+
     shell.previewDispose = () => {
       disposed = true;
       clearTimeout(scrollSyncTimer);
@@ -1244,8 +1247,20 @@ window.PdfReader = (() => {
       ro?.disconnect();
       renderedPages.forEach((entry) => { try { entry.task?.cancel?.(); } catch {} });
       renderedPages.clear();
+      try { rangeTransport?.abort?.(); } catch {}
+      rangeTransport = null;
+      try { loadingTask?.destroy?.(); } catch {}
+      loadingTask = null;
       try { pdfDoc?.destroy?.(); } catch {}
       pdfDoc = null;
+    };
+
+    const showLoadError = (msg) => {
+      if (disposed) return;
+      const errDiv = document.createElement('div');
+      errDiv.className = 'pdf-loading';
+      errDiv.textContent = `PDF 加载失败：${String(msg || '未知错误')}`;
+      pagesEl.replaceChildren(errDiv);
     };
 
     // ---------- 异步初始化 PDF.js ----------
@@ -1257,20 +1272,82 @@ window.PdfReader = (() => {
         if (pdfjsLib.GlobalWorkerOptions) {
           pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.mjs';
         }
-        let rawBuf = buffer;
-        if (!rawBuf && window.myIDE?.fs?.readBuffer) {
-          const r = await window.myIDE.fs.readBuffer(path);
-          rawBuf = r?.buffer || null;
-        }
-        if (disposed) return;
-        if (!rawBuf) throw Error('无法读取 PDF 文件内容');
-
-        const bytes = rawBuf instanceof Uint8Array ? new Uint8Array(rawBuf) : new Uint8Array(rawBuf);
-        const loadingTask = pdfjsLib.getDocument({
-          data: bytes,
+        const cMapOpts = {
           cMapUrl: 'vendor/pdfjs/cmaps/',
           cMapPacked: true,
-        });
+        };
+        let docParams = null;
+
+        if (buffer) {
+          docParams = { data: new Uint8Array(buffer), ...cMapOpts };
+        } else if (window.myIDE?.fs?.readRange && window.myIDE?.fs?.fileSize && pdfjsLib.PDFDataRangeTransport) {
+          const stat = await window.myIDE.fs.fileSize(path);
+          if (disposed) return;
+          if (!stat?.ok) throw Error(stat?.error || '无法读取 PDF 文件信息');
+          if (!stat.size || stat.size <= 0) throw Error('PDF 文件为空');
+
+          if (stat.size <= 16 * 1024 * 1024 && window.myIDE?.fs?.readBuffer) {
+            const r = await window.myIDE.fs.readBuffer(path);
+            if (disposed) return;
+            if (r?.error) throw Error(r.error);
+            if (r?.buffer) docParams = { data: new Uint8Array(r.buffer), ...cMapOpts };
+          }
+          if (!docParams) {
+            const mb = (stat.size / 1048576).toFixed(1);
+            const loadingHint = pagesEl.querySelector('.pdf-loading');
+            if (loadingHint) loadingHint.textContent = `正在按需加载大体积 PDF（${mb} MB）…`;
+
+            class LocalRangeTransport extends pdfjsLib.PDFDataRangeTransport {
+              constructor(totalLength) {
+                super(totalLength, null);
+                this._aborted = false;
+              }
+              requestDataRange(begin, end) {
+                if (this._aborted || disposed) return;
+                const len = Math.max(0, end - begin);
+                Promise.resolve().then(() => window.myIDE.fs.readRange(path, begin, len)).then((res) => {
+                  if (this._aborted || disposed) return;
+                  if (res && res.buffer) {
+                    this.onDataRange(begin, new Uint8Array(res.buffer));
+                  } else {
+                    this._aborted = true;
+                    try { loadingTask?.destroy?.(); } catch {}
+                    showLoadError(res?.error || '读取 PDF 分片失败');
+                  }
+                }).catch((e) => {
+                  if (this._aborted || disposed) return;
+                  this._aborted = true;
+                  try { loadingTask?.destroy?.(); } catch {}
+                  showLoadError(e?.message || e);
+                });
+              }
+              abort() {
+                this._aborted = true;
+              }
+            }
+            rangeTransport = new LocalRangeTransport(stat.size);
+            docParams = {
+              range: rangeTransport,
+              length: stat.size,
+              rangeChunkSize: 256 * 1024,
+              disableAutoFetch: true,
+              disableStream: true,
+              disableRange: false,
+              ...cMapOpts,
+            };
+          }
+        } else if (window.myIDE?.fs?.readBuffer) {
+          const r = await window.myIDE.fs.readBuffer(path);
+          if (disposed) return;
+          if (r?.error) throw Error(r.error);
+          if (r?.tooLarge) throw Error(`文件过大（${Math.round((r.size || 0) / 1048576)} MB），请重启应用以启用大文件分片读取`);
+          if (!r?.buffer) throw Error('无法读取 PDF 文件内容');
+          docParams = { data: new Uint8Array(r.buffer), ...cMapOpts };
+        } else {
+          throw Error('无法读取 PDF 文件内容');
+        }
+
+        loadingTask = pdfjsLib.getDocument(docParams);
         pdfDoc = await loadingTask.promise;
         if (disposed) { try { pdfDoc.destroy(); } catch {} return; }
 
@@ -1301,9 +1378,7 @@ window.PdfReader = (() => {
         void renderPage(currentIndex);
         if (currentIndex + 1 < totalPages) void renderPage(currentIndex + 1);
       } catch (err) {
-        if (!disposed) {
-          pagesEl.innerHTML = `<div class="pdf-loading">PDF 加载失败：${String(err?.message || err)}</div>`;
-        }
+        showLoadError(err?.message || err);
       }
     })();
 

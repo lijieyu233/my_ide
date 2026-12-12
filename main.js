@@ -2563,6 +2563,32 @@ ipcMain.handle('fs:readBuffer', async (_e, p) => {
   } catch (e) { return { error: String(e.message || e) }; }
 });
 
+// 按字节区间读取本地文件（供大体积 PDF 按需分片加载，支持 50MB–2GB+ 电子书秒开且不长期占句柄）
+ipcMain.handle('fs:readRange', async (_e, p, offset, length) => {
+  let fh = null;
+  try {
+    const start = Math.max(0, Math.floor(Number(offset) || 0));
+    const want = Math.max(0, Math.min(16 * 1024 * 1024, Math.floor(Number(length) || 0)));
+    const st = await fs.promises.stat(p);
+    if (!st.isFile()) return { error: '不是文件' };
+    const size = st.size;
+    if (start >= size || want === 0) return { buffer: new ArrayBuffer(0), size, bytesRead: 0 };
+    const toRead = Math.min(want, size - start);
+    const buf = Buffer.allocUnsafe(toRead);
+    fh = await fs.promises.open(p, 'r');
+    const { bytesRead } = await fh.read(buf, 0, toRead, start);
+    return {
+      buffer: buf.buffer.slice(buf.byteOffset, buf.byteOffset + bytesRead),
+      size,
+      bytesRead,
+    };
+  } catch (e) {
+    return { error: String(e.message || e) };
+  } finally {
+    if (fh) { try { await fh.close(); } catch {} }
+  }
+});
+
 // LLM 对话（翻译插件等）：OpenAI 兼容 /chat/completions。
 // 走主进程 net.fetch：渲染层 CSP 不放行外部连接，且 API Key 不进页面上下文
 const translationRequests=new Map();

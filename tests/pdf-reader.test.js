@@ -255,6 +255,81 @@ async function runTest(name, fn) {
     assert(aiCalls[0].excerpt.includes('Self-Attention'), 'AI 伴读自动附带 PDF 当前页提取正文');
   });
 
+  {
+    const dom = new JSDOM('<!doctype html><html><body><div id="host"></div></body></html>', {
+      url: 'https://pdfreader.test/',
+      runScripts: 'outside-only',
+      pretendToBeVisual: true,
+    });
+    const w = dom.window;
+    w.HTMLCanvasElement.prototype.getContext = () => ({ setTransform() {}, fillStyle: '#fff', fillRect() {}, drawImage() {} });
+    w.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} };
+    const docArgs = [];
+    const rangeReads = [];
+    const received = [];
+
+    class MockRangeTransport {
+      constructor(length, initialData) {
+        this.length = length;
+        this.initialData = initialData;
+      }
+      onDataRange(begin, chunk) {
+        received.push({ begin, len: chunk.byteLength });
+      }
+      abort() {}
+    }
+
+    w.pdfjsLib = {
+      GlobalWorkerOptions: { workerSrc: '' },
+      PDFDataRangeTransport: MockRangeTransport,
+      getDocument(params) {
+        docArgs.push(params);
+        if (params.range) params.range.requestDataRange(0, 65536);
+        return {
+          promise: Promise.resolve({
+            numPages: 1200,
+            async getPage() {
+              return {
+                getViewport: ({ scale }) => ({ width: 600 * scale, height: 800 * scale, scale, transform: [scale, 0, 0, -scale, 0, 800 * scale] }),
+                render: () => ({ promise: Promise.resolve(), cancel() {} }),
+                getTextContent: async () => ({ items: [] }),
+              };
+            },
+            async getOutline() { return []; },
+            destroy() {},
+          }),
+          destroy() {},
+        };
+      },
+    };
+    w.myIDE = {
+      fs: {
+        fileSize: async () => ({ ok: true, size: 94162124 }), // 89.8 MB
+        readBuffer: async () => { throw new Error('大文件不得调用整文件 readBuffer'); },
+        readRange: async (_p, offset, length) => {
+          rangeReads.push({ offset, length });
+          return { buffer: new Uint8Array(length).buffer, size: 94162124, bytesRead: length };
+        },
+      },
+    };
+    w.eval(readRenderer('pdf-reader.js'));
+    const shell = w.PdfReader.mount({ path: 'D:/books/big_90mb.pdf' });
+    w.document.getElementById('host').appendChild(shell);
+    await tick(60);
+    assert.equal(docArgs.length, 1);
+    assert(docArgs[0].range instanceof MockRangeTransport, '超过 16MB 的 PDF 自动切换 PDFDataRangeTransport 按需分片加载');
+    assert.equal(docArgs[0].length, 94162124);
+    assert.equal(docArgs[0].disableAutoFetch, true);
+    assert.equal(docArgs[0].disableStream, true);
+    assert.deepEqual(rangeReads, [{ offset: 0, length: 65536 }]);
+    assert.deepEqual(received, [{ begin: 0, len: 65536 }]);
+    assert.equal(shell.__pdfApi.getTotalPages(), 1200);
+    shell.previewDispose();
+    dom.window.close();
+    passed++;
+    console.log('PASS 大体积 PDF（89.8MB）自动走 fs:readRange 按需分片加载且不触发 50MB 上限');
+  }
+
   console.log('PDF 阅读器 ' + passed + ' 通过 / 0 失败');
 })().catch((err) => {
   console.error(err);

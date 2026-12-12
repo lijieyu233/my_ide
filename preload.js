@@ -85,6 +85,7 @@ contextBridge.exposeInMainWorld('myIDE', {
     grep: (p, q) => ipcRenderer.invoke('fs:grep', p, q),
     readFile: (p, enc) => ipcRenderer.invoke('fs:readFile', p, enc),
     readBuffer: (p) => ipcRenderer.invoke('fs:readBuffer', p),
+    readRange: (p, offset, length) => ipcRenderer.invoke('fs:readRange', p, offset, length),
     // 拖进来的文件取真实路径：Electron 32+ 移除了 File.path，只能走 webUtils.getPathForFile
     pathOfDroppedFile: (file) => { try { return webUtils.getPathForFile(file) || ''; } catch { return ''; } },
     fileVersion: (p) => ipcRenderer.invoke('fs:fileVersion', p),
