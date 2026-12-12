@@ -411,6 +411,19 @@ function createSpaceFixture() {
     await tick(20);
     assert.equal(w.Viewer.openTabs.length, 1, '再次进入学习空间无缝恢复学习笔记标签');
     assert.equal(w.Viewer.openTabs[0].path, 'D:/study-a/notes.md');
+
+    // 主动打开浏览器去 B 站找视频（空关键词开 B 站首页 / 输入关键词直达 B 站搜索页）
+    const browseCalls = [];
+    w.BrowserService = {
+      async open(url, opts) { browseCalls.push({ url, opts }); return { ok: true, url }; },
+    };
+    d.getElementById('study-add-browse').click();
+    await tick(10);
+    assert.equal(browseCalls[0]?.url, 'https://www.bilibili.com');
+    assert.equal(browseCalls[0]?.opts?.fromSpace, 'study');
+    const searchRes = await w.StudyPanel.openVideoInput('线性代数');
+    assert.equal(searchRes.detectedKind, 'search');
+    assert(browseCalls[1]?.url.startsWith('https://search.bilibili.com/all?keyword='));
   });
 
   console.log(`\n全部通过 (${passed}/3)`);

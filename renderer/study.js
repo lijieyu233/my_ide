@@ -4659,6 +4659,24 @@ const StudyPanel = (() => {
     return { ...res, url: fullUrl, mode: 'bilibili' };
   }
 
+  async function browseBilibiliToPick(rawKeyword = '') {
+    const kw = String(rawKeyword || '').trim();
+    const targetUrl = kw
+      ? `https://search.bilibili.com/all?keyword=${encodeURIComponent(kw)}`
+      : 'https://www.bilibili.com';
+    if (window.BrowserService?.open) {
+      await window.BrowserService.open(targetUrl, {
+        newTab: true,
+        fromSpace: 'study',
+        reuseMatch: kw ? null : (u) => /^https?:\/\/(?:www\.|search\.)?bilibili\.com\/?$/i.test(u || ''),
+      });
+    } else if (window.BrowserPanel?.open) {
+      window.BrowserPanel.open(targetUrl);
+    }
+    setStatus('在浏览器找到视频后，点顶栏「+ 导入到学习」即可添加');
+    return { ok: true, url: targetUrl, keyword: kw };
+  }
+
   function detectVideoInputKind(raw) {
     let val = String(raw || '').trim();
     if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
@@ -4692,19 +4710,23 @@ const StudyPanel = (() => {
     if (/^[a-z0-9-]+(\.[a-z0-9-]+)+([/?#]|$)/i.test(val)) {
       return { kind: 'bilibili', value: normalizeBiliInput(val) };
     }
-    return { kind: 'local', value: val };
+    return { kind: 'search', value: val };
   }
 
   async function openVideoInput(rawInput) {
     const detected = detectVideoInputKind(rawInput);
     if (detected.kind === 'empty') {
-      setStatus('请输入 B 站链接 / BV 号，或本地视频路径');
-      return { ok: false, error: '请输入视频链接或本地路径' };
+      setStatus('请输入 B 站链接 / BV 号、关键词，或本地视频路径');
+      return { ok: false, error: '请输入视频链接、关键词或本地路径' };
     }
     if (emptyInputEl && emptyInputEl.value) emptyInputEl.value = '';
     if (addInputEl && addInputEl.value) addInputEl.value = '';
     if (addBarOpen) toggleAddBar(false);
 
+    if (detected.kind === 'search') {
+      const res = await browseBilibiliToPick(detected.value);
+      return { ...res, detectedKind: 'search', mode: state.mode };
+    }
     if (detected.kind === 'bilibili') {
       const res = await openBilibiliUrl(detected.value);
       return { ...res, detectedKind: 'bilibili', mode: state.mode };
@@ -5765,11 +5787,12 @@ const StudyPanel = (() => {
               <span>拖入视频 / 字幕开始学习</span>
             </div>
             <div class="study-empty-input-row">
-              <input type="text" class="study-url-input" id="study-empty-input" spellcheck="false" autocomplete="off" placeholder="粘贴 B 站链接或 BV 号…" aria-label="粘贴 B 站链接或 BV 号">
-              <button type="button" class="study-empty-go" id="study-empty-go" title="打开链接 (Enter)" aria-label="打开链接">${SVG.enter}</button>
+              <input type="text" class="study-url-input" id="study-empty-input" spellcheck="false" autocomplete="off" placeholder="粘贴 B 站链接、BV 号或输关键词找视频…" aria-label="粘贴 B 站链接、BV 号或搜索关键词">
+              <button type="button" class="study-empty-go" id="study-empty-go" title="打开链接或搜索 (Enter)" aria-label="打开链接或搜索">${SVG.enter}</button>
             </div>
             <div class="study-empty-acts">
               <button type="button" class="study-mini-btn" id="study-empty-import">${SVG.folder}<span>本地视频</span></button>
+              <button type="button" class="study-mini-btn" id="study-empty-browse" title="打开浏览器空间去 B 站找视频">${SVG.search}<span>去 B 站找</span></button>
               <button type="button" class="study-mini-btn" id="study-empty-bili-sync">${SVG.sync}<span>同步 B 站</span></button>
             </div>
           </div>
@@ -5874,12 +5897,13 @@ const StudyPanel = (() => {
         <div class="study-playlist-add-bar" id="study-playlist-add-bar" aria-hidden="true">
           <div class="study-add-bar-inner">
             <div class="study-add-input-row">
-              <input type="text" class="study-url-input" id="study-add-input" spellcheck="false" autocomplete="off" placeholder="粘贴 B 站链接 / BV 号，或本地路径回车…" aria-label="添加视频链接或本地路径">
-              <button type="button" class="study-mini-btn" id="study-add-go" title="添加到清单 (Enter)">添加</button>
+              <input type="text" class="study-url-input" id="study-add-input" spellcheck="false" autocomplete="off" placeholder="粘贴 B 站链接 / BV 号，或输关键词找视频…" aria-label="添加视频链接、关键词或本地路径">
+              <button type="button" class="study-mini-btn" id="study-add-go" title="添加或搜索 (Enter)">添加</button>
             </div>
             <div class="study-add-acts">
-              <button type="button" class="study-mini-btn" id="study-add-local">${SVG.folder}<span>多选本地视频…</span></button>
-              <button type="button" class="study-mini-btn" id="study-add-bili-sync">${SVG.sync}<span>同步 B 站页</span></button>
+              <button type="button" class="study-mini-btn" id="study-add-local">${SVG.folder}<span>本地视频</span></button>
+              <button type="button" class="study-mini-btn" id="study-add-browse" title="主动打开浏览器去 B 站搜索并挑选视频">${SVG.search}<span>去 B 站找</span></button>
+              <button type="button" class="study-mini-btn" id="study-add-bili-sync">${SVG.sync}<span>同步 B 站</span></button>
             </div>
           </div>
         </div>
@@ -5985,6 +6009,10 @@ const StudyPanel = (() => {
     // 第 1 段空态入口
     emptyImportBtn.onclick = () => { void importLocalVideo(); };
     emptyBiliSyncBtn.onclick = () => { void syncFromBilibili(); };
+    const emptyBrowseBtn = rootEl.querySelector('#study-empty-browse');
+    if (emptyBrowseBtn) emptyBrowseBtn.onclick = () => { void browseBilibiliToPick(emptyInputEl?.value || ''); };
+    const addBrowseBtn = rootEl.querySelector('#study-add-browse');
+    if (addBrowseBtn) addBrowseBtn.onclick = () => { void browseBilibiliToPick(addInputEl?.value || ''); };
     emptyInputEl.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.isComposing) {
         e.preventDefault();
@@ -6484,6 +6512,7 @@ const StudyPanel = (() => {
     syncFromBilibili,
     fetchBilibiliSubtitles,
     openBilibiliUrl,
+    browseBilibiliToPick,
     openVideoInput,
     openBuiltinBrowser,
     dockBackToCorner,

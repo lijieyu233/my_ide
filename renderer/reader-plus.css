@@ -722,6 +722,25 @@ body[data-app-space="browser"] #main{
   background: color-mix(in srgb, var(--accent) 22%, transparent) !important;
 }
 .bw-return-space[hidden]{ display: none !important; }
+.bw-import-study{
+  width: auto !important;
+  min-width: auto !important;
+  padding: 0 9px !important;
+  height: 24px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #10b981 !important;
+  background: rgba(16, 185, 129, .14) !important;
+  border: 1px solid rgba(16, 185, 129, .32) !important;
+  border-radius: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  margin-right: 4px;
+}
+.bw-import-study:hover{
+  background: rgba(16, 185, 129, .24) !important;
+}
+.bw-import-study[hidden]{ display: none !important; }
 
 /* 底部状态栏 4 空间快捷切换条（全空间固定居中位置，切换空间绝不跳动） */
 .sb-space-dock{

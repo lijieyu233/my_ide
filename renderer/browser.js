@@ -2224,6 +2224,11 @@ const BrowserPanel = (() => {
     if (button) button.disabled = defaultOpening || !ok;
     const popBtn = document.getElementById('bw-popout');
     if (popBtn) popBtn.disabled = !ok;
+    const importBtn = document.getElementById('bw-import-study');
+    if (importBtn) {
+      const isBiliVideo = /^https?:\/\/(?:(?:www\.|m\.)?bilibili\.com\/(?:video|bangumi\/play)\/|b23\.tv\/)/i.test(currentUrl || '');
+      importBtn.hidden = !isBiliVideo;
+    }
   }
   async function popout(rawUrl = '', opts = {}) {
     const target = normalizeInput(rawUrl || currentUrl);
@@ -3435,6 +3440,18 @@ const BrowserPanel = (() => {
     if (popBtn) popBtn.onclick = () => void popout();
     const retBtn = document.getElementById('bw-return-space');
     if (retBtn) retBtn.onclick = () => window.App?.returnFromBrowserSpace?.();
+    const importStudyBtn = document.getElementById('bw-import-study');
+    if (importStudyBtn) {
+      importStudyBtn.onclick = async () => {
+        if (!currentUrl) return;
+        const urlToImport = currentUrl;
+        if (window.App?.enterStudySpace) await window.App.enterStudySpace();
+        if (window.StudyPanel?.openBilibiliUrl) {
+          await window.StudyPanel.openBilibiliUrl(urlToImport);
+          MI.toast('已导入视频到学习空间', 'ok');
+        }
+      };
+    }
     document.getElementById('bw-open-default').onclick = openDefault;
     document.getElementById('bw-close').onclick = () => {
       if (window.App?.getSpaceMode?.() === 'browser') window.App.returnFromBrowserSpace?.();
