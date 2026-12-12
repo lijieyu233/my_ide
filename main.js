@@ -3784,7 +3784,7 @@ ipcMain.handle('clip:getFiles', async () => {
     const t = clipboard.readText();
     if (t) {
       const list = t.split(/\r?\n/)
-        .map((s) => s.trim())
+        .map((s) => s.trim().replace(/^"(.+)"$/, '$1'))
         .filter((s) => s && fs.existsSync(s));
       if (list.length) return list;
     }

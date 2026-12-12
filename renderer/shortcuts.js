@@ -270,7 +270,7 @@ const Shortcuts = (() => {
     // 文本编辑豁免：仅当输入框可见时（隐藏的弹窗输入框不算正在编辑）
     // CM6 编辑器是 contenteditable 的 div（非 textarea），也要豁免，否则编辑时 Ctrl+C 会触发文件复制
     const ae = document.activeElement;
-    const aeVisible = ae && ae.offsetParent !== null;
+    const aeVisible = !!(ae && (ae.offsetParent !== null || (ae.getClientRects && ae.getClientRects().length > 0)));
     const aeEditable = aeVisible && (/^(TEXTAREA|INPUT)$/.test(ae.tagName) || ae.isContentEditable);
     if (['ctrl+c', 'ctrl+v', 'ctrl+x', 'ctrl+a', 'ctrl+z', 'ctrl+y', 'ctrl+shift+z'].includes(combo)) {
       // 只读文本选区豁免：AI 对话 / diff / 预览这类区域没有 focus 概念，鼠标拖选一段字后

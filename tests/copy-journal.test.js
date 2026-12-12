@@ -176,16 +176,169 @@ try{
   assert(svc.clear(ov.otherUnfinished[0].projectRoot,pendingB.operationId).ok);
   assert.equal(svc.listOverview(pA).otherUnfinished.length,0);
  });
- check('损坏的恢复记录可通过 clear 安全清理并解除全局预算死锁',()=>{
-  const f=fixture(),src=write(path.join(f.source,'x'),'新'),p=f.service.prepare(f.project,[src],f.project);
-  const manifest=path.join(f.cache,p.operationId,'manifest.json');
-  fs.writeFileSync(manifest,'{corrupt-json');
-  assert.throws(()=>f.service.prepare(f.project,[src],f.project),{code:'RECOVERY_CORRUPT'});
-  const cleared=f.service.clear(f.project,p.operationId);
-  assert(cleared.ok&&cleared.clearedCorrupt,'应允许清理损坏恢复记录');
-  assert(!fs.existsSync(path.join(f.cache,p.operationId)));
-  assert(f.service.prepare(f.project,[src],f.project).ok,'清理后可恢复正常准备复制');
- });
+  check('损坏的恢复记录可通过 clear 安全清理并解除全局预算死锁',()=>{
+   const f=fixture(),src=write(path.join(f.source,'x'),'新'),p=f.service.prepare(f.project,[src],f.project);
+   const manifest=path.join(f.cache,p.operationId,'manifest.json');
+   fs.writeFileSync(manifest,'{corrupt-json');
+   assert.throws(()=>f.service.prepare(f.project,[src],f.project),{code:'RECOVERY_CORRUPT'});
+   const cleared=f.service.clear(f.project,p.operationId);
+   assert(cleared.ok&&cleared.clearedCorrupt,'应允许清理损坏恢复记录');
+   assert(!fs.existsSync(path.join(f.cache,p.operationId)));
+   assert(f.service.prepare(f.project,[src],f.project).ok,'清理后可恢复正常准备复制');
+  });
+  function createMockWinNative(overrideFn) {
+   const koffi = require('koffi');
+   const kernel = koffi.load('kernel32.dll');
+   const sec = koffi.load('advapi32.dll');
+   let lastErr = 0;
+   const bind = {
+    copy: kernel.func('__stdcall', 'CopyFileW', 'int', ['str16', 'str16', 'int']),
+    move: kernel.func('__stdcall', 'MoveFileExW', 'int', ['str16', 'str16', 'uint32']),
+    attrs: kernel.func('__stdcall', 'GetFileAttributesW', 'uint32', ['str16']),
+    setAttrs: kernel.func('__stdcall', 'SetFileAttributesW', 'int', ['str16', 'uint32']),
+    first: kernel.func('__stdcall', 'FindFirstStreamW', 'void *', ['str16', 'int', 'void *', 'uint32']),
+    next: kernel.func('__stdcall', 'FindNextStreamW', 'int', ['void *', 'void *']),
+    findClose: kernel.func('__stdcall', 'FindClose', 'int', ['void *']),
+    open: kernel.func('__stdcall', 'CreateFileW', 'void *', ['str16', 'uint32', 'uint32', 'void *', 'uint32', 'uint32', 'void *']),
+    close: kernel.func('__stdcall', 'CloseHandle', 'int', ['void *']),
+    times: kernel.func('__stdcall', 'SetFileTime', 'int', ['void *', 'void *', 'void *', 'void *']),
+    dispose: kernel.func('__stdcall', 'SetFileInformationByHandle', 'int', ['void *', 'int', 'void *', 'uint32']),
+    getLastError: kernel.func('__stdcall', 'GetLastError', 'uint32', []),
+    free: kernel.func('__stdcall', 'LocalFree', 'void *', ['void *']),
+    getSec: sec.func('uint32_t __stdcall GetNamedSecurityInfoW(str16 name,uint32_t object,uint32_t info,void *owner,void *group,void *dacl,void *sacl,_Out_ void **descriptor)'),
+    toString: sec.func('int __stdcall ConvertSecurityDescriptorToStringSecurityDescriptorW(void *descriptor,uint32_t revision,uint32_t info,_Out_ void **sddl,_Out_ uint32_t *length)'),
+    fromString: sec.func('int __stdcall ConvertStringSecurityDescriptorToSecurityDescriptorW(str16 sddl,uint32_t revision,_Out_ void **descriptor,void *size)'),
+    owner: sec.func('int __stdcall GetSecurityDescriptorOwner(void *descriptor,_Out_ void **owner,_Out_ int *defaulted)'),
+    group: sec.func('int __stdcall GetSecurityDescriptorGroup(void *descriptor,_Out_ void **group,_Out_ int *defaulted)'),
+    dacl: sec.func('int __stdcall GetSecurityDescriptorDacl(void *descriptor,_Out_ int *present,_Out_ void **dacl,_Out_ int *defaulted)'),
+    setSec: sec.func('__stdcall', 'SetNamedSecurityInfoW', 'uint32', ['str16', 'uint32', 'uint32', 'void *', 'void *', 'void *', 'void *']),
+   };
+   const syncErr = () => { lastErr = bind.getLastError(); };
+   const base = {
+    copy: (s, t, f) => { const ok = bind.copy(s, t, f); if (!ok) syncErr(); return ok; },
+    move: (s, t, f) => { const ok = bind.move(s, t, f); if (!ok) syncErr(); return ok; },
+    attrs: (p) => bind.attrs(p),
+    setAttrs: (p, a) => { const ok = bind.setAttrs(p, a); if (!ok) syncErr(); return ok; },
+    first: (p, l, d, f) => { const h = bind.first(p, l, d, f); syncErr(); return h; },
+    next: (h, d) => { const ok = bind.next(h, d); syncErr(); return ok; },
+    findClose: (h) => bind.findClose(h),
+    open: (p, a, sh, sa, cd, fl, t) => { const h = bind.open(p, a, sh, sa, cd, fl, t); syncErr(); return h; },
+    close: (h) => bind.close(h),
+    times: (h, c, a, m) => bind.times(h, c, a, m),
+    dispose: (h, c, b, l) => bind.dispose(h, c, b, l),
+    error: () => lastErr,
+    free: (p) => bind.free(p),
+    getSec: (n, o, i, ow, gr, da, sa, desc) => bind.getSec(n, o, i, ow, gr, da, sa, desc),
+    toString: (d, r, i, s, l) => bind.toString(d, r, i, s, l),
+    fromString: (s, r, d, sz) => bind.fromString(s, r, d, sz),
+    owner: (d, o, df) => bind.owner(d, o, df),
+    group: (d, g, df) => bind.group(d, g, df),
+    dacl: (d, p, da, df) => bind.dacl(d, p, da, df),
+    setSec: (n, o, i, ow, gr, da, sa) => bind.setSec(n, o, i, ow, gr, da, sa),
+    decode: koffi.decode,
+   };
+   const extra = overrideFn ? overrideFn(base, (code) => { lastErr = code; }) : {};
+   return Native.createWinNative(() => ({ ...base, ...extra }));
+  }
+  check('非管理员跨用户复制时 1307 属主拒绝自动降级仅写 DACL 且提交撤销通过',()=>{
+   const setSecCalls=[];
+   const mockNative=createMockWinNative((base)=>({
+    setSec:(name,obj,info,o,g,da,s)=>{
+     setSecCalls.push(info & 7);
+     if((info & 7)===7)return 1307;
+     return base.setSec(name,obj,info,o,g,da,s);
+    },
+   }));
+   const f=fixture(mockNative);
+   const src=write(path.join(f.source,'other-user.txt'),'跨用户内容');
+   const p=f.service.prepare(f.project,[src],f.project);
+   assert(p.ok,'属主不可写时应自动降级并完成 prepare：'+p.error);
+   const c=f.service.commit(f.project,p.operationId,false);
+   assert(c.ok,'跨用户复制 commit 应通过：'+c.error);
+   assert.equal(fs.readFileSync(path.join(f.project,'other-user.txt'),'utf8'),'跨用户内容');
+   assert(setSecCalls.includes(7)&&setSecCalls.includes(4),'应先尝试写 7 再降级仅写 DACL 4');
+   assert(f.service.undo(f.project,p.operationId).ok);
+   assert(!fs.existsSync(path.join(f.project,'other-user.txt')));
+   assert(Native.securityCompatible('O:S-1-5-21-1-2G:S-1-5-21-1-513D:PAI(A;;FA;;;SY)','O:S-1-5-21-9-9G:S-1-5-21-9-513D:PAI(A;;FA;;;SY)'));
+  });
+  check('FAT32/exFAT 无 ACL 与无 ADS 卷（含 Zone.Identifier 与 2s 时间精度）可安全复制',()=>{
+   const fatTargets=[];
+   const fatHandles=new Set();
+   const isFatPath=(p)=>fatTargets.some((prefix)=>String(p||'').toLowerCase().startsWith(String(path.toNamespacedPath(prefix)).toLowerCase()));
+   const mockNative=createMockWinNative((base,setErr)=>({
+    open:(p,a,sh,sa,cd,fl,t)=>{
+     const h=base.open(p,a,sh,sa,cd,fl,t);
+     if(h&&h!==-1n&&isFatPath(p))fatHandles.add(String(h));
+     return h;
+    },
+    close:(h)=>{fatHandles.delete(String(h));return base.close(h);},
+    setAttrs:(p,a)=>isFatPath(p)?(setErr(50),0):base.setAttrs(p,a),
+    first:(p,l,d,f)=>isFatPath(p)?(setErr(50),-1n):base.first(p,l,d,f),
+    times:(h,c,a,m)=>{
+     if(!fatHandles.has(String(h)))return base.times(h,c,a,m);
+     const val=Buffer.from(m).readBigUInt64LE(0);
+     const m2=Buffer.alloc(8);
+     m2.writeBigUInt64LE(val-(val%20000000n),0);
+     return base.times(h,c,a,m2);
+    },
+    getSec:(name,obj,info,o,g,d,s,desc)=>isFatPath(name)?50:base.getSec(name,obj,info,o,g,d,s,desc),
+    setSec:(name,obj,info,o,g,da,s)=>isFatPath(name)?50:base.setSec(name,obj,info,o,g,da,s),
+   }));
+   const f=fixture(mockNative);
+   fatTargets.push(f.project);
+   const src=write(path.join(f.source,'usb.bin'),Buffer.from('FAT32-USB-PAYLOAD'));
+   write(src+':Zone.Identifier','[ZoneTransfer]\r\nZoneId=3\r\n');
+   const p=f.service.prepare(f.project,[src],f.project);
+   assert(p.ok,'FAT32 场景 prepare 应成功：'+p.error);
+   const c=f.service.commit(f.project,p.operationId,false);
+   assert(c.ok,'FAT32 场景 commit 不应报 COPY_CORRUPT 或 ENOENT：'+c.error);
+   assert.equal(fs.readFileSync(path.join(f.project,'usb.bin'),'utf8'),'FAT32-USB-PAYLOAD');
+  });
+  check('NTFS 压缩、OneDrive 重解析位、离线与 EFS 属性文件不误拒或报 COPY_CORRUPT',()=>{
+   const extraBits=0x800|0x400|0x1000|0x4000;
+   const mockNative=createMockWinNative((base)=>({
+    attrs:(p)=>(base.attrs(p)|extraBits)>>>0,
+    setAttrs:(p,a)=>base.setAttrs(p,a&0x2007),
+   }));
+   const f=fixture(mockNative);
+   const src=write(path.join(f.source,'compressed.md'),'# OneDrive & Compressed');
+   const p=f.service.prepare(f.project,[src],f.project);
+   assert(p.ok,'压缩/重解析/离线/加密位不应报 UNSUPPORTED_METADATA：'+p.error);
+   const c=f.service.commit(f.project,p.operationId,false);
+   assert(c.ok,'commit 不应因卷扩展位报 COPY_CORRUPT：'+c.error);
+   assert.equal(fs.readFileSync(path.join(f.project,'compressed.md'),'utf8'),'# OneDrive & Compressed');
+  });
+  check('8.3 短路径不误判为 LINK_PATH，真实 junction 仍拒绝',()=>{
+   const f=fixture(),src=write(path.join(f.source,'short.txt'),'short-name-ok');
+   const realPathOrig=fs.realpathSync;
+   const fakeShort=path.join(f.source,'SHORT~1.txt');
+   fs.writeFileSync(fakeShort,'short-name-ok');
+   const lstatOrig=fs.lstatSync;
+   fs.realpathSync=(p)=>path.resolve(p).toLowerCase()===fakeShort.toLowerCase()?src:realPathOrig(p);
+   let p;
+   try{
+     p=f.service.prepare(f.project,[fakeShort],f.project);
+   }finally{
+     fs.realpathSync=realPathOrig;
+     fs.lstatSync=lstatOrig;
+   }
+   assert(p&&p.ok,'8.3 短路径规范化后应允许复制：'+(p&&p.error));
+   assert(f.service.commit(f.project,p.operationId,false).ok);
+   assert.equal(fs.readFileSync(path.join(f.project,'short.txt'),'utf8'),'short-name-ok');
+   const link=path.join(f.source,'alias-dir');
+   fs.symlinkSync(f.project,link,'junction');
+   assert.throws(()=>f.service.prepare(f.project,[link],f.project),{code:'LINK_PATH'});
+  });
+  check('clipboard-win DROPFILES 缓冲区编码与 Preferred DropEffect 契约完整',()=>{
+   const cw=require('../src/main/files/clipboard-win');
+   const buf=cw.buildDropFilesBuffer(['D:\\a\\1.txt','D:\\a\\中文.md']);
+   assert.equal(buf.readUInt32LE(0),20);
+   assert.equal(buf.readUInt32LE(16),1);
+   const text=buf.subarray(20).toString('utf16le');
+   assert(text.includes('D:\\a\\1.txt\0D:\\a\\中文.md\0\0'));
+   const src=fs.readFileSync(path.join(__dirname,'..','src','main','files','clipboard-win.js'),'utf8');
+   assert(src.includes('move ? 2 : 1'), '应同时写入 DROPEFFECT_COPY(1) 与 DROPEFFECT_MOVE(2)');
+  });
  console.log('结果: '+passed+' 通过, 0 失败');}finally{if(path.dirname(path.resolve(temp))!==path.resolve(os.tmpdir())||!path.basename(temp).startsWith('myide-copy-test-'))throw Error('Unsafe cleanup');// 清理失败不能吃掉测试结论：第 17 条（预算/批量清理）会留下仍被占用的句柄，
 // 之前 rmSync 在这里抛 EPERM，整个脚本崩溃，后面所有用例都没机会跑
 // （2026-11-05 实测：稳定卡在 17 项，新增的删除用例永远执行不到）。

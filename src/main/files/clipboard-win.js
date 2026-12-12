@@ -50,15 +50,18 @@ function api() {
 }
 
 function withOpenClipboard(fn) {
-  const a = api();
+  let a;
+  try { a = api(); } catch { return { ok: false, unsupported: true }; }
   if (!a) return { ok: false, unsupported: true };
   let opened = false;
-  for (const delay of [0, 8, 16, 32, 64]) {
+  for (const delay of [0, 10, 20, 40, 80, 120, 180]) {
     if (delay) sleepSync(delay);
-    if (a.openClipboard(null) !== 0) {
-      opened = true;
-      break;
-    }
+    try {
+      if (a.openClipboard(null) !== 0) {
+        opened = true;
+        break;
+      }
+    } catch {}
   }
   if (!opened) return { ok: false, busy: true };
   try {
@@ -120,26 +123,28 @@ function writeFileDropList(paths, options = {}) {
   const textBuf = Buffer.from(text + '\0', 'utf16le');
   const fileNameWBuf = Buffer.from(path.resolve(list[0]) + '\0', 'utf16le');
   const markBuf = mark ? Buffer.from(mark, 'utf8') : null;
-  const dropEffectBuf = move ? Buffer.from([2, 0, 0, 0]) : null; // DROPEFFECT_MOVE = 2
+  const dropEffectBuf = Buffer.from([move ? 2 : 1, 0, 0, 0]); // DROPEFFECT_COPY = 1, DROPEFFECT_MOVE = 2
 
-  const res = withOpenClipboard((a) => {
-    if (a.emptyClipboard() === 0) return false;
-    let ok = allocAndSet(a, CF_HDROP, dropBuf);
-    if (!ok) return false;
-    allocAndSet(a, CF_UNICODETEXT, textBuf);
-    const fmtFileNameW = a.registerFormat('FileNameW');
-    if (fmtFileNameW) allocAndSet(a, fmtFileNameW, fileNameWBuf);
-    if (dropEffectBuf) {
+  try {
+    const res = withOpenClipboard((a) => {
+      if (a.emptyClipboard() === 0) return false;
+      const ok = allocAndSet(a, CF_HDROP, dropBuf);
+      if (!ok) return false;
+      allocAndSet(a, CF_UNICODETEXT, textBuf);
+      const fmtFileNameW = a.registerFormat('FileNameW');
+      if (fmtFileNameW) allocAndSet(a, fmtFileNameW, fileNameWBuf);
       const fmtDropEffect = a.registerFormat('Preferred DropEffect');
       if (fmtDropEffect) allocAndSet(a, fmtDropEffect, dropEffectBuf);
-    }
-    if (markBuf) {
-      const fmtMark = a.registerFormat('MyIDE_CopyMark');
-      if (fmtMark) allocAndSet(a, fmtMark, markBuf);
-    }
-    return true;
-  });
-  return !!(res.ok && res.value);
+      if (markBuf) {
+        const fmtMark = a.registerFormat('MyIDE_CopyMark');
+        if (fmtMark) allocAndSet(a, fmtMark, markBuf);
+      }
+      return true;
+    });
+    return !!(res.ok && res.value);
+  } catch {
+    return false;
+  }
 }
 
 function readFileDropList() {

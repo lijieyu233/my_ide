@@ -75,7 +75,20 @@ function createService(root,native=Native,options={}){
     lastReportAt=now;lastPhase=phase;report(phase,done,total);
   };
   const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
-  function real(p,dir){const absolute=path.resolve(p);if(key(fs.realpathSync(absolute))!==key(absolute)||fs.lstatSync(absolute).isSymbolicLink())throw fail('LINK_PATH','链接或目录别名暂不能安全复制/恢复');if(dir&&!fs.statSync(absolute).isDirectory())throw fail('NOT_DIRECTORY','目标必须是已有目录');return absolute;}
+  function real(p, dir) {
+    const absolute = path.resolve(p);
+    if (fs.lstatSync(absolute).isSymbolicLink()) throw fail('LINK_PATH', '链接或目录别名暂不能安全复制/恢复');
+    const resolved = fs.realpathSync(absolute);
+    if (key(resolved) !== key(absolute)) {
+      let cur = absolute;
+      while (cur && key(cur) !== key(path.dirname(cur))) {
+        if (fs.lstatSync(cur).isSymbolicLink()) throw fail('LINK_PATH', '链接或目录别名暂不能安全复制/恢复');
+        cur = path.dirname(cur);
+      }
+    }
+    if (dir && !fs.statSync(resolved).isDirectory()) throw fail('NOT_DIRECTORY', '目标必须是已有目录');
+    return resolved;
+  }
   function observed(p){try{return native.snapshot(real(p));}catch(e){if(e.code==='ENOENT')return null;throw e;}}
   // 删除专用：目标已经不存在不算失败。
   // 2026-11-05 实测：对一条已经删掉的路径再点一次删除，prepareDelete 的 real() 直接抛
@@ -246,7 +259,11 @@ function createService(root,native=Native,options={}){
     for(const r of m.items){
       if(r.state==='publishing'){
         const now=observed(r.target);
-        if(now&&r.pending&&now.identity===r.pending.identity&&native.contentSame(now,r.pending)&&now.attributes===r.pending.attributes&&now.security===r.pending.security&&(now.kind==='dir'||Math.abs(now.mtime-r.pending.mtime)<1&&Math.abs(now.birth-r.pending.birth)<1))event(m,r,{state:'published',after:now});
+        const matchContent=native.contentCompatible?native.contentCompatible(r.pending,now):native.contentSame(now,r.pending);
+        const matchAttrs=native.attrsCompatible?native.attrsCompatible(r.pending.attributes,now.attributes):now.attributes===r.pending.attributes;
+        const matchSec=native.securityCompatible?native.securityCompatible(r.pending.security,now.security):now.security===r.pending.security;
+        const matchTime=native.timeCompatible?native.timeCompatible(r.pending,now):(Math.abs(now.mtime-r.pending.mtime)<1&&Math.abs(now.birth-r.pending.birth)<1);
+        if(now&&r.pending&&now.identity===r.pending.identity&&matchContent&&matchAttrs&&matchSec&&(now.kind==='dir'||matchTime))event(m,r,{state:'published',after:now});
         else{
           const temporary=path.join(path.dirname(r.target),'.myide-copy-'+m.id+'-'+r.index+'.tmp'),tmp=observed(temporary);
           if(tmp&&native.same(tmp,r.pending)&&(r.before?native.same(now,r.before,r.before.kind==='dir'):!now)){
@@ -255,7 +272,10 @@ function createService(root,native=Native,options={}){
         }
       }else if(r.state==='undoing'){
         const now=observed(r.target);
-        if(r.before&&now&&r.undoPending&&now.identity===r.undoPending.identity&&native.contentSame(now,r.before)&&now.attributes===r.before.attributes&&now.security===r.before.security)event(m,r,{state:'undone'});
+        const matchContent=r.before&&now&&(native.contentCompatible?native.contentCompatible(r.before,now):native.contentSame(now,r.before));
+        const matchAttrs=r.before&&now&&(native.attrsCompatible?native.attrsCompatible(r.before.attributes,now.attributes):now.attributes===r.before.attributes);
+        const matchSec=r.before&&now&&(native.securityCompatible?native.securityCompatible(r.before.security,now.security):now.security===r.before.security);
+        if(r.before&&now&&r.undoPending&&now.identity===r.undoPending.identity&&matchContent&&matchAttrs&&matchSec)event(m,r,{state:'undone'});
         else if(!r.before&&!now)event(m,r,{state:'undone'});
         else if(now&&native.same(r.after,now,r.after.kind==='dir'))event(m,r,{state:'published'});
         else m.uncertain.push(r.target);
@@ -304,7 +324,11 @@ function createService(root,native=Native,options={}){
       try{
         real(path.dirname(r.target),true);check(r.target,r.after,r.after.kind==='dir');
         if(r.before){const backup=stored(id,r,'before');native.clone(backup.file,temporary,backup.version,r.before);native.setMetadata(temporary,r.before);const undoPending=native.snapshot(temporary);check(r.target,r.after);event(m,r,{state:'undoing',undoPending});native.publish(temporary,r.target,true);
-          const restored=native.snapshot(r.target);if(!native.contentSame(restored,r.before)||restored.attributes!==r.before.attributes||restored.security!==r.before.security)throw fail('RECOVERY_UNCERTAIN','原内容已发布但元数据核对失败');
+          const restored=native.snapshot(r.target);
+          const matchContent=native.contentCompatible?native.contentCompatible(r.before,restored):native.contentSame(restored,r.before);
+          const matchAttrs=native.attrsCompatible?native.attrsCompatible(r.before.attributes,restored.attributes):restored.attributes===r.before.attributes;
+          const matchSec=native.securityCompatible?native.securityCompatible(r.before.security,restored.security):restored.security===r.before.security;
+          if(!matchContent||!matchAttrs||!matchSec)throw fail('RECOVERY_UNCERTAIN','原内容已发布但元数据核对失败');
         }else{
           if(r.after.kind==='dir'&&fs.readdirSync(r.target).length)throw fail('STALE_OPERATION','新目录中有后来内容，未删除');
           event(m,r,{state:'undoing'});
@@ -391,7 +415,11 @@ function createService(root,native=Native,options={}){
         else m.uncertain.push(r.target);
       }else if(r.state==='restoring'){
         const now=observed(r.target);
-        if(now&&r.pending&&now.identity===r.pending.identity&&native.contentSame(now,r.before)&&now.security===r.before.security&&now.attributes===r.before.attributes&&(now.kind==='dir'||Math.abs(now.birth-r.before.birth)<1&&Math.abs(now.mtime-r.before.mtime)<1))event(m,r,{state:'restored',after:now});
+        const matchContent=now&&(native.contentCompatible?native.contentCompatible(r.before,now):native.contentSame(now,r.before));
+        const matchAttrs=now&&(native.attrsCompatible?native.attrsCompatible(r.before.attributes,now.attributes):now.attributes===r.before.attributes);
+        const matchSec=now&&(native.securityCompatible?native.securityCompatible(r.before.security,now.security):now.security===r.before.security);
+        const matchTime=now&&(native.timeCompatible?native.timeCompatible(r.before,now):(Math.abs(now.birth-r.before.birth)<1&&Math.abs(now.mtime-r.before.mtime)<1));
+        if(now&&r.pending&&now.identity===r.pending.identity&&matchContent&&matchSec&&matchAttrs&&(now.kind==='dir'||matchTime))event(m,r,{state:'restored',after:now});
         else{const tmp=path.join(path.dirname(r.target),'.myide-copy-'+m.id+'-'+r.index+'-restore.tmp'),version=observed(tmp);
           if(version&&native.same(version,r.pending)){removeVerified(tmp,version);event(m,r,{state:'deleted'});}else m.uncertain.push(r.target);
         }
@@ -420,7 +448,11 @@ function createService(root,native=Native,options={}){
     for(const r of m.items){if(['ready','restored'].includes(r.state))continue;if(r.state!=='deleted'){errors.push(r.target);continue;}
       const tmp=path.join(path.dirname(r.target),'.myide-copy-'+id+'-'+r.index+'-restore.tmp');
       try{parentGuard(m,r,itemMap);check(r.target,null);const backup=stored(id,r,'before');native.clone(backup.file,tmp,backup.version,r.before);native.setMetadata(tmp,r.before);const pending=native.snapshot(tmp);check(r.target,null);event(m,r,{state:'restoring',pending});native.publish(tmp,r.target,false);
-        const after=native.snapshot(r.target);if(!native.contentSame(after,r.before)||after.security!==r.before.security||after.attributes!==r.before.attributes)throw fail('RECOVERY_UNCERTAIN','原内容已恢复但元数据无法核对');event(m,r,{state:'restored',after});changedPaths.push(r.target);
+        const after=native.snapshot(r.target);
+        const matchContent=native.contentCompatible?native.contentCompatible(r.before,after):native.contentSame(after,r.before);
+        const matchAttrs=native.attrsCompatible?native.attrsCompatible(r.before.attributes,after.attributes):after.attributes===r.before.attributes;
+        const matchSec=native.securityCompatible?native.securityCompatible(r.before.security,after.security):after.security===r.before.security;
+        if(!matchContent||!matchSec||!matchAttrs)throw fail('RECOVERY_UNCERTAIN','原内容已恢复但元数据无法核对');event(m,r,{state:'restored',after});changedPaths.push(r.target);
       }catch(e){if(r.state==='restoring')changedPaths.push(r.target);errors.push(path.basename(r.target)+'：'+String(e.message||e));}
       progress('restore',++restoreDone,restoreTotal);
     }
