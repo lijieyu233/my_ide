@@ -29,6 +29,7 @@ window.ReadingSpace = (() => {
   let railShelfBtn = null;
   let railOutlineBtn = null;
   let railToggleBtn = null;
+  let libSelectEl = null;
   let stageEl = null;
   let shelfStageSlot = null;
 
@@ -65,6 +66,12 @@ window.ReadingSpace = (() => {
       '</div>' +
       '<div class="rs-workspace">' +
         '<aside class="rs-rail" aria-label="阅读导航与目录">' +
+          '<div class="rs-lib-bar">' +
+            '<select class="rs-lib-select" data-rs-lib-select aria-label="切换书库"></select>' +
+            '<button type="button" class="rs-icon-btn" data-rs-lib-add title="添加本地书库目录" aria-label="添加本地书库目录">' +
+              '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>' +
+            '</button>' +
+          '</div>' +
           '<div class="rs-rail-tabs" role="tablist">' +
             '<button type="button" class="rs-rail-tab" data-rs-rail="shelf" role="tab">书架导航</button>' +
             '<button type="button" class="rs-rail-tab" data-rs-rail="outline" role="tab">目录 · 书签</button>' +
@@ -88,8 +95,22 @@ window.ReadingSpace = (() => {
     railShelfBtn = rootEl.querySelector('[data-rs-rail="shelf"]');
     railOutlineBtn = rootEl.querySelector('[data-rs-rail="outline"]');
     railToggleBtn = rootEl.querySelector('[data-rs-rail-toggle]');
+    libSelectEl = rootEl.querySelector('[data-rs-lib-select]');
     stageEl = rootEl.querySelector('.rs-stage');
     shelfStageSlot = rootEl.querySelector('.rs-pane-shelf');
+
+    libSelectEl.onchange = () => {
+      const val = libSelectEl.value;
+      if (val === '__add__') {
+        refreshLibraries();
+        void window.App?.openBookshelfFolder?.();
+      } else if (val) {
+        void window.App?.openBookshelfLibrary?.(val);
+      }
+    };
+    rootEl.querySelector('[data-rs-lib-add]').onclick = () => {
+      void window.App?.openBookshelfFolder?.();
+    };
 
     railToggleBtn.onclick = () => {
       railCollapsed = !railCollapsed;
@@ -433,11 +454,48 @@ window.ReadingSpace = (() => {
     }
   }
 
+  function refreshLibraries() {
+    if (!initialized || !libSelectEl) return;
+    const libs = window.App?.getBookshelfLibraries?.() || [];
+    const activeRoot = window.App?.getBookshelfRoot?.() || window.Reader?.workspaceInfo?.()?.root || '';
+    const seen = new Set();
+    const list = [];
+    for (const item of libs) {
+      const p = typeof item === 'string' ? item : item?.path;
+      if (!p) continue;
+      const k = normalize(p);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      list.push(p);
+    }
+    if (activeRoot && !seen.has(normalize(activeRoot))) {
+      list.unshift(activeRoot);
+    }
+    libSelectEl.replaceChildren();
+    if (!list.length) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = '未选择书库目录';
+      libSelectEl.appendChild(opt);
+    } else {
+      for (const p of list) {
+        const opt = document.createElement('option');
+        opt.value = p;
+        const base = p.split(/[\\/]/).filter(Boolean).pop() || p;
+        opt.textContent = '书库 · ' + base;
+        opt.title = p;
+        libSelectEl.appendChild(opt);
+      }
+      if (activeRoot) libSelectEl.value = list.find((p) => normalize(p) === normalize(activeRoot)) || list[0];
+    }
+  }
+
   function enter({ showHome = false } = {}) {
     if (!ensureInit()) return;
     active = true;
     window.Bookshelf?.show?.();
     adoptBookshelfDom();
+    refreshLibraries();
     rootEl.classList.remove('hidden');
     if (showHome || activeTabId === 'shelf' || !openTabs.some((t) => t.id === activeTabId)) {
       activeTabId = 'shelf';
@@ -474,5 +532,6 @@ window.ReadingSpace = (() => {
     showOutline,
     setRailMode,
     refreshOutline,
+    refreshLibraries,
   };
 })();

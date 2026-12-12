@@ -30,8 +30,14 @@ const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
   let releasedTabs = [];
   let outlineRenders = [];
 
+  let openedLib = null;
+  let addFolderClicked = 0;
   w.App = {
     getSpaceMode: () => spaceMode,
+    getBookshelfLibraries: () => [{ path: 'D:/obsidian/书库' }, { path: 'D:/papers' }],
+    getBookshelfRoot: () => 'D:/obsidian/书库',
+    openBookshelfLibrary: (p) => { openedLib = p; },
+    openBookshelfFolder: () => { addFolderClicked++; },
   };
   w.Viewer = {
     openFile() { viewerOpened++; return { ok: true }; },
@@ -85,6 +91,14 @@ const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
   assert(rs.querySelector('.rs-rail-shelf #panel-bookshelf'), '左侧书架导航已合并接入阅读空间');
   assert(rs.querySelector('.rs-pane-shelf #bookshelf-main'), '书架主页已合并接入阅读空间');
   assert.equal(w.ReadingSpace.activeTab(), null, '初始停留在书架主页');
+  const libSel = rs.querySelector('[data-rs-lib-select]');
+  assert.equal(libSel.options.length, 2, '内置左侧栏书库下拉渲染全部书库');
+  assert.equal(libSel.value, 'D:/obsidian/书库');
+  libSel.value = 'D:/papers';
+  libSel.dispatchEvent(new w.Event('change'));
+  assert.equal(openedLib, 'D:/papers', '内置书库切换器直接切换书库');
+  rs.querySelector('[data-rs-lib-add]').click();
+  assert.equal(addFolderClicked, 1, '内置添加书库按钮可用');
 
   // 2. 打开 EPUB 与 PDF：均留在阅读空间标签内，绝不触发 Viewer.openFile（不跳开发编辑器）
   await w.ReadingSpace.openBook('D:/books/hello_algo.epub');

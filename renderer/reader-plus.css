@@ -574,14 +574,33 @@
   flex-shrink: 0;
 }
 
-/* ---------- 10. 独立阅读空间（合并原左侧栏 + 中间编辑栏） ---------- */
+/* ---------- 10. 独立阅读空间（方案 A：合并侧栏与编辑区 + 顶栏/底栏去开发噪点） ---------- */
 body[data-app-space="bookshelf"] #sidebar,
 body[data-app-space="bookshelf"] #sidebar-resizer,
 body[data-app-space="bookshelf"] #content{
   display: none !important;
 }
+body[data-app-space="bookshelf"] #btn-open,
+body[data-app-space="bookshelf"] #project-bar-wrap,
+body[data-app-space="bookshelf"] #navigation-back,
+body[data-app-space="bookshelf"] #navigation-forward,
+body[data-app-space="bookshelf"] #navigation-status,
+body[data-app-space="bookshelf"] #closed-tab-status,
+body[data-app-space="bookshelf"] #btn-editor-collapse{
+  display: none !important;
+}
+body[data-app-space="bookshelf"] #sb-info,
+body[data-app-space="bookshelf"] #sb-branch,
+body[data-app-space="bookshelf"] #sb-tool-font,
+body[data-app-space="bookshelf"] #sb-font,
+body[data-app-space="bookshelf"] #sb-font-toggle{
+  display: none !important;
+}
 body[data-app-space="bookshelf"] #reading-space{
   display: flex !important;
+}
+#reading-space [data-shelf-back]{
+  display: none !important;
 }
 #reading-space{
   display: none;
@@ -716,6 +735,25 @@ body[data-app-space="bookshelf"] #reading-space{
   background: var(--bg-panel, var(--bg));
   border-right: 1px solid var(--border);
   overflow: hidden;
+}
+.rs-lib-bar{
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px 4px;
+  flex-shrink: 0;
+}
+.rs-lib-select{
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-input, var(--bg));
+  color: var(--text-bright, var(--text));
+  font: inherit;
+  font-size: 12px;
 }
 .rs-rail-tabs{
   display: flex;
