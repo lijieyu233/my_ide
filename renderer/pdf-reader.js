@@ -371,9 +371,14 @@ window.PdfReader = (() => {
         '<button type="button" class="pdf-btn active pdf-note-save">保存到当前页</button>' +
       '</div>';
 
-    // 底部阅读进度滑块 + 百分比 + 剩余时长（Readest 风格）
+    // 底部阅读进度滑块 + 导航历史 + 听书（小幻阅读风格）
     const scrubberBar = document.createElement('div');
     scrubberBar.className = 'pdf-scrubber-bar';
+    const footPrevBtn = mkBtn('‹', '上一页', 'reader-foot-icon');
+    const histBackBtn = mkBtn('↩', '返回上一浏览位置', 'reader-foot-icon');
+    histBackBtn.disabled = true;
+    const histFwdBtn = mkBtn('↪', '前进到下一浏览位置', 'reader-foot-icon');
+    histFwdBtn.disabled = true;
     const scrubberLabel = document.createElement('span');
     scrubberLabel.className = 'rp-scrubber-meta';
     const scrubberRange = document.createElement('input');
@@ -385,10 +390,45 @@ window.PdfReader = (() => {
     scrubberRange.setAttribute('aria-label', 'PDF 阅读进度滑块');
     const scrubberEta = document.createElement('span');
     scrubberEta.className = 'rp-scrubber-meta';
+    const footTtsBtn = embedded ? null : mkBtn('', '听书朗读当前 PDF', 'reader-foot-icon');
+    if (footTtsBtn) {
+      footTtsBtn.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 9v3a1.5 1.5 0 0 0 1.5 1.5h.5V8.5H4.5A1.5 1.5 0 0 0 3 9zm10 0v3a1.5 1.5 0 0 1-1.5 1.5H11V8.5h.5A1.5 1.5 0 0 1 13 9zM3 9V8a5 5 0 0 1 10 0v1"/></svg>';
+      footTtsBtn.onclick = () => void togglePdfTts();
+    }
+    const footNextBtn = mkBtn('›', '下一页', 'reader-foot-icon');
     const scrubberTip = document.createElement('div');
     scrubberTip.className = 'rp-scrubber-tip';
     scrubberTip.hidden = true;
-    scrubberBar.append(scrubberLabel, scrubberRange, scrubberEta);
+    scrubberBar.append(footPrevBtn, histBackBtn, histFwdBtn, scrubberLabel, scrubberRange, scrubberEta, ...(footTtsBtn ? [footTtsBtn] : []), footNextBtn);
+    const pageHistory = [];
+    let pageHistoryPos = -1;
+    const syncHistoryBtns = () => {
+      histBackBtn.disabled = pageHistoryPos <= 0;
+      histFwdBtn.disabled = pageHistoryPos < 0 || pageHistoryPos >= pageHistory.length - 1;
+    };
+    const pushPageHistory = (idx) => {
+      if (!Number.isSafeInteger(idx)) return;
+      if (pageHistory[pageHistoryPos] === idx) { syncHistoryBtns(); return; }
+      pageHistory.splice(pageHistoryPos + 1);
+      pageHistory.push(idx);
+      if (pageHistory.length > 50) pageHistory.shift();
+      pageHistoryPos = pageHistory.length - 1;
+      syncHistoryBtns();
+    };
+    footPrevBtn.onclick = () => gotoPage(currentIndex - (prefs.spread ? 2 : 1));
+    footNextBtn.onclick = () => gotoPage(currentIndex + (prefs.spread ? 2 : 1));
+    histBackBtn.onclick = () => {
+      if (pageHistoryPos <= 0) return;
+      pageHistoryPos--;
+      syncHistoryBtns();
+      gotoPage(pageHistory[pageHistoryPos], { fromHistory: true });
+    };
+    histFwdBtn.onclick = () => {
+      if (pageHistoryPos < 0 || pageHistoryPos >= pageHistory.length - 1) return;
+      pageHistoryPos++;
+      syncHistoryBtns();
+      gotoPage(pageHistory[pageHistoryPos], { fromHistory: true });
+    };
 
     const hotTop = document.createElement('div');
     hotTop.className = 'rp-focus-hotspot-top';
@@ -883,9 +923,10 @@ window.PdfReader = (() => {
       return best;
     }
 
-    function gotoPage(nextIdx, { flashNoteId = '' } = {}) {
+    function gotoPage(nextIdx, { flashNoteId = '', fromHistory = false } = {}) {
       const target = Math.max(0, Math.min(Math.max(0, totalPages - 1), Number.isSafeInteger(nextIdx) ? nextIdx : (parseInt(nextIdx, 10) || 0)));
       currentIndex = target;
+      if (!fromHistory) pushPageHistory(target);
       syncToolbar();
       const slot = slotEls[target];
       if (slot) {
@@ -946,6 +987,7 @@ window.PdfReader = (() => {
       window.Reader?.invalidateAllNotesCache?.();
       renderAllHighlights();
       renderNotesDrawer();
+      window.ReadingSpace?.refreshOutline?.();
       return true;
     }
 

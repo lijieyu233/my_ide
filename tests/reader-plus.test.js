@@ -35,14 +35,20 @@ function createDom() {
 
     const article = w.document.createElement('article');
     const p = w.document.createElement('p');
-    p.textContent = 'Transformer attention mechanism 阅读体验';
-    article.appendChild(p);
+    p.innerHTML = 'Transformer <code>while_loop</code> attention 阅读体验';
+    const pre = w.document.createElement('pre');
+    pre.className = 'reader-code-block';
+    pre.innerHTML = '<code>def while_loop(): return 1</code>';
+    article.append(p, pre);
     w.ReaderPlus.applyArticleTransforms(article, { scriptMode: 's2t', bionic: true });
-    assert(p.querySelectorAll('b.rp-bionic').length >= 3, '英文词首加粗 Bionic 生效');
-    assert.equal(p.textContent.length, 'Transformer attention mechanism 阅读体验'.length, 'Bionic + 简繁不改变 textContent 长度');
+    assert(p.querySelectorAll('b.rp-bionic').length >= 2, '英文词首加粗 Bionic 生效');
+    assert.equal(p.querySelector('code').textContent, 'while_loop', '行内 code 标签内容不被 Bionic/简繁破坏');
+    assert.equal(pre.querySelector('code').textContent, 'def while_loop(): return 1', '代码块内容原样保留');
+    assert.equal(p.textContent.length, 'Transformer while_loop attention 阅读体验'.length, 'Bionic + 简繁不改变 textContent 长度');
     assert(p.textContent.includes('閱讀體驗'));
     w.ReaderPlus.applyArticleTransforms(article, { scriptMode: 'off', bionic: false });
-    assert.equal(p.textContent, 'Transformer attention mechanism 阅读体验', '关闭后无损还原原文');
+    assert.equal(p.textContent, 'Transformer while_loop attention 阅读体验', '关闭后无损还原原文');
+    assert.equal(p.querySelector('code').textContent, 'while_loop', '关闭后完整保留行内 code 标签');
     assert.equal(p.querySelectorAll('b.rp-bionic').length, 0);
     dom.window.close();
     passed++;

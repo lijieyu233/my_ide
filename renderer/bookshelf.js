@@ -417,9 +417,14 @@ window.Bookshelf = (() => {
         const el = entry.target;
         coverObserver.unobserve(el);
         const bookId = el.dataset.coverBook;
+        const coverKind = el.dataset.coverKind || '';
+        const coverPath = el.dataset.coverPath || '';
         if (!bookId || el.dataset.coverLoaded) continue;
         el.dataset.coverLoaded = '1';
-        Reader.getBookCover(bookId).then(url => {
+        const loadTask = coverKind === 'pdf'
+          ? Reader.getBookCover(bookId).then(url => url || window.ReaderPlus?.getPdfCoverThumb?.(coverPath) || null)
+          : Reader.getBookCover(bookId);
+        loadTask.then(url => {
           if (!url || !el.isConnected) return;
           applyCoverImage(el, url, el.dataset.coverTitle || '');
         }).catch(() => {});
@@ -469,11 +474,14 @@ window.Bookshelf = (() => {
       dir.title = sub;
       el.append(dir);
     }
-    if (book.coverUrl) {
-      applyCoverImage(el, book.coverUrl, book.title);
-    } else if (book.kind === 'epub' || book.kind === 'comic') {
+    const cachedPdfCover = book.kind === 'pdf' ? window.ReaderPlus?.getCachedPdfCover?.(book.path) : null;
+    if (book.coverUrl || cachedPdfCover) {
+      applyCoverImage(el, book.coverUrl || cachedPdfCover, book.title);
+    } else if (book.kind === 'epub' || book.kind === 'comic' || book.kind === 'pdf') {
       el.dataset.coverBook = book.id;
       el.dataset.coverTitle = book.title;
+      el.dataset.coverKind = book.kind;
+      el.dataset.coverPath = book.path || '';
       const obs = ensureCoverObserver();
       if (obs) obs.observe(el);
     }

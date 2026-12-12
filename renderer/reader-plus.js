@@ -67,20 +67,141 @@ window.ReaderPlus = (() => {
   }
 
   /**
-   * 无损应用简繁互转与 Bionic 仿生阅读（严格保长，确保批注选区偏移不漂移）
+   * 无损应用简繁互转与 Bionic 仿生阅读（严格保长且保留 <code>/<strong>/<em> 富文本，跳过代码块）
    */
   function applyArticleTransforms(articleEl, { scriptMode = 'off', bionic = false } = {}) {
     if (!articleEl) return;
     const doc = articleEl.ownerDocument || document;
-    for (const p of articleEl.querySelectorAll('p')) {
-      if (p.dataset.rpRaw === undefined) p.dataset.rpRaw = p.textContent || '';
-      const transformed = convertScript(p.dataset.rpRaw, scriptMode);
-      if (bionic) {
-        p.replaceChildren(buildBionicFragment(doc, transformed));
-      } else {
-        p.textContent = transformed;
+    const targets = articleEl.querySelectorAll('p, h1, h2, h3, h4, blockquote');
+    if (scriptMode === 'off' && !bionic) {
+      for (const el of targets) {
+        if (el.dataset.rpRawHtml !== undefined) {
+          el.innerHTML = el.dataset.rpRawHtml;
+          delete el.dataset.rpRawHtml;
+        }
+      }
+      return;
+    }
+    const NodeFilterRef = doc.defaultView?.NodeFilter || (typeof NodeFilter !== 'undefined' ? NodeFilter : { SHOW_TEXT: 4 });
+    for (const el of targets) {
+      if (el.dataset.rpRawHtml === undefined) el.dataset.rpRawHtml = el.innerHTML;
+      else el.innerHTML = el.dataset.rpRawHtml;
+      const textNodes = [];
+      const walker = doc.createTreeWalker(el, NodeFilterRef.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        if (!node.nodeValue) continue;
+        if (node.parentElement?.closest('code, pre')) continue;
+        textNodes.push(node);
+      }
+      for (const tn of textNodes) {
+        const transformed = convertScript(tn.nodeValue, scriptMode);
+        if (bionic && /[A-Za-z]{2,}/.test(transformed)) {
+          tn.replaceWith(buildBionicFragment(doc, transformed));
+        } else if (transformed !== tn.nodeValue) {
+          tn.nodeValue = transformed;
+        }
       }
     }
+  }
+
+  // ---------- PDF 首页真实封面缩略图自动提取（串行队列 + 内存缓存） ----------
+  const pdfCoverCache = new Map();
+  const pdfCoverPending = new Map();
+  let pdfCoverQueue = Promise.resolve();
+
+  const normPathKey = (p) => String(p || '').replace(/\\/g, '/').toLowerCase();
+
+  function getCachedPdfCover(filePath) {
+    return pdfCoverCache.get(normPathKey(filePath)) || null;
+  }
+
+  function getPdfCoverThumb(filePath) {
+    const key = normPathKey(filePath);
+    if (!key) return Promise.resolve(null);
+    if (pdfCoverCache.has(key)) return Promise.resolve(pdfCoverCache.get(key));
+    if (pdfCoverPending.has(key)) return pdfCoverPending.get(key);
+    const task = pdfCoverQueue.then(async () => {
+      if (pdfCoverCache.has(key)) return pdfCoverCache.get(key);
+      let docTask = null;
+      let pdfDoc = null;
+      try {
+        const pdfjs = window.pdfjsLib || (await window.VendorLoader?.load?.('pdfjs'));
+        if (!pdfjs?.getDocument) return null;
+        if (!pdfjs.GlobalWorkerOptions.workerSrc) {
+          pdfjs.GlobalWorkerOptions.workerSrc = './vendor/pdfjs/pdf.worker.min.js';
+        }
+        let openOpts = null;
+        const stat = await window.myIDE?.fs?.stat?.(filePath).catch(() => null);
+        const totalSize = Number(stat?.size) || 0;
+        if (totalSize > 4 * 1024 * 1024 && window.myIDE?.fs?.readRange && pdfjs.PDFDataRangeTransport) {
+          class CoverRangeTransport extends pdfjs.PDFDataRangeTransport {
+            constructor(len) { super(len, null); }
+            requestDataRange(begin, end) {
+              const length = Math.max(0, end - begin);
+              window.myIDE.fs.readRange(filePath, begin, length).then((res) => {
+                if (!res || res.error || !res.buffer) return;
+                const chunk = res.buffer instanceof Uint8Array
+                  ? res.buffer
+                  : new Uint8Array(res.buffer.buffer || res.buffer, res.buffer.byteOffset || 0, res.buffer.byteLength ?? res.buffer.length);
+                this.onDataRange(begin, chunk);
+              }).catch(() => {});
+            }
+          }
+          openOpts = { range: new CoverRangeTransport(totalSize), length: totalSize, rangeChunkSize: 65536 * 4 };
+        } else if (window.myIDE?.fs?.readBuffer) {
+          const res = await window.myIDE.fs.readBuffer(filePath);
+          if (!res || res.error || !res.buffer) return null;
+          const bytes = res.buffer instanceof Uint8Array
+            ? res.buffer
+            : new Uint8Array(res.buffer.buffer || res.buffer, res.buffer.byteOffset || 0, res.buffer.byteLength ?? res.buffer.length);
+          openOpts = { data: bytes };
+        } else {
+          return null;
+        }
+        docTask = pdfjs.getDocument({
+          ...openOpts,
+          cMapUrl: './vendor/pdfjs/cmaps/',
+          cMapPacked: true,
+          standardFontDataUrl: './vendor/pdfjs/standard_fonts/',
+          disableAutoFetch: true,
+          disableStream: true,
+          isEvalSupported: false,
+          useSystemFonts: true,
+        });
+        pdfDoc = await docTask.promise;
+        const page = await pdfDoc.getPage(1);
+        const rawVp = page.getViewport({ scale: 1 });
+        const targetW = 240;
+        const scale = Math.max(0.15, Math.min(1.2, targetW / Math.max(1, rawVp.width)));
+        const vp = page.getViewport({ scale });
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(vp.width));
+        canvas.height = Math.max(1, Math.round(vp.height));
+        const ctx = canvas.getContext('2d', { alpha: false });
+        if (!ctx) return null;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvasContext: ctx, viewport: vp }).promise;
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+        canvas.width = 0;
+        canvas.height = 0;
+        if (dataUrl && dataUrl.length > 100) {
+          pdfCoverCache.set(key, dataUrl);
+          return dataUrl;
+        }
+        return null;
+      } catch {
+        return null;
+      } finally {
+        try { await pdfDoc?.destroy?.(); } catch {}
+        try { docTask?.destroy?.(); } catch {}
+        pdfCoverPending.delete(key);
+      }
+    });
+    pdfCoverQueue = task.catch(() => null);
+    pdfCoverPending.set(key, task);
+    return task;
   }
 
   // ---------- 阅读时长轻量统计与剩余时间估算 ----------
@@ -652,6 +773,8 @@ window.ReaderPlus = (() => {
   return {
     convertScript,
     applyArticleTransforms,
+    getPdfCoverThumb,
+    getCachedPdfCover,
     recordReadingTick,
     estimateRemainingText,
     buildObsidianMarkdown,

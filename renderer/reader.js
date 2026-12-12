@@ -43,7 +43,7 @@ window.Reader=(()=>{
     install(tab,result);
   }
   function install(tab,result,{preserveUpdated=false}={}){const store=context(tab);tab.readerInfo=result;const old=record(tab),index=old?.version===result.version&&Number.isSafeInteger(old.index)?Math.max(0,Math.min(result.chapters.length-1,old.index)):0;
-    store.books[key(tab)]={...old,id:old?.id||crypto.randomUUID(),title:old?.title||result.title,path:old?.path||tab.path,version:result.version,kind:result.kind,total:result.chapters.length,chapterTitle:result.chapters[index].title,inShelf:old?.inShelf!==false&&(old?.id||library().length<(myIDE.reader.workspace?2000:200))?true:false,addedAt:old?.addedAt||Date.now(),index,anchor:old?.version===result.version?old.anchor:null,bookmarks:old?.version===result.version&&Array.isArray(old.bookmarks)?old.bookmarks.slice(0,200):[],updated:preserveUpdated&&old?.updated?old.updated:Date.now()};tab.readerIndex=index;tab.error=null;store.books[key(tab)].present=true;persist(store);
+    store.books[key(tab)]={...old,id:old?.id||crypto.randomUUID(),title:old?.title||result.title,author:old?.author||result.author||'',path:old?.path||tab.path,version:result.version,kind:result.kind,total:result.chapters.length,chapterTitle:result.chapters[index].title,inShelf:old?.inShelf!==false&&(old?.id||library().length<(myIDE.reader.workspace?2000:200))?true:false,addedAt:old?.addedAt||Date.now(),index,anchor:old?.version===result.version?old.anchor:null,bookmarks:old?.version===result.version&&Array.isArray(old.bookmarks)?old.bookmarks.slice(0,200):[],updated:preserveUpdated&&old?.updated?old.updated:Date.now()};tab.readerIndex=index;tab.error=null;store.books[key(tab)].present=true;persist(store);
   }
   function release(tab){if(live?.tab===tab)save(tab);tab.readerGeneration=(tab.readerGeneration||0)+1;if(tab.readerInfo)myIDE.reader.close(tab.readerInfo.session).catch(()=>{});tab.readerInfo=null;tab.readerPage=null;}
   async function open(file,opts={}){if(!file)file=await myIDE.fs.pickFile('打开书籍',[{name:'书籍与文档',extensions:['txt','epub','cbz','zip','pdf','md','markdown']}]);if(!file)return {cancelled:true};if(!BOOK_EXT_RE.test(file))throw Error('支持 TXT、EPUB、CBZ、ZIP、PDF、MD');
@@ -161,10 +161,16 @@ window.Reader=(()=>{
       }
     }
     const tbBtn=live?.host?.querySelector('[data-reader-tts]');
+    const isThisBook=tts.active&&normalize(live?.tab?.path)===normalize(tts.bookPath);
     if(tbBtn){
-      const isThisBook=tts.active&&normalize(live.tab?.path)===normalize(tts.bookPath);
       tbBtn.textContent=isThisBook?(tts.paused?'继续听书':'暂停听书'):'TTS 听书';
       tbBtn.setAttribute('aria-pressed',String(isThisBook));
+    }
+    const footTtsBtn=live?.host?.querySelector('[data-reader-tts-foot]');
+    if(footTtsBtn){
+      footTtsBtn.setAttribute('aria-pressed',String(isThisBook));
+      footTtsBtn.classList.toggle('active',isThisBook);
+      footTtsBtn.title=isThisBook?(tts.paused?'继续听书':'暂停听书'):'听书朗读';
     }
     highlightTtsPara();
   }
@@ -348,16 +354,25 @@ window.Reader=(()=>{
     const searchPanel=document.createElement('div');searchPanel.className='rp-book-search';searchPanel.hidden=true;searchPanel.setAttribute('aria-label','全书搜索');
     searchPanel.innerHTML='<div class="rp-book-search-head"><input type="search" data-rp-search-input placeholder="全书跨章搜索关键词（回车搜索）"><button type="button" class="reader-button" data-rp-search-close>✕</button></div><div class="rp-book-search-status" data-rp-search-status>输入关键词跨章节检索</div><div class="rp-book-search-list" data-rp-search-list></div>';
     host.append(searchPanel);
-    const footer=document.createElement('div');footer.className='reader-footer';const previous=button('上一章',()=>turnPage(-1,false)),next=button('下一章',()=>turnPage(1,false)),position=document.createElement('span');position.setAttribute('aria-live','polite');
+    const footer=document.createElement('div');footer.className='reader-footer';
+    const previous=button('«',()=>goto(Math.max(0,(tab.readerIndex||0)-1)),'reader-foot-icon');previous.title=comic?'上一页':'上一章';previous.setAttribute('aria-label',previous.title);
+    const pagePrev=button('‹',()=>turnPage(-1,false),'reader-foot-icon');pagePrev.title='上一屏';pagePrev.setAttribute('aria-label','上一屏');
+    const histBack=button('↩',()=>{if(live)stepHistory(live,-1);},'reader-foot-icon');histBack.title='返回上一阅读位置';histBack.setAttribute('aria-label','返回上一阅读位置');histBack.disabled=true;
+    const histFwd=button('↪',()=>{if(live)stepHistory(live,1);},'reader-foot-icon');histFwd.title='前进到下一阅读位置';histFwd.setAttribute('aria-label','前进到下一阅读位置');histFwd.disabled=true;
+    const position=document.createElement('span');position.className='reader-foot-pos';position.setAttribute('aria-live','polite');
     const scrubberWrap=document.createElement('div');scrubberWrap.className='reader-footer-scrubber';
     const scrubber=document.createElement('input');scrubber.type='range';scrubber.min='0';scrubber.max='0';scrubber.value='0';scrubber.className='rp-scrubber-range';scrubber.setAttribute('aria-label','阅读进度滑块');
     const scrubberMeta=document.createElement('span');scrubberMeta.className='rp-scrubber-meta';
     const scrubberTip=document.createElement('div');scrubberTip.className='rp-scrubber-tip';scrubberTip.hidden=true;
     scrubberWrap.append(scrubber,scrubberMeta);
-    footer.append(previous,position,scrubberWrap,next);
+    const footTts=comic?null:button('',()=>startTts(tab),'reader-foot-icon');
+    if(footTts){footTts.dataset.readerTtsFoot='';footTts.title='听书朗读';footTts.setAttribute('aria-label','听书朗读');footTts.innerHTML='<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 9v3a1.5 1.5 0 0 0 1.5 1.5h.5V8.5H4.5A1.5 1.5 0 0 0 3 9zm10 0v3a1.5 1.5 0 0 1-1.5 1.5H11V8.5h.5A1.5 1.5 0 0 1 13 9zM3 9V8a5 5 0 0 1 10 0v1"/></svg>';}
+    const pageNext=button('›',()=>turnPage(1,false),'reader-foot-icon');pageNext.title='下一屏';pageNext.setAttribute('aria-label','下一屏');
+    const next=button('»',()=>goto(Math.min((tab.readerInfo?.chapters?.length||1)-1,(tab.readerIndex||0)+1)),'reader-foot-icon');next.title=comic?'下一页':'下一章';next.setAttribute('aria-label',next.title);
+    footer.append(previous,pagePrev,histBack,histFwd,position,scrubberWrap,...(footTts?[footTts]:[]),pageNext,next);
     footer.addEventListener('pointerleave',()=>host.classList.remove('is-chrome-peek-bottom'));
     host.append(scrubberTip,footer,hotBottom);parent.append(host);
-    const view={host,scroll,viewport,article,settings:settingBox,events:new AbortController(),position,previous,next,scrubber,scrubberMeta,scrubberTip,searchPanel,searchSeq:0,tab,urls:[],preloadMap:new Map(),stripLoaded:new Map(),disposed:false,loading:true,token:0};live=view;
+    const view={host,scroll,viewport,article,settings:settingBox,events:new AbortController(),position,previous,next,histBack,histFwd,history:[],historyPos:-1,scrubber,scrubberMeta,scrubberTip,searchPanel,searchSeq:0,tab,urls:[],preloadMap:new Map(),stripLoaded:new Map(),disposed:false,loading:true,token:0};live=view;
     view.parallel=window.ReaderPlus?.createParallelController?.({
       hostEl:host,
       primaryBodyEl:body,
@@ -550,7 +565,81 @@ window.Reader=(()=>{
       view.observer?.observe(entry.slot);
     }
   }
-  async function paint(view,at){const token=++view.token,tab=view.tab;view.loading=true;view.userScrolled=false;tab.readerPage=null;view.observer?.disconnect();for(const url of view.urls)URL.revokeObjectURL(url);view.urls=[];view.stripLoaded?.clear();view.article.classList.remove('is-comic-double','is-comic-strip','is-rtl');view.article.textContent='正在读取…';const count=tab.readerInfo.chapters.length,index=tab.readerIndex||0,comic=tab.readerInfo.kind==='comic';view.previous.textContent=comic?'上一页':'上一章';view.next.textContent=comic?'下一页':'下一章';
+  function syncHistoryButtons(view){
+    if(!view?.histBack||!view?.histFwd)return;
+    view.histBack.disabled=view.historyPos<=0;
+    view.histFwd.disabled=view.historyPos<0||view.historyPos>=view.history.length-1;
+  }
+  function pushHistory(view,index){
+    if(!view||!Number.isSafeInteger(index))return;
+    if(view.history[view.historyPos]===index){syncHistoryButtons(view);return;}
+    view.history=view.history.slice(0,view.historyPos+1);
+    view.history.push(index);
+    if(view.history.length>50)view.history.shift();
+    view.historyPos=view.history.length-1;
+    syncHistoryButtons(view);
+  }
+  function stepHistory(view,delta){
+    if(!view)return;
+    const nextPos=view.historyPos+delta;
+    if(nextPos<0||nextPos>=view.history.length)return;
+    view.historyPos=nextPos;
+    syncHistoryButtons(view);
+    void goto(view.history[nextPos],null,{fromHistory:true});
+  }
+  function renderRichBlocks(article,richBlocks,observer){
+    for(const block of richBlocks){
+      if(block.type==='image'){
+        const img=document.createElement('img');
+        img.alt=block.alt||'书籍图片';
+        img.dataset.resource=block.resource;
+        article.append(img);
+        observer.observe(img);
+        continue;
+      }
+      if(block.type==='code'){
+        const pre=document.createElement('pre');
+        pre.className='reader-code-block';
+        const code=document.createElement('code');
+        const rawCode=String(block.text||'');
+        if(block.lang)code.className='language-'+block.lang;
+        if(window.hljs){
+          try{
+            const res=block.lang&&window.hljs.getLanguage?.(block.lang)
+              ? window.hljs.highlight(rawCode,{language:block.lang,ignoreIllegals:true})
+              : window.hljs.highlightAuto(rawCode,['python','javascript','typescript','java','cpp','c','go','rust','bash','sql','json','xml','css']);
+            code.innerHTML=res.value;
+            code.classList.add('hljs');
+          }catch{code.textContent=rawCode;}
+        }else{
+          code.textContent=rawCode;
+        }
+        pre.append(code);
+        article.append(pre);
+        continue;
+      }
+      if(block.type==='text'){
+        const tag=block.tag||'p';
+        let el;
+        if(/^h[1-4]$/.test(tag)){
+          el=document.createElement(tag);
+        }else if(tag==='h5'||tag==='h6'){
+          el=document.createElement('h4');
+        }else if(tag==='blockquote'){
+          el=document.createElement('blockquote');
+          el.className='reader-quote';
+        }else{
+          el=document.createElement('p');
+          if(tag==='li')el.className='reader-li';
+          else if(tag==='figcaption')el.className='reader-caption';
+        }
+        if(block.html)el.innerHTML=block.html;
+        else el.textContent=block.text||'';
+        article.append(el);
+      }
+    }
+  }
+  async function paint(view,at,opts={}){const token=++view.token,tab=view.tab;view.loading=true;view.userScrolled=false;tab.readerPage=null;view.observer?.disconnect();for(const url of view.urls)URL.revokeObjectURL(url);view.urls=[];view.stripLoaded?.clear();view.article.classList.remove('is-comic-double','is-comic-strip','is-rtl');view.article.textContent='正在读取…';const count=tab.readerInfo.chapters.length,index=tab.readerIndex||0,comic=tab.readerInfo.kind==='comic';view.previous.title=comic?'上一页':'上一章';view.next.title=comic?'下一页':'下一章';if(!opts.fromHistory)pushHistory(view,index);
     const alive=()=>!view.disposed&&view.token===token;
     const fetchResourceUrl=async(resourceName)=>{
       const cached=view.preloadMap?.get(resourceName);
@@ -657,18 +746,22 @@ window.Reader=(()=>{
     const page=await myIDE.reader.page(tab.readerInfo.session,index);if(view.disposed||view.token!==token)return;if(!page.ok)throw Error(page.error);tab.readerPage=page;view.article.replaceChildren();let pending=0;
     const loadImage=async img=>{if(!alive()||img.dataset.loading)return;img.dataset.loading='true';pending++;try{const url=await fetchResourceUrl(img.dataset.resource);if(!url||!alive())return;img.onload=()=>{if(alive()&&at&&!view.userScrolled)restore(at);};img.onerror=()=>{if(alive()){img.alt='图片解码失败';img.classList.add('reader-image-error');}};img.src=url;}catch(e){if(alive()){img.alt=e.message;img.classList.add('reader-image-error');}}finally{pending--;}};
     view.observer=new IntersectionObserver(entries=>{for(const item of entries)if(item.isIntersecting){view.observer.unobserve(item.target);loadImage(item.target);}}, {root:view.scroll,rootMargin:'400px'});
-    for(const block of page.blocks){if(block.type==='text'){for(const text of block.text.split(/\n+/)){if(!text.trim())continue;const p=document.createElement('p');p.textContent=text;view.article.append(p);}}else if(block.type==='image'){const img=document.createElement('img');img.alt=block.alt||'书籍图片';img.dataset.resource=block.resource;view.article.append(img);view.observer.observe(img);}}
+    if(Array.isArray(page.richBlocks)&&page.richBlocks.length){
+      renderRichBlocks(view.article,page.richBlocks,view.observer);
+    }else{
+      for(const block of page.blocks){if(block.type==='text'){for(const text of block.text.split(/\n+/)){if(!text.trim())continue;const p=document.createElement('p');p.textContent=text;view.article.append(p);}}else if(block.type==='image'){const img=document.createElement('img');img.alt=block.alt||'书籍图片';img.dataset.resource=block.resource;view.article.append(img);view.observer.observe(img);}}
+    }
     if(!view.article.children.length)view.article.textContent='本章没有可显示的文字或图片';
     const pref=context(tab).preferences;
     window.ReaderPlus?.applyArticleTransforms?.(view.article,{scriptMode:pref.scriptMode||'off',bionic:!!pref.bionic});
     view.scroll.scrollTop=0;view.scroll.scrollLeft=0;view.loading=false;updateFooterScrubber(view,index,count);view.parallel?.notifyPrimaryProgress?.({index,total:count});window.ReaderNotes?.painted(view.notes);requestAnimationFrame(()=>{if(alive()&&at&&!view.userScrolled)restore(at);});renderCurrentOutline();highlightTtsPara();
   }
-  async function goto(index,at=null){const view=live,tab=view?.tab,active=currentTab();if(!tab?.readerInfo&&active&&/\.pdf$/i.test(active.path||'')){return gotoPdfPage(active.path,index);}if(!window.ReadingSpace?.isActive?.()&&window.App?.getTool()==='bookshelf')App.showTool('outline');if(!tab?.readerInfo)throw Error('请先打开阅读标签');if(!Number.isSafeInteger(index)||index<0||index>=tab.readerInfo.chapters.length)throw Error('已到书籍边界');
+  async function goto(index,at=null,opts={}){const view=live,tab=view?.tab,active=currentTab();if(!tab?.readerInfo&&active&&/\.pdf$/i.test(active.path||'')){return gotoPdfPage(active.path,index);}if(!window.ReadingSpace?.isActive?.()&&window.App?.getTool()==='bookshelf')App.showTool('outline');if(!tab?.readerInfo)throw Error('请先打开阅读标签');if(!Number.isSafeInteger(index)||index<0||index>=tab.readerInfo.chapters.length)throw Error('已到书籍边界');
     if(tab.readerInfo.kind==='comic'&&comicLayout==='strip'&&view.article?.classList.contains('is-comic-strip')){
       const slot=view.article.querySelector(`[data-comic-index="${index}"]`);
       if(slot){tab.readerIndex=index;const r=record(tab);if(r){r.index=index;r.chapterTitle=tab.readerInfo.chapters[index]?.title||'';r.updated=Date.now();persist(context(tab));}view.position.textContent=(index+1)+' / '+tab.readerInfo.chapters.length+' · '+tab.readerInfo.chapters[index].title;view.previous.disabled=index===0;view.next.disabled=index===tab.readerInfo.chapters.length-1;slot.scrollIntoView?.({block:'start'});renderCurrentOutline();return state();}
     }
-    save(tab);tab.readerIndex=index;record(tab).index=index;record(tab).anchor=at;persist(context(tab));await paint(view,at).catch(e=>{showError(view,e);throw e;});return state();}
+    save(tab);tab.readerIndex=index;record(tab).index=index;record(tab).anchor=at;persist(context(tab));await paint(view,at,opts).catch(e=>{showError(view,e);throw e;});return state();}
   function bookmark(remove=false,id){const tab=live?.tab;if(!tab?.readerInfo)throw Error('请先打开书籍');const r=record(tab);if(remove){r.bookmarks=r.bookmarks.filter(b=>b.id!==id);}else{if(r.bookmarks.length>=200)throw Error('每本书最多200个书签');r.bookmarks.push({id:crypto.randomUUID(),index:tab.readerIndex||0,anchor:anchor(),title:tab.readerInfo.chapters[tab.readerIndex||0].title});}persist(context(tab));renderCurrentOutline();return r.bookmarks;}
   function renderCurrentOutline(){if(window.ReadingSpace?.isActive?.()){window.ReadingSpace.refreshOutline();return;}if(window.App?.isSidePanelVisible?.('outline')||window.App?.getTool?.()==='outline')App.refreshOutline(Viewer.activeTab);}
   function renderOutline(el,tab){el.replaceChildren();const info=tab.readerInfo;if(!info){el.textContent=tab.error||'正在读取目录…';return;}const heading=document.createElement('div');heading.className='reader-outline-title';heading.textContent=info.title;el.append(heading);if(info.kind==='text'){const help=document.createElement('details');help.className='reader-chapter-help';const summary=document.createElement('summary');summary.textContent=info.segmentation?.headings?'TXT分章规则 · '+info.segmentation.headings+'个标题':'未识别到章节标题';const p=document.createElement('p');p.textContent='支持独占一行的“第一章 标题”“第 1 章 标题”“Chapter 1 标题”或“## 标题”。未识别时显示正文，长文按段分块。改动文件后点“重新读取”，正文不会被改写。';help.append(summary,p,button('重新读取',()=>reload(tab)));el.append(help);}const list=document.createElement('div');list.className='reader-toc';let start=Math.floor((tab.readerIndex||0)/200)*200;
@@ -722,7 +815,7 @@ window.Reader=(()=>{
     if(/\.pdf$/i.test(file)){const store=context(),k=key({path:file}),old=store.books[k];store.books[k]={...old,id:old?.id||crypto.randomUUID(),path:file,title:old?.title||file.split(/[\\/]/).pop().replace(/\.pdf$/i,''),kind:'pdf',inShelf:true,manual:true,present:true,addedAt:old?.addedAt||Date.now(),updated:old?.updated||0,bookmarks:old?.bookmarks||[],shelves:old?.shelves||[]};if(!persist(store)){if(old)store.books[k]=old;else delete store.books[k];throw Error('添加未保存，请检查本地存储空间后重试');}await drain(store);if(store.error)throw Error(store.error);return {ok:true,book:library().find(b=>b.id===store.books[k].id)};}
     const result=await myIDE.reader.open(file);if(!result.ok)throw Error(result.error||'书籍读取失败');
     try{if(project()!==root)throw Error('工作区已切换，请重试');const store=context();const k=key({path:file}),old=store.books[k];if(old?.inShelf!==true&&library().length>=(myIDE.reader.workspace?2000:200))throw Error('书架最多200本，请先移出部分书籍');const same=old?.version===result.version,index=same&&Number.isSafeInteger(old.index)?Math.max(0,Math.min(result.chapters.length-1,old.index)):0;
-      store.books[k]={...(same?old:{}),id:old?.id||crypto.randomUUID(),path:file,title:old?.title||result.title,author:old?.author||'',tags:Array.isArray(old?.tags)?old.tags:[],customCoverTone:old?.customCoverTone||'',kind:result.kind,total:result.chapters.length,version:result.version,index,chapterTitle:result.chapters[index].title,anchor:same?old.anchor:null,bookmarks:same&&Array.isArray(old.bookmarks)?old.bookmarks:[],shelves:old?.shelves||[],pinned:Boolean(old?.pinned),completed:Boolean(old?.completed),updated:same?old.updated||0:0,addedAt:old?.addedAt||Date.now(),inShelf:true,present:true};if(!persist(store)){if(old)store.books[k]=old;else delete store.books[k];throw Error('添加未保存，请检查本地存储空间后重试');}await drain(store);if(store.error)throw Error(store.error);return {ok:true,book:library().find(b=>b.id===store.books[k].id)};
+      store.books[k]={...(same?old:{}),id:old?.id||crypto.randomUUID(),path:file,title:old?.title||result.title,author:old?.author||result.author||'',tags:Array.isArray(old?.tags)?old.tags:[],customCoverTone:old?.customCoverTone||'',kind:result.kind,total:result.chapters.length,version:result.version,index,chapterTitle:result.chapters[index].title,anchor:same?old.anchor:null,bookmarks:same&&Array.isArray(old.bookmarks)?old.bookmarks:[],shelves:old?.shelves||[],pinned:Boolean(old?.pinned),completed:Boolean(old?.completed),updated:same?old.updated||0:0,addedAt:old?.addedAt||Date.now(),inShelf:true,present:true};if(!persist(store)){if(old)store.books[k]=old;else delete store.books[k];throw Error('添加未保存，请检查本地存储空间后重试');}await drain(store);if(store.error)throw Error(store.error);return {ok:true,book:library().find(b=>b.id===store.books[k].id)};
     }finally{await myIDE.reader.close(result.session);}
   }
   function workbenchState(){const page=window.App?.getPageContext?.().id,cur=currentTab();return {page,workspace:workspaceInfo(),notes:window.ReaderNotes?.snapshot()||null,current:page==='reader'&&(cur?.readerInfo||cur?.isPdf)?state():null,library:library(true)};}
