@@ -6159,8 +6159,7 @@ body.theme-light-family .bw-tab-favicon.is-light-mono { filter: invert(1) bright
   width: 236px;
 }
 .bw-layout-btn,
-.bw-htabs-new,
-.bw-htabs-favs {
+.bw-htabs-new {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -6175,25 +6174,64 @@ body.theme-light-family .bw-tab-favicon.is-light-mono { filter: invert(1) bright
   flex-shrink: 0;
   transition: background-color .12s, color .12s;
 }
+.bw-htabs-favs {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--border-pane) 75%, var(--text) 14%);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 7%, var(--bg-panel));
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color .12s, color .12s, border-color .12s;
+}
+.bw-htabs-favs-label {
+  letter-spacing: .01em;
+}
 .browser-toolbar .bw-layout-btn,
 #bw-htabs-layout-btn {
   background: color-mix(in srgb, var(--text) 6%, transparent);
   color: var(--text);
 }
 .bw-layout-btn svg.ic,
-.bw-htabs-new svg.ic,
-.bw-htabs-favs svg.ic {
+.bw-htabs-new svg.ic {
   width: 14px;
   height: 14px;
 }
+.bw-htabs-favs svg.ic {
+  width: 13px;
+  height: 13px;
+  color: var(--amber, var(--accent));
+  flex-shrink: 0;
+}
 .bw-layout-btn:hover,
-.bw-htabs-new:hover,
-.bw-htabs-favs:hover,
-.bw-htabs-favs.active {
+.bw-htabs-new:hover {
   background: var(--bg-hover);
   color: var(--text-bright);
 }
-.bw-htabs-favs.active { color: var(--accent); }
+.bw-htabs-favs:hover {
+  background: var(--bg-hover);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border-pane));
+  color: var(--text-bright);
+}
+.bw-htabs-favs.active {
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg-panel));
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border-pane));
+  color: var(--accent);
+}
+.bw-htabs-favs.active svg.ic {
+  color: var(--accent);
+  fill: color-mix(in srgb, var(--accent) 26%, transparent);
+}
 .bw-htabs-list {
   flex: 1 1 auto;
   min-width: 0;

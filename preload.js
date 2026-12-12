@@ -13,7 +13,7 @@ contextBridge.exposeInMainWorld('myIDE', {
     biliCapture: (targetUrl) => ipcRenderer.invoke('study:bili-capture', targetUrl),
     biliDockMount: (rect, targetUrl, seekSec) => ipcRenderer.invoke('study:bili-dock-mount', rect, targetUrl, seekSec),
     biliDockBounds: (rect) => ipcRenderer.invoke('study:bili-dock-bounds', rect),
-    biliDockRefresh: () => ipcRenderer.invoke('study:bili-dock-refresh'),
+    biliDockRefresh: (opts) => ipcRenderer.invoke('study:bili-dock-refresh', opts),
     biliDockHide: () => ipcRenderer.invoke('study:bili-dock-hide'),
     biliStop: () => ipcRenderer.invoke('study:bili-stop'),
     biliOpenBackground: (url, tabId, seekSec) => ipcRenderer.invoke('study:bili-open-background', url, tabId, seekSec),
@@ -44,6 +44,7 @@ contextBridge.exposeInMainWorld('myIDE', {
   },
   app: {
     getVersion: () => ipcRenderer.invoke('app:getVersion'),
+    setSpace: (space) => ipcRenderer.invoke('app:set-space', space),
     onOpenProject: callback => { const listener = (_event, project) => callback(project); ipcRenderer.on('app:open-project', listener); return () => ipcRenderer.removeListener('app:open-project', listener); },
   },
   // 本地设置镜像（容错）：localStorage 落盘失败时的兜底 —— 详见 main.js 里 SETTINGS_MIRROR 的注释
@@ -405,6 +406,7 @@ contextBridge.exposeInMainWorld('myIDE', {
     viewHide: (options) => ipcRenderer.invoke('browser:view-hide', options),
     viewNav: (cmd) => ipcRenderer.invoke('browser:view-nav', cmd), // back/forward/reload/focus
     fullscreen: (enabled) => ipcRenderer.invoke('browser:fullscreen', enabled),
+    setImmersiveState: (enabled) => ipcRenderer.invoke('browser:immersive-state', !!enabled),
     openDefault: () => ipcRenderer.invoke('browser:open-default'),
     popout: (url, opts) => ipcRenderer.invoke('browser:popout', { url, ...(opts || {}) }),
     popoutPin: (pinned) => ipcRenderer.invoke('browser:popout-pin', pinned),

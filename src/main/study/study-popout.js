@@ -25,6 +25,7 @@ function createService({
   getPendingUrl,
   ensureStudyMiniCss,
   wakeStudyMiniView,
+  onClaimBiliView,
   onReturnBiliView,
 } = {}) {
   let popoutWin = null;
@@ -296,6 +297,8 @@ function createService({
       if (hostedBiliView && hostedBiliView !== targetView) {
         detachHostedView({ returnToMain: false, reason: 'switch' });
       }
+      // 同步递增主进程 dock 序号并复位 studyBiliDockMounted，杜绝异步 bili-dock-mount 竞态把视图抢回主窗
+      try { onClaimBiliView?.(targetView); } catch {}
       removeChildSafe(mainWin.contentView, targetView);
       hostedBiliView = targetView;
       setStudyMiniView?.(targetView);

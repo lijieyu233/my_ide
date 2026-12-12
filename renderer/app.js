@@ -454,6 +454,7 @@ const App = (() => {
       if (activeTool !== 'study' || (!preserveSidebar && sideCollapsed)) setToolState('study', { preserveSidebar });
       return;
     }
+    if (auto && spaceMode !== 'dev') return;
     if (spaceMode === 'study' && DEV_SPACE_TOOLS.has(name)) {
       void leaveStudySpace({ targetTool: name });
       return;
@@ -543,6 +544,7 @@ const App = (() => {
 
   // 打开文件/显示编辑区内容时，占据主区的工具窗口让位（PyCharm 式：编辑器优先）
   function backToEditor() {
+    if (spaceMode === 'bookshelf' || spaceMode === 'browser') return;
     setEditorCollapsed(false);
     if (activeTool === 'browser' || activeTool === 'log' || activeTool === 'quick-launch' || activeTool === 'bookshelf' || activeTool === 'remote' || activeTool === 'clipboard') {
       applyToolChange(activeTool, null);
@@ -624,7 +626,7 @@ const App = (() => {
     });
     document.body.classList.toggle('side-panel-empty', !hasSidePanel);
     syncSidebarScrollHint();
-    window.StudyPanel?.syncVisible?.(!sideCollapsed && sidePanel === 'study' && !document.body.classList.contains('sidebar-collapsed'));
+    window.StudyPanel?.syncVisible?.(spaceMode === 'study' && !sideCollapsed && sidePanel === 'study' && !document.body.classList.contains('sidebar-collapsed'));
     window.Bookshelf?.syncSidebarVisible?.(!sideCollapsed && sidePanel === 'bookshelf' && !document.body.classList.contains('sidebar-collapsed'));
     const projectPanelVisible = !sideCollapsed && sidePanel === 'project' && !document.body.classList.contains('sidebar-collapsed');
     if (projectPanelVisible && !lastProjectPanelVisible) requestAnimationFrame(() => window.Tree?.scrollSelectedIntoView?.());
@@ -2045,6 +2047,10 @@ const App = (() => {
     return true;
   }
 
+  function notifyMainSpace(nextSpace) {
+    try { void window.myIDE?.app?.setSpace?.(nextSpace); } catch {}
+  }
+
   function openProject(p, refreshCurrent = false) {
     projectIntent++;
     return queueProjectChange(async () => {
@@ -2055,6 +2061,8 @@ const App = (() => {
       const prevTool = activeTool;
       if (wasOtherSpace) {
         if (wasStudy) {
+          try { if (window.StudyPanel?.getState?.().centerStageMode) await window.StudyPanel.setCenterStageMode(false); } catch {}
+          try { window.StudyPanel?.syncVisible?.(false, { force: true }); } catch {}
           try { await window.StudyPanel?.pauseIfNotPopout?.(); } catch {}
           try { await window.StudyPanel?.flushPersistence?.(); } catch {}
           Viewer.swapWorkspace?.('dev');
@@ -2066,8 +2074,14 @@ const App = (() => {
           if (window.ReadingSpace) window.ReadingSpace.leave();
           else window.Bookshelf?.hide?.();
         }
+        if (spaceMode === 'browser') {
+          browserReturnSpace = null;
+          if (window.BrowserPanel?.visible) BrowserPanel.hide();
+          window.BrowserPanel?.setTabScope?.('dev');
+        }
         spaceMode = 'dev';
         delete document.body.dataset.appSpace;
+        notifyMainSpace('dev');
         browserReturn = null;
         if (prevTool === 'browser' && window.BrowserPanel?.visible) BrowserPanel.hide();
       }
@@ -2148,7 +2162,6 @@ const App = (() => {
         };
       } else if (spaceMode === 'browser') {
         browserReturnSpace = null;
-        if (window.BrowserPanel?.visible) BrowserPanel.hide();
       } else if (spaceMode === 'bookshelf') {
         try { await window.Reader?.sync?.(); } catch {}
         if (window.ReadingSpace) window.ReadingSpace.leave();
@@ -2162,11 +2175,14 @@ const App = (() => {
           };
         }
       }
+      if (window.BrowserPanel?.visible) BrowserPanel.hide();
+      window.BrowserPanel?.setTabScope?.('dev');
       const prevTool = activeTool;
       Viewer.swapWorkspace?.('study');
       if (prevTool && prevTool !== 'study') applyToolChange(prevTool, 'study');
       spaceMode = 'study';
       document.body.dataset.appSpace = 'study';
+      notifyMainSpace('study');
       if (document.body.classList.contains('sidebar-collapsed')) {
         document.body.classList.remove('sidebar-collapsed');
       }
@@ -2206,6 +2222,8 @@ const App = (() => {
         if (targetTool) showTool(targetTool);
         return true;
       }
+      try { if (window.StudyPanel?.getState?.().centerStageMode) await window.StudyPanel.setCenterStageMode(false); } catch {}
+      try { window.StudyPanel?.syncVisible?.(false, { force: true }); } catch {}
       try { await window.StudyPanel?.pauseIfNotPopout?.(); } catch {}
       try { await window.StudyPanel?.flushPersistence?.(); } catch {}
       const prevTool = activeTool;
@@ -2214,6 +2232,7 @@ const App = (() => {
       Viewer.swapWorkspace?.('dev');
       spaceMode = 'dev';
       delete document.body.dataset.appSpace;
+      notifyMainSpace('dev');
       browserReturn = null;
       root = devRoot;
       MI.activeRoot = devRoot;
@@ -2248,19 +2267,12 @@ const App = (() => {
   // 方案 A：零侵入独立阅读空间——进入/离开完全不销毁开发项目、不关代码标签、不重置右侧 AI 对话
   function enterBookshelfSpace() {
     if (spaceMode === 'bookshelf') {
+      notifyMainSpace('bookshelf');
       if (window.ReadingSpace?.isActive?.()) {
         window.ReadingSpace.showShelf();
       }
       renderToolStrip();
       return Promise.resolve(true);
-    }
-    if (spaceMode === 'browser') {
-      browserReturnSpace = null;
-      if (window.BrowserPanel?.visible) BrowserPanel.hide();
-    }
-    if (spaceMode === 'study') {
-      try { void window.StudyPanel?.pauseIfNotPopout?.(); } catch {}
-      try { void window.StudyPanel?.flushPersistence?.(); } catch {}
     }
     bookshelfReturnSnap = {
       prevSpace: spaceMode === 'browser' ? 'dev' : spaceMode,
@@ -2268,8 +2280,22 @@ const App = (() => {
       sideTool,
       sideCollapsed,
     };
+    if (spaceMode === 'browser') {
+      browserReturnSpace = null;
+    }
+    if (spaceMode === 'study') {
+      try { void window.StudyPanel?.pauseIfNotPopout?.(); } catch {}
+      try { void window.StudyPanel?.flushPersistence?.(); } catch {}
+    }
+    // 无论从开发/学习/浏览器哪个空间切入阅读空间，第一时间强制卸载所有原生 WebContentsView，杜绝左上黑块或中栏残留
+    try { if (window.StudyPanel?.getState?.().centerStageMode) void window.StudyPanel.setCenterStageMode(false); } catch {}
+    try { window.StudyPanel?.syncVisible?.(false, { force: true }); } catch {}
+    if (window.BrowserPanel?.visible) BrowserPanel.hide();
+    window.BrowserPanel?.setTabScope?.('dev');
+    activeTool = 'bookshelf';
     spaceMode = 'bookshelf';
     document.body.dataset.appSpace = 'bookshelf';
+    notifyMainSpace('bookshelf');
     loadBookshelfLibraries();
     window.Shortcuts?.invalidateContext?.();
     if (window.ReadingSpace) window.ReadingSpace.enter();
@@ -2284,6 +2310,7 @@ const App = (() => {
   // 零侵入第 4 独立空间：浏览器空间（全局独立标签存储，进入/退出不关开发与学习标签、不打断 AI 对话）
   function enterBrowserSpace({ fromSpace = null } = {}) {
     if (spaceMode === 'browser') {
+      notifyMainSpace('browser');
       if (fromSpace && fromSpace !== 'browser') browserReturnSpace = fromSpace;
       if (window.BrowserPanel) {
         BrowserPanel.setTabScope?.('browser');
@@ -2303,11 +2330,14 @@ const App = (() => {
     } else if (prev === 'dev') {
       lastDevSnapshot = { root: devRoot, activeTool, sideTool, sideCollapsed };
     }
+    try { if (window.StudyPanel?.getState?.().centerStageMode) void window.StudyPanel.setCenterStageMode(false); } catch {}
+    try { window.StudyPanel?.syncVisible?.(false, { force: true }); } catch {}
     browserSpaceSnap = { prevSpace: prev, activeTool, sideTool, sideCollapsed };
     browserReturnSpace = fromSpace !== undefined ? fromSpace : null;
     spaceMode = 'browser';
     browserAiOpen = false;
     document.body.dataset.appSpace = 'browser';
+    notifyMainSpace('browser');
     if (editorCollapsed) setEditorCollapsed(false);
     activeTool = 'browser';
     window.Shortcuts?.invalidateContext?.();
@@ -2338,6 +2368,7 @@ const App = (() => {
     }
     spaceMode = 'dev';
     delete document.body.dataset.appSpace;
+    notifyMainSpace('dev');
     root = devRoot;
     MI.activeRoot = devRoot;
     activeTool = lastDevSnapshot.activeTool && lastDevSnapshot.activeTool !== 'browser' ? lastDevSnapshot.activeTool : 'project';
@@ -2370,12 +2401,14 @@ const App = (() => {
     if (cameFromStudy && (forceDev || targetTool)) {
       spaceMode = 'study';
       document.body.dataset.appSpace = 'study';
+      notifyMainSpace('study');
       return leaveStudySpace({ targetTool });
     }
     const restoreStudy = !forceDev && !targetTool && cameFromStudy;
     spaceMode = restoreStudy ? 'study' : 'dev';
     if (restoreStudy) document.body.dataset.appSpace = 'study';
     else delete document.body.dataset.appSpace;
+    notifyMainSpace(spaceMode);
 
     if (targetTool) {
       activeTool = bookshelfReturnSnap.activeTool;
@@ -2449,18 +2482,20 @@ const App = (() => {
         if (spaceMode === 'dev') {
           lastDevSnapshot = { root: devRoot, activeTool, sideTool, sideCollapsed };
         } else if (spaceMode === 'browser') {
-        browserReturnSpace = null;
-        if (window.BrowserPanel?.visible) BrowserPanel.hide();
-      } else if (spaceMode === 'bookshelf') {
+          browserReturnSpace = null;
+        } else if (spaceMode === 'bookshelf') {
           try { await window.Reader?.sync?.(); } catch {}
           if (window.ReadingSpace) window.ReadingSpace.leave();
           else window.Bookshelf?.hide?.();
         }
+        if (window.BrowserPanel?.visible) BrowserPanel.hide();
+        window.BrowserPanel?.setTabScope?.('dev');
         Viewer.swapWorkspace?.('study');
         const prevTool = activeTool;
         if (prevTool && prevTool !== 'study') applyToolChange(prevTool, 'study');
         spaceMode = 'study';
         document.body.dataset.appSpace = 'study';
+        notifyMainSpace('study');
         if (document.body.classList.contains('sidebar-collapsed')) {
           document.body.classList.remove('sidebar-collapsed');
         }

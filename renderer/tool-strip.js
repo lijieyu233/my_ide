@@ -784,7 +784,10 @@ window.ToolStrip = (() => {
         scheduleHideTop();
       });
       tb.addEventListener('transitionend', (ev) => {
-        if (autoTop && ev.target === tb && ev.propertyName === 'transform') window.BrowserPanel?.syncOverlay?.();
+        if (autoTop && ev.target === tb && ev.propertyName === 'transform') {
+          window.BrowserPanel?.syncOverlay?.();
+          window.StudyPanel?.syncDockBounds?.();
+        }
       });
       tb.addEventListener('contextmenu', (ev) => {
         if (ev.target.closest('button, input, a, #tool-strip-right, #project-bar')) return;
@@ -808,7 +811,10 @@ window.ToolStrip = (() => {
       strip.addEventListener('focusin', () => { if (autoLeft && hasKeyboardFocus(strip)) showPeekLeft(); });
       strip.addEventListener('focusout', () => { if (autoLeft) scheduleHideLeft(); });
       strip.addEventListener('transitionend', (ev) => {
-        if (autoLeft && ev.target === strip && ev.propertyName === 'transform') window.BrowserPanel?.syncOverlay?.();
+        if (autoLeft && ev.target === strip && ev.propertyName === 'transform') {
+          window.BrowserPanel?.syncOverlay?.();
+          window.StudyPanel?.syncDockBounds?.();
+        }
       });
     }
   }

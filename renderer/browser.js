@@ -638,8 +638,7 @@ const BrowserPanel = (() => {
     }
     syncTabLayoutUi();
     if (sync && visible) {
-      syncBounds();
-      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => syncBounds());
+      scheduleVtabsBoundsSync();
     }
   }
   function setTabLayout(nextLayout, { persist = true, sync = true } = {}) {
@@ -654,8 +653,7 @@ const BrowserPanel = (() => {
     renderTabs(true);
     if (next === 'vertical' && vtabsExpanded) { renderGroups(); renderSidebar(); }
     if (sync && (changed || visible)) {
-      syncBounds();
-      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => syncBounds());
+      scheduleVtabsBoundsSync();
     }
   }
   function toggleTabLayout() {
@@ -1794,14 +1792,8 @@ const BrowserPanel = (() => {
       return;
     }
     const r = viewEl.getBoundingClientRect();
-    // 占位区被侧栏挤没时也要更新原生视图，否则网页会以旧尺寸遮住侧栏。
+    // 占位区被侧栏挤没时直接摘除原生视图，不要发送 0x0 bounds 压成黑块。
     if (r.width < 2 || r.height < 2) {
-      const zeroRect = { x: r.x, y: r.y, width: 0, height: 0 };
-      const zeroNorm = normBounds(zeroRect);
-      if (!sameBounds(lastSentBounds, zeroNorm)) {
-        lastSentBounds = zeroNorm;
-        b.viewBounds(zeroRect);
-      }
       if (hasRealViewLayout() && nativeMounted) {
         nativeMounted = false;
         lastSentBounds = null;
@@ -1856,6 +1848,11 @@ const BrowserPanel = (() => {
     const isJsdom = /jsdom/i.test(navigator.userAgent || '');
     Promise.resolve(b.viewOpen(url || null, tabId, validBounds)).then(r => {
       if (seq !== mountSeq) return;
+      if (r?.blockedBySpace) {
+        nativeMounted = false; lastSentBounds = null; mountedTabs.delete(tabId);
+        dropBridgeSnapshot();
+        return;
+      }
       if (r?.error) {
         nativeMounted = false; lastSentBounds = null; mountedTabs.delete(tabId);
         dropBridgeSnapshot();
@@ -1885,6 +1882,9 @@ const BrowserPanel = (() => {
   const visualizationOpen = () => {
     try { return !!document.querySelector('.ai-visualization-surface:popover-open'); } catch { return false; }
   };
+  const dragOverlayOpen = () => {
+    try { return !!document.querySelector('.resize-drag-overlay, .study-center-drag-overlay, .editor-pane-drag-overlay'); } catch { return false; }
+  };
   function dshPopoverOpen() {
     const pop = document.getElementById('ai-dsh-popover');
     if (!pop || pop.hidden || pop.closest('.hidden, [hidden]')) return false;
@@ -1913,6 +1913,7 @@ const BrowserPanel = (() => {
     'dialog[open]',
     '.resize-drag-overlay',
     '.study-center-drag-overlay',
+    '.editor-pane-drag-overlay',
     '.git-float-menu',
     '.diagram-context-menu',
     '.img-lightbox',
@@ -1924,7 +1925,7 @@ const BrowserPanel = (() => {
     '.ai-ctx-pop:not([hidden]):not(.hidden)',
     '.ai-at-pop:not([hidden]):not(.hidden)',
     '.reader-setting-popover:not([hidden]):not(.hidden)',
-    '.reader-more-menu:not([hidden]):not(.hidden)',
+    'details[open] > .reader-more-menu:not([hidden]):not(.hidden)',
     '.reader-context-menu:not([hidden]):not(.hidden)',
     '.remote-file-menu:not([hidden]):not(.hidden)',
     '.remote-ops-menu:not(.hidden):not([hidden])',
@@ -1954,7 +1955,7 @@ const BrowserPanel = (() => {
     '.ai-ctx-pop:not([hidden]):not(.hidden)',
     '.ai-at-pop:not([hidden]):not(.hidden)',
     '.reader-setting-popover:not([hidden]):not(.hidden)',
-    '.reader-more-menu:not([hidden]):not(.hidden)',
+    'details[open] > .reader-more-menu:not([hidden]):not(.hidden)',
     '.reader-context-menu:not([hidden]):not(.hidden)',
     '.remote-file-menu:not([hidden]):not(.hidden)',
     '.remote-ops-menu:not(.hidden):not([hidden])',
@@ -2035,13 +2036,14 @@ const BrowserPanel = (() => {
     if (!visible || !hasPage || editorCollapsed() || activeLoadError()) return;
     const b = B(); if (!b) return;
     if (overlayOpen()) {
-      if (visualizationOpen()) {
-        if (overlayHid !== 'visualization') {
-          overlayHid = 'visualization';
+      const immediateKind = visualizationOpen() ? 'visualization' : (dragOverlayOpen() ? 'drag' : null);
+      if (immediateKind) {
+        if (overlayHid !== immediateKind) {
+          overlayHid = immediateKind;
           nativeMounted = false;
           lastSentBounds = null;
           clearOverlayImage();
-          // The enlarged preview covers the browser. Detach immediately so native pixels cannot obscure it.
+          // 大图预览与拖拽遮罩需立刻让位，不能等 350ms 截图以免吞掉拖拽鼠标事件或挡住预览
           Promise.resolve(b.viewHide({ snapshot: false })).catch(() => {});
         }
       } else if (!overlayHid) {
@@ -2103,6 +2105,10 @@ const BrowserPanel = (() => {
       if (s.navigated) {
         delete runtime.err;
         delete runtime.crashed;
+      }
+      if (s.crashed) {
+        // 渲染进程崩溃后清掉 mountedTabs 标记，切回或重试时才能带 URL 重建而非卡在 about:blank
+        mountedTabs.delete(s.tabId);
       }
       tabRuntime.set(s.tabId, runtime);
       const patch = {};
@@ -2190,6 +2196,7 @@ const BrowserPanel = (() => {
   function showError(msg, notify = false, crashed = false) {
     const tabId = tabStore?.active.id;
     if (tabId) {
+      if (crashed) mountedTabs.delete(tabId);
       const prev = tabRuntime.get(tabId) || {};
       tabRuntime.set(tabId, { ...prev, err: msg, loading: false, crashed: !!crashed, ...(crashed ? { audible: false } : {}) });
     }
@@ -2498,6 +2505,9 @@ const BrowserPanel = (() => {
     if (!visible) return;
     saveTabs();
     visible = false;
+    // 立刻作废未落地的挂载与浮层回调，防止后续 setFullscreen(false)/setImmersive(false) 的异步 rAF 把视图反向拉出
+    mountSeq++;
+    overlayRevision++;
     cancelVtabsSync();
     closeProxySettings();
     renderTabs();
@@ -2520,9 +2530,18 @@ const BrowserPanel = (() => {
   function open(url) {
     const normalized=normalizeInput(url);
     if(!normalized||!BrowserTabs.validURL(normalized)){if(normalized)MI.toast('不支持的网页地址','err');return;}
+    const targetScope = window.App?.getSpaceMode?.() === 'browser' ? 'browser' : 'dev';
+    if (tabScope !== targetScope) setTabScope(targetScope);
     if(!visible&&tabStore){
-      tabStore.update(tabStore.active.id,{url:normalized,title:normalized});mountedTabs.delete(tabStore.active.id);clearTabNavRuntime(tabStore.active.id);
-      App.showTool('browser',{auto:true});if(!visible)show();return;
+      suppressAutoMount = true;
+      try {
+        App.showTool('browser',{auto:true});
+        if(!visible)show();
+      } finally {
+        suppressAutoMount = false;
+      }
+      go(normalized);
+      return;
     }
     App.showTool('browser',{auto:true});if(!visible)show();go(normalized);
   }
@@ -2530,8 +2549,9 @@ const BrowserPanel = (() => {
   function applyFullscreen(enabled){
     fullscreen=!!enabled;document.body.classList.toggle('browser-fullscreen',fullscreen);
     const button=document.getElementById('bw-fullscreen');if(button){button.classList.toggle('active',fullscreen);button.setAttribute('aria-pressed',String(fullscreen));button.title=fullscreen?'退出浏览器全屏 (F11 / Esc)':'浏览器全屏 (F11)';button.setAttribute('aria-label',fullscreen?'退出浏览器全屏':'浏览器全屏');}
+    if (!visible) return;
     syncBounds();
-    requestAnimationFrame(()=>requestAnimationFrame(syncBounds));
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{ if (visible) syncBounds(); }));
   }
   async function setFullscreen(enabled){
     if(enabled&&!visible)return {error:'浏览器未打开'};fullscreenWanted=!!enabled;closeDd();
@@ -2578,6 +2598,7 @@ const BrowserPanel = (() => {
       App.toggleRightSidebar(immersivePrev.right);
     }
     body.classList.toggle('browser-immersive', on);
+    B()?.setImmersiveState?.(on);
     const button = document.getElementById('bw-immersive');
     if (button) {
       button.classList.toggle('active', on);
@@ -2585,10 +2606,11 @@ const BrowserPanel = (() => {
       button.title = on ? '退出页内全屏 (F10)' : '页内全屏：收起左右侧边栏，让网页占满宽度 (F10)';
       button.setAttribute('aria-label', on ? '退出页内全屏' : '页内全屏');
     }
+    if (!visible) return;
     // 侧栏与垂直标签栏收起后，网页容器的 rect 立刻变了；原生 WebContentsView 不在 HTML 布局里，
     // 必须显式重新上报 bounds，否则网页会停在旧位置（留一条空白或被遮挡）。
     syncBounds();
-    requestAnimationFrame(() => { syncBounds(); requestAnimationFrame(syncBounds); });
+    requestAnimationFrame(() => { if (visible) { syncBounds(); requestAnimationFrame(() => { if (visible) syncBounds(); }); } });
   }
   function setImmersive(enabled) {
     if (enabled && (!visible || editorCollapsed())) return;
@@ -3544,8 +3566,8 @@ const BrowserPanel = (() => {
         for (const node of m.addedNodes) {
           if (node.nodeType !== 1) continue;
           if (node.tagName === 'DIALOG' || node.id === 'ctx-submenu' || node.id === 'theme-menu' ||
-            node.id === 'toolbar-more-pop' || node.id === 'tree-hide-menu' ||
-            node.matches?.('.ai-reading-pop, .ai-perm-pop, .ai-engine-pop, .ai-ctx-pop, .ai-at-pop, .proj-all-menu, .proj-menu, .reader-setting-popover, .reader-more-menu, .reader-context-menu, .remote-file-menu, .remote-ops-menu, .remote-ops-dlg-mask, .remote-drawer-mask, .study-center-drag-overlay')) {
+            node.id === 'space-switcher-menu' || node.id === 'toolbar-more-pop' || node.id === 'tree-hide-menu' ||
+            node.matches?.('.ai-reading-pop, .ai-perm-pop, .ai-engine-pop, .ai-ctx-pop, .ai-at-pop, .proj-all-menu, .proj-menu, .reader-setting-popover, .reader-more-menu, .reader-context-menu, .remote-file-menu, .remote-ops-menu, .remote-ops-dlg-mask, .remote-drawer-mask, .resize-drag-overlay, .study-center-drag-overlay, .editor-pane-drag-overlay')) {
             overlayMo.observe(node, { attributes: true, attributeFilter: ['open', 'class', 'hidden', 'style'] });
           }
         }
@@ -3564,6 +3586,7 @@ const BrowserPanel = (() => {
     observeOverlayAttr(ddEl, ['class', 'hidden']);
     observeOverlayAttr(document.getElementById('bw-proxy-settings'), ['hidden', 'class']);
     observeOverlayAttr(document.getElementById('theme-menu'), ['hidden', 'class', 'style']);
+    observeOverlayAttr(document.getElementById('space-switcher-menu'), ['hidden', 'class', 'style']);
     observeOverlayAttr(document.getElementById('toolbar-more-pop'), ['hidden', 'class', 'style']);
     observeOverlayAttr(document.getElementById('tree-hide-menu'), ['hidden', 'class', 'style']);
     observeOverlayAttr(document.getElementById('statusbar'), ['class']);
@@ -3573,7 +3596,7 @@ const BrowserPanel = (() => {
     }
     overlayMo.observe(document.body, { childList: true, attributes: true, attributeFilter: ['class'] });
     const aiPanelEl = document.getElementById('ai-panel');
-    if (aiPanelEl) overlayMo.observe(aiPanelEl, { childList: true });
+    if (aiPanelEl) overlayMo.observe(aiPanelEl, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden'] });
     const dshAnchor = document.getElementById('ai-dsh-anchor');
     if (dshAnchor) {
       dshAnchor.addEventListener('mouseenter', syncOverlay);
@@ -3624,9 +3647,11 @@ const BrowserPanel = (() => {
         else if (cmd === 'forward') forward();
         else if (cmd === 'reload') reload();
         else if (cmd === 'focus-url') { urlInput.focus(); urlInput.select(); }
+        else if (cmd === 'toggle-tab-layout') toggleTabLayout();
         else if (cmd === 'fullscreen') setFullscreen(!fullscreenWanted);
         else if (cmd === 'immersive') setImmersive(!immersive);
         else if (cmd === 'exit-fullscreen') setFullscreen(false);
+        else if (cmd === 'exit-immersive') { if (immersive) setImmersive(false); }
       });
       // 主进程页面状态回推（url/title/loading/canBack/canFwd/progress/err）
       if (b.onState) b.onState((s) => onState(s));
@@ -3672,7 +3697,7 @@ const BrowserPanel = (() => {
     aiOperation, newTab, activateTab, ensureBackgroundTab, closeTabs, reopenTab, toggleTabMute, saveTabGroup, openTabGroup, switchSidebar, setProject, saveTabs,
     setTabScope, getTabScope: () => tabScope,
     get tabs(){return tabStore?.state.tabs || [];}, get activeTabId(){return tabStore?.state.active;},
-    init, show, hide, toggle, open, popout, go, back, forward, reload, home, onState, syncEditorVisibility, syncOverlay, batchUiUpdate, syncThemeColorScheme,
+    init, show, hide, toggle, open, popout, go, back, forward, reload, home, onState, syncBounds, syncEditorVisibility, syncOverlay, batchUiUpdate, syncThemeColorScheme,
     normalizeInput, addHistory, clearHistory, addFav, removeFav, isFav, renderEmpty,
     folders, addFolder, removeFolder, moveFav, moveFavTo, renameFav,
     cycleDarkMode, get darkMode() { return darkMode; },

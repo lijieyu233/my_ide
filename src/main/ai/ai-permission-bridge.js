@@ -95,7 +95,7 @@ function createBridge({ ipcMain, WebContentsView, tools, ownerOf, windowFor, pol
   });
   handle('clearSession', owner => { ui.cancelOwner(owner); authority.revoke(owner); store.clearSession(owner); sessionOwners.delete(owner); return { ok: true }; });
   handle('authorize', async(owner, event, context, call) => { const result = await authority.authorize(owner, context, call); broadcast(owner, context.rootId); return { ...result, permissions: view(context.rootId) }; });
-  return {pending:(owner,root)=>ui.status(windowFor(owner),root), initialize, authority, cancel: owner => { authority.revoke(owner); ui.cancelOwner(owner); }, reset: owner => { authority.revoke(owner); ui.cancelOwner(owner); store?.clearSession(owner); sessionOwners.delete(owner); },
+  return {pending:(owner,root)=>ui.status(windowFor(owner),root), getApprovalViews: win => ui.getApprovalViews(win), getApprovalView: win => ui.getApprovalView(win), initialize, authority, cancel: owner => { authority.revoke(owner); ui.cancelOwner(owner); }, reset: owner => { authority.revoke(owner); ui.cancelOwner(owner); store?.clearSession(owner); sessionOwners.delete(owner); },
     newSession: ensureSession,
     reviewAntigravity: (owner, context, { signal, ...review }) => ui.open({ type: 'antigravity', owner, context, review }, signal || new AbortController().signal),
     reviewAntigravityCliRules: (owner, before, after) => ui.open({ type: 'antigravity-cli-rules', owner, before, after }, new AbortController().signal),

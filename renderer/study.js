@@ -36,7 +36,10 @@ const StudyPanel = (() => {
   const ALWAYS_BLOCKING_SELECTORS = [
     '#modal-mask:not(.hidden)',
     'dialog[open]',
+    '#launch-dialog[open]',
     '.resize-drag-overlay',
+    '.study-center-drag-overlay',
+    '.editor-pane-drag-overlay',
     '.img-lightbox',
     '.svg-fullscreen',
     '.md-table-fullscreen',
@@ -59,6 +62,9 @@ const StudyPanel = (() => {
     '.ai-ctx-pop:not([hidden]):not(.hidden)',
     '.ai-at-pop:not([hidden]):not(.hidden)',
     '#statusbar.sb-fonts-open',
+    '#message-overlay .toast',
+    '#cd-sync-status:not([hidden])',
+    '#sb-progress:not(.hidden)',
     'body:not(.browser-fullscreen):not(.editor-fullscreen).chrome-autohide-top.chrome-peek-top #toolbar',
     'body:not(.browser-fullscreen):not(.editor-fullscreen).chrome-autohide-left.chrome-peek-left #tool-strip',
   ];
@@ -143,6 +149,11 @@ const StudyPanel = (() => {
   let biliConnState = 'idle'; // 'idle' | 'linked' | 'paused' | 'no-video' | 'error'
 
   let biliDockMounted = false;
+  let biliDockMountSeq = 0;
+  let popoutOpenMountSeq = 0;
+  let biliBlackAudioKey = '';
+  let biliBlackAudioSince = 0;
+  const biliCodecHealedKeys = new Set();
   let centerStageMode = false;
   let popoutMode = false;
   let popoutPinned = true;
@@ -2334,8 +2345,17 @@ const StudyPanel = (() => {
     return window.App?.getTool?.() === 'browser';
   }
 
+  function isInStudySpace() {
+    const appSpace = typeof window.App?.getSpaceMode === 'function'
+      ? window.App.getSpaceMode()
+      : (typeof document !== 'undefined' ? document.body?.dataset?.appSpace : undefined);
+    // 单测环境未接入 App.getSpaceMode 且无 data-app-space 时放行；完整应用只允许在 study 空间内挂载原生视图
+    return !appSpace || appSpace === 'study';
+  }
+
   function isCenterAreaAvailable() {
     if (typeof document === 'undefined') return false;
+    if (!isInStudySpace()) return false;
     if (document.body.classList.contains('editor-collapsed')) return false;
     const tool = window.App?.getTool?.();
     if (['browser', 'db', 'remote', 'clipboard', 'launch', 'quick-launch', 'bookshelf'].includes(tool)) {
@@ -2448,6 +2468,7 @@ const StudyPanel = (() => {
 
   function shouldMountMiniDock() {
     if (popoutMode) return false;
+    if (!isInStudySpace()) return false;
     if (state.mode !== 'bilibili') return false;
     const hasBiliTarget = !!(state.biliUrl || biliConnState === 'linked' || biliConnState === 'paused' || biliConnState === 'no-video');
     if (!hasBiliTarget) return false;
@@ -2462,10 +2483,11 @@ const StudyPanel = (() => {
     return !!(rootEl && rootEl.isConnected && biliMiniSlotEl && !biliMiniSlotEl.classList.contains('hidden'));
   }
 
-  async function hideDockNow() {
+  async function hideDockNow({ force = false } = {}) {
     lastDockRectKey = '';
     lastDockTargetKey = '';
-    if (!biliDockMounted) return;
+    if (!force && !biliDockMounted) return;
+    biliDockMountSeq++;
     biliDockMounted = false;
     try { await window.myIDE?.study?.biliDockHide?.(); } catch {}
   }
@@ -2511,7 +2533,15 @@ const StudyPanel = (() => {
       const targetKey = biliVideoKey(state.biliUrl) || state.biliUrl || '';
       const rectKey = `${prefix}${targetKey}|${Math.round(rect.x)},${Math.round(rect.y)},${Math.round(rect.width)},${Math.round(rect.height)}`;
       if (!biliDockMounted || targetKey !== lastDockTargetKey) {
+        const mountSeq = ++biliDockMountSeq;
         const res = await window.myIDE?.study?.biliDockMount?.(rect, state.biliUrl || undefined, state.currentTime || 0);
+        // 异步挂载返回后再次核对空间与可见条件，防止期间切到阅读/浏览器空间留下孤立视图
+        if (mountSeq !== biliDockMountSeq || !shouldMountMiniDock() || !isInStudySpace()) {
+          if (res?.ok || biliDockMounted) {
+            await hideDockNow({ force: true });
+          }
+          return;
+        }
         if (res?.ok) {
           biliDockMounted = true;
           lastDockTargetKey = targetKey;
@@ -2699,6 +2729,7 @@ const StudyPanel = (() => {
       }
 
       popoutMode = true;
+      popoutOpenMountSeq = ++biliDockMountSeq;
       if (typeof res.pinned === 'boolean') popoutPinned = res.pinned;
       biliDockMounted = false;
       lastDockRectKey = '';
@@ -2791,9 +2822,13 @@ const StudyPanel = (() => {
   function handlePopoutClosed(info = {}) {
     const wasPopout = popoutMode;
     popoutMode = false;
-    biliDockMounted = false;
-    lastDockRectKey = '';
-    lastDockTargetKey = '';
+    // 若在 popout 关闭事件到达前已由更新的 mountSeq 重新挂载了中栏/小窗，绝不盲目清空 biliDockMounted
+    const alreadyRemounted = biliDockMounted && biliDockMountSeq > popoutOpenMountSeq;
+    if (!alreadyRemounted) {
+      biliDockMounted = false;
+      lastDockRectKey = '';
+      lastDockTargetKey = '';
+    }
 
     if ((info.mode === 'local' || state.mode === 'local') && state.mode === 'local') {
       if (Number.isFinite(Number(info.currentTime))) state.currentTime = Math.max(0, Number(info.currentTime));
@@ -2871,13 +2906,32 @@ const StudyPanel = (() => {
       if (rootEl) ro.observe(rootEl);
     }
     if (typeof MutationObserver === 'function') {
-      const mo = new MutationObserver(() => {
-        if ((visible || centerStageMode) && state.mode === 'bilibili') scheduleDockSync();
+      const DYNAMIC_OVERLAY_SELECTOR = 'dialog, #study-dir-menu, #space-switcher-menu, #launch-dialog, .img-lightbox, .svg-fullscreen, .md-table-fullscreen, .git-float-menu, .diagram-context-menu, .resize-drag-overlay, .study-center-drag-overlay, .editor-pane-drag-overlay';
+      const mo = new MutationObserver((mutations) => {
+        if (typeof document !== 'undefined' && document.body?.dataset?.appSpace && document.body.dataset.appSpace !== 'study') {
+          if (centerStageMode) void setCenterStageMode(false);
+          void hideDockNow({ force: true });
+          return;
+        }
+        for (const m of mutations) {
+          if (m.type === 'childList') {
+            for (const node of m.addedNodes) {
+              if (node.nodeType === 1 && node.matches?.(DYNAMIC_OVERLAY_SELECTOR)) {
+                mo.observe(node, { attributes: true, attributeFilter: ['class', 'hidden', 'open', 'style'] });
+              }
+            }
+          }
+        }
+        if ((visible || centerStageMode || biliDockMounted) && state.mode === 'bilibili') scheduleDockSync();
       });
-      mo.observe(document.body, { attributes: true, attributeFilter: ['class', 'data-workbench-layout'] });
-      for (const id of ['modal-mask', 'ctx-menu', 'ctx-submenu', 'theme-menu', 'statusbar', 'browser-panel', 'db-panel', 'remote-main', 'clipboard-main', 'launch-main']) {
+      mo.observe(document.body, { childList: true, attributes: true, attributeFilter: ['class', 'data-workbench-layout', 'data-app-space'] });
+      for (const id of ['modal-mask', 'ctx-menu', 'ctx-submenu', 'theme-menu', 'statusbar', 'browser-panel', 'db-panel', 'remote-main', 'clipboard-main', 'launch-main', 'study-dir-menu', 'space-switcher-menu', 'launch-dialog']) {
         const el = document.getElementById(id);
-        if (el) mo.observe(el, { attributes: true, attributeFilter: ['class', 'hidden', 'open'] });
+        if (el) mo.observe(el, { attributes: true, attributeFilter: ['class', 'hidden', 'open', 'style'] });
+      }
+      const msgOverlayEl = document.getElementById('message-overlay');
+      if (msgOverlayEl) {
+        mo.observe(msgOverlayEl, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden'] });
       }
       const aiPanelEl = document.getElementById('ai-panel');
       if (aiPanelEl) {
@@ -4472,6 +4526,30 @@ const StudyPanel = (() => {
       }
     }
     biliConnState = res.hasVideo === false ? 'no-video' : (state.paused ? 'paused' : 'linked');
+    const isBlackWithAudio = res.hasVideo !== false
+      && res.paused === false
+      && Number(res.currentTime) > 0.5
+      && Number(res.videoWidth || 0) === 0
+      && !res.hasCanvas;
+    if (isBlackWithAudio) {
+      const vKey = newKey || state.biliUrl || 'default';
+      if (biliBlackAudioKey !== vKey) {
+        biliBlackAudioKey = vKey;
+        biliBlackAudioSince = Date.now();
+      } else if (Date.now() - biliBlackAudioSince >= 2500) {
+        if (!biliCodecHealedKeys.has(vKey)) {
+          biliCodecHealedKeys.add(vKey);
+          biliBlackAudioSince = Date.now();
+          setStatus(res.codecHint || '检测到视频黑屏有声，正在切换 AVC 编码并重绘画面…');
+          void window.myIDE?.study?.biliDockRefresh?.({ healCodec: true, currentTime: state.currentTime || 0 }).catch(() => {});
+        } else if (res.codecHint) {
+          setStatus(res.codecHint);
+        }
+      }
+    } else {
+      biliBlackAudioKey = '';
+      biliBlackAudioSince = 0;
+    }
     const metaChanged = state.title !== prevTitle || Math.abs((state.duration || 0) - (prevDur || 0)) > 0.5;
 
     const vid = syncActiveIntoPlaylist({ touch: !silent || switchedVideo || metaChanged });
@@ -6334,10 +6412,15 @@ const StudyPanel = (() => {
     }
   }
 
-  function syncVisible(isVisible) {
+  function syncVisible(isVisible, { force = false } = {}) {
     visible = !!isVisible;
     if (!visible) {
-      if (!centerStageMode && !popoutMode) {
+      if (force) {
+        if (centerStageMode) {
+          void setCenterStageMode(false);
+        }
+        if (!popoutMode) void hideDockNow({ force: true });
+      } else if (!centerStageMode && !popoutMode) {
         void hideDockNow();
       }
     } else {
@@ -6456,7 +6539,17 @@ const StudyPanel = (() => {
 
     try {
       window.myIDE?.study?.onBiliDockKey?.((key) => {
-        if (key === 'escape' && centerStageMode) void setCenterStageMode(false);
+        if (key === 'escape' && centerStageMode) {
+          void setCenterStageMode(false);
+          return;
+        }
+        if (typeof key === 'string' && key.startsWith('shortcut:')) {
+          const id = key.slice('shortcut:'.length);
+          const modalOpen = !!(window.Modal?.stack?.length || document.querySelector('dialog[open]'));
+          if (id && !modalOpen && !window.Shortcuts?.isCapturing?.()) {
+            window.Shortcuts?.execute?.(id);
+          }
+        }
       });
     } catch {}
 
@@ -6507,6 +6600,7 @@ const StudyPanel = (() => {
     onProjectChange,
     onStudyScopeChange,
     getStudyRoot,
+    getActiveRoot: () => getStudyRoot(),
     refreshDirCard,
     flushPersistence,
     pauseIfNotPopout,

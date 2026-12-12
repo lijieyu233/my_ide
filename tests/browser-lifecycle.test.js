@@ -1,0 +1,492 @@
+// tests/browser-lifecycle.test.js —— 浏览器 / WebContentsView 全生命周期、B 站解码、跨空间清理、AI 链接不跳空间与水平收藏入口回归测试
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { JSDOM } = require('jsdom');
+
+const rootDir = path.join(__dirname, '..');
+const read = (rel) => fs.readFileSync(path.join(rootDir, rel), 'utf8');
+const tick = (ms = 15) => new Promise((r) => setTimeout(r, ms));
+
+let passed = 0;
+async function test(name, fn) {
+  await fn();
+  passed++;
+  console.log('ok ' + name);
+}
+
+(async () => {
+  await test('1. 主进程 Space Gate、overlay 白名单、stale 防残留与解码偏好（HEVC 12 → AVC 7）契约与行为', async () => {
+    const mainSrc = read('main.js');
+    const preloadSrc = read('preload.js');
+
+    // preload 暴露 app.setSpace 与 browser.setImmersiveState
+    assert(preloadSrc.includes("setSpace: (space) => ipcRenderer.invoke('app:set-space', space)"), 'preload 暴露 app.setSpace');
+    assert(preloadSrc.includes("setImmersiveState: (enabled) => ipcRenderer.invoke('browser:immersive-state', !!enabled)"), 'preload 暴露 browser.setImmersiveState');
+
+    // 主进程 Space Gate + 互斥卸载 + 禁止把 studyBiliView 当 overlay
+    assert(mainSrc.includes("ipcMain.handle('app:set-space'"), '主进程注册 app:set-space');
+    assert(mainSrc.includes('function getOverlayChildViews(cv)'), '主进程仅重排白名单浮层视图');
+    assert(!mainSrc.includes("typeof aiApprovalView !== 'undefined'"), '已清理未定义的 aiApprovalView 死代码');
+    assert(mainSrc.includes("if (activeAppSpace === 'bookshelf')") && mainSrc.includes('blockedBySpace: true'), 'browser:view-open / view-bounds 具备 bookshelf 空间门禁');
+    assert(mainSrc.includes("if (activeAppSpace === 'bookshelf' || activeAppSpace === 'browser')"), 'study:bili-dock-mount / bounds 具备 bookshelf/browser 空间门禁');
+    assert(mainSrc.includes('pauseAndMuteStudyView(target)'), '卸载非浮窗 studyBiliView 时静音并暂停');
+    assert(mainSrc.includes('mainWindow.on(\'restore\', refreshMountedNativeViews)'), '最小化恢复时重绘已挂载原生视图');
+    assert(mainSrc.includes('try { closeBwPopout(); } catch {}'), '主窗口关闭时清理 bwPopoutWin');
+    assert(mainSrc.includes("cmd = 'toggle-tab-layout'") && mainSrc.includes("cmd = 'exit-immersive'"), 'bwView 透传 Ctrl+Shift+, 与 Esc 退出沉浸模式');
+    assert(mainSrc.includes("cmd === 'focus-url'") && mainSrc.includes('mainWindow.webContents.focus()'), 'Ctrl+L 拉回宿主焦点到地址栏');
+
+    // createBwView 也接入 applyBiliCodecPreference，防止共享 partition 时写脏 videoCodec: 12
+    const createBwSection = mainSrc.slice(mainSrc.indexOf('function createBwView('), mainSrc.indexOf('let bwHideDesired = false;'));
+    assert(createBwSection.includes('applyBiliCodecPreference(wc)'), 'createBwView 访问 B 站同样执行解码偏好保护');
+
+    // 直接抽取并执行 applyBiliCodecPreference 内嵌脚本，验证 HEVC(12)/缺失 → AVC(7)，放行 7 与 13
+    const fnStart = mainSrc.indexOf('function applyBiliCodecPreference(');
+    const fnEnd = mainSrc.indexOf('function pauseAndMuteStudyView(');
+    const fnSrc = mainSrc.slice(fnStart, fnEnd);
+    const scriptMatch = fnSrc.match(/wc\.executeJavaScript\(`([\s\S]*?)`,\s*false\)/);
+    assert(scriptMatch, '应提取到 applyBiliCodecPreference 注入脚本');
+    const rawTemplate = scriptMatch[1].replace(/\\\\\./g, '\\.');
+
+    const runCodecScript = (initialProfile, forceWrite = false) => {
+      const store = new Map();
+      if (initialProfile !== undefined) store.set('bpx_player_profile', JSON.stringify(initialProfile));
+      const code = rawTemplate.replace('${JSON.stringify(!!force)}', JSON.stringify(!!forceWrite));
+      const sandbox = {
+        location: { hostname: 'www.bilibili.com' },
+        localStorage: {
+          getItem: (k) => (store.has(k) ? store.get(k) : null),
+          setItem: (k, v) => { store.set(k, String(v)); },
+        },
+      };
+      const changed = vm.runInNewContext(code, sandbox);
+      return { changed, profile: JSON.parse(store.get('bpx_player_profile') || '{}') };
+    };
+
+    const rHevc = runCodecScript({ media: { videoCodec: 12 } });
+    assert.equal(rHevc.changed, true, 'HEVC (12) 必须被拦截并改写');
+    assert.equal(rHevc.profile.media.videoCodec, 7, 'HEVC (12) 应强制切回 AVC (7)');
+
+    const rEmpty = runCodecScript({});
+    assert.equal(rEmpty.changed, true, '缺失 videoCodec 时写入默认 AVC (7)');
+    assert.equal(rEmpty.profile.media.videoCodec, 7);
+
+    const rAvc = runCodecScript({ media: { videoCodec: 7 } });
+    assert.equal(rAvc.changed, false, '已是 AVC (7) 时保持不变');
+    assert.equal(rAvc.profile.media.videoCodec, 7);
+
+    const rAv1 = runCodecScript({ media: { videoCodec: 13 } });
+    assert.equal(rAv1.changed, false, '已是 AV1 (13) 时允许放行');
+    assert.equal(rAv1.profile.media.videoCodec, 13);
+
+    const rForce = runCodecScript({ media: { videoCodec: 13 } }, true);
+    assert.equal(rForce.changed, true, '自愈 force=true 时强制切回 AVC (7)');
+    assert.equal(rForce.profile.media.videoCodec, 7);
+
+    // 验证 study-popout.js 认领视图时触发 onClaimBiliView 避免竞态
+    const popoutMod = require('../src/main/study/study-popout');
+    let claimed = 0;
+    const fakeView = {
+      webContents: {
+        isDestroyed: () => false,
+        getURL: () => 'https://www.bilibili.com/video/BV1xx411c7mD',
+        setBackgroundThrottling() {},
+      },
+      setBounds() {},
+    };
+    const mainCvChildren = [fakeView];
+    const fakeMainWin = {
+      isDestroyed: () => false,
+      webContents: { isDestroyed: () => false, send() {} },
+      contentView: {
+        children: mainCvChildren,
+        removeChildView(v) { const i = mainCvChildren.indexOf(v); if (i >= 0) mainCvChildren.splice(i, 1); },
+      },
+    };
+    class FakeBW {
+      constructor() {
+        this.destroyed = false;
+        this.webContents = { isDestroyed: () => false, send() {}, on() {}, setWindowOpenHandler() {}, getZoomFactor: () => 1 };
+        this.contentView = { children: [], addChildView(v) { this.children.push(v); }, removeChildView() {} };
+      }
+      isDestroyed() { return this.destroyed; }
+      on() {}
+      once() {}
+      setTitle() {}
+      setAlwaysOnTop() {}
+      getContentSize() { return [720, 432]; }
+      loadFile() { return Promise.resolve(); }
+      close() { this.destroyed = true; }
+      destroy() { this.destroyed = true; }
+    }
+    const svc = popoutMod.createService({
+      BrowserWindow: FakeBW,
+      headless: true,
+      getMainWindow: () => fakeMainWin,
+      getStudyMiniView: () => fakeView,
+      setStudyMiniView() {},
+      findBiliView: () => fakeView,
+      isBiliWebContents: () => true,
+      isSafeBiliNavUrl: () => true,
+      getPendingUrl: () => '',
+      ensureStudyMiniCss: async () => true,
+      wakeStudyMiniView() {},
+      onClaimBiliView: () => { claimed++; },
+      onReturnBiliView() {},
+    });
+    const popRes = await svc.open({ mode: 'bilibili', biliUrl: 'https://www.bilibili.com/video/BV1xx411c7mD' });
+    assert.equal(popRes.ok, true);
+    assert.equal(claimed, 1, 'studyPopout.open 必须先调用 onClaimBiliView 递增序号');
+    assert.equal(mainCvChildren.includes(fakeView), false, '浮窗接管后从主窗口摘除视图');
+    svc.dispose();
+
+    // 验证 ai-approval-ui 导出 getApprovalViews / getApprovalView
+    const approvalUi = require('../src/main/ai/ai-approval-ui').createUI({
+      ipcMain: { handle() {} },
+      WebContentsView: function () {},
+      getWindow: () => null,
+      stopRequest() {},
+    });
+    assert.equal(typeof approvalUi.getApprovalViews, 'function');
+    assert.equal(typeof approvalUi.getApprovalView, 'function');
+    assert.deepEqual(approvalUi.getApprovalViews(null), []);
+  });
+
+  await test('2. 跨空间切换（学习空间 B 站小窗/中栏 → 阅读空间 / 浏览器空间 / 开发空间）强制卸载并通知主进程', async () => {
+    const dom = new JSDOM(read('renderer/index.html'), {
+      url: 'https://lifecycle-space.test/',
+      runScripts: 'outside-only',
+      pretendToBeVisual: true,
+    });
+    const w = dom.window;
+    const d = w.document;
+
+    const spaceCalls = [];
+    const studyEvents = [];
+    let studyCenter = true;
+    let bwVisible = false;
+    let bwScope = 'dev';
+
+    w.MI = { activeRoot: null, toast() {}, log() {}, loadPlugins: async () => {} };
+    w.DocumentPaths = require('../renderer/document-paths.js');
+    w.Shortcuts = { label: () => '', bindings: () => [], format: () => '', invalidateContext() {}, init() {}, onChanged() {}, execute() {}, isCapturing: () => false };
+    w.Theme = { initPicker() {}, toggle() {} };
+    w.NavigationHistory = { init() {}, reset() {}, state: () => ({ busy: false, back: 0, forward: 0 }) };
+    w.QuickOpen = { invalidate() {} };
+    w.Outline = { refresh() {} };
+    w.MdEditor = { invalidateWikiIndex() {} };
+    w.Bookshelf = { visible: false, show() { this.visible = true; }, hide() { this.visible = false; }, refresh() {}, projectChanged() {} };
+    w.ReadingSpace = { active: false, enter() { this.active = true; }, leave() { this.active = false; }, isActive() { return this.active; }, showShelf() {} };
+    w.LaunchPanel = { init() {}, refresh() {} };
+    w.QuickLaunch = { init() {}, show() {}, hide() {} };
+    w.DbPanel = { init() {}, syncVisible() {} };
+    w.RemotePanel = { init() {}, syncVisible() {} };
+    w.ClipboardPanel = { syncVisible() {} };
+    w.GitLog = { setRoot() {}, isOpen: () => false, open() {}, hide() {} };
+    w.GitPanel = { rootDir: null, refresh() {}, syncVisible() {} };
+    w.Tree = { setRoot() {}, setFontPx() {}, refresh() {}, collapseAll() {}, expandAll() {}, getExpandedPaths: () => [], setExpandedPaths() {}, select() {} };
+    w.Session = { save() {}, saveNow: () => ({ ok: true }), async restore() {} };
+    w.AiPanel = { init() {}, syncVisible() {}, syncSessionSidebar() {}, onPageChange() {}, onProjectsChange() {}, beforeProjectChange() {}, onEditorProjectChange() {} };
+    w.Viewer = {
+      openTabs: [], activeTab: null,
+      async saveAllDirty() { return { ok: true }; },
+      swapWorkspace() { return true; },
+      getWorkspaceKey: () => 'dev',
+      closeAll() {}, syncEmptyState() {}, renderActive() {}, refreshSelectionStatus() {}, syncFontLabel() {},
+    };
+    w.StudyPanel = {
+      init() {},
+      syncVisible(v, opts) { studyEvents.push({ op: 'syncVisible', v: !!v, force: !!opts?.force }); },
+      getState: () => ({ centerStageMode: studyCenter }),
+      async setCenterStageMode(v) { studyCenter = !!v; studyEvents.push({ op: 'center', v: !!v }); return { ok: true }; },
+      refreshDirCard() {}, syncDockBounds() {}, onProjectChange() {}, async onStudyScopeChange() {},
+      async pauseIfNotPopout() { studyEvents.push({ op: 'pause' }); },
+      async flushPersistence() {},
+      getStudyRoot: () => 'D:/study-demo',
+    };
+    w.BrowserPanel = {
+      init() {},
+      setTabScope(s) { bwScope = s; },
+      getTabScope: () => bwScope,
+      show() { bwVisible = true; d.getElementById('browser-panel').classList.remove('hidden'); },
+      hide() { bwVisible = false; d.getElementById('browser-panel').classList.add('hidden'); },
+      setProject() {}, saveTabs: () => ({ ok: true }), syncOverlay() {}, syncEditorVisibility() {}, syncBounds() {},
+      get visible() { return bwVisible; },
+    };
+    w.myIDE = {
+      app: {
+        getVersion: async () => '0.8.5',
+        setSpace: async (sp) => { spaceCalls.push(sp); return { ok: true, space: sp }; },
+        onOpenProject() {},
+      },
+      win: {
+        isMaximized: async () => false,
+        getState: async () => ({ maximized: false, fullscreen: false }),
+        onStateChanged() {}, onFullscreenChanged() {}, onZoom() {},
+      },
+      fs: {
+        getRecent: async () => [],
+        setRecent: async () => {},
+        inspectDirectory: async () => ({ ok: true }),
+        watch: async () => {},
+        onChanged() {},
+      },
+      settings: { mirrorReadSync: () => ({ ok: false, data: null }) },
+      plugins: { loadAll: async () => [], onChanged() {} },
+    };
+
+    w.eval(read('renderer/app.js'));
+
+    // 进入学习空间
+    await w.App.enterStudySpace();
+    assert.equal(w.App.getSpaceMode(), 'study');
+    assert.equal(spaceCalls.at(-1), 'study');
+
+    // 从学习空间（带中栏）切到阅读空间
+    studyCenter = true;
+    studyEvents.length = 0;
+    await w.App.enterBookshelfSpace();
+    assert.equal(w.App.getSpaceMode(), 'bookshelf');
+    assert.equal(spaceCalls.at(-1), 'bookshelf', '进入阅读空间第一时间通知主进程 app:set-space("bookshelf")');
+    assert.equal(studyCenter, false, '进入阅读空间自动退出学习中栏');
+    assert(studyEvents.some((e) => e.op === 'syncVisible' && e.v === false && e.force === true), '进入阅读空间强制卸载 StudyPanel 原生视图');
+    assert.equal(bwVisible, false, '阅读空间隐藏浏览器视图');
+    assert.equal(bwScope, 'dev', '阅读空间重置浏览器 scope');
+
+    // 在阅读空间调用 showTool('project', { auto: true }) 与 backToEditor() 不得踢出阅读空间
+    w.App.showTool('project', { auto: true });
+    w.App.backToEditor();
+    assert.equal(w.App.getSpaceMode(), 'bookshelf', 'auto:true 与 backToEditor 不破坏阅读空间');
+
+    // 切回学习空间再切到浏览器空间
+    await w.App.enterStudySpace();
+    studyCenter = true;
+    studyEvents.length = 0;
+    await w.App.enterBrowserSpace();
+    assert.equal(w.App.getSpaceMode(), 'browser');
+    assert.equal(spaceCalls.at(-1), 'browser', '进入浏览器空间通知主进程');
+    assert.equal(studyCenter, false, '进入浏览器空间退出学习中栏');
+    assert(studyEvents.some((e) => e.op === 'syncVisible' && e.v === false && e.force === true), '进入浏览器空间强制卸载学习原生视图');
+    w.App.backToEditor();
+    assert.equal(w.App.getSpaceMode(), 'browser', 'backToEditor 不破坏浏览器空间');
+
+    // 切回学习空间再切回开发空间
+    await w.App.enterStudySpace();
+    studyCenter = true;
+    studyEvents.length = 0;
+    await w.App.leaveStudySpace();
+    assert.equal(w.App.getSpaceMode(), 'dev');
+    assert.equal(spaceCalls.at(-1), 'dev', '离开学习空间通知主进程切回 dev');
+    assert.equal(studyCenter, false, '离开学习空间退出中栏');
+    assert(studyEvents.some((e) => e.op === 'syncVisible' && e.v === false && e.force === true), '离开学习空间强制卸载学习原生视图');
+
+    w.close();
+  });
+
+  await test('3. 浏览器水平标签栏「收藏」入口清晰可见可展开 + 拖拽遮罩立即让位 + 崩溃恢复清 mountedTabs + 快捷键透传', async () => {
+    const dom = new JSDOM(read('renderer/index.html'), {
+      url: 'https://lifecycle-bw.test/',
+      runScripts: 'outside-only',
+      pretendToBeVisual: true,
+    });
+    const w = dom.window;
+    const d = w.document;
+    const calls = [];
+    let pushState, pushCmd;
+    w.MI = { toast() {} };
+    w.Theme = { current: () => 'crimson', isLight: () => false };
+    w.App = {
+      root: null,
+      getSpaceMode: () => 'browser',
+      getTool: () => 'browser',
+      showTool() { w.BrowserPanel.show(); },
+      switchTool() {},
+      closeBrowser() {},
+      setEditorCollapsed() {},
+      toggleSidebar() {},
+      toggleRightSidebar() {},
+    };
+    w.Modal = { stack: [], prompt: async () => '', confirm: async () => true };
+    w.myIDE = {
+      browser: {
+        viewOpen: async (url, id, bounds) => { calls.push({ op: 'open', url, id, bounds }); return { ok: true }; },
+        viewHide: async (opts) => { calls.push({ op: 'hide', opts }); return { ok: true, image: null, detached: true }; },
+        viewBounds: (rect) => { calls.push({ op: 'bounds', rect }); },
+        viewNav: async (cmd) => { calls.push({ op: 'nav', cmd }); },
+        closeTabs: async () => ({ ok: true }),
+        selectTab: async () => ({ ok: true }),
+        setColorScheme: async () => ({ ok: true }),
+        setImmersiveState: async (on) => { calls.push({ op: 'immersive', on }); return { ok: true }; },
+        onState: (cb) => { pushState = cb; },
+        onCmd: (cb) => { pushCmd = cb; },
+        onNewTab() {},
+      },
+    };
+    w.eval(read('renderer/browser-tabs.js'));
+    w.eval(read('renderer/browser.js'));
+    w.BrowserPanel.init();
+    w.BrowserPanel.show();
+    const viewEl = d.getElementById('browser-view');
+    viewEl.getBoundingClientRect = () => ({ left: 40, top: 80, right: 940, bottom: 680, x: 40, y: 80, width: 900, height: 600 });
+
+    // 水平标签栏「★ 收藏」入口验证
+    w.BrowserPanel.setTabLayout('horizontal');
+    assert.equal(w.BrowserPanel.tabLayout, 'horizontal');
+    const favBtn = d.getElementById('bw-htabs-favs');
+    assert(favBtn, '存在 #bw-htabs-favs 按钮');
+    assert(favBtn.textContent.includes('收藏'), '水平标签栏收藏按钮必须包含清晰可见的「收藏」文字');
+    assert.equal(favBtn.getAttribute('aria-pressed'), 'false');
+    favBtn.click();
+    assert.equal(d.getElementById('browser-panel').dataset.favDrawer, 'true', '点击「收藏」展开左侧收藏夹抽屉');
+    assert.equal(favBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(d.getElementById('bw-side-favorites').getAttribute('aria-selected'), 'true');
+    favBtn.click();
+    assert.equal(d.getElementById('browser-panel').dataset.favDrawer, 'false', '再次点击收起收藏夹抽屉');
+
+    // Ctrl+Shift+, 透传切换横竖布局
+    pushCmd('toggle-tab-layout');
+    assert.equal(w.BrowserPanel.tabLayout, 'vertical', '主进程转发 toggle-tab-layout 切回垂直标签');
+    pushCmd('toggle-tab-layout');
+    assert.equal(w.BrowserPanel.tabLayout, 'horizontal', '再次转发切回水平标签');
+
+    // Esc 退出页内沉浸模式
+    w.BrowserPanel.setImmersive(true);
+    assert.equal(w.BrowserPanel.immersive, true);
+    assert(calls.some((c) => c.op === 'immersive' && c.on === true), '同步 immersive=true 给主进程');
+    pushCmd('exit-immersive');
+    assert.equal(w.BrowserPanel.immersive, false, '主进程转发 exit-immersive 退出页内全屏');
+
+    // 导航页面后，验证未展开的 <details> 内 .reader-more-menu 不误判为浮层
+    w.BrowserPanel.go('https://example.com/page');
+    await tick(20);
+    const details = d.createElement('details');
+    const moreMenu = d.createElement('div');
+    moreMenu.className = 'reader-more-menu';
+    details.appendChild(moreMenu);
+    d.body.appendChild(details);
+    calls.length = 0;
+    w.BrowserPanel.syncOverlay();
+    assert.equal(calls.filter((c) => c.op === 'hide').length, 0, '折叠的 details > .reader-more-menu 不得触发隐藏原生视图');
+    details.remove();
+
+    // 拖拽遮罩触发立即 detach（snapshot: false，不走 deferDetach: true）
+    const dragOverlay = d.createElement('div');
+    dragOverlay.className = 'editor-pane-drag-overlay';
+    d.body.appendChild(dragOverlay);
+    w.BrowserPanel.syncOverlay();
+    const dragHide = calls.find((c) => c.op === 'hide');
+    assert(dragHide && dragHide.opts?.snapshot === false && !dragHide.opts?.deferDetach, '拖拽遮罩必须立即 detach（不走 350ms 延迟截图）');
+    dragOverlay.remove();
+    w.BrowserPanel.syncOverlay();
+    await tick(20);
+
+    // 0x0 尺寸下不发 viewBounds(0x0) 而是直接 hide
+    calls.length = 0;
+    viewEl.getBoundingClientRect = () => ({ left: 40, top: 80, right: 40, bottom: 80, x: 40, y: 80, width: 0, height: 0 });
+    w.BrowserPanel.syncBounds();
+    assert.equal(calls.filter((c) => c.op === 'bounds').length, 0, '0x0 占位区不发送 0x0 bounds');
+    assert(calls.some((c) => c.op === 'hide'), '0x0 占位区直接隐藏原生视图');
+    viewEl.getBoundingClientRect = () => ({ left: 40, top: 80, right: 940, bottom: 680, x: 40, y: 80, width: 900, height: 600 });
+    w.BrowserPanel.syncBounds();
+    await tick(20);
+
+    // 渲染进程崩溃后清除 mountedTabs，重试或切回携带 URL 重建
+    const crashedTabId = w.BrowserPanel.activeTabId;
+    pushState({ tabId: crashedTabId, err: '网页进程意外终止（crashed）', failedUrl: 'https://example.com/page', crashed: true });
+    calls.length = 0;
+    w.BrowserPanel.reload();
+    await tick(20);
+    const recoverOpen = calls.find((c) => c.op === 'open');
+    assert(recoverOpen && recoverOpen.url === 'https://example.com/page', '崩溃重试必须带 URL 重建而非传 null 卡在 about:blank');
+
+    w.BrowserPanel.hide();
+    w.close();
+  });
+
+  await test('4. AI 助手在学习空间点击文件链接（含相对路径与行号）停留在学习空间，不调用 openProject / showTool("project")', async () => {
+    const aiSrc = read('renderer/ai-panel.js');
+    // 静态 + 行为级验证：构造最小运行环境抽取并执行 replyLinkTarget + openReplyLink 逻辑
+    const startIdx = aiSrc.indexOf('function replyLinkTarget(href)');
+    const endIdx = aiSrc.indexOf('function positionAiContextMenu(');
+    assert(startIdx > 0 && endIdx > startIdx, '应定位到 replyLinkTarget 与 openReplyLink 源码');
+    const linkCode = aiSrc.slice(startIdx, endIdx);
+
+    const calls = { openProject: [], showTool: [], openFile: [], revealLine: [], toasts: [], locateRoots: null };
+    let currentSpace = 'study';
+    const ctx = {
+      DocumentPaths: require('../renderer/document-paths.js'),
+      URL,
+      window: {
+        App: {
+          root: 'D:/study-root',
+          getSpaceMode: () => currentSpace,
+          knownProjects: () => ['D:/dev-project'],
+          openProject: async (p) => { calls.openProject.push(p); return true; },
+          showTool: (name, opts) => { calls.showTool.push({ name, opts }); },
+        },
+        StudyPanel: {
+          getActiveRoot: () => 'D:/study-root',
+          getStudyRoot: () => 'D:/study-root',
+        },
+        myIDE: {
+          fs: {
+            locateFileProject: async (targetPath, roots) => {
+              calls.locateRoots = roots;
+              return { ok: true, path: targetPath, root: 'D:/study-root', directory: false };
+            },
+          },
+          shell: { openExternal: async () => {} },
+        },
+      },
+      App: null,
+      MI: { toast: (m, t) => calls.toasts.push({ m, t }) },
+      Viewer: {
+        activeTab: null,
+        openFile: async (p) => {
+          calls.openFile.push(p);
+          ctx.Viewer.activeTab = { path: p };
+          return { ok: true };
+        },
+        revealLine: (line) => { calls.revealLine.push(line); },
+      },
+      Tree: { revealTarget: async () => { throw Error('学习空间不应调用 Tree.revealTarget'); } },
+      BrowserPanel: { newTab() {} },
+      sessionRoot: () => 'D:/dev-project',
+      resolveInRoot: (rel, root) => (root ? { root, rel: rel.replace(/^\.\//, '') } : null),
+      currentCodexCatalog: () => null,
+      agyDesktopCatalog: null,
+      catalogUsable: () => false,
+      dshCatalog: { workspaces: new Map() },
+    };
+    ctx.App = ctx.window.App;
+
+    const api = vm.runInNewContext(linkCode + '\n({ replyLinkTarget, openReplyLink })', ctx);
+
+    // 学习空间点击相对路径链接 测试.md#L12
+    const target = api.replyLinkTarget('测试.md#L12');
+    assert(target && target.path === 'D:/study-root/测试.md' && target.line === 12, '相对路径优先解析到当前学习根目录');
+    await api.openReplyLink(target);
+    assert.equal(calls.openProject.length, 0, '学习空间绝不调用 App.openProject');
+    assert.equal(calls.showTool.length, 0, '学习空间绝不调用 App.showTool("project")');
+    assert.deepEqual(calls.openFile, ['D:/study-root/测试.md'], '在学习空间直接打开文件');
+    assert.deepEqual(calls.revealLine, [12], '正确跳转到目标行号');
+    assert.equal(calls.locateRoots[0], 'D:/study-root', 'locateFileProject 优先搜索当前学习根目录');
+
+    // 阅读空间点击链接同样绝不跳空间
+    currentSpace = 'bookshelf';
+    calls.openFile.length = 0;
+    calls.openProject.length = 0;
+    calls.showTool.length = 0;
+    await api.openReplyLink({ path: 'D:/study-root/测试.md', line: 1 });
+    assert.equal(calls.openProject.length, 0, '阅读空间不调用 openProject');
+    assert.equal(calls.showTool.length, 0, '阅读空间不调用 showTool');
+    assert.equal(calls.openFile.length, 0, '阅读空间不强行打断当前阅读视图');
+  });
+
+  console.log(`\n全部通过 (${passed}/${passed})`);
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

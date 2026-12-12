@@ -3478,7 +3478,10 @@ const AiPanel = (() => {
       if (!path || /[:\u0000-\u001f]/.test(path.replace(/^[a-z]:\//i, ''))) return null;
       const line = Number(position?.[1] || /#L(\d+)\b/i.exec(href)?.[1]);
       if (/^(\/|[a-z]:\/)/i.test(path)) return { path, line };
-      const root = sessionRoot();
+      const studyRoot = window.App?.getSpaceMode?.() === 'study'
+        ? (window.StudyPanel?.getActiveRoot?.() || window.StudyPanel?.getStudyRoot?.() || App.root)
+        : '';
+      const root = studyRoot || sessionRoot();
       const local = resolveInRoot(path, root || '');
       return local ? { path: local.root.replaceAll('\\', '/') + '/' + local.rel, line } : null;
     } catch { return null; }
@@ -3487,16 +3490,42 @@ const AiPanel = (() => {
   async function openReplyLink(target) {
     const intent = ++replyLinkIntent;
     if (target.path) {
+      const originSpace = window.App?.getSpaceMode?.() || 'dev';
       const origin = DocumentPaths.key(App.root);
+      const studyActiveRoot = originSpace === 'study'
+        ? (window.StudyPanel?.getActiveRoot?.() || window.StudyPanel?.getStudyRoot?.() || '')
+        : '';
       const codex = currentCodexCatalog();
-      const roots = [...new Set([App.root, sessionRoot(), ...App.knownProjects(),
+      const roots = [...new Set([
+        ...(studyActiveRoot ? [studyActiveRoot] : []),
+        App.root, sessionRoot(), ...App.knownProjects(),
         ...(codex?.projects || []).flatMap(project => project.roots),
         ...(agyDesktopCatalog?.projects || []).flatMap(project => project.roots || []),
         ...(catalogUsable() ? [...dshCatalog.workspaces.values()].map(workspace => workspace.rootDir) : []),
       ].filter(Boolean))].slice(0, 256);
       const file = await window.myIDE.fs.locateFileProject(target.path, roots);
-      if (intent !== replyLinkIntent || DocumentPaths.key(App.root) !== origin) return;
+      if (intent !== replyLinkIntent || (window.App?.getSpaceMode?.() || 'dev') !== originSpace || DocumentPaths.key(App.root) !== origin) return;
       if (!file?.ok) throw Error(file?.error || '无法定位链接目标');
+      // 非开发空间（学习/阅读/浏览器空间）禁止通过 App.openProject / showTool('project') 把用户踢回开发空间
+      if (originSpace !== 'dev') {
+        if (file.directory) {
+          MI.toast('当前处于非开发空间，未跳转到项目文件树', 'info');
+          return;
+        }
+        if (originSpace === 'study') {
+          const result = await Viewer.openFile(file.path);
+          if (result?.ok && intent === replyLinkIntent &&
+              Number.isSafeInteger(target.line) && target.line > 0 &&
+              DocumentPaths.key(Viewer.activeTab?.path) === DocumentPaths.key(file.path)) {
+            Viewer.revealLine(target.line);
+          }
+          return;
+        }
+        // bookshelf / browser 空间不切换 spaceMode，避免破坏当前独立空间
+        const fileName = String(file.path || '').split(/[\\/]/).pop() || file.path;
+        MI.toast('当前位于独立空间，未跳转：' + fileName, 'info');
+        return;
+      }
       const destination = DocumentPaths.key(file.root);
       if (destination && destination !== origin) {
         if (!await App.openProject(file.root) || intent !== replyLinkIntent || DocumentPaths.key(App.root) !== destination) return;

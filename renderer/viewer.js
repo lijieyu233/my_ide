@@ -2104,6 +2104,7 @@ const Viewer = (() => {
           e.preventDefault();
           divider.classList.add('dragging');
           const overlay = document.createElement('div');
+          overlay.className = 'editor-pane-drag-overlay';
           overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;cursor:col-resize;';
           document.body.appendChild(overlay);
           const rect = split.getBoundingClientRect();
