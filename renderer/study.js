@@ -2345,17 +2345,17 @@ const StudyPanel = (() => {
     return window.App?.getTool?.() === 'browser';
   }
 
-  function isInStudySpace() {
+  function isStudyHostSpaceAllowed() {
     const appSpace = typeof window.App?.getSpaceMode === 'function'
       ? window.App.getSpaceMode()
       : (typeof document !== 'undefined' ? document.body?.dataset?.appSpace : undefined);
-    // 单测环境未接入 App.getSpaceMode 且无 data-app-space 时放行；完整应用只允许在 study 空间内挂载原生视图
-    return !appSpace || appSpace === 'study';
+    // 开发空间（dev）与学习空间（study）的左侧栏均可承载学习面板及小窗/中栏；仅阅读/浏览器独立空间禁止挂载
+    return appSpace !== 'bookshelf' && appSpace !== 'browser';
   }
 
   function isCenterAreaAvailable() {
     if (typeof document === 'undefined') return false;
-    if (!isInStudySpace()) return false;
+    if (!isStudyHostSpaceAllowed()) return false;
     if (document.body.classList.contains('editor-collapsed')) return false;
     const tool = window.App?.getTool?.();
     if (['browser', 'db', 'remote', 'clipboard', 'launch', 'quick-launch', 'bookshelf'].includes(tool)) {
@@ -2468,7 +2468,7 @@ const StudyPanel = (() => {
 
   function shouldMountMiniDock() {
     if (popoutMode) return false;
-    if (!isInStudySpace()) return false;
+    if (!isStudyHostSpaceAllowed()) return false;
     if (state.mode !== 'bilibili') return false;
     const hasBiliTarget = !!(state.biliUrl || biliConnState === 'linked' || biliConnState === 'paused' || biliConnState === 'no-video');
     if (!hasBiliTarget) return false;
@@ -2536,7 +2536,7 @@ const StudyPanel = (() => {
         const mountSeq = ++biliDockMountSeq;
         const res = await window.myIDE?.study?.biliDockMount?.(rect, state.biliUrl || undefined, state.currentTime || 0);
         // 异步挂载返回后再次核对空间与可见条件，防止期间切到阅读/浏览器空间留下孤立视图
-        if (mountSeq !== biliDockMountSeq || !shouldMountMiniDock() || !isInStudySpace()) {
+        if (mountSeq !== biliDockMountSeq || !shouldMountMiniDock() || !isStudyHostSpaceAllowed()) {
           if (res?.ok || biliDockMounted) {
             await hideDockNow({ force: true });
           }
@@ -2908,7 +2908,8 @@ const StudyPanel = (() => {
     if (typeof MutationObserver === 'function') {
       const DYNAMIC_OVERLAY_SELECTOR = 'dialog, #study-dir-menu, #space-switcher-menu, #launch-dialog, .img-lightbox, .svg-fullscreen, .md-table-fullscreen, .git-float-menu, .diagram-context-menu, .resize-drag-overlay, .study-center-drag-overlay, .editor-pane-drag-overlay';
       const mo = new MutationObserver((mutations) => {
-        if (typeof document !== 'undefined' && document.body?.dataset?.appSpace && document.body.dataset.appSpace !== 'study') {
+        const curAppSpace = typeof document !== 'undefined' ? document.body?.dataset?.appSpace : '';
+        if (curAppSpace === 'bookshelf' || curAppSpace === 'browser') {
           if (centerStageMode) void setCenterStageMode(false);
           void hideDockNow({ force: true });
           return;
@@ -4845,6 +4846,10 @@ const StudyPanel = (() => {
         }
       } catch {}
     } else if (state.mode === 'bilibili' && window.myIDE?.study?.biliSeek) {
+      if (pause === false && !biliDockMounted && shouldMountMiniDock()) {
+        // 用户在开发/学习空间点播恢复播放且小窗尚未挂载时，先立刻挂载画面，杜绝“先出声无画面”
+        await syncDockNow();
+      }
       await window.myIDE.study.biliSeek(state.currentTime, typeof pause === 'boolean' ? pause : undefined, undefined, state.biliUrl || undefined);
     }
 

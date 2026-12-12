@@ -626,7 +626,8 @@ const App = (() => {
     });
     document.body.classList.toggle('side-panel-empty', !hasSidePanel);
     syncSidebarScrollHint();
-    window.StudyPanel?.syncVisible?.(spaceMode === 'study' && !sideCollapsed && sidePanel === 'study' && !document.body.classList.contains('sidebar-collapsed'));
+    const studyHostSpaceAllowed = spaceMode !== 'bookshelf' && spaceMode !== 'browser';
+    window.StudyPanel?.syncVisible?.(studyHostSpaceAllowed && !sideCollapsed && sidePanel === 'study' && !document.body.classList.contains('sidebar-collapsed'));
     window.Bookshelf?.syncSidebarVisible?.(!sideCollapsed && sidePanel === 'bookshelf' && !document.body.classList.contains('sidebar-collapsed'));
     const projectPanelVisible = !sideCollapsed && sidePanel === 'project' && !document.body.classList.contains('sidebar-collapsed');
     if (projectPanelVisible && !lastProjectPanelVisible) requestAnimationFrame(() => window.Tree?.scrollSelectedIntoView?.());

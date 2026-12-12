@@ -2157,7 +2157,7 @@ const studyPopout = require('./src/main/study/study-popout').createService({
       return;
     }
     studyBiliView = view;
-    if (activeAppSpace !== 'study') {
+    if (activeAppSpace === 'bookshelf' || activeAppSpace === 'browser') {
       pauseAndMuteStudyView(view);
     }
   },
@@ -2202,6 +2202,10 @@ async function controlBiliPlayer(event, { seconds, pause, rate, targetUrl } = {}
   const hasRate = rate !== undefined && rate !== null && Number.isFinite(Number(rate));
   const rateArg = hasRate ? Math.max(0.25, Math.min(4, Number(rate))) : null;
   if (pauseArg === false) {
+    if ((activeAppSpace === 'bookshelf' || activeAppSpace === 'browser') && !studyPopout.isHostingView(view)) {
+      pauseAndMuteStudyView(view);
+      return { ok: false, blockedBySpace: true, error: '当前空间禁止后台播放学习视频' };
+    }
     releaseStudyAutoPauseLock(view);
   }
   try {

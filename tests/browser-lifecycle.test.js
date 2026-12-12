@@ -541,6 +541,123 @@ async function test(name, fn) {
     assert.equal(calls.openFile.length, 0, '阅读空间不强行打断当前阅读视图');
   });
 
+  await test('5. 开发空间打开学习侧栏正常挂载 B 站小窗与中栏，切回项目/阅读/浏览器空间强制卸载', async () => {
+    const dom = new JSDOM(read('renderer/index.html'), {
+      url: 'https://dev-study-dock.test/',
+      runScripts: 'outside-only',
+      pretendToBeVisual: true,
+    });
+    const w = dom.window;
+    const d = w.document;
+    let curSpace = 'dev';
+    let curTool = 'study';
+    const dockCalls = [];
+
+    w.MI = { activeRoot: 'D:/dev-proj', toast() {}, log() {}, copyText: async () => {} };
+    w.DocumentPaths = require('../renderer/document-paths.js');
+    w.App = {
+      root: 'D:/dev-proj',
+      getSpaceMode: () => curSpace,
+      getTool: () => curTool,
+      getStudyRoot: () => 'D:/study-root',
+      backToEditor() {},
+    };
+    w.Viewer = { openTabs: [], activeTab: null, async openFile() { return { ok: true }; } };
+    w.myIDE = {
+      fs: {
+        readDir: async () => ({ ok: true, entries: [] }),
+        onChanged() {},
+      },
+      win: { onZoom() {} },
+      study: {
+        cacheRoot: async () => ({ ok: true, scopeId: 'dev', scopeDir: 'D:/cache/dev' }),
+        cacheRead: async () => ({ ok: false }),
+        cacheWrite: async () => ({ ok: true }),
+        cacheDelete: async () => ({ ok: true }),
+        watchRoot: async () => ({ ok: true }),
+        onFsChanged() {},
+        onBiliDockKey() {},
+        onPopoutState() {},
+        onPopoutClosed() {},
+        biliOpenBackground: async (url) => ({ ok: true, url }),
+        biliState: async () => ({ ok: true, url: 'https://www.bilibili.com/video/BV1GJ411x7h7', title: '测试视频', currentTime: 12, duration: 180, paused: false, playbackRate: 1, hasVideo: true, videoWidth: 1280, videoHeight: 720, hasCanvas: false }),
+        biliSeek: async (sec, pause) => { dockCalls.push({ op: 'seek', sec, pause }); return { ok: true, currentTime: sec, duration: 180, paused: !!pause, playbackRate: 1 }; },
+        biliDockMount: async (rect, url) => { dockCalls.push({ op: 'mount', rect, url, space: curSpace }); return { ok: true, url }; },
+        biliDockBounds: async (rect) => { dockCalls.push({ op: 'bounds', rect, space: curSpace }); return { ok: true }; },
+        biliDockHide: async () => { dockCalls.push({ op: 'hide', space: curSpace }); return { ok: true }; },
+      },
+    };
+
+    w.eval(read('renderer/study.js'));
+    w.StudyPanel.init();
+
+    // 模拟真实布局矩形
+    const miniSlot = d.getElementById('study-bili-mini-slot');
+    assert(miniSlot, '存在小窗挂载槽');
+    miniSlot.getBoundingClientRect = () => ({ left: 52, top: 96, right: 292, bottom: 231, x: 52, y: 96, width: 240, height: 135 });
+
+    // 开发空间（dev）打开左侧学习侧栏并载入 B 站视频
+    curSpace = 'dev';
+    w.StudyPanel.syncVisible(true);
+    await w.StudyPanel.openBilibiliUrl('https://www.bilibili.com/video/BV1GJ411x7h7');
+    await w.StudyPanel.syncDock();
+    assert.equal(w.StudyPanel.getState().biliDockMounted, true, '开发空间打开学习侧栏必须成功挂载 B 站小窗');
+    assert(dockCalls.some((c) => c.op === 'mount' && c.space === 'dev'), '在 dev 空间触发了 biliDockMount');
+
+    // 开发空间放大中栏再缩回小窗，画面挂载正常
+    const centerRes = await w.StudyPanel.setCenterStageMode(true);
+    assert.equal(centerRes.ok, true, '开发空间允许进入中栏分屏');
+    const centerSlot = d.getElementById('study-center-slot');
+    if (centerSlot) centerSlot.getBoundingClientRect = () => ({ left: 320, top: 80, right: 960, bottom: 440, x: 320, y: 80, width: 640, height: 360 });
+    await w.StudyPanel.syncDock();
+    assert.equal(w.StudyPanel.getState().biliDockMounted, true, '开发空间中栏正常挂载 B 站画面');
+    await w.StudyPanel.setCenterStageMode(false);
+    await w.StudyPanel.syncDock();
+    assert.equal(w.StudyPanel.getState().biliDockMounted, true, '开发空间从中栏缩回小窗后必须保持挂载');
+
+    // 从开发空间学习侧栏切到开发空间项目侧栏 → 卸载小窗
+    dockCalls.length = 0;
+    w.StudyPanel.syncVisible(false);
+    await tick(20);
+    assert.equal(w.StudyPanel.getState().biliDockMounted, false, '切回开发空间项目侧栏时必须卸载小窗');
+    assert(dockCalls.some((c) => c.op === 'hide'), '切回项目侧栏触发 biliDockHide');
+
+    // 重新挂载后切到阅读空间（bookshelf）→ 强制卸载且禁止挂载
+    w.StudyPanel.syncVisible(true);
+    await w.StudyPanel.syncDock();
+    assert.equal(w.StudyPanel.getState().biliDockMounted, true);
+    dockCalls.length = 0;
+    curSpace = 'bookshelf';
+    d.body.dataset.appSpace = 'bookshelf';
+    w.StudyPanel.syncVisible(false, { force: true });
+    await tick(20);
+    assert.equal(w.StudyPanel.getState().biliDockMounted, false, '切到阅读空间必须卸载小窗');
+    assert(dockCalls.some((c) => c.op === 'hide'), '切到阅读空间触发 biliDockHide');
+    dockCalls.length = 0;
+    await w.StudyPanel.syncDock();
+    assert.equal(dockCalls.filter((c) => c.op === 'mount').length, 0, '阅读空间严禁挂载学习 B 站小窗');
+
+    // 回到开发空间重新挂载，再切到浏览器空间（browser）→ 强制卸载且禁止挂载
+    curSpace = 'dev';
+    delete d.body.dataset.appSpace;
+    w.StudyPanel.syncVisible(true);
+    await w.StudyPanel.syncDock();
+    assert.equal(w.StudyPanel.getState().biliDockMounted, true);
+    dockCalls.length = 0;
+    curSpace = 'browser';
+    d.body.dataset.appSpace = 'browser';
+    w.StudyPanel.syncVisible(false, { force: true });
+    await tick(20);
+    assert.equal(w.StudyPanel.getState().biliDockMounted, false, '切到浏览器空间必须卸载小窗');
+    assert(dockCalls.some((c) => c.op === 'hide'), '切到浏览器空间触发 biliDockHide');
+
+    // 验证 app.js 的 renderToolStrip 对 dev 空间放行 sidePanel === 'study'，对 bookshelf/browser 严格传 false
+    const appSrc = read('renderer/app.js');
+    assert(appSrc.includes("const studyHostSpaceAllowed = spaceMode !== 'bookshelf' && spaceMode !== 'browser';"), 'app.js renderToolStrip 放行 dev 与 study 空间承载学习侧栏');
+
+    w.close();
+  });
+
   console.log(`\n全部通过 (${passed}/${passed})`);
 })().catch((err) => {
   console.error(err);
