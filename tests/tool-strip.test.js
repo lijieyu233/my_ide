@@ -577,7 +577,7 @@ async function test(name,fn){const f=fixture();try{await fn(f);passed++;console.
   assert.equal(w.localStorage.getItem('myide-tool-strip-bottom-order'),'[]');
  });
  await test('左侧可拖拽图标全移到底部时不误显示兜底眼睛按钮，底部右键可恢复隐藏',async f=>{
-  const {w,q,order,bottomOrder,fire,menu}=f;
+  const {w,d,q,order,bottomOrder,fire,menu}=f;
   const transfer={setData(){}};
   const movable=order().filter(id=>id!=='tool-sidebar'&&id!=='btn-strip-autohide'&&id!=='@gap');
   for(const id of movable){
@@ -609,6 +609,21 @@ async function test(name,fn){const f=fixture();try{await fn(f);passed++;console.
   for(const family of ['theme-antigravity','style-jelly','style-construct','style-pixel','style-pop','style-atom','style-cyber']){
    assert(css.includes(`#tool-strip-bottom .tool-btn.active`)&&new RegExp(`body\\.${family}[^\\n]*#tool-strip-bottom`).test(css),`${family} 兼容 #tool-strip-bottom`);
   }
+  // 空间切换菜单展开时，即使鼠标往下移入菜单（离开顶栏 y 区域），顶部自动收起也必须锁定不收缩
+  const swMenu=q('#space-switcher-menu')||(()=>{const m=d.createElement('div');m.id='space-switcher-menu';q('#toolbar').appendChild(m);return m;})();
+  swMenu.hidden=true;
+  w.ToolStrip.autoHide.setTop(true);
+  fire('#chrome-hot-top','mouseenter',{clientX:40,clientY:2});
+  assert(d.body.classList.contains('chrome-peek-top'),'呼出顶栏');
+  swMenu.hidden=false;
+  d.dispatchEvent(new w.MouseEvent('mousemove',{bubbles:true,clientX:80,clientY:150}));
+  await new Promise(r=>setTimeout(r,260));
+  assert(d.body.classList.contains('chrome-peek-top'),'空间切换下拉菜单打开时鼠标下移不自动收起顶栏');
+  swMenu.hidden=true;
+  w.ToolStrip.autoHide.checkTop();
+  await new Promise(r=>setTimeout(r,260));
+  assert(!d.body.classList.contains('chrome-peek-top'),'菜单关闭后顶栏正常自动收起');
+  w.ToolStrip.autoHide.setTop(false);
  });
  console.log('功能栏排序与快捷键 '+passed+' 通过 / 0 失败');
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -588,6 +588,8 @@ window.ToolStrip = (() => {
     const tb = document.getElementById('toolbar');
     if (hasKeyboardFocus(tb)) return true;
     if (tb?.querySelector?.('.win-btns:hover, .tb-btn:hover')) return true;
+    const spaceMenu = document.getElementById('space-switcher-menu');
+    if (spaceMenu && !spaceMenu.hidden && !spaceMenu.classList.contains('hidden')) return true;
     const themeMenu = document.getElementById('theme-menu');
     if (themeMenu && !themeMenu.hidden && !themeMenu.classList.contains('hidden')) return true;
     const ctx = document.getElementById('ctx-menu');
@@ -817,6 +819,7 @@ window.ToolStrip = (() => {
     toggleTop: () => setTopAutoHide(!autoTop),
     toggleLeft: () => setLeftAutoHide(!autoLeft),
     toggleBoth: () => { const target = !(autoTop && autoLeft); setTopAutoHide(target); setLeftAutoHide(target); },
+    checkTop: () => { if (autoTop && !isTopLocked() && !isPtrInTop()) scheduleHideTop(); },
   };
 
   function init() {

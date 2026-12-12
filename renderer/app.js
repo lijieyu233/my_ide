@@ -1643,6 +1643,7 @@ const App = (() => {
     const btn = document.getElementById('btn-space-switcher');
     if (menu) menu.hidden = true;
     if (btn) btn.setAttribute('aria-expanded', 'false');
+    window.ToolStrip?.autoHide?.checkTop?.();
   }
 
   function switchSpace(target) {
