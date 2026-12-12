@@ -16,7 +16,7 @@ const BrowserPanel = (() => {
   let hasPage = false;      // 是否已打开过页面（决定 show 恢复网页 or 空状态）
   let currentUrl = '';
   let currentTitle = '';
-  let fullscreen=false,fullscreenWanted=false;
+  let fullscreen=false,fullscreenWanted=false,htmlFullscreen=false;
   let defaultOpening=false;
   const foldedFolders = new Set(); // 文件夹折叠状态（会话内记忆，renderSidebar 重建后恢复）
   let dragFavUrl = null; // 拖拽源（dragover 里 dataTransfer.getData 恒为空，只能靠它判断，见 renderSidebar）
@@ -1013,12 +1013,9 @@ const BrowserPanel = (() => {
       mountView(mountedTabs.has(tab.id) ? null : tab.url);
     } else {
       if (visible && !editorCollapsed() && overlayOpen()) {
-        overlayHid = visualizationOpen() ? 'visualization' : true;
-      }
-      if (nativeMounted) {
-        nativeMounted = false;
-        lastSentBounds = null;
-        B()?.viewHide({ snapshot: false });
+        syncOverlay();
+      } else if (nativeMounted || !nativeDetachedConfirmed) {
+        forceDetachNativeView();
       }
     }
   }
@@ -1828,12 +1825,10 @@ const BrowserPanel = (() => {
     if (!shouldMountNativeView()) {
       if (url && tabId) mountedTabs.delete(tabId);
       if (visible && hasPage && !editorCollapsed() && !activeLoadError() && overlayOpen()) {
-        if (!overlayHid) overlayHid = visualizationOpen() ? 'visualization' : true;
+        if (!overlayHid) overlayHid = visualizationOpen() ? 'visualization' : (dragOverlayOpen() ? 'drag' : true);
       }
-      if (nativeMounted || overlayOpen() || !visible || editorCollapsed() || activeLoadError()) {
-        nativeMounted = false;
-        lastSentBounds = null;
-        Promise.resolve(b.viewHide({ snapshot: false })).catch(() => {});
+      if (nativeMounted || !nativeDetachedConfirmed || overlayOpen() || !visible || editorCollapsed() || activeLoadError()) {
+        forceDetachNativeView();
       }
       return;
     }
@@ -1842,6 +1837,7 @@ const BrowserPanel = (() => {
     const focusOnLoad = url && !keepHostFocus.delete(tabId) && focusPage;
     if (tabId) mountedTabs.add(tabId);
     nativeMounted = true;
+    nativeDetachedConfirmed = false;
     lastSentBounds = validBounds ? normBounds(validBounds) : null;
     const seq = ++mountSeq;
     const mountOverlayRev = overlayRevision;
@@ -1850,20 +1846,30 @@ const BrowserPanel = (() => {
     };
     const isJsdom = /jsdom/i.test(navigator.userAgent || '');
     Promise.resolve(b.viewOpen(url || null, tabId, validBounds)).then(r => {
-      if (seq !== mountSeq) return;
+      if (seq !== mountSeq || overlayOpen() || overlayHid || !shouldMountNativeView()) {
+        if ((overlayOpen() || overlayHid) && !overlayHideInFlight) {
+          forceDetachNativeView();
+        }
+        return;
+      }
       if (r?.blockedBySpace) {
-        nativeMounted = false; lastSentBounds = null; mountedTabs.delete(tabId);
+        nativeMounted = false; nativeDetachedConfirmed = true; lastSentBounds = null; mountedTabs.delete(tabId);
         dropBridgeSnapshot();
         return;
       }
       if (r?.error) {
-        nativeMounted = false; lastSentBounds = null; mountedTabs.delete(tabId);
+        nativeMounted = false; nativeDetachedConfirmed = true; lastSentBounds = null; mountedTabs.delete(tabId);
         dropBridgeSnapshot();
         if (tabStore?.active.id === tabId) showError(r.error, true);
         return;
       }
       const finishRestore = () => {
-        if (seq !== mountSeq) return;
+        if (seq !== mountSeq || overlayOpen() || overlayHid || !shouldMountNativeView()) {
+          if ((overlayOpen() || overlayHid) && !overlayHideInFlight) {
+            forceDetachNativeView();
+          }
+          return;
+        }
         syncBounds();
         dropBridgeSnapshot();
         if (focusOnLoad && shouldMountNativeView() && tabStore?.active.id === tabId) b.viewNav('focus');
@@ -1872,7 +1878,7 @@ const BrowserPanel = (() => {
       else requestAnimationFrame(() => requestAnimationFrame(finishRestore));
     }).catch(error => {
       if (seq !== mountSeq) return;
-      nativeMounted = false; lastSentBounds = null; mountedTabs.delete(tabId);
+      nativeMounted = false; nativeDetachedConfirmed = true; lastSentBounds = null; mountedTabs.delete(tabId);
       dropBridgeSnapshot();
       if (tabStore?.active.id === tabId) showError(error.message, true);
     });
@@ -1998,8 +2004,24 @@ const BrowserPanel = (() => {
     });
   }
   let overlayHid = false; // 当前因浮层主动摘掉 view（与面板自身隐藏区分开）
+  let nativeDetachedConfirmed = true; // 仅在主进程确认 detached !== false 后置 true，防止 deferDetach 三跳中断留黑屏/穿透
+  let overlayHideInFlight = false;
   let overlayRevision=0,overlayImage=null;
   function clearOverlayImage(){overlayRevision++;overlayImage?.remove();overlayImage=null;}
+  function forceDetachNativeView(focus = false) {
+    const b = B();
+    nativeMounted = false;
+    lastSentBounds = null;
+    if (!b) { nativeDetachedConfirmed = true; return; }
+    overlayHideInFlight = true;
+    const opts = focus ? { snapshot: false, focus: true } : { snapshot: false };
+    Promise.resolve(b.viewHide(opts)).then(() => {
+      overlayHideInFlight = false;
+      if (!nativeMounted) nativeDetachedConfirmed = true;
+    }).catch(() => {
+      overlayHideInFlight = false;
+    });
+  }
   function waitSnapshotPainted(img) {
     const isJsdom = /jsdom/i.test(navigator.userAgent || '');
     const decoded = typeof img?.decode === 'function'
@@ -2022,9 +2044,7 @@ const BrowserPanel = (() => {
     if (editorCollapsed()) {
       clearOverlayImage();
       overlayHid = false;
-      nativeMounted = false;
-      lastSentBounds = null;
-      B()?.viewHide({ snapshot: false });
+      forceDetachNativeView();
     } else if (overlayOpen()) {
       syncOverlay();
     } else {
@@ -2039,24 +2059,45 @@ const BrowserPanel = (() => {
     if (!visible || !hasPage || editorCollapsed() || activeLoadError()) return;
     const b = B(); if (!b) return;
     if (overlayOpen()) {
+      // 立即作废一切在途的 mountView 异步回调，防止旧 viewOpen 后发先至重新盖住弹窗/菜单
+      mountSeq++;
       const immediateKind = visualizationOpen() ? 'visualization' : (dragOverlayOpen() ? 'drag' : null);
       if (immediateKind) {
-        if (overlayHid !== immediateKind) {
+        if (overlayHid !== immediateKind || (!nativeDetachedConfirmed && !overlayHideInFlight)) {
           overlayHid = immediateKind;
-          nativeMounted = false;
-          lastSentBounds = null;
           clearOverlayImage();
-          // 大图预览与拖拽遮罩需立刻让位，不能等 350ms 截图以免吞掉拖拽鼠标事件或挡住预览
-          Promise.resolve(b.viewHide({ snapshot: false })).catch(() => {});
+          // 大图预览与拖拽遮罩需立刻让位，不能等截图以免吞掉拖拽鼠标事件或挡住预览
+          forceDetachNativeView();
         }
       } else if (!overlayHid) {
         overlayHid = true;
         nativeMounted = false;
         lastSentBounds = null;
+        overlayHideInFlight = true;
         const revision = ++overlayRevision;
         const wantFocus = !themePickerOpen() && !proxySettingsOpen() && (!ddEl || ddEl.classList.contains('hidden'));
+        const sendStage2Hide = () => {
+          if (!visible || !overlayOpen() || nativeDetachedConfirmed) return;
+          overlayHideInFlight = true;
+          Promise.resolve(b.viewHide({ snapshot: false, focus: wantFocus })).then(() => {
+            overlayHideInFlight = false;
+            if (!nativeMounted) nativeDetachedConfirmed = true;
+          }).catch(() => {
+            overlayHideInFlight = false;
+          });
+        };
         Promise.resolve(b.viewHide({ snapshot: true, deferDetach: true, focus: wantFocus })).then(async result => {
-          if (revision !== overlayRevision || !visible || !overlayHid || !overlayOpen()) return;
+          overlayHideInFlight = false;
+          if (result?.detached !== false) {
+            if (!nativeMounted) nativeDetachedConfirmed = true;
+          }
+          if (revision !== overlayRevision || !visible || !overlayHid || !overlayOpen()) {
+            // 即使期间 revision 变更，只要此刻浮层仍开着且主进程尚未摘除视图，必须补发二阶段摘除
+            if (result?.detached === false && visible && overlayOpen() && !nativeDetachedConfirmed) {
+              sendStage2Hide();
+            }
+            return;
+          }
           if (result?.image) {
             overlayImage?.remove();
             const img = document.createElement('img');
@@ -2069,13 +2110,21 @@ const BrowserPanel = (() => {
             if (result.detached === false) {
               // 等快照解码绘制到背景层后再摘除 WebContentsView，彻底消除露底黑闪
               await waitSnapshotPainted(img);
-              if (revision !== overlayRevision || !visible || !overlayHid || !overlayOpen()) return;
-              Promise.resolve(b.viewHide({ snapshot: false, focus: wantFocus })).catch(() => {});
+              if (!visible || !overlayOpen() || nativeDetachedConfirmed) return;
+              sendStage2Hide();
             }
           } else if (result?.detached === false) {
-            Promise.resolve(b.viewHide({ snapshot: false, focus: wantFocus })).catch(() => {});
+            sendStage2Hide();
           }
-        }).catch(() => {});
+        }).catch(() => {
+          overlayHideInFlight = false;
+          if (visible && overlayOpen() && !nativeDetachedConfirmed) {
+            sendStage2Hide();
+          }
+        });
+      } else if (!nativeDetachedConfirmed && !overlayHideInFlight) {
+        // 兜底：若 overlayHid 已置位但主进程尚未确认摘除，立即补发无快照摘除
+        forceDetachNativeView();
       }
     } else if (overlayHid) {
       overlayHid = false;
@@ -2130,6 +2179,7 @@ const BrowserPanel = (() => {
     if(s.colorSchemeError)MI.toast('网页深色未生效：'+s.colorSchemeError,'err');
     if(s.actionError)MI.toast(s.actionError,'err');
     if(s.fullscreen!=null){if(!s.fullscreen){fullscreenWanted=false;applyFullscreen(false);}else if(visible&&fullscreenWanted)applyFullscreen(true);}
+    if(s.htmlFullscreen!=null)applyHtmlFullscreen(!!s.htmlFullscreen);
     if (s.err) {
       if (s.failedUrl && BrowserTabs.validURL(s.failedUrl)) {
         currentUrl = s.failedUrl;
@@ -2166,7 +2216,7 @@ const BrowserPanel = (() => {
       if (!errorPage.classList.contains('hidden')) {
         errorPage.classList.add('hidden');
         if (shouldMountNativeView()) mountView(null, false);
-        else if (visible && !editorCollapsed() && overlayOpen()) overlayHid = visualizationOpen() ? 'visualization' : true;
+        else if (visible && !editorCollapsed() && overlayOpen()) syncOverlay();
       }
       if (!s.inPage && !s.remount) addHistory(currentUrl, currentTitle);
     }
@@ -2416,11 +2466,9 @@ const BrowserPanel = (() => {
     if (!shouldMountNativeView()) {
       if (tabStore?.active.id) mountedTabs.delete(tabStore.active.id);
       if (visible && !editorCollapsed() && overlayOpen()) {
-        overlayHid = visualizationOpen() ? 'visualization' : true;
-      }
-      if (nativeMounted) {
-        nativeMounted = false;
-        Promise.resolve(B()?.viewHide?.({ snapshot: false })).catch(() => {});
+        syncOverlay();
+      } else if (nativeMounted || !nativeDetachedConfirmed) {
+        forceDetachNativeView();
       }
       return;
     }
@@ -2452,7 +2500,7 @@ const BrowserPanel = (() => {
   let healTimer = null;
   function healTick() {
     if (overlayOpen()) {
-      if (!overlayHid) syncOverlay();
+      if (!overlayHid || (!nativeDetachedConfirmed && !overlayHideInFlight)) syncOverlay();
       return;
     }
     if (overlayHid) {
@@ -2499,7 +2547,7 @@ const BrowserPanel = (() => {
       document.getElementById('browser-empty').classList.add('hidden');
       viewEl.classList.remove('hidden');
       if (shouldMountNativeView()) mountView(null);
-      else if (overlayOpen()) { overlayHid = visualizationOpen() ? 'visualization' : true; } // 浮层开着：先不挂 view，浮层关闭时 syncOverlay 统一恢复
+      else if (overlayOpen()) syncOverlay(); // 浮层开着：立即走 syncOverlay 摘除 view，浮层关闭时统一恢复
     } else {
       document.getElementById('browser-empty').classList.remove('hidden');
       viewEl.classList.add('hidden');
@@ -2519,11 +2567,14 @@ const BrowserPanel = (() => {
     closeProxySettings();
     renderTabs();
     if(fullscreen||fullscreenWanted)setFullscreen(false);
+    if(htmlFullscreen)applyHtmlFullscreen(false);
     // 页内全屏也是浏览器专属状态：离开浏览器就把侧栏还回去，
     // 否则用户切去写代码会发现侧栏不见了、还以为是自己误触。
     if(immersive)setImmersive(false);
     overlayHid = false; // 面板隐藏本身就摘了 view，状态复位
     nativeMounted = false;
+    nativeDetachedConfirmed = true;
+    overlayHideInFlight = false;
     lastSentBounds = null;
     clearOverlayImage();
     panel.classList.add('hidden');
@@ -2554,11 +2605,23 @@ const BrowserPanel = (() => {
   }
 
   function applyFullscreen(enabled){
-    fullscreen=!!enabled;document.body.classList.toggle('browser-fullscreen',fullscreen);
+    fullscreen=!!enabled;document.body.classList.toggle('browser-fullscreen',fullscreen||htmlFullscreen);
     const button=document.getElementById('bw-fullscreen');if(button){button.classList.toggle('active',fullscreen);button.setAttribute('aria-pressed',String(fullscreen));button.title=fullscreen?'退出浏览器全屏 (F11 / Esc)':'浏览器全屏 (F11)';button.setAttribute('aria-label',fullscreen?'退出浏览器全屏':'浏览器全屏');}
     if (!visible) return;
     syncBounds();
     requestAnimationFrame(()=>requestAnimationFrame(()=>{ if (visible) syncBounds(); }));
+  }
+  function applyHtmlFullscreen(enabled){
+    const next = !!enabled;
+    if (htmlFullscreen === next) return;
+    htmlFullscreen = next;
+    document.body.classList.toggle('browser-fullscreen', fullscreen || htmlFullscreen);
+    if (!visible) return;
+    if (!next) {
+      lastSentBounds = null;
+      syncBounds();
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{ if (visible) syncBounds(); }));
+    }
   }
   async function setFullscreen(enabled){
     if(enabled&&!visible)return {error:'浏览器未打开'};fullscreenWanted=!!enabled;closeDd();
@@ -2883,10 +2946,12 @@ const BrowserPanel = (() => {
     return { ch, tone: String(h % 6) };
   };
   const placeMenu = (m, x, y) => {
+    m.style.visibility = 'hidden';
     m.classList.remove('hidden');
     const mw = m.offsetWidth || 220, mh = m.offsetHeight || 160;
     m.style.left = Math.max(8, Math.min(x, window.innerWidth - mw - 8)) + 'px';
     m.style.top = Math.max(8, Math.min(y, window.innerHeight - mh - 8)) + 'px';
+    m.style.visibility = '';
     syncOverlay();
   };
   function renderSidebar() {
@@ -2957,7 +3022,7 @@ const BrowserPanel = (() => {
     const openItemMenu = (f, x, y) => {
       const m = document.getElementById('ctx-menu');
       window.App?.resetCtxMenu?.('bw-fav-ctx');
-      if (!window.App?.resetCtxMenu) m.className = 'bw-fav-ctx';
+      if (!window.App?.resetCtxMenu) m.className = 'bw-fav-ctx hidden';
       m.innerHTML = '';
       const mk = (icon, label, fn, danger) => {
         const d = document.createElement('div');
@@ -3154,7 +3219,7 @@ const BrowserPanel = (() => {
         e.stopPropagation();
         const m = document.getElementById('ctx-menu');
         window.App?.resetCtxMenu?.('bw-fav-ctx');
-        if (!window.App?.resetCtxMenu) m.className = 'bw-fav-ctx';
+        if (!window.App?.resetCtxMenu) m.className = 'bw-fav-ctx hidden';
         m.innerHTML = '';
         const addCtx = (icon, label, fn, opts = {}) => {
           const d = document.createElement('div');
@@ -3271,7 +3336,7 @@ const BrowserPanel = (() => {
   function openFavPosMenu(url, x, y, move, title) {
     const menu = document.getElementById('ctx-menu');
     window.App?.resetCtxMenu?.('bw-fav-menu');
-    if (!window.App?.resetCtxMenu) menu.className = 'bw-fav-menu';
+    if (!window.App?.resetCtxMenu) menu.className = 'bw-fav-menu hidden';
     menu.innerHTML = '';
     const allFavs = favs();
     const existing = allFavs.find((f) => f.url === url);
@@ -3425,7 +3490,7 @@ const BrowserPanel = (() => {
   function openFavItemMenu(f, x, y) {
     const m = document.getElementById('ctx-menu');
     window.App?.resetCtxMenu?.('bw-fav-ctx');
-    if (!window.App?.resetCtxMenu) m.className = 'bw-fav-ctx';
+    if (!window.App?.resetCtxMenu) m.className = 'bw-fav-ctx hidden';
     m.innerHTML = '';
     const mk = (icon, label, fn, danger) => {
       const d = document.createElement('div');
@@ -3458,7 +3523,7 @@ const BrowserPanel = (() => {
   function openFavFolderMenu(name, folderIdx, allFolders, x, y) {
     const m = document.getElementById('ctx-menu');
     window.App?.resetCtxMenu?.('bw-fav-ctx');
-    if (!window.App?.resetCtxMenu) m.className = 'bw-fav-ctx';
+    if (!window.App?.resetCtxMenu) m.className = 'bw-fav-ctx hidden';
     m.innerHTML = '';
     const addCtx = (icon, label, fn, opts = {}) => {
       const d = document.createElement('div');
@@ -3497,7 +3562,7 @@ const BrowserPanel = (() => {
   function openFavBarFolderMenu(folderName, anchorX, anchorY) {
     const m = document.getElementById('ctx-menu');
     window.App?.resetCtxMenu?.('bw-fav-menu bw-favbar-menu');
-    if (!window.App?.resetCtxMenu) m.className = 'bw-fav-menu bw-favbar-menu';
+    if (!window.App?.resetCtxMenu) m.className = 'bw-fav-menu bw-favbar-menu hidden';
     m.innerHTML = '';
     const items = favs().filter((f) => f.folder === folderName);
     const head = document.createElement('div');
@@ -3552,7 +3617,7 @@ const BrowserPanel = (() => {
     if (!favBarOverflowEntries.length) return;
     const m = document.getElementById('ctx-menu');
     window.App?.resetCtxMenu?.('bw-fav-menu bw-favbar-menu');
-    if (!window.App?.resetCtxMenu) m.className = 'bw-fav-menu bw-favbar-menu';
+    if (!window.App?.resetCtxMenu) m.className = 'bw-fav-menu bw-favbar-menu hidden';
     m.innerHTML = '';
     const listWrap = document.createElement('div');
     listWrap.className = 'bw-fav-mlist';
@@ -3602,7 +3667,7 @@ const BrowserPanel = (() => {
   function openFavBarModeMenu(anchorEl) {
     const m = document.getElementById('ctx-menu');
     window.App?.resetCtxMenu?.('bw-fav-menu bw-favbar-mode-menu');
-    if (!window.App?.resetCtxMenu) m.className = 'bw-fav-menu bw-favbar-mode-menu';
+    if (!window.App?.resetCtxMenu) m.className = 'bw-fav-menu bw-favbar-mode-menu hidden';
     m.innerHTML = '';
     const head = document.createElement('div');
     head.className = 'bw-fav-mhead';
@@ -4416,7 +4481,7 @@ const BrowserPanel = (() => {
     normalizeInput, addHistory, clearHistory, addFav, removeFav, isFav, renderEmpty,
     folders, addFolder, removeFolder, moveFav, moveFavTo, renameFav,
     cycleDarkMode, get darkMode() { return darkMode; },
-    setFullscreen,get fullscreen(){return fullscreen;},
+    setFullscreen,get fullscreen(){return fullscreen;},get htmlFullscreen(){return htmlFullscreen;},
     setImmersive,get immersive(){return immersive;},
     setVtabsExpanded, get vtabsExpanded() { return vtabsExpanded; },
     setTabLayout, toggleTabLayout, get tabLayout() { return tabLayout; },

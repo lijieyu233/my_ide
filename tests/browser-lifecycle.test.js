@@ -658,6 +658,176 @@ async function test(name, fn) {
     w.close();
   });
 
+  await test('6. 水平模式全屏彻底隐藏顶部标签栏与收藏夹栏，且接管 HTML5 视频全屏', async () => {
+    const css = read('renderer/styles.css');
+    assert(/body\.browser-fullscreen\s+#bw-htabs\s*\{\s*display:\s*none\s*!important;?\s*\}/.test(css), 'styles.css 中 body.browser-fullscreen #bw-htabs 必须使用 !important 覆盖水平标签模式');
+    assert(css.includes('body.browser-fullscreen #browser-panel > :is(.browser-toolbar, .browser-prog, #bw-save-status, #bw-htabs, #bw-favbar)'), 'styles.css 全屏隐藏规则覆盖 toolbar/htabs/favbar');
+    assert(css.includes('body.browser-fullscreen #browser-panel :is(#bw-vtabs, #bw-favs-panel)'), 'styles.css 全屏隐藏规则覆盖 vtabs 与右侧 favs-panel');
+
+    const mainSrc = read('main.js');
+    assert(mainSrc.includes("wc.on('enter-html-full-screen'"), 'main.js 监听 enter-html-full-screen');
+    assert(mainSrc.includes("wc.on('leave-html-full-screen'"), 'main.js 监听 leave-html-full-screen');
+    assert(mainSrc.includes('htmlFullscreen: true') && mainSrc.includes('htmlFullscreen: false'), 'main.js 回推 htmlFullscreen 状态');
+    assert(mainSrc.includes('applyFullContentBounds('), 'main.js 在 HTML5 全屏下撑满 contentView');
+    assert(mainSrc.includes('const CAPTURE_TIMEOUT_MS = 100;'), 'main.js browser:view-hide 抓拍超时收紧至 100ms');
+    assert(mainSrc.includes('bwDeferDetachTimer'), 'main.js 具备 deferDetach 120ms 硬兜底定时器');
+
+    const dom = new JSDOM(read('renderer/index.html'), {
+      url: 'https://fullscreen-check.test/',
+      runScripts: 'outside-only',
+      pretendToBeVisual: true,
+    });
+    const w = dom.window;
+    const d = w.document;
+    const boundsCalls = [];
+    w.MI = { activeRoot: 'D:/proj', toast() {}, log() {} };
+    w.App = {
+      root: 'D:/proj',
+      getSpaceMode: () => 'browser',
+      showTool() {},
+      switchTool() {},
+      setEditorCollapsed() {},
+      toggleSidebar() {},
+      toggleRightSidebar() {},
+      resetCtxMenu(extra = '') {
+        const m = d.getElementById('ctx-menu');
+        if (m) { m.innerHTML = ''; m.className = extra ? extra + ' hidden' : 'hidden'; }
+      },
+    };
+    w.myIDE = {
+      win: { onZoom() {} },
+      browser: {
+        viewOpen: async () => ({ ok: true }),
+        viewHide: async () => ({ ok: true, detached: true }),
+        viewBounds: (r) => boundsCalls.push(r),
+        viewNav() {},
+        selectTab() {},
+        setColorScheme: async () => ({ ok: true }),
+        fullscreen: async (on) => ({ ok: true, fullscreen: !!on }),
+        onState() {},
+        onCmd() {},
+        onNewTab() {},
+        onTranslate() {},
+      },
+    };
+    w.eval(read('renderer/browser-tabs.js'));
+    w.eval(read('renderer/browser.js'));
+    w.BrowserPanel.init();
+    w.BrowserPanel.setTabLayout('horizontal');
+    w.BrowserPanel.show();
+    const viewEl = d.getElementById('browser-view');
+    viewEl.getBoundingClientRect = () => ({ left: 0, top: 96, right: 1280, bottom: 800, x: 0, y: 96, width: 1280, height: 704 });
+    w.BrowserPanel.go('https://example.com/video');
+    await tick(30);
+
+    // 收到 HTML5 视频全屏状态 → 立即加上 body.browser-fullscreen
+    w.BrowserPanel.onState({ htmlFullscreen: true });
+    assert.equal(w.BrowserPanel.htmlFullscreen, true, 'htmlFullscreen 状态置为 true');
+    assert.equal(d.body.classList.contains('browser-fullscreen'), true, 'HTML5 全屏时 body 获得 browser-fullscreen 类');
+
+    // 退出 HTML5 全屏 → 移除 browser-fullscreen 并重新同步 bounds
+    boundsCalls.length = 0;
+    w.BrowserPanel.onState({ htmlFullscreen: false });
+    assert.equal(w.BrowserPanel.htmlFullscreen, false, 'htmlFullscreen 状态复位');
+    assert.equal(d.body.classList.contains('browser-fullscreen'), false, '退出 HTML5 全屏移除 browser-fullscreen 类');
+    assert(boundsCalls.length >= 1, '退出 HTML5 全屏后重新同步 bwView bounds');
+
+    w.close();
+  });
+
+  await test('7. 浮层弹窗（收藏到）立即阻断在途 mountView 并在 deferDetach 竞态下强制摘除 bwView', async () => {
+    const dom = new JSDOM(read('renderer/index.html'), {
+      url: 'https://overlay-race.test/',
+      runScripts: 'outside-only',
+      pretendToBeVisual: true,
+    });
+    const w = dom.window;
+    const d = w.document;
+    const hideCalls = [];
+    let openResolve = null;
+    let openCount = 0;
+
+    w.MI = { activeRoot: 'D:/proj', toast() {}, log() {} };
+    w.App = {
+      root: 'D:/proj',
+      getSpaceMode: () => 'browser',
+      showTool() {},
+      switchTool() {},
+      setEditorCollapsed() {},
+      toggleSidebar() {},
+      toggleRightSidebar() {},
+      resetCtxMenu(extra = '') {
+        const m = d.getElementById('ctx-menu');
+        if (m) { m.innerHTML = ''; m.className = extra ? extra + ' hidden' : 'hidden'; }
+      },
+    };
+    w.myIDE = {
+      win: { onZoom() {} },
+      browser: {
+        viewOpen: () => {
+          openCount++;
+          if (openCount === 1) return Promise.resolve({ ok: true });
+          return new Promise((resolve) => { openResolve = resolve; });
+        },
+        viewHide: (opts) => {
+          hideCalls.push(opts || {});
+          if (opts && opts.deferDetach) {
+            return Promise.resolve({ ok: true, image: 'data:image/png;base64,AA==', detached: false });
+          }
+          return Promise.resolve({ ok: true, detached: true });
+        },
+        viewBounds() {},
+        viewNav() {},
+        selectTab() {},
+        setColorScheme: async () => ({ ok: true }),
+        onState() {},
+        onCmd() {},
+        onNewTab() {},
+        onTranslate() {},
+      },
+    };
+    w.eval(read('renderer/browser-tabs.js'));
+    w.eval(read('renderer/browser.js'));
+    w.BrowserPanel.init();
+    w.BrowserPanel.show();
+
+    const viewEl = d.getElementById('browser-view');
+    const ctxMenu = d.getElementById('ctx-menu');
+    const favBtn = d.getElementById('bw-fav');
+    viewEl.getBoundingClientRect = () => ({ left: 0, top: 100, right: 1280, bottom: 800, x: 0, y: 100, width: 1280, height: 700 });
+    favBtn.getBoundingClientRect = () => ({ left: 960, top: 64, right: 990, bottom: 92, x: 960, y: 64, width: 30, height: 28 });
+    ctxMenu.getBoundingClientRect = () => ({ left: 820, top: 96, right: 1040, bottom: 280, x: 820, y: 96, width: 220, height: 184 });
+
+    // 加载真实网页
+    w.BrowserPanel.go('https://example.com/article');
+    await tick(30);
+    hideCalls.length = 0;
+
+    // 点击地址栏 ☆ 弹出「收藏到」菜单
+    favBtn.click();
+    await tick(80);
+
+    assert.equal(ctxMenu.classList.contains('hidden'), false, '点击 #bw-fav 后弹出 #ctx-menu');
+    assert(ctxMenu.textContent.includes('收藏到'), '弹出菜单包含「收藏到」标题');
+    assert(hideCalls.some((c) => c.deferDetach === true), '首阶段调用了 deferDetach 快照摘除');
+    assert(hideCalls.some((c) => c.snapshot === false), '二阶段调用了 snapshot:false 确保彻底摘除原生 bwView');
+
+    // 关闭菜单触发第 2 次在途 viewOpen，在 viewOpen 尚未 resolve 时立刻再次弹出菜单
+    ctxMenu.classList.add('hidden');
+    w.BrowserPanel.syncOverlay();
+    await tick(10);
+    assert.equal(openCount, 2, '菜单关闭后发起了新的 mountView');
+    hideCalls.length = 0;
+
+    // 在途期间再次点击 #bw-fav 打开菜单，随后才让旧 viewOpen resolve
+    favBtn.click();
+    if (openResolve) openResolve({ ok: true });
+    await tick(80);
+    assert(hideCalls.some((c) => c.snapshot === false), '旧 viewOpen 后发先至时被阻断，且二阶段摘除保证执行');
+
+    w.close();
+  });
+
   console.log(`\n全部通过 (${passed}/${passed})`);
 })().catch((err) => {
   console.error(err);

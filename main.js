@@ -585,6 +585,7 @@ function createWindow() {
   const onWindowBoundsChanged = () => {
     recordNormalWindowBounds();
     pushWindowState();
+    syncHtmlFullscreenBounds();
   };
   mainWindow.on('resize', onWindowBoundsChanged);
   mainWindow.on('move', onWindowBoundsChanged);
@@ -652,6 +653,7 @@ function createWindow() {
   });
   mainWindow.on('closed', () => {
     clearPendingWindowRestores();
+    clearBwDeferDetachTimer();
     lastWindowState = null;
     try { closeBwPopout(); } catch {}
     try { studyPopout.dispose(); } catch {}
@@ -660,6 +662,9 @@ function createWindow() {
     try { browserTabViews.dispose(); } catch {}
     activeAppSpace = 'dev';
     bwImmersiveActive = false;
+    bwHtmlFullscreen = false;
+    studyHtmlFullscreen = false;
+    studyPreFullscreenBounds = null;
     mainWindow = null;
     bwView = null;
   });
@@ -689,6 +694,34 @@ let bwView = null; // 复用实例：隐藏仅 removeChildView，persist partiti
 const VALID_APP_SPACES = new Set(['dev', 'study', 'bookshelf', 'browser']);
 let activeAppSpace = 'dev';
 let bwImmersiveActive = false;
+let bwHtmlFullscreen = false;
+let studyHtmlFullscreen = false;
+let studyPreFullscreenBounds = null;
+let bwDeferDetachTimer = null;
+function clearBwDeferDetachTimer() {
+  if (bwDeferDetachTimer) {
+    clearTimeout(bwDeferDetachTimer);
+    bwDeferDetachTimer = null;
+  }
+}
+function applyFullContentBounds(view) {
+  if (!view || !isMainWinAlive() || !isWcAlive(view.webContents)) return;
+  try {
+    const [width, height] = mainWindow.getContentSize();
+    if (width > 0 && height > 0) {
+      view.setBounds({ x: 0, y: 0, width: Math.round(width), height: Math.round(height) });
+    }
+  } catch {}
+}
+function syncHtmlFullscreenBounds() {
+  if (!isMainWinAlive()) return;
+  if (bwHtmlFullscreen && bwView && isWcAlive(bwView.webContents)) {
+    applyFullContentBounds(bwView);
+  }
+  if (studyHtmlFullscreen && studyBiliView && isWcAlive(studyBiliView.webContents) && !studyPopout.isHostingView(studyBiliView)) {
+    applyFullContentBounds(studyBiliView);
+  }
+}
 const browserTabViews = require('./src/main/browser/browser-tab-views').createService({createView:createBwView,getWindow:()=>mainWindow});
 let bwVisibilityRevision = 0;
 const bwNavigationRevision = new WeakMap();
@@ -960,11 +993,28 @@ function createBwView(tabId) {
       crashed: true,
     });
   });
+  wc.on('enter-html-full-screen', () => {
+    if (!isMainWinAlive() || view !== bwView || !isWcAlive(wc)) return;
+    bwHtmlFullscreen = true;
+    applyFullContentBounds(view);
+    sendBrowserState({ tabId, htmlFullscreen: true });
+  });
+  wc.on('leave-html-full-screen', () => {
+    if (!bwHtmlFullscreen) return;
+    bwHtmlFullscreen = false;
+    sendBrowserState({ tabId, htmlFullscreen: false });
+  });
   wc.once('destroyed', () => {
     bwCrashedViews.delete(view);
     bwPendingUrls.delete(view);
     bwFailedUrls.delete(view);
-    if (bwView === view) bwView = null;
+    if (bwView === view) {
+      bwView = null;
+      if (bwHtmlFullscreen) {
+        bwHtmlFullscreen = false;
+        sendBrowserState({ tabId, htmlFullscreen: false });
+      }
+    }
     try {
       if (browserTabViews.get(tabId) === view) browserTabViews.remove(tabId);
     } catch {}
@@ -994,6 +1044,7 @@ function applyBwBounds(view, rect) {
 ipcMain.handle('browser:view-open', (_e, url, tabId, bounds) => {
   try {
     if (!isMainWinAlive() || _e.sender !== mainWindow.webContents) return { error: '窗口不可用' };
+    clearBwDeferDetachTimer();
     if (activeAppSpace === 'bookshelf') {
       bwVisibilityRevision++;
       bwHideDesired = true;
@@ -1072,6 +1123,10 @@ ipcMain.handle('browser:view-open', (_e, url, tabId, bounds) => {
 ipcMain.handle('browser:tab-select',(event,id)=>{
   if(!isMainWinAlive()||event.sender!==mainWindow.webContents||event.senderFrame!==event.sender.mainFrame||typeof id!=='string'||!/^[\w-]{1,100}$/.test(id))return {ok:false};
   bwVisibilityRevision++;
+  if (bwHtmlFullscreen) {
+    bwHtmlFullscreen = false;
+    sendBrowserState({ tabId: id, htmlFullscreen: false });
+  }
   const selected = browserTabViews.select(id);
   if (bwHideDesired || activeAppSpace === 'bookshelf') {
     bwView = null;
@@ -1136,6 +1191,10 @@ ipcMain.handle('browser:tab-mute', (event, tabId, muted) => {
 ipcMain.handle('browser:tab-close', (event, ids) => {
   if (!isMainWinAlive() || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame || !Array.isArray(ids) || ids.some(id=>typeof id!=='string')) return {ok:false};
   bwVisibilityRevision++;
+  if (bwHtmlFullscreen) {
+    bwHtmlFullscreen = false;
+    sendBrowserState({ htmlFullscreen: false });
+  }
   for (const id of ids) bwMutedTabs.delete(id);
   browserTabViews.close(ids);
   if (bwHideDesired || activeAppSpace === 'bookshelf') {
@@ -1157,6 +1216,11 @@ ipcMain.handle('browser:view-bounds', (_e, rect) => {
   if (bwHideDesired || !bwView || !rect) return { ok: false };
   const children = mainWindow.contentView?.children;
   if (Array.isArray(children) && !children.includes(bwView)) return { ok: false };
+  if (bwHtmlFullscreen) {
+    // HTML5 视频全屏期间保持撑满整窗，绝不被渲染层旧 bounds 缩回
+    applyFullContentBounds(bwView);
+    return { ok: true };
+  }
   // 渲染层上报的是 CSS 像素；宿主整窗缩放（Ctrl+=，zoomFactor≠1）时 CSS 像素≠窗口 DIP，
   // 不换算会让原生视图错位：偏移出占位区（左侧空白）甚至盖住侧栏/工具条（左侧按钮失效）
   applyBwBounds(bwView, rect);
@@ -1164,10 +1228,15 @@ ipcMain.handle('browser:view-bounds', (_e, rect) => {
 });
 ipcMain.handle('browser:view-hide', async (event, options) => {
   if (!isMainWinAlive() || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame) return { ok: false };
+  clearBwDeferDetachTimer();
   const wantSnapshot = !!options?.snapshot;
   const deferDetach = wantSnapshot && !!options?.deferDetach;
   const revision = ++bwVisibilityRevision;
   bwHideDesired = true;
+  if (bwHtmlFullscreen) {
+    bwHtmlFullscreen = false;
+    sendBrowserState({ htmlFullscreen: false });
+  }
   if (!wantSnapshot) {
     bwView = null;
     detachBrowserExceptMiniDock();
@@ -1178,22 +1247,15 @@ ipcMain.handle('browser:view-hide', async (event, options) => {
   }
   const view = bwView || browserTabViews.active;
   let image = null, timer;
-  const CAPTURE_TIMEOUT_MS = 350;
+  // 收紧单次抓拍超时到 100ms，绝不阻塞菜单弹出；超时直接摘除原生视图让位
+  const CAPTURE_TIMEOUT_MS = 100;
   bwActiveSnapshotRevision = revision;
-  // 原生网页总在宿主HTML上方；弹窗期间单次非阻塞快照（放宽至 350ms 兼容 --disable-gpu 视频软解），拿不到再重试或让位。
   if (view && isWcAlive(view.webContents)) {
     try {
-      const startedAt = Date.now();
       const captureOnce = async () => {
-        for (let attempt = 0; attempt < 2; attempt++) {
-          if (!isWcAlive(view.webContents) || !bwHideDesired || revision !== bwVisibilityRevision) return null;
-          const shot = await view.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true });
-          if (shot && !shot.isEmpty()) return shot;
-          if (attempt === 0 && Date.now() - startedAt < 220) {
-            await new Promise(r => setTimeout(r, 30));
-          }
-        }
-        return null;
+        if (!isWcAlive(view.webContents) || !bwHideDesired || revision !== bwVisibilityRevision) return null;
+        const shot = await view.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true });
+        return shot && !shot.isEmpty() ? shot : null;
       };
       const shot = await Promise.race([captureOnce(), new Promise(resolve => { timer = setTimeout(() => resolve(null), CAPTURE_TIMEOUT_MS); })]);
       if (shot && !shot.isEmpty()) image = shot.toDataURL();
@@ -1206,8 +1268,16 @@ ipcMain.handle('browser:view-hide', async (event, options) => {
   }
   if (!bwHideDesired) return { ok: false, stale: true };
   if (revision !== bwVisibilityRevision) return { ok: false, stale: true, image: null };
-  // 两阶段无闪烁摘除：拿到快照后先保留原生视图，等渲染层把快照解码绘制到背景后再由第二次 viewHide({snapshot:false}) 摘除
+  // 两阶段无闪烁摘除 + 120ms 主进程硬兜底：若渲染层因任何原因未发来二阶段摘除，主进程超时无条件摘除，彻底杜绝原生视图焊死遮挡浮层
   if (deferDetach && image) {
+    bwDeferDetachTimer = setTimeout(() => {
+      bwDeferDetachTimer = null;
+      if (bwHideDesired && revision === bwVisibilityRevision) {
+        bwView = null;
+        detachBrowserExceptMiniDock();
+      }
+    }, 120);
+    if (typeof bwDeferDetachTimer.unref === 'function') bwDeferDetachTimer.unref();
     return { ok: true, image, detached: false };
   }
   if (revision === bwVisibilityRevision || bwActiveSnapshotRevision <= revision) {
@@ -1710,6 +1780,8 @@ function disposeStudyBiliView() {
   studyBiliAutoPauseLock = false;
   studyBiliInitialSeekSec = 0;
   studyBiliMutedByHide = false;
+  studyHtmlFullscreen = false;
+  studyPreFullscreenBounds = null;
   const view = studyBiliView;
   studyBiliView = null;
   if (!view) return;
@@ -1904,6 +1976,27 @@ function ensureStudyBiliView() {
     }
     if (studyBiliView === view) disposeStudyBiliView();
   });
+  wc.on('enter-html-full-screen', () => {
+    if (!isMainWinAlive() || studyBiliView !== view || studyPopout.isHostingView(view) || !isWcAlive(wc)) return;
+    try { studyPreFullscreenBounds = typeof view.getBounds === 'function' ? view.getBounds() : null; } catch { studyPreFullscreenBounds = null; }
+    studyHtmlFullscreen = true;
+    const cv = mainWindow.contentView;
+    if (cv && Array.isArray(cv.children) && !cv.children.includes(view)) {
+      try { cv.addChildView(view); } catch {}
+    }
+    applyFullContentBounds(view);
+    wakeStudyMiniView(view);
+  });
+  wc.on('leave-html-full-screen', () => {
+    if (!studyHtmlFullscreen) return;
+    studyHtmlFullscreen = false;
+    const prev = studyPreFullscreenBounds;
+    studyPreFullscreenBounds = null;
+    if (studyBiliView === view && studyBiliDockMounted && prev && prev.width > 0 && prev.height > 0 && isWcAlive(wc)) {
+      try { view.setBounds(prev); } catch {}
+      wakeStudyMiniView(view);
+    }
+  });
   wc.once('destroyed', () => {
     studyMiniCssKeys.delete(wc);
     if (studyBiliView === view) {
@@ -1912,6 +2005,8 @@ function ensureStudyBiliView() {
       studyBiliPendingUrl = '';
       studyBiliAutoPauseLock = false;
       studyBiliInitialSeekSec = 0;
+      studyHtmlFullscreen = false;
+      studyPreFullscreenBounds = null;
     }
     if (studyPopout.isHostingView(view)) {
       try { studyPopout.close({ reason: 'close' }); } catch {}
@@ -1974,6 +2069,8 @@ function detachBrowserExceptMiniDock() {
 function releaseStudyMiniDock({ mute = true } = {}) {
   studyMiniDockSeq++;
   studyBiliDockMounted = false;
+  studyHtmlFullscreen = false;
+  studyPreFullscreenBounds = null;
   const target = studyBiliView;
   if (target && isMainWinAlive()) {
     try {
@@ -2090,6 +2187,10 @@ ipcMain.handle('study:bili-dock-bounds', (event, rect) => {
   }
   if (!rect || !Number.isFinite(rect.width) || !Number.isFinite(rect.height) || rect.width < 40 || rect.height < 30) {
     return { ok: false, error: '小窗容器尺寸无效' };
+  }
+  if (studyHtmlFullscreen) {
+    applyFullContentBounds(view);
+    return { ok: true };
   }
   applyBwBounds(view, rect);
   wakeStudyMiniView(view);

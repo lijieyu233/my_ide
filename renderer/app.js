@@ -15,7 +15,8 @@ const App = (() => {
   function resetCtxMenu(extraClass = '') {
     const menu = document.getElementById('ctx-menu');
     if (!menu) return null;
-    menu.className = extraClass;
+    // 清空重建菜单期间保持 hidden，避免 MutationObserver 在定位前按旧坐标/0高度抢跑 syncOverlay
+    menu.className = extraClass ? extraClass + ' hidden' : 'hidden';
     menu.replaceChildren();
     delete menu.dataset.toolOwner;
     menu.removeAttribute('role');
