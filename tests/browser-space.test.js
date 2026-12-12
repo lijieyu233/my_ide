@@ -211,7 +211,55 @@ const tick = (ms = 15) => new Promise((r) => setTimeout(r, ms));
   assert(spaceUrls.includes('https://www.bilibili.com/video/BV1test'));
   assert(!spaceUrls.includes('http://localhost:5173'), '浏览器空间标签绝不混入开发空间标签');
 
-  // 7. 校验 CSS：开发空间不隐藏 #tool-browser；底部空间切换条始终固定居中不跳动
+  // 7. 默认浏览器空间不打开 AI 助手，按需手动展开且不影响其他空间状态
+  dockBtns[0].click();
+  await tick();
+  assert.equal(w.App.getSpaceMode(), 'dev');
+  w.App.setAiOpen(true);
+  await tick();
+  const aiPanel = d.getElementById('ai-panel');
+  const toolAi = d.getElementById('tool-ai');
+  assert.equal(aiPanel.classList.contains('hidden'), false, '开发空间先打开 AI 助手');
+  assert.equal(toolAi.classList.contains('active'), true, '开发空间高亮 #tool-ai');
+  assert.equal(w.localStorage.getItem('myide-ai-open'), '1', '开发空间写入全局 AI 开关记忆');
+
+  // 从开发空间切入浏览器空间：默认收起 AI 助手，但保留全局记忆且不打断对话
+  const aiEventsBefore = aiEvents.length;
+
+  dockBtns[3].click();
+  await tick();
+  assert.equal(w.App.getSpaceMode(), 'browser');
+  assert.equal(aiPanel.classList.contains('hidden'), true, '切入浏览器空间后默认收起 AI 助手');
+  assert.equal(toolAi.classList.contains('active'), false, '浏览器空间默认不高亮 #tool-ai');
+  assert.equal(w.localStorage.getItem('myide-ai-open'), '1', '切入浏览器空间不篡改全局 AI 记忆');
+  assert.equal(aiEvents.length, aiEventsBefore, '切入浏览器空间不触发 AiPanel.beforeProjectChange');
+
+  // 在浏览器空间内手动点击 #tool-ai 可按需展开/收起，且不污染全局 localStorage
+  toolAi.click();
+  await tick();
+  assert.equal(aiPanel.classList.contains('hidden'), false, '浏览器空间点击 #tool-ai 可按需展开 AI');
+  assert.equal(toolAi.classList.contains('active'), true);
+  assert.equal(w.localStorage.getItem('myide-ai-open'), '1', '浏览器空间展开 AI 不改写全局记忆');
+  toolAi.click();
+  await tick();
+  assert.equal(aiPanel.classList.contains('hidden'), true, '浏览器空间再次点击 #tool-ai 可收起 AI');
+  assert.equal(toolAi.classList.contains('active'), false);
+  assert.equal(w.localStorage.getItem('myide-ai-open'), '1', '浏览器空间收起 AI 不覆盖全局 myide-ai-open=1');
+
+  // 切回开发空间自动恢复原先的 AI 展开态；再次切入浏览器空间仍默认收起
+  dockBtns[0].click();
+  await tick();
+  assert.equal(w.App.getSpaceMode(), 'dev');
+  assert.equal(aiPanel.classList.contains('hidden'), false, '切回开发空间自动恢复 AI 展开态');
+  assert.equal(toolAi.classList.contains('active'), true);
+
+  dockBtns[3].click();
+  await tick();
+  assert.equal(w.App.getSpaceMode(), 'browser');
+  assert.equal(aiPanel.classList.contains('hidden'), true, '再次切入浏览器空间仍默认收起 AI');
+  assert.equal(toolAi.classList.contains('active'), false);
+
+  // 8. 校验 CSS：开发空间不隐藏 #tool-browser；底部空间切换条始终固定居中不跳动
   const css = read('renderer/reader-plus.css');
   assert(!/body\[data-app-space="dev"\]\s+#tool-browser/.test(css), '开发空间保留 #tool-browser 手动弹出能力');
   assert(!/\.sb-space-dock\s*\{[^}]*position:\s*static/.test(css), '底部 4 空间切换条位置固定不跳动');

@@ -248,6 +248,7 @@ const App = (() => {
   let sideTool = 'project';
   let sideCollapsed = false; // 侧栏面板是否收起（project/outline 再点收起时置位）
   let aiOpen = false;        // AI 右侧面板是否展开（全局记忆，不按项目）
+  let browserAiOpen = false; // 浏览器空间 AI 右侧面板独立开关（默认收起，不污染全局 aiOpen）
   let browserReturn = null;
   let editorCollapsed = false;
 
@@ -503,14 +504,27 @@ const App = (() => {
 
   // ---------- AI 右侧面板（独立停靠，不参与左侧互斥） ----------
   function setAiOpen(v) {
-    aiOpen = !!v;
+    const next = !!v;
+    if (spaceMode === 'browser') {
+      browserAiOpen = next;
+      renderToolStrip();
+      window.BrowserPanel?.syncBounds?.();
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => window.BrowserPanel?.syncBounds?.());
+      }
+      return;
+    }
+    aiOpen = next;
     try { localStorage.setItem('myide-ai-open', aiOpen ? '1' : '0'); } catch {}
     renderToolStrip();
   }
   function isRightSidebarCollapsed() {
     return document.body.classList.contains('rsb-collapsed');
   }
-  function isAiVisible() { return aiOpen && !isRightSidebarCollapsed(); }
+  function isAiVisible() {
+    const open = spaceMode === 'browser' ? browserAiOpen : aiOpen;
+    return open && !isRightSidebarCollapsed();
+  }
 
   function toggleAi() {
     if (isAiVisible()) setAiOpen(false);
@@ -701,7 +715,8 @@ const App = (() => {
   }
 
   function toggleRightSidebar(force) {
-    if (typeof force !== 'boolean' && !aiOpen) {
+    const curAiOpen = spaceMode === 'browser' ? browserAiOpen : aiOpen;
+    if (typeof force !== 'boolean' && !curAiOpen) {
       showAi();
       return;
     }
@@ -2291,6 +2306,7 @@ const App = (() => {
     browserSpaceSnap = { prevSpace: prev, activeTool, sideTool, sideCollapsed };
     browserReturnSpace = fromSpace !== undefined ? fromSpace : null;
     spaceMode = 'browser';
+    browserAiOpen = false;
     document.body.dataset.appSpace = 'browser';
     if (editorCollapsed) setEditorCollapsed(false);
     activeTool = 'browser';
