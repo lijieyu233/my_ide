@@ -574,11 +574,131 @@
   flex-shrink: 0;
 }
 
-/* ---------- 10. 独立阅读空间（方案 A：合并侧栏与编辑区 + 顶栏/底栏去开发噪点） ---------- */
+/* ---------- 10. 左上角空间切换器 + 分空间专属侧边栏 ---------- */
+.space-switcher{
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  -webkit-app-region: no-drag;
+}
+.space-switcher-btn{
+  display: inline-flex !important;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 9px !important;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg-panel, var(--bg)) 72%, var(--bg));
+  color: var(--text-bright, var(--text));
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.space-switcher-btn:hover,
+.space-switcher-btn[aria-expanded=true]{
+  background: var(--bg-hover);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+}
+.space-sw-ic{ display: inline-flex; align-items: center; color: var(--accent); }
+.space-sw-ic .ic{ width: 14px; height: 14px; }
+.space-sw-caret{ width: 12px !important; height: 12px !important; opacity: .7; }
+.space-switcher-menu{
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 200;
+  min-width: 236px;
+  padding: 6px;
+  border-radius: 10px;
+  background: var(--bg-panel, #202127);
+  border: 1px solid var(--border);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, .42);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.space-switcher-menu[hidden]{ display: none !important; }
+.space-sw-item{
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+.space-sw-item:hover{ background: var(--bg-hover); color: var(--text-bright, var(--text)); }
+.space-sw-item.active{
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.space-sw-item .ic{ width: 15px; height: 15px; flex-shrink: 0; color: var(--text-dim); }
+.space-sw-item.active .ic{ color: var(--accent); }
+.space-sw-item-body{ display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
+.space-sw-item-body strong{ font-size: 12.5px; font-weight: 500; color: var(--text-bright, var(--text)); }
+.space-sw-item-body small{ font-size: 11px; color: var(--text-dim); }
+.space-sw-check{ font-size: 12px; color: var(--accent); opacity: 0; }
+.space-sw-item.active .space-sw-check{ opacity: 1; }
+.space-sw-sep{ height: 1px; background: var(--border); margin: 4px 6px; }
+.space-sw-action{ padding: 7px 10px; font-size: 12px; }
+
+/* 已有左上角统一空间切换器（内含当前空间「打开目录…」入口与 Ctrl+O），隐藏旧的顶部零散入口 */
+#toolbar > #btn-open,
+#space-mode-badge,
+#btn-leave-study{
+  display: none !important;
+}
+
+/* 最左侧工具条按当前空间各显示各的工具 */
+.rs-tool-strip{
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  width: 40px;
+  padding: 6px 0;
+  gap: 4px;
+  background: var(--bg-panel, var(--bg));
+  border-right: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+/* 开发空间：隐藏已升格为独立空间的「书架」「学习工作台」图标 */
+body:not([data-app-space]) #tool-study,
+body:not([data-app-space]) #tool-bookshelf,
+body[data-app-space="dev"] #tool-study,
+body[data-app-space="dev"] #tool-bookshelf{
+  display: none !important;
+}
+
+/* 学习空间：仅显示学习相关工具，隐藏 Git/数据库/SSH/服务/项目/书架 */
+body[data-app-space="study"] #tool-project,
+body[data-app-space="study"] #tool-sessions,
+body[data-app-space="study"] #tool-git,
+body[data-app-space="study"] #tool-bookshelf,
+body[data-app-space="study"] #tool-remote,
+body[data-app-space="study"] #tool-db,
+body[data-app-space="study"] #tool-launch,
+body[data-app-space="study"] #tool-log{
+  display: none !important;
+}
+
+/* 阅读空间：整条左侧工具条替换为阅读专属工具，合并侧栏与编辑区，顶栏/底栏去开发噪点 */
+body[data-app-space="bookshelf"] #tool-strip,
+body[data-app-space="bookshelf"] #tool-strip-bottom,
 body[data-app-space="bookshelf"] #sidebar,
 body[data-app-space="bookshelf"] #sidebar-resizer,
 body[data-app-space="bookshelf"] #content{
   display: none !important;
+}
+body[data-app-space="bookshelf"] #rs-tool-strip{
+  display: flex !important;
 }
 body[data-app-space="bookshelf"] #btn-open,
 body[data-app-space="bookshelf"] #project-bar-wrap,

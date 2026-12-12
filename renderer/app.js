@@ -1620,6 +1620,43 @@ const App = (() => {
   // 为什么平铺、而不是收成一个「当前项目 ▾」：这排按钮的用途就是**一眼看到、一下点过去**。
   // 收成一个当前项目名之后，"我是谁"留下了、"切到别处"的能力没了 —— 那是砍功能换整洁。
   // 项目多了横向滚动（滚轮 / 右端淡出提示），顺序可拖拽调整。
+  const SPACE_META = {
+    dev: {
+      label: '开发空间',
+      openLabel: '打开项目目录…',
+      icon: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5M9 3l-2 10"/></svg>',
+    },
+    bookshelf: {
+      label: '阅读空间',
+      openLabel: '添加本地书库目录…',
+      icon: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5C5.8 2.1 3.5 2 1.5 2.8v10C3.6 12 5.8 12.2 8 13.5c2.2-1.3 4.4-1.5 6.5-.7v-10C12.5 2 10.2 2.1 8 3.5zM8 3.5v10"/></svg>',
+    },
+    study: {
+      label: '学习空间',
+      openLabel: '打开学习目录…',
+      icon: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.8" width="12" height="10.4" rx="1.6"/><path d="M6.4 5.7l4.2 2.3-4.2 2.3z"/></svg>',
+    },
+  };
+
+  function closeSpaceMenu() {
+    const menu = document.getElementById('space-switcher-menu');
+    const btn = document.getElementById('btn-space-switcher');
+    if (menu) menu.hidden = true;
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+  }
+
+  function switchSpace(target) {
+    closeSpaceMenu();
+    if (target === 'bookshelf') return enterBookshelfSpace();
+    if (target === 'study') return enterStudySpace();
+    if (target === 'dev') {
+      if (spaceMode === 'bookshelf') return leaveBookshelfSpace({ forceDev: true });
+      if (spaceMode === 'study') return leaveStudySpace();
+      return Promise.resolve(true);
+    }
+    return Promise.resolve(false);
+  }
+
   function syncSpaceChrome() {
     const isStudy = spaceMode === 'study';
     const isBookshelf = spaceMode === 'bookshelf';
@@ -1633,6 +1670,18 @@ const App = (() => {
     if (leaveBtn) leaveBtn.hidden = !inSpace;
     const bar = document.getElementById('project-bar');
     if (bar) bar.title = isStudy ? '已打开的学习目录，点击切换' : isBookshelf ? '已添加的书库目录，点击切换' : '已打开的项目，点击切换';
+    const meta = SPACE_META[spaceMode] || SPACE_META.dev;
+    const swIc = document.getElementById('space-sw-ic');
+    const swLbl = document.getElementById('space-sw-label');
+    const swOpenLbl = document.getElementById('space-sw-open-label');
+    if (swIc) swIc.innerHTML = meta.icon;
+    if (swLbl) swLbl.textContent = meta.label;
+    if (swOpenLbl) swOpenLbl.textContent = meta.openLabel;
+    document.querySelectorAll('#space-switcher-menu [data-switch-space]').forEach((item) => {
+      const on = item.dataset.switchSpace === spaceMode;
+      item.classList.toggle('active', on);
+      item.setAttribute('aria-checked', String(on));
+    });
     syncActionButtonsRef?.();
   }
 
@@ -2195,7 +2244,7 @@ const App = (() => {
     return Promise.resolve(true);
   }
 
-  async function leaveBookshelfSpace({ targetTool = null } = {}) {
+  async function leaveBookshelfSpace({ targetTool = null, forceDev = false } = {}) {
     if (spaceMode !== 'bookshelf') {
       if (targetTool) showTool(targetTool);
       return true;
@@ -2204,7 +2253,13 @@ const App = (() => {
     if (window.ReadingSpace) window.ReadingSpace.leave();
     else window.Bookshelf?.hide?.();
 
-    const restoreStudy = !targetTool && bookshelfReturnSnap.prevSpace === 'study';
+    const cameFromStudy = bookshelfReturnSnap.prevSpace === 'study';
+    if (cameFromStudy && (forceDev || targetTool)) {
+      spaceMode = 'study';
+      document.body.dataset.appSpace = 'study';
+      return leaveStudySpace({ targetTool });
+    }
+    const restoreStudy = !forceDev && !targetTool && cameFromStudy;
     spaceMode = restoreStudy ? 'study' : 'dev';
     if (restoreStudy) document.body.dataset.appSpace = 'study';
     else delete document.body.dataset.appSpace;
@@ -2696,9 +2751,38 @@ const App = (() => {
     syncActionButtonsRef = syncActionButtons;
     const leaveStudyBtn = document.getElementById('btn-leave-study');
     if (leaveStudyBtn) leaveStudyBtn.onclick = () => {
-      if (spaceMode === 'bookshelf') { void leaveBookshelfSpace(); return; }
+      if (spaceMode === 'bookshelf') { void leaveBookshelfSpace({ forceDev: true }); return; }
       void leaveStudySpace();
     };
+    const swBtn = document.getElementById('btn-space-switcher');
+    const swMenu = document.getElementById('space-switcher-menu');
+    if (swBtn && swMenu) {
+      swBtn.onclick = (e) => {
+        e.stopPropagation();
+        const willOpen = swMenu.hidden;
+        swMenu.hidden = !willOpen;
+        swBtn.setAttribute('aria-expanded', String(willOpen));
+      };
+      swMenu.querySelectorAll('[data-switch-space]').forEach((item) => {
+        item.onclick = () => { void switchSpace(item.dataset.switchSpace); };
+      });
+      const swOpen = document.getElementById('space-sw-open');
+      if (swOpen) {
+        swOpen.onclick = () => {
+          closeSpaceMenu();
+          if (spaceMode === 'bookshelf') void openBookshelfFolder();
+          else if (spaceMode === 'study') void openStudyFolder();
+          else void openFolder();
+        };
+      }
+      document.addEventListener('pointerdown', (e) => {
+        if (!swMenu.hidden && !swMenu.contains(e.target) && !swBtn.contains(e.target)) closeSpaceMenu();
+      }, true);
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !swMenu.hidden) { e.preventDefault(); closeSpaceMenu(); swBtn.focus(); }
+      });
+    }
+    syncSpaceChrome();
     for (const [buttonId, actionId] of Object.entries(actionButtons)) document.getElementById(buttonId).onclick = () => {
       Shortcuts.execute(actionId).then(result => { if (result.disabled) MI.toast(result.error, 'err'); });
     };
@@ -2800,7 +2884,7 @@ const App = (() => {
   return {
     init, openFolder, createProject, setRoot, openProject, removeProject, refreshAll, refreshGit, refreshOutline,
     openStudyFolder, createStudyProject, openStudyProject, removeStudyProject, clearStudyProject, enterStudySpace, leaveStudySpace,
-    openBookshelfFolder, openBookshelfLibrary, removeBookshelfLibrary, enterBookshelfSpace, leaveBookshelfSpace, getBookshelfLibraries, getBookshelfRoot,
+    openBookshelfFolder, openBookshelfLibrary, removeBookshelfLibrary, enterBookshelfSpace, leaveBookshelfSpace, getBookshelfLibraries, getBookshelfRoot, switchSpace,
     getSpaceMode: () => spaceMode, getStudyRoot: () => studyRoot, getStudyProjects, getLastDevRoot: () => lastDevSnapshot.root,
     switchTool, showTool, hideSideTool, closeBrowser, getTool, isSidePanelVisible, getPageContext, setTool, backToEditor, setEditorCollapsed, setEditorFullscreen, toggleEditorFullscreen, isEditorFullscreen, syncEditorFullscreenButtons, updateStatusbar, getProjects, knownProjects, toggleSidebar, toggleRightSidebar, showAi, toggleAi, setAiOpen, renderToolStrip, showProjMenu, resetCtxMenu, openProject, LAYOUT, WORKBENCH_LAYOUTS, getWorkbenchLayout, setWorkbenchLayout, resizeColumn, saveColumnWidths,
     get root() { return root; },

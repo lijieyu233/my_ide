@@ -159,7 +159,51 @@ window.ReadingSpace = (() => {
 
     syncRail();
     renderTabs();
+    wireStripTools();
     return true;
+  }
+
+  function wireStripTools() {
+    const railAct = document.getElementById('rs-act-rail');
+    const shelfAct = document.getElementById('rs-act-shelf');
+    const outlineAct = document.getElementById('rs-act-outline');
+    const notesAct = document.getElementById('rs-act-notes');
+    const openAct = document.getElementById('rs-act-open');
+    if (railAct) railAct.onclick = () => railToggleBtn?.click();
+    if (shelfAct) shelfAct.onclick = () => {
+      showShelf();
+      document.querySelector('#panel-bookshelf [data-bs-smart="all"]')?.click();
+    };
+    if (outlineAct) outlineAct.onclick = () => {
+      if (!railCollapsed && railMode === 'outline') {
+        railCollapsed = true;
+        try { localStorage.setItem(RAIL_COLLAPSED_KEY, '1'); } catch {}
+        syncRail();
+      } else {
+        setRailMode('outline');
+      }
+    };
+    if (notesAct) notesAct.onclick = () => {
+      showShelf();
+      document.querySelector('#panel-bookshelf [data-bs-smart="notes"]')?.click();
+      syncStripTools('notes');
+    };
+    if (openAct) openAct.onclick = () => {
+      void window.Reader?.open?.().catch((e) => window.MI?.toast?.(e.message, 'err'));
+    };
+    syncStripTools();
+  }
+
+  function syncStripTools(forced) {
+    const railAct = document.getElementById('rs-act-rail');
+    const shelfAct = document.getElementById('rs-act-shelf');
+    const outlineAct = document.getElementById('rs-act-outline');
+    const notesAct = document.getElementById('rs-act-notes');
+    if (railAct) railAct.classList.toggle('active', !railCollapsed);
+    const notesOn = forced === 'notes' || !!document.querySelector('#panel-bookshelf [data-bs-smart="notes"].active');
+    if (shelfAct) shelfAct.classList.toggle('active', activeTabId === 'shelf' && !notesOn);
+    if (outlineAct) outlineAct.classList.toggle('active', !railCollapsed && railMode === 'outline');
+    if (notesAct) notesAct.classList.toggle('active', activeTabId === 'shelf' && notesOn);
   }
 
   function adoptBookshelfDom() {
@@ -216,6 +260,7 @@ window.ReadingSpace = (() => {
     } else {
       refreshOutline();
     }
+    syncStripTools();
   }
 
   function setRailMode(mode) {
