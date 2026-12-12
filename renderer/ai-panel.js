@@ -375,6 +375,92 @@ const AiPanel = (() => {
   const isAgyDesktop = (...args) => (args.length ? args[0] : getConfig().engine) === 'antigravity-desktop';
   const isCodex = (...args) => ['codex','codex-cli'].includes(args.length ? args[0] : getConfig().engine);
   const nativeEngine = (...args) => ['dsh','codex','codex-cli','antigravity','antigravity-desktop'].includes(args.length ? args[0] : getConfig().engine);
+  const isStandardEngine = (...args) => !nativeEngine(...args);
+  const hasStandardRuntime = () => typeof window.myIDE?.ai?.standard?.run === 'function';
+  const useStandardRuntime = (...args) => isStandardEngine(...args) && hasStandardRuntime();
+  let standardMode = 'agent'; // 'agent' | 'plan'（普通助手支持 /规划 切换只读规划模式）
+  let standardMetaCache = { key: '', model: '', protocol: 'auto', contextWindow: 0, supportsReasoning: false };
+  const standardTodos = new Map(); // scopeKey -> { goal, items, updatedAt, collapsed }
+  const standardLastTurns = new Map(); // sessionId -> turnId
+  function standardReasoningGuess(model) {
+    const m = String(model || '').toLowerCase();
+    return /(?:^|\/)(?:o1|o3|o4|deepseek-r1|deepseek-reasoner|qwq|claude-3-7|claude-sonnet-4|claude-opus-4|claude-4|gemini-2\.5|kimi-k2-thinking)|thinking|reasoner/i.test(m);
+  }
+  function standardContextWindowGuess(model, customWindow) {
+    const custom = Number(customWindow);
+    if (Number.isFinite(custom) && custom >= 4096) return Math.floor(custom);
+    const m = String(model || '').toLowerCase();
+    if (!m) return 64000;
+    if (/gemini-2|gemini-1\.5/.test(m)) return 1000000;
+    if (/claude-/.test(m)) return 200000;
+    if (/gpt-4\.1/.test(m)) return 1000000;
+    if (/gpt-4o|gpt-4-turbo|o1|o3|o4|gpt-5/.test(m)) return 128000;
+    if (/deepseek|qwen|glm-4|kimi|moonshot/.test(m)) return 128000;
+    return 64000;
+  }
+  function standardMetaKey(cfg) {
+    return JSON.stringify([cfg?.model || '', cfg?.protocol || 'auto', cfg?.baseUrl || '', cfg?.customContextWindow || '']);
+  }
+  function standardModelMetaSync(cfg = getConfig()) {
+    const key = standardMetaKey(cfg);
+    if (standardMetaCache.key === key && standardMetaCache.contextWindow > 0) return standardMetaCache;
+    return {
+      key,
+      model: cfg?.model || '',
+      protocol: cfg?.protocol || 'auto',
+      contextWindow: standardContextWindowGuess(cfg?.model, cfg?.customContextWindow),
+      supportsReasoning: standardReasoningGuess(cfg?.model),
+    };
+  }
+  let standardMetaTicket = 0;
+  async function refreshStandardModelMeta(cfg = getConfig()) {
+    if (!isStandardEngine(cfg?.engine) || typeof window.myIDE?.ai?.standard?.modelMeta !== 'function') return;
+    const key = standardMetaKey(cfg);
+    if (standardMetaCache.key === key && standardMetaCache.contextWindow > 0) return;
+    const ticket = ++standardMetaTicket;
+    try {
+      const res = await window.myIDE.ai.standard.modelMeta({
+        model: cfg.model || '',
+        protocol: cfg.protocol || 'auto',
+        baseUrl: cfg.baseUrl || '',
+        customContextWindow: cfg.customContextWindow || undefined,
+      }, cfg.customContextWindow || undefined);
+      if (ticket !== standardMetaTicket || standardMetaKey(getConfig()) !== key || !res?.ok) return;
+      standardMetaCache = {
+        key,
+        model: res.model || cfg.model || '',
+        protocol: res.protocol || cfg.protocol || 'auto',
+        contextWindow: Number(res.contextWindow) || standardContextWindowGuess(cfg.model, cfg.customContextWindow),
+        supportsReasoning: Boolean(res.supportsReasoning),
+      };
+      if (!backgroundView && isStandardEngine()) {
+        syncStandardReasoningUI(getConfig());
+        renderUsage();
+      }
+    } catch {}
+  }
+  function syncStandardReasoningUI(cfg = getConfig()) {
+    if (!isStandardEngine(cfg.engine)) return;
+    const wrap = document.getElementById('ai-dsh-options');
+    const sel = document.getElementById('ai-dsh-reasoning');
+    const lbl = document.querySelector('label[for="ai-dsh-reasoning"]');
+    if (!wrap || !sel) return;
+    const meta = standardModelMetaSync(cfg);
+    const show = Boolean(meta.supportsReasoning);
+    wrap.classList.toggle('hidden', !show);
+    sel.classList.toggle('hidden', !show);
+    lbl?.classList.toggle('hidden', !show);
+    if (!show) return;
+    const opts = [
+      { value: '', name: '默认' },
+      { value: 'low', name: '低' },
+      { value: 'medium', name: '中' },
+      { value: 'high', name: '高' },
+    ];
+    sel.innerHTML = opts.map(o => '<option value="' + esc(o.value) + '">' + esc(o.name) + '</option>').join('');
+    sel.value = ['low', 'medium', 'high'].includes(cfg.reasoningEffort) ? cfg.reasoningEffort : '';
+    sel.disabled = !!busy;
+  }
   const nativeLabel = engine => ({codex:'Codex','codex-cli':'Codex CLI',dsh:'DSH',antigravity:'Antigravity','antigravity-desktop':'Antigravity 桌面端'})[engine ?? getConfig().engine] || '原生代理';
   const nativeModelKey = () => ({codex:'codexModel','codex-cli':'codexModel',antigravity:'antigravityModel'})[getConfig().engine] || 'dshModel';
   const nativeReasoningKey = () => ({codex:'codexReasoning','codex-cli':'codexReasoning',antigravity:'antigravityReasoning'})[getConfig().engine] || 'dshReasoning';
@@ -527,6 +613,21 @@ const AiPanel = (() => {
   }
   function stopRun(invalidate = false) {
     const run = currentRun;
+    if (run?.standardRuntime && ['active', 'max_rounds'].includes(run.status)) {
+      if (invalidate) { detachRun(); return; }
+      const wasMaxRounds = run.status === 'max_rounds';
+      run.status = 'stopping';
+      run.controller.abort();
+      setRunState(run, '正在停止');
+      if (sendBtn) { sendBtn.disabled = true; sendBtn.title = '正在停止'; }
+      Promise.resolve(window.myIDE.ai.standard.abort(run.identity.sessionId)).catch(() => ({ ok: false })).then(result => {
+        if (!runIsCurrent(run)) return;
+        if (wasMaxRounds || !result?.ok || result?.aborted === false) {
+          endRun(run, 'cancelled');
+        }
+      });
+      return;
+    }
     if(run?.engine==='antigravity'&&run.status==='active'){
       if(invalidate){detachRun();return;}if(run.antigravityStopping)return;run.antigravityStopping=true;run.controller.abort();setRunState(run,'正在停止 Antigravity · 等待原生回执');setBusyUI(true);
       Promise.resolve(window.myIDE.ai.abort(run.stream?.context||{...run.identity,round:0})).then(result=>{if(runIsCurrent(run)&&!result?.ok)setRunState(run,'停止状态待核对，请恢复原会话后确认');}).catch(()=>{if(runIsCurrent(run))setRunState(run,'停止状态待核对，请恢复原会话后确认');});return;
@@ -707,9 +808,15 @@ const AiPanel = (() => {
   function contextUsageText() {
     const parts = ['上下文约 ' + fmtK(estTokens()) + ' tok（估算）'];
     if (Number.isFinite(usageSum.dshUsed) && Number.isFinite(usageSum.dshSize)) parts.push('DSH 原生上下文 ' + fmtK(usageSum.dshUsed) + ' / ' + fmtK(usageSum.dshSize) + ' tok');
+    else if (Number.isFinite(usageSum.stdUsed) && Number.isFinite(usageSum.stdSize) && usageSum.stdSize > 0) parts.push('当前上下文 ' + fmtK(usageSum.stdUsed) + ' / ' + fmtK(usageSum.stdSize) + ' tok');
     if (usageSum.in || usageSum.out) {
       parts.push('Σ 输入 ' + fmtK(usageSum.in), '输出 ' + fmtK(usageSum.out));
-      if (usageSum.cacheHit || usageSum.cacheMiss) parts.push('缓存命中 ' + Math.round(usageSum.cacheHit / (usageSum.cacheHit + usageSum.cacheMiss) * 100) + '%（' + fmtK(usageSum.cacheHit) + ' tok）');
+      const hit = usageSum.cacheHit || 0;
+      const denom = hit + (usageSum.cacheMiss || 0);
+      if (hit || usageSum.cacheMiss) {
+        const rate = denom > 0 ? Math.round(hit / denom * 100) : (usageSum.in > 0 ? Math.round(hit / usageSum.in * 100) : 0);
+        parts.push('缓存命中 ' + rate + '%（' + fmtK(hit) + ' tok）');
+      }
     }
     return parts.join(' · ');
   }
@@ -717,15 +824,17 @@ const AiPanel = (() => {
   const CTX_POP_RING_CIRC = 37.699; // 2 * π * 6 (SVG circle r=6)
   function contextPercentInfo() {
     const hasDsh = Number.isFinite(usageSum.dshUsed) && Number.isFinite(usageSum.dshSize) && usageSum.dshSize > 0;
-    const used = hasDsh ? usageSum.dshUsed : estTokens();
-    const size = hasDsh ? usageSum.dshSize : Math.round(CTX_LIMIT_CHARS / 3.2);
+    const hasStd = !hasDsh && isStandardEngine() && Number.isFinite(usageSum.stdUsed) && Number.isFinite(usageSum.stdSize) && usageSum.stdSize > 0;
+    const stdWindow = isStandardEngine() ? (usageSum.stdSize || standardModelMetaSync().contextWindow || Math.round(CTX_LIMIT_CHARS / 3.2)) : Math.round(CTX_LIMIT_CHARS / 3.2);
+    const used = hasDsh ? usageSum.dshUsed : (hasStd ? usageSum.stdUsed : estTokens());
+    const size = hasDsh ? usageSum.dshSize : stdWindow;
     const rawPct = size > 0 ? (used / size) * 100 : 0;
     const pct = Math.min(100, Math.max(0, Math.round(rawPct)));
     const label = used > 0 && pct === 0 ? '<1%' : pct + '%';
     const arcRatio = used > 0 ? Math.max(0.04, Math.min(1, rawPct / 100)) : 0;
     const tier = pct >= 80 ? 'ring-high' : (pct >= 50 ? 'ring-warn' : 'ring-ok');
     return {
-      native: hasDsh, used, size, pct, label, arcRatio, tier,
+      native: hasDsh || hasStd, used, size, pct, label, arcRatio, tier,
       dashOffset: +(CTX_RING_CIRC * (1 - arcRatio)).toFixed(2),
       popDashOffset: +(CTX_POP_RING_CIRC * (1 - arcRatio)).toFixed(2),
     };
@@ -746,12 +855,21 @@ const AiPanel = (() => {
     if (ctxPop && ctxPop.isConnected) fillCtxPop(ctxPop);
     renderSessionOrigin();
   }
-  function addUsage(u) {
+  function addUsage(u, contextWindow) {
     if (!u) return;
-    usageSum.in += u.prompt_tokens || 0;
-    usageSum.out += u.completion_tokens || 0;
-    usageSum.cacheHit += u.cache_hit || 0;
-    usageSum.cacheMiss += u.cache_miss || 0;
+    const p = Number(u.prompt_tokens ?? u.promptTokens ?? 0) || 0;
+    const c = Number(u.completion_tokens ?? u.completionTokens ?? 0) || 0;
+    const hit = Number(u.cache_hit ?? u.cachedTokens ?? 0) || 0;
+    const miss = Number(u.cache_miss ?? (hit > 0 && p >= hit ? p - hit : 0)) || 0;
+    usageSum.in += p;
+    usageSum.out += c;
+    usageSum.cacheHit += hit;
+    usageSum.cacheMiss += miss;
+    if (isStandardEngine() && p > 0) {
+      usageSum.stdUsed = p;
+      const win = Number(contextWindow) || standardModelMetaSync().contextWindow;
+      if (win > 0) usageSum.stdSize = win;
+    }
     renderUsage();
   }
 
@@ -781,11 +899,16 @@ const AiPanel = (() => {
     for (const mm of contextHistory()) hChars += (typeof mm.content === 'string' ? mm.content.length : 200);
     rows.push({ ic: CTX_IC_CHAT, nm: '对话历史（' + msgs.length + ' 条）', pin: false, auto: false, removable: false, file: null, tok: estOf(hChars) });
 
-    const quota = info.native ? (fmtK(info.used) + ' / ' + fmtK(info.size)) : ('~' + fmtK(estTokens()) + ' tok');
+    const quota = info.native
+      ? (fmtK(info.used) + ' / ' + fmtK(info.size))
+      : ('~' + fmtK(estTokens()) + (info.size ? ' / ' + fmtK(info.size) : '') + ' tok');
     const hasCum = !!(usageSum.in || usageSum.out);
+    const cacheDenom = (usageSum.cacheHit || 0) + (usageSum.cacheMiss || 0);
+    const cacheRate = cacheDenom > 0 ? Math.round((usageSum.cacheHit || 0) / cacheDenom * 100)
+      : (usageSum.in > 0 && usageSum.cacheHit ? Math.round(usageSum.cacheHit / usageSum.in * 100) : 0);
     const cumVisible = hasCum
       ? ('输入 ' + fmtK(usageSum.in) + ' · 输出 ' + fmtK(usageSum.out)
-        + ((usageSum.cacheHit || usageSum.cacheMiss) ? ' · 缓存命中 ' + Math.round(usageSum.cacheHit / (usageSum.cacheHit + usageSum.cacheMiss) * 100) + '%（' + fmtK(usageSum.cacheHit) + ' tok）' : ''))
+        + ((usageSum.cacheHit || usageSum.cacheMiss) ? ' · 缓存命中 ' + cacheRate + '%（' + fmtK(usageSum.cacheHit) + ' tok）' : ''))
       : '';
     const fullUsage = contextUsageText();
     const cumSrPrefix = hasCum && fullUsage.includes(cumVisible) ? fullUsage.slice(0, fullUsage.indexOf(cumVisible)) : fullUsage;
@@ -816,8 +939,12 @@ const AiPanel = (() => {
         '</span></div>';
     });
     html += '</div>';
-    if (removableList.length > 0) {
-      html += '<div class="ai-ctx-pop-ft"><button type="button" class="ai-ctx-pop-clear" id="cb-clear">清空未固定</button></div>';
+    const showCompact = isStandardEngine() || msgs.length > 0;
+    if (removableList.length > 0 || showCompact) {
+      html += '<div class="ai-ctx-pop-ft">';
+      if (showCompact) html += '<button type="button" class="ai-ctx-pop-clear" id="cb-compact" title="压缩对话历史以节省上下文额度">压缩上下文</button>';
+      if (removableList.length > 0) html += '<button type="button" class="ai-ctx-pop-clear" id="cb-clear">清空未固定</button>';
+      html += '</div>';
     }
     pop.innerHTML = html;
     const xBtn = pop.querySelector('#cb-x');
@@ -829,6 +956,12 @@ const AiPanel = (() => {
         if (r?.file) { removeCtx(r.file.path); renderUsage(); }
       };
     });
+    const cpBtn = pop.querySelector('#cb-compact');
+    if (cpBtn) cpBtn.onclick = (e) => {
+      e.stopPropagation();
+      closeCtxPop();
+      void runSlashAction('compact');
+    };
     const cl = pop.querySelector('#cb-clear');
     if (cl) cl.onclick = (e) => {
       e.stopPropagation();
@@ -1152,6 +1285,12 @@ const AiPanel = (() => {
       if (label) label.textContent = text;
       return;
     }
+    if (isStandardEngine() && standardMode === 'plan') {
+      b.classList.remove('on');
+      b.title = '规划只读模式：禁止改文件与执行命令（输入 /规划 切回执行模式）';
+      if (label) label.textContent = '规划只读';
+      return;
+    }
     const write = permWrite(), run = permRun();
     b.classList.toggle('on', [write, run].some(mode => mode === 'auto' || mode === 'full') || !!loadPerms().write);
     b.title = '访问权限：改文件 ' + myidePermissionLabels[write] + ' · 执行命令 ' + myidePermissionLabels[run];
@@ -1319,6 +1458,9 @@ const AiPanel = (() => {
     let html =
       '<div class="ai-perm-sec"><span class="ai-perm-lb">改文件</span>' + segHtml('permWrite', permWrite()) + '</div>' +
       '<div class="ai-perm-sec"><span class="ai-perm-lb">执行命令</span>' + segHtml('permRun', permRun()) + '</div>' +
+      (isStandardEngine(engine) && standardMode === 'plan'
+        ? '<div class="ai-perm-item" style="margin:6px 0 2px"><span>当前为规划只读模式（/规划）</span><button type="button" class="tb-btn" data-standard-exit-plan="1">切回执行</button></div>'
+        : '') +
       '<div class="ai-perm-note">程序配置跟随「改文件」权限；启动、停止和重启跟随「执行命令」权限。项目授权不放行程序操作。</div>' +
       '<div class="ai-perm-note">「自动」仍会确认清空文件和危险命令。「完全权限」会跳过所选类别的工具确认。</div>';
     const p = loadPerms();
@@ -1352,6 +1494,13 @@ const AiPanel = (() => {
       if (t.disabled) return;
       t.disabled = true;
       try {
+      if (t.dataset && t.dataset.standardExitPlan) {
+        standardMode = 'agent';
+        syncPermBtn();
+        renderNativeInputUI();
+        if (permPop === pop) renderPermPop(pop.querySelector('.ai-perm-local')?.open);
+        return;
+      }
       if (t.dataset && t.dataset.set) {
         const i = t.dataset.set.indexOf(':');
         await setConfig({ [t.dataset.set.slice(0, i)]: t.dataset.set.slice(i + 1) });
@@ -1631,11 +1780,55 @@ const AiPanel = (() => {
     return { ok: true, committed: true, text: '已写入 ' + loc.rel + '（新内容 ' + content.split('\n').length + ' 行）' };
   }
 
-  // 撤销最近一次 AI 写入（栈式，可连续点）
+  // 撤销最近一次 AI 写入（优先走普通模式磁盘 Checkpoint 整轮回滚，降级栈式内存撤回）
   async function undoCheckpoint() {
+    const projectRoot = (window.App && App.root) || '';
+    if (useStandardRuntime() && projectRoot && curSessionId && typeof window.myIDE?.ai?.standard?.rollbackTurn === 'function') {
+      try {
+        let turnId = standardLastTurns.get(curSessionId) || '';
+        if (!turnId && typeof window.myIDE.ai.standard.checkpoints === 'function') {
+          const listed = await window.myIDE.ai.standard.checkpoints({ projectRoot, sessionId: curSessionId });
+          const turns = Array.isArray(listed?.checkpoints) ? listed.checkpoints : [];
+          const activeTurn = [...turns].reverse().find(t => !t.rolledBack && Array.isArray(t.files) && t.files.length > 0);
+          turnId = activeTurn?.turnId || '';
+        }
+        if (turnId) {
+          let res = await window.myIDE.ai.standard.rollbackTurn({ projectRoot, sessionId: curSessionId, turnId, force: false });
+          if (res?.conflict) {
+            const conflictList = Array.isArray(res.conflicts) ? res.conflicts.map(c => c.relPath || c.path || String(c)).join('\n') : '部分文件已被手动修改';
+            const ok = window.Modal?.confirm
+              ? await Modal.confirm('文件已发生冲突', '以下文件在 AI 修改后有手动变更：\n' + conflictList + '\n\n是否强制覆盖回滚到该轮修改前？')
+              : window.confirm('以下文件已被手动修改，是否强制覆盖回滚？\n' + conflictList);
+            if (!ok) return;
+            res = await window.myIDE.ai.standard.rollbackTurn({ projectRoot, sessionId: curSessionId, turnId, force: true });
+          }
+          if (res?.ok) {
+            for (const m of msgs) {
+              if (!Array.isArray(m._dshTimeline)) continue;
+              for (const part of m._dshTimeline) {
+                if (part.kind === 'edit' && part.turnId === turnId) part.undone = true;
+              }
+            }
+            for (const card of msgsEl?.querySelectorAll('.ai-edit[data-turn-id="' + turnId + '"]') || []) {
+              card.classList.add('undone');
+              const u = card.querySelector('.e-undo');
+              if (u) { u.textContent = '已撤销'; u.disabled = true; }
+            }
+            standardLastTurns.delete(curSessionId);
+            persistSession();
+            try { if (window.App && App.refreshAll) App.refreshAll(); } catch {}
+            return;
+          }
+          if (res?.error) { MI.toast('回滚失败：' + res.error, 'err'); return; }
+        }
+      } catch (err) {
+        MI.toast('回滚失败：' + (err?.message || err), 'err');
+        return;
+      }
+    }
     let cp = null;
     for (let i = checkpoints.length - 1; i >= 0; i--) {
-      if (!checkpoints[i].done && checkpoints[i].root === ((window.App && App.root) || '')) { cp = checkpoints[i]; break; }
+      if (!checkpoints[i].done && checkpoints[i].root === projectRoot) { cp = checkpoints[i]; break; }
     }
     if (!cp) { MI.toast('没有可回滚的 AI 修改', 'err'); return; }
     await undoEditCp(cp);
@@ -1694,15 +1887,18 @@ const AiPanel = (() => {
     if (['read','read_file','ops_read_files'].includes(short)) { kind='read';label='读取';detail=pick('file_path','path') || firstActivityLine(args.files?.map(file=>file.path || file.file_path).filter(Boolean).join(', ')); }
     else if (short === 'read_image') { kind='readImage';label='读取图片';detail=pick('file_path','path'); }
     else if (['grep','search_files'].includes(short)) { kind='search';label='搜索文件内容';detail=pick('pattern','query'); }
-    else if (['glob','list_files'].includes(short)) { kind='search';label=short==='glob'?'查找文件':'列出文件';detail=pick('pattern','path'); }
+    else if (['glob','glob_files','list_files'].includes(short)) { kind='search';label=(short==='glob'||short==='glob_files')?'查找文件':'列出文件';detail=pick('pattern','path'); }
     else if (['write','write_file'].includes(short)) { kind='write';label='写入';detail=pick('file_path','path'); }
     else if (['edit','replace_edit','apply_patch'].includes(short)) { kind='edit';label='编辑';detail=pick('file_path','path','description'); }
-    else if (['bash','pwsh','run_command','exec_command','write_stdin','commandExecution'].includes(short) || short.startsWith('terminal_')) { kind='commands';label='执行命令';detail=pick('description','command','cmd'); }
+    else if (['bash','pwsh','run_command','exec_command','write_stdin','commandExecution','read_command_output','stop_command'].includes(short) || short.startsWith('terminal_')) { kind='commands';label=short==='read_command_output'?'读取命令输出':short==='stop_command'?'停止命令':'执行命令';detail=pick('description','command','cmd','job_id'); }
     else if (short === 'run_code') { kind='code';label='运行代码'; }
     else if (short === 'web_search') { kind='webSearch';label='搜索网页';detail=pick('description','query') || firstActivityLine(args.queries?.join(', ')); }
     else if (short === 'web_fetch') { kind='webFetch';label='读取网页';detail=pick('url'); }
     else if (short === 'subagent' || short.startsWith('subagent_')) { kind='subagents';label='创建子智能体';detail=pick('description','prompt'); }
-    else if (['todo_write','create_goal','update_goal','get_goal'].includes(short)) { kind='plan';label='计划与待办'; }
+    else if (short === 'spawn_subagent') { kind='subagents';label='子代理调研';detail=pick('role','description','task','prompt'); }
+    else if (short === 'activate_toolkit') { kind='tools';label='激活工具包';detail=pick('domain'); }
+    else if (['todo_write','create_goal','update_goal','get_goal'].includes(short)) { kind='plan';label='计划与待办';detail=pick('goal'); }
+    else if (short === 'ask_user') { kind='plan';label='向用户提问';detail=pick('question'); }
     if (kind === 'tools') detail = [name,detail].filter(Boolean).join(' · ');
     return {kind,label,detail};
   }
@@ -1780,7 +1976,7 @@ const AiPanel = (() => {
     summary.append(icon, label, status);
     const scrollport = document.createElement('div'); scrollport.className = 'ai-tool-group-items';
     const items = document.createElement('div'); items.className = 'ai-tool-group-list'; scrollport.appendChild(items);group.append(summary, scrollport);
-    const owner = !replayDepth && nativeEngine(currentRun?.engine||'standard') && currentRun.status === 'active' ? currentRun : null;
+    const owner = !replayDepth && (nativeEngine(currentRun?.engine||'standard') || currentRun?.standardRuntime) && currentRun?.status === 'active' ? currentRun : null;
     const data = { items, scrollport, label, status, owner, restoredScroll:replayToolGroupChoices?.get('scroll:'+key), total:0, counts:{running:0,completed:0,failed:0,unknown:0} };
     toolGroups.set(group,data); observeActivityGroup(group,data);
     if (owner) { owner.activityGroups ||= new Set(); owner.activityGroups.add(group); }
@@ -1948,7 +2144,7 @@ const AiPanel = (() => {
 
   function getConfig() {
     try {
-      const config={ autoIdeContext:false, injectMyideRules:false, ...JSON.parse(localStorage.getItem(LS_CFG) || '{}'), ...(authorityConfig || {}) };
+      const config={ autoIdeContext:false, injectMyideRules:true, protocol:'auto', maxRounds:30, ...JSON.parse(localStorage.getItem(LS_CFG) || '{}'), ...(authorityConfig || {}) };
       // ACP 的旧模型即使在桌面目录里仍然可用，也不能自动覆盖用户原生 DSH 的选择。
       if(config.dshConnection!=='desktop-native-v1'){delete config.dshModel;delete config.dshReasoning;}
       return backgroundView?.run.engine==='antigravity' ? {...config,...backgroundView.run.config,engine:'antigravity'} : config;
@@ -1968,7 +2164,7 @@ const AiPanel = (() => {
           title: access.title, archived: codexSelectedHistoryItem()?.archived === true || access.restoreTarget?.archived === true });
       } else codexModeSelections.delete(key);
     }
-    if(switching){resetDshWatch();persistSession();if(['codex','codex-cli','antigravity'].includes(currentRun?.engine))detachRun();else stopRun(true);dshOptionsTicket++;dshConfigOptions=[];dshOptionsState='idle';}
+    if(switching){resetDshWatch();persistSession();if(['codex','codex-cli','antigravity'].includes(currentRun?.engine) || currentRun?.standardRuntime)detachRun();else stopRun(true);dshOptionsTicket++;dshConfigOptions=[];dshOptionsState='idle';}
     const keys = ['permWrite','permRun','allowPaths','denyCmds','codexPermission','antigravityPermission'];
     const other = Object.fromEntries(Object.entries(c || {}).filter(([key])=>!keys.includes(key)));
     if(Object.hasOwn(other,'dshModel')||Object.hasOwn(other,'dshReasoning'))other.dshConnection='desktop-native-v1';
@@ -3046,6 +3242,10 @@ const AiPanel = (() => {
 
   async function changeNativeEffort(effort) {
     const cfg = getConfig();
+    if (isStandardEngine(cfg.engine)) {
+      await setConfig({ reasoningEffort: effort || '' });
+      return;
+    }
     if (cfg.engine === 'antigravity') return changeAntigravityOption('reasoning_effort',effort);
     if (!isCodex(cfg.engine) || !busy && !codexObservedRunning()) {
       await setConfig({ [nativeReasoningKey()]: effort });
@@ -3444,6 +3644,8 @@ const AiPanel = (() => {
       : '<option value="">未选择模型</option>';
     sel.value = cfg.model || '';
     sel.title = '当前模型：' + (cfg.model || '未设置') + (prov ? '（' + prov.name + '）' : '');
+    syncStandardReasoningUI(cfg);
+    void refreshStandardModelMeta(cfg);
   }
 
   function syncVisible(v) {
@@ -4689,7 +4891,8 @@ const AiPanel = (() => {
   // 内容整理高频动作的快捷入口（Cursor/Copilot 的 /命令 同款）。视觉上复用 @ 补全的弹窗样式，
   // 少一套 CSS、行为也一致（↑↓ 选择 / Enter 确认 / Esc 关闭）。
   const SLASH_CMDS = [
-    { cmd: '/目标', alias: 'goal', tip: '设定或查看 Codex 目标', action: 'goal', codex: true },
+    { cmd: '/规划', alias: 'plan', tip: '切换只读规划模式 / 常规执行模式', action: 'plan', standardOnly: true },
+    { cmd: '/目标', alias: 'goal', tip: '设定或查看目标进度', action: 'goal', codex: true },
     { cmd: '/新会话', alias: 'new', tip: '在当前工作区开始新会话', action: 'codex-new', codex: true },
     { cmd: '/分叉', alias: 'fork', tip: '从当前会话创建分支', action: 'codex-fork', codex: true },
     { cmd: '/归档', alias: 'archive', tip: '归档当前会话', action: 'codex-archive', codex: true },
@@ -4701,7 +4904,7 @@ const AiPanel = (() => {
     { cmd: '/提炼要点', tip: '归纳成简洁列表', prompt: '提炼当前内容的要点，用简洁的列表整理。' },
     { cmd: '/转表格', tip: '把并列信息变成表格', prompt: '把当前内容里并列的信息整理成表格。' },
     { cmd: '/生成提交信息', tip: '按当前改动写 commit message', action: 'commitmsg' },
-    { cmd: '/压缩上下文', tip: '压掉旧工具结果，省额度', action: 'compact' },
+    { cmd: '/压缩上下文', alias: 'compact', tip: '智能压缩对话历史，释放上下文窗口', action: 'compact' },
     { cmd: '/yolo', tip: '本次对话内改文件 / 跑命令都不再询问', action: 'yolo' },
   ];
   let slashState = null;
@@ -4775,7 +4978,24 @@ const AiPanel = (() => {
     try { inputEl.setSelectionRange(it.prompt.length, it.prompt.length); } catch {}
   }
   async function runSlashAction(kind) {
-    if (kind === 'goal') { openCodexGoal(); return; }
+    if (kind === 'plan') {
+      if (!isStandardEngine()) { MI.toast('/规划 仅适用于普通助手模式', 'err'); return; }
+      standardMode = standardMode === 'plan' ? 'agent' : 'plan';
+      syncPermBtn();
+      renderNativeInputUI();
+      MI.toast(standardMode === 'plan' ? '已切换至规划只读模式（禁止写文件与执行命令）' : '已切回常规执行模式', 'ok');
+      return;
+    }
+    if (kind === 'goal') {
+      if (isStandardEngine()) {
+        const todo = standardTodos.get(inputScopeKey());
+        if (todo) { todo.collapsed = !todo.collapsed; renderCodexGoal(); }
+        else MI.toast('当前会话暂无任务目标清单', 'err');
+        return;
+      }
+      openCodexGoal();
+      return;
+    }
     if (kind === 'codex-new') { startNewSession(); return; }
     if (kind === 'codex-fork' || kind === 'codex-archive') {
       const target = sessionsForHist().all.find(item => item.codexThreadId && isHistorySessionSelected(item));
@@ -4785,6 +5005,35 @@ const AiPanel = (() => {
       return;
     }
     if (kind === 'compact') {
+      if (useStandardRuntime() && typeof window.myIDE?.ai?.standard?.compact === 'function') {
+        const sessionId = curSessionId || ('s-' + Date.now().toString(36));
+        const historyMsgs = buildStandardHistoryMessages();
+        try {
+          const res = await window.myIDE.ai.standard.compact(sessionId, {
+            cfg: buildStandardCfg(getConfig()),
+            messages: historyMsgs,
+          });
+          if (!res?.ok) throw Error(res?.error || '上下文压缩失败');
+          if (res.compacted && Array.isArray(res.messages)) {
+            const compactedMsgs = res.messages.filter(m => m && m.role !== 'system').map(m => ({
+              role: m.role,
+              content: m.content,
+              ...(m.role === 'user' && typeof m.content === 'string' ? { _text: m.content } : {}),
+            }));
+            msgs = compactedMsgs;
+            if (Number.isFinite(res.afterTokens) && res.afterTokens > 0) usageSum.stdUsed = res.afterTokens;
+            persistSession();
+            replayMsgs();
+            renderUsage();
+            MI.toast('已压缩上下文：' + fmtK(res.beforeTokens || 0) + ' → ' + fmtK(res.afterTokens || 0) + ' tok', 'ok');
+          } else {
+            MI.toast('上下文当前较精简，无需压缩', 'ok');
+          }
+        } catch (err) {
+          MI.toast('上下文压缩失败：' + (err?.message || err), 'err');
+        }
+        return;
+      }
       const before = msgs.reduce((n, m) => n + msgChars(m), 0);
       compressHistory();
       const after = msgs.reduce((n, m) => n + msgChars(m), 0);
@@ -4828,6 +5077,66 @@ const AiPanel = (() => {
     if (backgroundView) return;
     const box = document.getElementById('ai-codex-goal');
     if (!box) return;
+    let todoBox = box.querySelector('.ai-goal-todos');
+    if (isStandardEngine()) {
+      const todo = standardTodos.get(inputScopeKey()) || currentRun?.standardTodo || null;
+      const items = Array.isArray(todo?.items) ? todo.items : [];
+      const hasTodo = !!(todo && (todo.goal || items.length > 0));
+      box.hidden = !hasTodo;
+      const row = box.querySelector('.ai-goal-row');
+      const form = box.querySelector('form');
+      if (form) form.hidden = true;
+      if (!hasTodo) {
+        if (row) row.hidden = true;
+        if (todoBox) todoBox.hidden = true;
+        return;
+      }
+      box.setAttribute('aria-label', '任务目标与进度');
+      if (row) {
+        row.hidden = false;
+        const doneCount = items.filter(i => i.status === 'completed').length;
+        const statusEl = row.querySelector('.ai-goal-status');
+        if (statusEl) statusEl.textContent = items.length ? (doneCount + '/' + items.length) : '进行中';
+        const label = row.querySelector('.ai-goal-objective');
+        const titleText = todo.goal || (items.find(i => i.status === 'in_progress')?.title) || '当前任务清单';
+        if (label) { label.textContent = titleText; label.title = titleText; }
+        const editBtn = row.querySelector('[data-goal-action="edit"]');
+        if (editBtn) { editBtn.hidden = !items.length; editBtn.textContent = todo.collapsed ? '展开' : '收起'; editBtn.disabled = false; }
+        const pauseBtn = row.querySelector('[data-goal-action="pause"]');
+        if (pauseBtn) pauseBtn.hidden = true;
+        const resumeBtn = row.querySelector('[data-goal-action="resume"]');
+        if (resumeBtn) resumeBtn.hidden = true;
+        const clearBtn = row.querySelector('[data-goal-action="clear"]');
+        if (clearBtn) { clearBtn.hidden = false; clearBtn.disabled = false; }
+      }
+      if (!todoBox) {
+        todoBox = document.createElement('div');
+        todoBox.className = 'ai-goal-todos';
+        box.appendChild(todoBox);
+      }
+      todoBox.hidden = !items.length || !!todo.collapsed;
+      if (!todoBox.hidden) {
+        todoBox.innerHTML = items.map(it => {
+          const st = it.status || 'pending';
+          const mark = st === 'completed'
+            ? '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8.2 6.5 11.5 12.8 4.8"/></svg>'
+            : st === 'in_progress'
+              ? '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3.2"/></svg>'
+              : st === 'blocked'
+                ? '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>'
+                : '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4.8"/></svg>';
+          return '<div class="ai-goal-todo-item is-' + esc(st) + '">' +
+            '<span class="ai-goal-todo-ic" aria-hidden="true">' + mark + '</span>' +
+            '<span class="ai-goal-todo-title" title="' + esc(it.detail || it.title) + '">' + esc(it.title) + '</span>' +
+            '</div>';
+        }).join('');
+      }
+      return;
+    }
+    if (todoBox) todoBox.hidden = true;
+    box.setAttribute('aria-label', 'Codex 目标');
+    const editBtn = box.querySelector('[data-goal-action="edit"]');
+    if (editBtn) { editBtn.hidden = false; editBtn.textContent = '编辑'; }
     const view = goalView();
     const goal = view?.goal, form = box.querySelector('form');
     box.hidden = !goal && !view?.editing;
@@ -4952,6 +5261,13 @@ const AiPanel = (() => {
     if (!box) return;
     box.addEventListener('click', event => {
       const action = event.target.closest('[data-goal-action]')?.dataset.goalAction;
+      if (isStandardEngine()) {
+        const key = inputScopeKey();
+        const todo = standardTodos.get(key) || currentRun?.standardTodo;
+        if (action === 'edit' && todo) { todo.collapsed = !todo.collapsed; renderCodexGoal(); }
+        else if (action === 'clear') { standardTodos.delete(key); if (currentRun) currentRun.standardTodo = null; renderCodexGoal(); }
+        return;
+      }
       if (action === 'edit') openCodexGoal();
       else if (action === 'cancel') {
         const view = goalView();
@@ -4992,7 +5308,8 @@ const AiPanel = (() => {
     const q = tok.query.toLowerCase();
     const candidates = getConfig().engine === 'antigravity'
       ? antigravityCap('goal') && !busy ? [{ cmd: '/goal', nativePrompt: '/goal ', tip: '填写 Antigravity 原生目标' }] : []
-      : SLASH_CMDS.filter(command => !command.codex || codexProjectHistory());
+      : SLASH_CMDS.filter(command => (!command.codex || codexProjectHistory() || (command.action === 'goal' && isStandardEngine() && standardTodos.has(inputScopeKey())))
+        && (!command.standardOnly || isStandardEngine()));
     const items = candidates.filter(c => (c.cmd + ' ' + (c.alias || '') + ' ' + c.tip).toLowerCase().includes(q));
     if (slashState) { slashState.items = items; slashState.sel = 0; renderSlash(); return true; }
     if (items.length) openSlash(items);
@@ -5147,9 +5464,82 @@ const AiPanel = (() => {
     if(getConfig().engine==='antigravity')return renderAntigravityInputUI(b);
     renderObservedCodexQuestion();
     const codex = isCodex();
+    const stdActive = isStandardEngine() && currentRun?.standardRuntime && currentRun.status === 'active';
     if (inputEl) inputEl.placeholder = codex && window.myIDE.ai.codexSkills
       ? '发送消息，@ 引用文件，/ 命令，$ 技能'
-      : '发送消息，@ 引用文件，/ 使用命令';
+      : (isStandardEngine() && standardMode === 'plan'
+        ? '规划模式（只读）· 发送消息，@ 引用文件，/规划 切回执行'
+        : '发送消息，@ 引用文件，/ 使用命令');
+    if (isStandardEngine()) {
+      const effort = document.getElementById('ai-dsh-reasoning');
+      if (effort && !effort.classList.contains('hidden')) effort.disabled = !!b;
+    }
+    if (stdActive) {
+      const actions = document.getElementById('ai-running-input-actions');
+      actions?.classList.remove('hidden');
+      actions?.querySelector('span')?.classList.remove('hidden');
+      const hasDraft = !nativeInputPending && hasInputDraft();
+      const queueButton = document.getElementById('ai-queue-submit');
+      const steerButton = document.getElementById('ai-steer-submit');
+      if (queueButton) {
+        queueButton.classList.remove('hidden');
+        queueButton.disabled = !hasDraft;
+        queueButton.textContent = '排队';
+        queueButton.title = '本轮结束后按顺序处理，不停止当前任务（Enter）';
+      }
+      if (steerButton) {
+        steerButton.classList.remove('hidden');
+        steerButton.disabled = !hasDraft;
+        steerButton.textContent = '插入';
+        steerButton.title = '在当前任务下一步安全边界补充要求（Ctrl+Enter）';
+      }
+      const box = document.getElementById('ai-input-queue');
+      if (box) {
+        const items = Array.isArray(currentRun.standardQueue) ? currentRun.standardQueue : [];
+        box.classList.toggle('hidden', !items.length);
+        box.replaceChildren();
+        if (items.length) {
+          const head = document.createElement('div');
+          head.className = 'ai-queue-head';
+          const label = document.createElement('span');
+          label.textContent = '待发 ' + items.length + ' 条';
+          head.appendChild(label);
+          box.appendChild(head);
+          for (const item of items) {
+            const row = document.createElement('div');
+            row.className = 'ai-queue-item';
+            row.dataset.queueId = item.id;
+            const mode = document.createElement('span');
+            mode.className = 'ai-queue-mode is-queued';
+            mode.textContent = '下一轮';
+            const text = document.createElement('span');
+            text.className = 'ai-queue-text';
+            text.textContent = item.text || '（图片或附件）';
+            text.title = text.textContent;
+            const del = document.createElement('button');
+            del.type = 'button';
+            del.className = 'ai-queue-action ai-queue-danger';
+            del.dataset.queueAction = 'remove';
+            del.textContent = '撤回';
+            del.onclick = async () => {
+              del.disabled = true;
+              try {
+                const res = await window.myIDE.ai.standard.dequeue(currentRun.identity.sessionId, item.id);
+                if (res?.ok && Array.isArray(res.queue)) {
+                  currentRun.standardQueue = res.queue;
+                  renderNativeInputUI();
+                }
+              } catch (err) {
+                MI.toast('撤回排队消息失败：' + (err?.message || err), 'err');
+              }
+            };
+            row.append(mode, text, del);
+            box.appendChild(row);
+          }
+        }
+      }
+      return;
+    }
     if (codex) {
       const effort = document.getElementById('ai-dsh-reasoning');
       if (effort) effort.disabled = !effort.options.length || !codexEffortEditable();
@@ -5375,6 +5765,31 @@ const AiPanel = (() => {
   }
   async function submitRunningInput(mode='queue'){
     if(nativeInputPending)return;
+    if (isStandardEngine() && currentRun?.standardRuntime && currentRun.status === 'active') {
+      const draft = freezeInputDraft();
+      if (!draft) return;
+      nativeInputPending = true;
+      renderNativeInputUI();
+      try {
+        const attachments = [
+          ...(draft.message._dshAttachments || []).map(f => ({ type: 'text', name: f.path, path: f.path, text: f.content })),
+          ...(draft.imgs || []).map(url => ({ type: 'image', dataUrl: url })),
+        ];
+        const payload = { text: draft.text, ...(attachments.length ? { attachments } : {}) };
+        const fn = mode === 'steer' ? window.myIDE.ai.standard.steer : window.myIDE.ai.standard.queue;
+        const res = await fn(currentRun.identity.sessionId, payload);
+        if (!res?.ok) throw Error(res?.error || (mode === 'steer' ? '插入指令失败' : '排队消息失败'));
+        clearAcceptedDraft(draft);
+        if (mode === 'queue' && Array.isArray(res.queue)) currentRun.standardQueue = res.queue;
+        if (mode === 'steer') setRunState(currentRun, '已插入补充指令，将在下一步注入');
+      } catch (err) {
+        if (draft.key === inputViewKey()) MI.toast((err?.message || err) + '，草稿已保留', 'err');
+      } finally {
+        nativeInputPending = false;
+        renderNativeInputUI();
+      }
+      return;
+    }
     if(getConfig().engine==='antigravity')return submitAntigravityInput(mode);
     if (isCodex()) return submitCodexInput(mode);
     if(rejectDshSend())return;
@@ -5393,6 +5808,706 @@ const AiPanel = (() => {
     }catch(error){if(!item.rendered){item.error=error.message;if(draft.key===inputViewKey())MI.toast('补充消息未确认接受，草稿已保留：'+error.message,'err');}}
     finally{if(item.rendered)nativeInputRequests.delete(requestId);else if(run.status!=='active'&&!item.error)item.error='消息接受与运行结束同时发生，消费状态未知。请先刷新原生队列确认，再决定是否恢复草稿。';nativeInputPending=false;renderNativeInputUI();}
   }
+  // ---------- @file#L10-L50 行区间引用解析 ----------
+  function parseAtFileRef(rawToken) {
+    const raw = String(rawToken || '').trim().replace(/^@/, '');
+    if (!raw) return null;
+    const hashIdx = raw.lastIndexOf('#');
+    if (hashIdx <= 0) return { relPath: raw, startLine: null, endLine: null };
+    const pathPart = raw.slice(0, hashIdx);
+    const frag = raw.slice(hashIdx + 1);
+    const m = /^L(\d+)(?:-(?:L)?(\d+))?$/i.exec(frag);
+    if (!m) return { relPath: raw, startLine: null, endLine: null };
+    const s = parseInt(m[1], 10);
+    const e = m[2] ? parseInt(m[2], 10) : s;
+    if (!Number.isInteger(s) || s < 1) return { relPath: pathPart, startLine: null, endLine: null };
+    const startLine = Math.min(s, Number.isInteger(e) && e >= 1 ? e : s);
+    const endLine = Math.max(s, Number.isInteger(e) && e >= 1 ? e : s);
+    return { relPath: pathPart, startLine, endLine };
+  }
+  function sliceFileLinesWithNumbers(content, startLine, endLine) {
+    const lines = String(content ?? '').replace(/\r\n/g, '\n').split('\n');
+    const total = lines.length;
+    if (!Number.isInteger(startLine) || startLine < 1) {
+      return { text: String(content ?? ''), startLine: 1, endLine: total, totalLines: total, clamped: false };
+    }
+    if (startLine > total) {
+      return { text: '（请求行号超出文件总行数 ' + total + ' 行）', startLine: total, endLine: total, totalLines: total, clamped: true };
+    }
+    const s = Math.max(1, startLine);
+    const e = Math.min(total, Number.isInteger(endLine) && endLine >= s ? endLine : s);
+    const numbered = [];
+    for (let ln = s; ln <= e; ln++) numbered.push(ln + ' | ' + lines[ln - 1]);
+    return { text: numbered.join('\n'), startLine: s, endLine: e, totalLines: total, clamped: e !== endLine };
+  }
+  async function resolveInlineAtRefs(text, existingFiles) {
+    if (!usesProjectContext() || !text || typeof window.myIDE?.fs?.readFile !== 'function') return existingFiles;
+    const root = sessionRoot();
+    if (!root) return existingFiles;
+    const out = existingFiles.slice();
+    const seen = new Set(out.map(f => f.path));
+    const re = /(?:^|\s)@([^\s@]+#L\d+(?:-L?\d+)?)/gi;
+    let match;
+    while ((match = re.exec(text)) !== null) {
+      const parsed = parseAtFileRef(match[1]);
+      if (!parsed || !parsed.relPath || !parsed.startLine) continue;
+      const loc = resolveInRoot(parsed.relPath, root);
+      if (!loc) continue;
+      const key = loc.rel + '#L' + parsed.startLine + (parsed.endLine && parsed.endLine !== parsed.startLine ? '-L' + parsed.endLine : '');
+      if (seen.has(key)) continue;
+      try {
+        const r = await window.myIDE.fs.readFile(loc.root + '/' + loc.rel);
+        if (!r || r.error || r.binary) continue;
+        const sliced = sliceFileLinesWithNumbers(r.content || '', parsed.startLine, parsed.endLine);
+        let body = sliced.text;
+        if (body.length > MAX_CTX) body = body.slice(0, MAX_CTX) + '\n…（已截断）';
+        out.push({ path: key, content: body, isDir: false });
+        seen.add(key);
+      } catch {}
+    }
+    return out;
+  }
+
+  // ---------- Standard Agent Runtime 统一复接桥 ----------
+  function buildStandardCfg(cfg = getConfig()) {
+    const w = permWrite(), r = permRun();
+    const mapPolicy = v => (v === 'confirm' ? 'ask' : v === 'full' ? 'auto' : (v || 'ask'));
+    return {
+      ...cfg,
+      protocol: cfg.protocol || 'auto',
+      maxRounds: Number(cfg.maxRounds) || 30,
+      reasoningEffort: cfg.reasoningEffort || '',
+      customContextWindow: Number(cfg.customContextWindow) || undefined,
+      filePolicy: mapPolicy(w),
+      cmdPolicy: mapPolicy(r),
+      yolo: !!(sessionPerm.write && sessionPerm.run) || (w === 'full' && r === 'full'),
+      injectMyideRules: cfg.injectMyideRules !== false,
+      systemPromptExtra: cfg.systemPrompt || '',
+    };
+  }
+  function buildStandardHistoryMessages(limitMsgs = msgs) {
+    const out = [];
+    for (const m of limitMsgs || []) {
+      if (!m || m._dshTool || m.role === 'tool' || m.role === 'system') continue;
+      if (m.role === 'user') {
+        const content = m._hasProjectContext && !usesProjectContext()
+          ? plainUserContent(m)
+          : (m.content !== undefined ? m.content : userContent(m._text || '', m._imgs));
+        if (content) out.push({ role: 'user', content });
+      } else if (m.role === 'assistant') {
+        const text = typeof m.content === 'string' && m.content
+          ? m.content
+          : (Array.isArray(m._dshTimeline) ? m._dshTimeline.filter(p => p.kind === 'text').map(p => p.text || '').join('\n') : '');
+        if (text) out.push({ role: 'assistant', content: text });
+      }
+    }
+    return out;
+  }
+  function finishStandardThought(run) {
+    if (!run?.thought) return;
+    try { finishLiveText(run.thought.querySelector('pre')); } catch {}
+    setToolState(run.thought, true, '已完成');
+    run.thought = null;
+    run.thoughtPart = null;
+  }
+  function renderStandardEditCard(part) {
+    if (!part) return null;
+    sealActivityGroup();
+    const rel = part.relPath || part.path || '文件';
+    const hasFull = !part.truncated && (typeof part.beforeText === 'string' || typeof part.afterText === 'string');
+    const rows = hasFull ? lineDiff(part.beforeText || '', part.afterText || '') : [];
+    const addN = Number.isFinite(part.additions) ? part.additions : rows.filter(x => x.t === '+').length;
+    const delN = Number.isFinite(part.deletions) ? part.deletions : rows.filter(x => x.t === '-').length;
+    const card = document.createElement('div');
+    card.className = 'ai-edit' + (part.undone ? ' undone' : '');
+    if (part.turnId) card.dataset.turnId = part.turnId;
+    card.dataset.relPath = rel;
+    card.innerHTML =
+      '<div class="ai-edit-head">' +
+        '<span class="ai-edit-nm" title="' + esc(rel) + '">' + esc(rel) + '</span>' +
+        '<span class="ai-edit-stat"><i class="e-add">+' + addN + '</i><i class="e-del">-' + delN + '</i></span>' +
+        '<button type="button" class="ai-edit-btn e-toggle">看改动</button>' +
+        '<button type="button" class="ai-edit-btn e-undo" title="回滚此文件到本次修改前"' + (part.undone ? ' disabled' : '') + '>' + (part.undone ? '已撤销' : '回滚此文件') + '</button>' +
+      '</div>' +
+      '<div class="ai-edit-body dw-diff hidden"></div>';
+    const body = card.querySelector('.ai-edit-body');
+    const tg = card.querySelector('.e-toggle');
+    tg.onclick = () => {
+      const show = body.classList.contains('hidden');
+      if (show && !body.dataset.filled) {
+        body.innerHTML = part.truncated
+          ? '<div class="dw-same">' + esc(part.diffSummary || '文件较大，已省略全文差异预览') + '</div>'
+          : diffRowsHtml(rows);
+        body.dataset.filled = '1';
+      }
+      body.classList.toggle('hidden', !show);
+      tg.textContent = show ? '收起' : '看改动';
+    };
+    const undoBtn = card.querySelector('.e-undo');
+    undoBtn.onclick = async () => {
+      if (part.undone || undoBtn.disabled) return;
+      if (typeof window.myIDE?.ai?.standard?.rollbackFile !== 'function') {
+        MI.toast('当前环境暂不支持文件回滚', 'err');
+        return;
+      }
+      const projectRoot = part.projectRoot || (window.App && App.root) || '';
+      const sessionId = part.sessionId || curSessionId || '';
+      const turnId = part.turnId || '';
+      if (!projectRoot || !sessionId || !turnId) {
+        MI.toast('缺少快照标识，无法回滚此文件', 'err');
+        return;
+      }
+      undoBtn.disabled = true;
+      try {
+        let res = await window.myIDE.ai.standard.rollbackFile({ projectRoot, sessionId, turnId, relPath: rel, force: false });
+        if (res?.conflict) {
+          const ok = window.Modal?.confirm
+            ? await Modal.confirm('文件已被手动修改', '文件「' + rel + '」在 AI 修改后发生了新变更，是否强制覆盖回滚到修改前？')
+            : window.confirm('文件「' + rel + '」已被手动修改，是否强制覆盖回滚？');
+          if (!ok) { undoBtn.disabled = false; return; }
+          res = await window.myIDE.ai.standard.rollbackFile({ projectRoot, sessionId, turnId, relPath: rel, force: true });
+        }
+        if (!res?.ok) {
+          MI.toast('回滚失败：' + (res?.error || '未知错误'), 'err');
+          undoBtn.disabled = false;
+          return;
+        }
+        part.undone = true;
+        card.classList.add('undone');
+        undoBtn.textContent = '已撤销';
+        undoBtn.disabled = true;
+        persistSession();
+        try { if (window.App && App.refreshAll) App.refreshAll(); } catch {}
+      } catch (err) {
+        MI.toast('回滚失败：' + (err?.message || err), 'err');
+        undoBtn.disabled = false;
+      }
+    };
+    msgsEl.appendChild(card);
+    if (!replayDepth) scrollBottom();
+    return card;
+  }
+  function renderStandardApprovalCard(run, ev) {
+    sealDshSegment(run);
+    sealActivityGroup();
+    const cards = run.standardApprovals ||= new Map();
+    if (cards.has(ev.approvalId)) return;
+    const box = document.createElement('div');
+    box.className = 'ai-confirm ai-confirm-inline';
+    box.dataset.approvalId = ev.approvalId;
+    const kindLabels = { write: '文件写入确认', command: '命令执行确认', mcp: 'MCP 工具确认', workbench: '工作台操作确认' };
+    const titleText = kindLabels[ev.kind] || '操作确认';
+    const detailText = typeof ev.detail === 'string'
+      ? ev.detail
+      : (ev.detail?.command || ev.detail?.relPath || ev.detail?.path || JSON.stringify(ev.detail || {}, null, 2));
+    box.innerHTML =
+      '<div class="ai-cf-head' + (ev.danger ? ' warn' : '') + '">' +
+        '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.1l4.3 1.6v3.5c0 2.7-1.8 4.6-4.3 5.7-2.5-1.1-4.3-3-4.3-5.7V3.7z"/><path d="M8 5.5v3.2M8 10.8h.01"/></svg>' +
+        '<span class="ai-cf-nm" title="' + esc(ev.summary || titleText) + '">' + esc(ev.summary || titleText) + '</span>' +
+        '<span class="ai-cf-stat">' + esc(ev.danger ? '高危操作' : titleText) + '</span>' +
+      '</div>' +
+      '<div class="ai-cf-body"><pre class="ai-cf-cmd">' + esc(detailText) + '</pre></div>' +
+      '<div class="ai-cf-foot">' +
+        '<button type="button" class="tb-btn m-ok" data-apr="once">允许一次</button>' +
+        (!ev.danger ? '<button type="button" class="tb-btn" data-apr="session">本会话允许</button>' : '') +
+        '<button type="button" class="tb-btn" data-apr="deny">拒绝</button>' +
+      '</div>';
+    const close = () => {
+      box.remove();
+      cards.delete(ev.approvalId);
+      run.controller.signal.removeEventListener('abort', close);
+      if (!cards.size && runIsLive(run)) setRunState(run, '正在继续');
+    };
+    cards.set(ev.approvalId, { box, close });
+    run.controller.signal.addEventListener('abort', close, { once: true });
+    box.addEventListener('click', async e => {
+      const act = e.target?.dataset?.apr;
+      if (!act) return;
+      for (const btn of box.querySelectorAll('button')) btn.disabled = true;
+      const decision = act === 'deny'
+        ? { approved: false, scope: 'once' }
+        : { approved: true, scope: act === 'session' ? 'session' : 'once' };
+      try {
+        const res = await window.myIDE.ai.standard.approve(run.identity.sessionId, ev.approvalId, decision);
+        if (res?.ok !== false) close();
+        else {
+          for (const btn of box.querySelectorAll('button')) btn.disabled = false;
+          MI.toast(res?.error || '审批提交失败', 'err');
+        }
+      } catch (err) {
+        for (const btn of box.querySelectorAll('button')) btn.disabled = false;
+        MI.toast(err?.message || '审批提交失败', 'err');
+      }
+    });
+    msgsEl.appendChild(box);
+    setRunState(run, '等待授权');
+    scrollBottom();
+  }
+  function renderStandardMaxRoundsBar(run, ev) {
+    msgsEl.querySelector('.ai-max-rounds-bar')?.remove();
+    const bar = document.createElement('div');
+    bar.className = 'ai-max-rounds-bar';
+    const info = document.createElement('span');
+    info.textContent = '已达最大轮次（' + (ev.round || ev.maxRounds || 30) + ' 轮）';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tb-btn m-ok';
+    btn.textContent = '继续执行 +15 轮';
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        const res = await window.myIDE.ai.standard.continue(run.identity.sessionId, 15);
+        if (!res?.ok) throw Error(res?.error || '无法继续执行');
+        bar.remove();
+        run.status = 'active';
+        run.controller = new AbortController();
+        busy = true;
+        setBusyUI(true);
+        setRunState(run, '正在继续执行…');
+      } catch (err) {
+        btn.disabled = false;
+        MI.toast(err?.message || '继续执行失败', 'err');
+      }
+    };
+    bar.append(info, btn);
+    msgsEl.appendChild(bar);
+    scrollBottom();
+  }
+  function standardRunForSession(sessionId) {
+    if (!sessionId) return { run: null, parked: null };
+    if (currentRun?.standardRuntime && currentRun.identity.sessionId === sessionId) {
+      return { run: currentRun, parked: null };
+    }
+    for (const record of backgroundRuns.values()) {
+      if (record.run?.standardRuntime && record.run.identity.sessionId === sessionId) {
+        return { run: record.run, parked: record };
+      }
+    }
+    return { run: null, parked: null };
+  }
+  async function handleStandardInvokeTool(req) {
+    if (!req || !req.invokeId) return;
+    let result = { ok: false, text: '未知工作台工具：' + req.name };
+    try {
+      const { run } = standardRunForSession(req.sessionId);
+      const call = { id: req.callId || req.invokeId, name: req.name, args: req.args || {} };
+      const ctx = {
+        requestId: run?.identity?.requestId || req.runId || req.invokeId,
+        sessionId: req.sessionId || curSessionId || '',
+        rootId: req.projectRoot || (window.App && App.root) || '',
+        generation,
+        round: run?.round || 0,
+      };
+      if (window.AiWorkbenchTools?.has(call.name) && window.myIDE?.ai?.workbench) {
+        const r = await window.myIDE.ai.workbench(ctx, call);
+        result = { ok: r?.ok === true, text: JSON.stringify(r) };
+      } else if (window.AiProjectTools?.has(call.name) && window.myIDE?.ai?.project) {
+        const r = await window.myIDE.ai.project(ctx, call);
+        result = { ok: r?.ok === true, text: r?.error ? '错误：' + r.error : JSON.stringify(r) };
+      } else if (window.AiBrowserTools?.has(call.name) && window.myIDE?.ai?.browser) {
+        const r = await window.myIDE.ai.browser(ctx, call);
+        result = { ok: !!r?.ok, text: JSON.stringify(r) };
+      } else if (window.AiSshTools?.has(call.name) && window.myIDE?.ai?.ssh) {
+        const r = await window.myIDE.ai.ssh(ctx, call);
+        result = { ok: !!r?.ok, text: r?.error ? '错误：' + r.error : JSON.stringify(r) };
+      } else if (window.AiLaunchTools?.has(call.name) && window.myIDE?.ai?.launch) {
+        const r = await window.myIDE.ai.launch(ctx, call);
+        result = { ok: !!r?.ok, text: r?.error ? '错误：' + r.error : JSON.stringify(r) };
+      } else if (run) {
+        result = await executeTool(call, run);
+      }
+    } catch (err) {
+      result = { ok: false, text: '工作台工具执行异常：' + (err?.message || err) };
+    }
+    try { await window.myIDE?.ai?.standard?.toolResult?.(req.invokeId, result); } catch {}
+  }
+  function handleStandardEvent(ev) {
+    if (!ev || !ev.sessionId) return;
+    const { run, parked } = standardRunForSession(ev.sessionId);
+    if (!run) return;
+    if (parked) {
+      withBackgroundView(parked, () => handleStandardEventCurrent(ev, run));
+      renderBackgroundStatus();
+      return;
+    }
+    handleStandardEventCurrent(ev, run);
+  }
+  function handleStandardEventCurrent(ev, run) {
+    if (!run || !run.stream) return;
+    if (ev.type === 'run_start' || ev.type === 'run_resumed') {
+      run.standardRunId = ev.runId || run.standardRunId;
+      run.standardTurnId = ev.turnId || run.standardTurnId;
+      run.status = 'active';
+      msgsEl.querySelector('.ai-max-rounds-bar')?.remove();
+      setRunState(run, ev.type === 'run_resumed' ? '正在继续执行…' : '正在生成');
+      renderNativeInputUI(true);
+      return;
+    }
+    if (ev.type === 'round_start') {
+      run.round = ev.round || run.round + 1;
+      setRunState(run, run.round > 1 ? '第 ' + run.round + ' 轮思考中…' : '正在生成');
+      return;
+    }
+    if (ev.type === 'status_change') {
+      if (ev.status === 'waiting_question') setRunState(run, '等待回答');
+      else if (ev.status === 'waiting_approval') setRunState(run, '等待授权');
+      else if (ev.status === 'running' && run.status === 'active') setRunState(run, '正在继续');
+      return;
+    }
+    if (ev.type === 'retry') {
+      const reason = ev.reason || '请求限流或网络异常';
+      setRunState(run, reason + '，第 ' + (ev.attempt || 1) + '/' + (ev.maxRetries || 3) + ' 次重试中…');
+      return;
+    }
+    if (ev.type === 'compact_start') {
+      setRunState(run, '正在智能压缩上下文…');
+      return;
+    }
+    if (ev.type === 'compact_end') {
+      if (ev.compacted) {
+        if (Number.isFinite(ev.afterTokens) && ev.afterTokens > 0) usageSum.stdUsed = ev.afterTokens;
+        renderUsage();
+        setRunState(run, '已压缩上下文（' + fmtK(ev.beforeTokens || 0) + ' → ' + fmtK(ev.afterTokens || 0) + ' tok）');
+      }
+      return;
+    }
+    if (ev.type === 'usage') {
+      if (ev.usage) addUsage(ev.usage, ev.contextWindow);
+      return;
+    }
+    if (ev.type === 'thinking_delta' && typeof ev.delta === 'string' && ev.delta) {
+      sealDshSegment(run);
+      const group = toolRows.get(run.thought)?.group;
+      if (!group || group !== msgsEl.lastElementChild || toolGroups.get(group)?.closed || toolGroups.get(group)?.items.lastElementChild !== run.thought) {
+        run.thoughtPart = { kind: 'thought', text: '' };
+        run.stream.timeline.push(run.thoughtPart);
+        run.thought = renderDshThought(run.thoughtPart, undefined, 'running');
+      }
+      run.thoughtPart.text += ev.delta;
+      paintLiveText(run.thought.querySelector('pre'), run.thoughtPart.text, { plain: true });
+      const member = toolRows.get(run.thought);
+      if (member?.tx) member.tx.textContent = ' · ' + firstActivityLine(run.thoughtPart.text);
+      setRunState(run, '正在思考');
+      scrollBottom();
+      return;
+    }
+    if (ev.type === 'text_delta' && typeof ev.delta === 'string' && ev.delta) {
+      finishStandardThought(run);
+      appendDshText(run, ev.delta);
+      setRunState(run, '正在回复');
+      scrollBottom();
+      return;
+    }
+    if (ev.type === 'tool_start') {
+      finishStandardThought(run);
+      sealDshSegment(run);
+      const call = { id: ev.callId, name: ev.name || 'tool', args: ev.args || {} };
+      const activity = { kind: 'tool', call, status: 'in_progress' };
+      const row = renderDshActivity(activity, ev.callId);
+      run.stream.timeline.push(activity);
+      (run.standardTools ||= new Map()).set(ev.callId, { row, call, activity });
+      const pres = toolPresentation(call);
+      setRunState(run, '执行 ' + pres.label + (pres.detail ? ' · ' + pres.detail.slice(0, 36) : ''));
+      return;
+    }
+    if (ev.type === 'tool_end') {
+      const toolsMap = run.standardTools ||= new Map();
+      let entry = toolsMap.get(ev.callId);
+      if (!entry) {
+        finishStandardThought(run);
+        sealDshSegment(run);
+        const call = { id: ev.callId, name: ev.name || 'tool', args: {} };
+        const activity = { kind: 'tool', call, status: ev.ok ? 'completed' : 'failed' };
+        const row = renderDshActivity(activity, ev.callId);
+        run.stream.timeline.push(activity);
+        entry = { row, call, activity };
+        toolsMap.set(ev.callId, entry);
+      }
+      entry.activity.status = ev.ok ? 'completed' : 'failed';
+      entry.activity.output = String(ev.text || '').slice(0, 30000);
+      const dur = Number.isFinite(ev.durationMs)
+        ? (ev.durationMs < 1000 ? ev.durationMs + 'ms' : (ev.durationMs / 1000).toFixed(1) + 's')
+        : '';
+      setToolState(entry.row, !!ev.ok, ev.ok ? (dur || '已完成') : (ev.denied ? '已拒绝' : '失败'));
+      if (entry.row) {
+        entry.row.title = entry.activity.output;
+        setDshToolOutput(entry.row, entry.activity.output);
+      }
+      if (ev.media && ev.media.dataUrl) {
+        const images = [ev.media.dataUrl];
+        const label = '读取图片 · ' + (ev.media.relPath || ev.media.path || '');
+        const mediaId = (ev.callId || Date.now()) + ':media';
+        run.stream.timeline.push({ kind: 'codexMedia', images, label, id: mediaId });
+        renderCodexMedia(images, label, mediaId);
+      }
+      if (ev.edit) {
+        const editPart = {
+          kind: 'edit',
+          relPath: ev.edit.relPath || ev.edit.path || '',
+          path: ev.edit.path || '',
+          beforeText: ev.edit.beforeText || '',
+          afterText: ev.edit.afterText || '',
+          additions: ev.edit.additions,
+          deletions: ev.edit.deletions,
+          truncated: !!ev.edit.truncated,
+          diffSummary: ev.edit.diffSummary || '',
+          turnId: ev.edit.turnId || run.standardTurnId || '',
+          sessionId: run.identity.sessionId,
+          projectRoot: run.identity.rootId,
+          checkpointed: !!ev.edit.checkpointed,
+          undone: false,
+        };
+        run.stream.timeline.push(editPart);
+        renderStandardEditCard(editPart);
+        if (editPart.turnId) standardLastTurns.set(run.identity.sessionId, editPart.turnId);
+        try { if (window.App && App.refreshAll) App.refreshAll(); } catch {}
+      }
+      return;
+    }
+    if (ev.type === 'subagent_start') {
+      finishStandardThought(run);
+      sealDshSegment(run);
+      const call = { id: ev.subagentId, name: 'spawn_subagent', args: { role: ev.role, task: ev.task, focusPaths: ev.focusPaths } };
+      const activity = { kind: 'tool', call, status: 'in_progress' };
+      const row = renderDshActivity(activity, ev.subagentId);
+      run.stream.timeline.push(activity);
+      (run.standardTools ||= new Map()).set(ev.subagentId, { row, call, activity });
+      setRunState(run, '子代理调研：' + (ev.role || '代码调研员'));
+      return;
+    }
+    if (ev.type === 'subagent_end') {
+      const entry = run.standardTools?.get(ev.subagentId);
+      if (entry) {
+        entry.activity.status = ev.ok ? 'completed' : 'failed';
+        entry.activity.output = String(ev.ok ? (ev.summary || '已完成调研') : (ev.error || '子代理失败')).slice(0, 30000);
+        setToolState(entry.row, !!ev.ok, ev.ok ? ((ev.rounds || 1) + ' 轮完成') : '失败');
+        if (entry.row) { entry.row.title = entry.activity.output; setDshToolOutput(entry.row, entry.activity.output); }
+      }
+      return;
+    }
+    if (ev.type === 'toolkit_activated') {
+      const call = { id: 'tk_' + Date.now(), name: 'activate_toolkit', args: { domain: ev.domain, tools: ev.tools || [] } };
+      const activity = { kind: 'tool', call, status: 'completed', output: '已激活工具：' + ((ev.tools || []).join(', ') || '无') };
+      run.stream.timeline.push(activity);
+      renderDshActivity(activity, call.id);
+      return;
+    }
+    if (ev.type === 'todo_update' && ev.todo) {
+      const prev = standardTodos.get(inputScopeKey());
+      const nextTodo = { ...ev.todo, collapsed: prev?.collapsed === true };
+      run.standardTodo = nextTodo;
+      standardTodos.set(inputScopeKey(), nextTodo);
+      renderCodexGoal();
+      return;
+    }
+    if (ev.type === 'question') {
+      finishStandardThought(run);
+      sealDshSegment(run);
+      sealActivityGroup();
+      const cards = run.questionCards ||= new Map();
+      if (cards.has(ev.questionId)) return;
+      const req = {
+        id: ev.questionId,
+        engine: 'standard',
+        questions: [{
+          id: ev.questionId,
+          question: ev.question || '请确认以下问题',
+          options: Array.isArray(ev.options) ? ev.options : [],
+          allowCustom: ev.allowCustom !== false,
+        }],
+      };
+      const signal = run.controller.signal;
+      const card = makeCodexQuestionCard(req, {
+        isCurrent: () => runIsLive(run),
+        respond: answers => {
+          const first = Array.isArray(answers) ? answers[0] : null;
+          const payload = first
+            ? { selected: first.selected?.[0] || '', customText: first.custom || '' }
+            : { skipped: true, text: '用户跳过此问题' };
+          return window.myIDE.ai.standard.answer(run.identity.sessionId, ev.questionId, payload);
+        },
+        remove: () => {
+          cards.delete(ev.questionId);
+          signal.removeEventListener('abort', card.close);
+          if (!cards.size && runIsLive(run)) setRunState(run, '正在继续');
+        },
+      });
+      cards.set(ev.questionId, card);
+      signal.addEventListener('abort', card.close, { once: true });
+      msgsEl.append(card.box);
+      setRunState(run, '等待回答');
+      scrollBottom();
+      return;
+    }
+    if (ev.type === 'question_answered') {
+      run.questionCards?.get(ev.questionId)?.close();
+      return;
+    }
+    if (ev.type === 'approval_request') {
+      finishStandardThought(run);
+      renderStandardApprovalCard(run, ev);
+      return;
+    }
+    if (ev.type === 'approval_resolved') {
+      run.standardApprovals?.get(ev.approvalId)?.close();
+      return;
+    }
+    if (ev.type === 'queue_update') {
+      run.standardQueue = Array.isArray(ev.queue) ? ev.queue : [];
+      renderNativeInputUI();
+      return;
+    }
+    if (ev.type === 'steer_applied') {
+      finishStandardThought(run);
+      sealDshSegment(run);
+      sealActivityGroup();
+      if (run.stream.timeline.length) {
+        msgs.push({ role: 'assistant', content: run.stream.partText ?? run.stream.text, _dshTimeline: run.stream.timeline });
+        run.stream.timeline = [];
+        run.stream.partText = '';
+      }
+      const text = String(ev.text || '');
+      const u = { role: 'user', content: text, _text: text, _ui: 'u' + (++uiSeq) };
+      msgs.push(u);
+      const urow = addMsg('user', text);
+      urow.dataset.mid = u._ui;
+      lastUserAt = msgs.length - 1;
+      scrollBottom();
+      return;
+    }
+    if (ev.type === 'turn_start') {
+      finishStandardThought(run);
+      sealDshSegment(run);
+      sealActivityGroup();
+      if (run.stream.timeline.length) {
+        msgs.push({ role: 'assistant', content: run.stream.partText ?? run.stream.text, _dshTimeline: run.stream.timeline });
+        run.stream.timeline = [];
+        run.stream.partText = '';
+        run.stream.text = '';
+      }
+      run.standardTurnId = ev.turnId || run.standardTurnId;
+      const text = String(ev.prompt || '');
+      const u = { role: 'user', content: text, _text: text, _ui: 'u' + (++uiSeq) };
+      msgs.push(u);
+      const urow = addMsg('user', text);
+      urow.dataset.mid = u._ui;
+      lastUserAt = msgs.length - 1;
+      scrollBottom();
+      return;
+    }
+    if (ev.type === 'turn_complete') {
+      finishStandardThought(run);
+      finishLiveText(run.stream.element);
+      run.stream.element?.querySelector('.ai-cursor')?.remove();
+      if (!run.stream.segment?.text && run.stream.element && !run.stream.element.textContent.trim()) {
+        run.stream.element.remove();
+      }
+      for (const row of msgsEl.querySelectorAll('.ai-msg.ai-assistant')) decorateCodeBlocks(row);
+      return;
+    }
+    if (ev.type === 'max_rounds_reached') {
+      finishStandardThought(run);
+      sealDshSegment(run);
+      sealActivityGroup();
+      if (run.stream.timeline.length) {
+        msgs.push({ role: 'assistant', content: run.stream.partText ?? run.stream.text, _dshTimeline: run.stream.timeline, _turnId: ev.turnId });
+        run.stream.timeline = [];
+        run.stream.partText = '';
+      }
+      run.status = 'max_rounds';
+      busy = false;
+      setBusyUI(false);
+      setRunState(run, '已达最大轮次（' + (ev.round || ev.maxRounds || 30) + ' 轮），可点击继续执行', true);
+      persistSession();
+      renderStandardMaxRoundsBar(run, ev);
+      return;
+    }
+    if (ev.type === 'run_end') {
+      finishStandardThought(run);
+      finishLiveText(run.stream.element);
+      run.stream.element?.querySelector('.ai-cursor')?.remove();
+      if (!run.stream.segment?.text && run.stream.element && !run.stream.element.textContent.trim()) {
+        run.stream.element.remove();
+      }
+      for (const card of run.standardApprovals?.values() || []) card.close();
+      for (const row of msgsEl.querySelectorAll('.ai-msg.ai-assistant')) decorateCodeBlocks(row);
+      if (!run.stream.timeline.length && ev.text && ev.status === 'done') {
+        appendDshText(run, ev.text);
+        finishLiveText(run.stream.element);
+        run.stream.element?.querySelector('.ai-cursor')?.remove();
+        decorateCodeBlocks(run.stream.element);
+      }
+      if (run.stream.timeline.length) {
+        msgs.push({
+          role: 'assistant',
+          content: run.stream.partText ?? run.stream.text ?? ev.text ?? '',
+          _dshTimeline: run.stream.timeline,
+          ...(ev.turnId ? { _turnId: ev.turnId } : {}),
+        });
+      }
+      if (ev.status === 'error') {
+        MI.toast('生成失败：' + (ev.error || '未知错误'), 'err');
+      }
+      run.stream.finished = true;
+      curStream = null;
+      curText = '';
+      scrollBottom();
+      const endStatus = ev.status === 'done' ? 'completed' : ev.status === 'aborted' ? 'cancelled' : 'failed';
+      endRun(run, endStatus);
+    }
+  }
+  async function runStandardTurn(run, { text, files, imgs, userMessage, historyBefore }) {
+    const cfg = getConfig();
+    run.standardRuntime = true;
+    run.standardTurnId = 'turn_' + (window.crypto?.randomUUID?.()?.replace(/-/g, '').slice(0, 12) || Date.now().toString(36));
+    run.standardQueue = [];
+    run.standardTools = new Map();
+    run.standardApprovals = new Map();
+    curStream = addMsg('assistant', '');
+    curStream.dataset.mid = 'a' + (++uiSeq);
+    curText = '';
+    const dot = document.createElement('span');
+    dot.className = 'ai-cursor';
+    curStream.querySelector('.ai-md').appendChild(dot);
+    run.stream = {
+      context: Object.freeze({ ...run.identity, round: 0 }),
+      element: curStream,
+      text: '',
+      partText: '',
+      finished: false,
+      timeline: [],
+      segment: null,
+      afterActivity: false,
+    };
+    const attachments = [
+      ...(files || []).map(f => ({ type: 'text', name: f.path, path: f.path, text: f.content })),
+      ...(imgs || []).map(url => ({ type: 'image', dataUrl: url })),
+    ];
+    renderNativeInputUI(true);
+    let res;
+    try {
+      res = await window.myIDE.ai.standard.run({
+        sessionId: run.identity.sessionId,
+        projectRoot: usesProjectContext() ? sessionRoot() : '',
+        cfg: buildStandardCfg(cfg),
+        mode: standardMode,
+        prompt: text,
+        attachments,
+        messages: historyBefore,
+        maxRounds: Number(cfg.maxRounds) || 30,
+        turnId: run.standardTurnId,
+        userMsgId: userMessage._ui,
+      });
+    } catch (err) {
+      res = { ok: false, error: err?.message || String(err) };
+    }
+    if (!res?.ok) {
+      if (run.stream?.element) run.stream.element.remove();
+      MI.toast('启动 AI 任务失败：' + (res?.error || '未知错误'), 'err');
+      endRun(run, 'failed');
+    }
+  }
+
   async function send(inputOptions) {
     if(isAgyDesktop())return sendAntigravityDesktop();
     if(getConfig().engine==='antigravity'&&pendingImages.length&&!antigravityCap('image')){MI.toast('当前 Antigravity 连接未开放图片发送，图片已保留','err');return;}
@@ -5440,7 +6555,11 @@ const AiPanel = (() => {
     if (w) w.remove();
     // 文件上下文在发送时并入该条 user 消息（一次性，不污染后续 tool_results 轮次）
     let content = text;
-    const files = continuation ? [] : run.initialInputDraft?run.initialInputDraft.message._dshAttachments.map(f=>({path:f.path,content:f.content,special:f.kind==='clipboard'?'clip':undefined,isDir:f.kind==='directory'})):effectiveCtxFiles().filter(f=>!nativeEngine(cfg.engine)||!f.auto);
+    let files = continuation ? [] : run.initialInputDraft?run.initialInputDraft.message._dshAttachments.map(f=>({path:f.path,content:f.content,special:f.kind==='clipboard'?'clip':undefined,isDir:f.kind==='directory'})):effectiveCtxFiles().filter(f=>!nativeEngine(cfg.engine)||!f.auto);
+    if (!continuation && !nativeEngine(cfg.engine) && text.includes('@') && /#L\d+/i.test(text)) {
+      files = await resolveInlineAtRefs(text, files);
+      if (!runIsLive(run)) return;
+    }
     if (files.length && !nativeEngine(cfg.engine)) {
       const blocks = files.map((f) => '（' + (f.isDir ? '目录 ' : '文件 ') + f.path + ' 的' + (f.isDir ? '结构' : '内容') + '：）\n```\n' + f.content + '\n```');
       content = blocks.join('\n\n') + '\n\n' + text;
@@ -5450,6 +6569,7 @@ const AiPanel = (() => {
     if(cfg.engine==='antigravity')saveAntigravityComposer();
     renderImages();
     content = userContent(content, imgs);
+    const historyBefore = useStandardRuntime(cfg.engine) ? buildStandardHistoryMessages(msgs) : null;
     const urow = addMsg('user', text, { imgs });
     const mid = 'u' + (++uiSeq);
     urow.dataset.mid = mid;
@@ -5464,6 +6584,10 @@ const AiPanel = (() => {
     msgs.push(userMessage);
     if (run.codexDraft) Object.assign(run.codexDraft, { message: userMessage, row: urow });
 
+    if (useStandardRuntime(cfg.engine)) {
+      await runStandardTurn(run, { text, files, imgs, userMessage, historyBefore });
+      return;
+    }
     await continueStream(run);
   }
 
@@ -5883,6 +7007,7 @@ const AiPanel = (() => {
         replayActivityPosition = [msgIndex, j];
         if (part.kind === 'text') decorateCodeBlocks(addMsg('assistant', part.text || ''));
         else if (part.kind === 'tool' && part.call) renderDshActivity(part);
+        else if (part.kind === 'edit') renderStandardEditCard(part);
         else if (part.kind === 'codexMedia') renderCodexMedia(part.images, part.label, part.id);
         else if (['thought', 'reasoning', 'projection'].includes(part.kind)) renderDshThought(part);
       }
@@ -5905,6 +7030,7 @@ const AiPanel = (() => {
             replayActivityPosition = [i, j];
             if (part.kind === 'text') decorateCodeBlocks(addMsg('assistant', part.text || ''));
             else if (part.kind === 'tool' && part.call) renderDshActivity(part);
+            else if (part.kind === 'edit') renderStandardEditCard(part);
             else if (part.kind === 'codexMedia') renderCodexMedia(part.images, part.label, part.id);
             else if (['thought', 'reasoning', 'projection'].includes(part.kind)) renderDshThought(part);
           }
@@ -5953,6 +7079,7 @@ const AiPanel = (() => {
             const part=m._dshTimeline[j];replayActivityPosition=[i,j];
             if(part.kind==='text')decorateCodeBlocks(addMsg('assistant',part.text||''));
             else if(part.kind==='tool'&&part.call)renderDshActivity(part);
+            else if(part.kind==='edit')renderStandardEditCard(part);
             else if(part.kind==='codexMedia')renderCodexMedia(part.images, part.label, part.id);
             else if(['thought','reasoning','projection'].includes(part.kind))renderDshThought(part);
           }
@@ -6004,7 +7131,7 @@ const AiPanel = (() => {
           for(let count=0;count<24;count++){
             const next=iterator.next();if(next.done){done=true;break;}
             const {m,i,part,j}=next.value;
-            if(part){replayActivityPosition=[i,j];if(part.kind==='text')addMsg('assistant',part.text||'');else if(part.kind==='tool'&&part.call)renderDshActivity(part);else if(part.kind==='codexMedia')renderCodexMedia(part.images, part.label, part.id);else if(['thought','reasoning','projection'].includes(part.kind))renderDshThought(part);}
+            if(part){replayActivityPosition=[i,j];if(part.kind==='text')addMsg('assistant',part.text||'');else if(part.kind==='tool'&&part.call)renderDshActivity(part);else if(part.kind==='edit')renderStandardEditCard(part);else if(part.kind==='codexMedia')renderCodexMedia(part.images, part.label, part.id);else if(['thought','reasoning','projection'].includes(part.kind))renderDshThought(part);}
             else if (m._codexActivity) renderCodexHistoryActivity(m._codexActivity);
             else if(!m._dshTool&&m.role!=='tool'&&!m.tool_calls){
               if(m.role==='user'){const row=addMsg('user',m._text??(typeof m.content==='string'?m.content:'（含图片的消息）'),{imgs:m._imgs||[]});if(m._ui)row.dataset.mid=m._ui;lastUserAt=i;}
@@ -8523,7 +9650,7 @@ const AiPanel = (() => {
     const run=currentRun;
     // 只有「已经派发出去」的运行才能挂起：stream 存在 = 主进程已受理这次 prompt。
     // 还没建 stream 的窗口里任务其实没开始跑，停掉不会丢任何已完成的工作。
-    if(!run||!nativeEngine(run.engine)||run.status!=='active'||!run.stream)return false;
+    if(!run||(!nativeEngine(run.engine)&&!run.standardRuntime)||run.status!=='active'||!run.stream)return false;
     if(run.notice?.timer){clearInterval(run.notice.timer);run.notice.timer=null;}
     if(run.notice?.hideTimer){clearTimeout(run.notice.hideTimer);run.notice.hideTimer=null;}
     if(activeRunNotice===run.notice)run.notice.element?.classList.add('hidden');
@@ -8531,7 +9658,7 @@ const AiPanel = (() => {
     while(msgsEl.firstChild)container.appendChild(msgsEl.firstChild);
     moveActivityObservers(msgsEl,container);
     // scope 在挂起这一刻就固定下来，恢复时原样比对（见 runKeyOf 的注释）
-    const scope=dshSessionAccess?.foreign ? LS_SESS+':'+run.identity.rootId+':'+run.engine : loadedSessionKey||LS_SESS+':'+run.identity.rootId+':'+run.engine;
+    const scope=dshSessionAccess?.foreign ? LS_SESS+':'+run.identity.rootId+':'+run.engine : loadedSessionKey||(nativeEngine(run.engine)?LS_SESS+':'+run.identity.rootId+':'+run.engine:LS_SESS+':'+run.identity.rootId);
     const record={run,scope,view:{...captureRunView(),msgsEl:container},pending:[]};
     const key=runKeyOf(scope,curSessionId);
     backgroundRuns.set(key,record);run.background=record;
@@ -8561,8 +9688,8 @@ const AiPanel = (() => {
     // 已经在停止（用户点过停止按钮）的任务：放手时要把本地状态让出来，
     // 否则 busy 会一直为真，新会话连发都发不出去。停止本身已经由 stopRun 发出，不再重复中断。
     if (run.status !== 'active') { releaseLocalRun(); return 'released'; }
-    // 普通 API 引擎没有后台记录机制，沿用原来的停止语义；用户要的是 DSH 不被掐断。
-    if (!nativeEngine(run.engine)) { stopRun(true); return 'stopped'; }
+    // 仅旧版无后台机制的普通 API 回退路径沿用停止语义；StandardAgentRuntime 与原生引擎均挂起后台不中断。
+    if (!nativeEngine(run.engine) && !run.standardRuntime) { stopRun(true); return 'stopped'; }
     if (parkDshRun()) return 'parked';
     // 流还没建立 = continueStream 尚未调用 chat，主进程根本没收到这次任务，
     // 放手不会丢任何已开始的工作（continueStream 开头的 runIsLive 会直接返回）。
@@ -10428,7 +11555,9 @@ const AiPanel = (() => {
     window.myIDE.ai.onCodexEvent?.(handleDshEvent);
     window.myIDE.ai.onAntigravityEvent?.(handleAntigravityEvent);
     const offDshWatch = window.myIDE.ai.onDshWatch?.(receiveDshWatch);
-    window.addEventListener('beforeunload',()=>{resetDshWatch();offDshWatch?.();},{once:true});
+    const offStdEvent = window.myIDE.ai.standard?.onEvent?.(handleStandardEvent);
+    const offStdTool = window.myIDE.ai.standard?.onInvokeTool?.(handleStandardInvokeTool);
+    window.addEventListener('beforeunload',()=>{resetDshWatch();offDshWatch?.();offStdEvent?.();offStdTool?.();},{once:true});
     window.myIDE.ai.onPermissionsChanged(receivePermissions);
     window.myIDE.ai.onStopped(context=>{if(identityMatches(context,currentRun?.stream?.context))stopRun();});
     refreshPermissions().catch(error=>MI.toast(error.message,'err'));
@@ -10515,10 +11644,24 @@ const AiPanel = (() => {
         if (e.key !== 'Enter' || e.shiftKey) return;
         e.preventDefault();
         const agyRunning = getConfig().engine==='antigravity'&&(busy||!!agyDetachedRun||!!agyBgActivity);
-        const running = agyRunning || codexRunningInput() || (getConfig().engine === 'dsh' && (busy || dshObservedRunning()));
+        const stdRunning = isStandardEngine() && currentRun?.standardRuntime && currentRun.status === 'active';
+        const running = stdRunning || agyRunning || codexRunningInput() || (getConfig().engine === 'dsh' && (busy || dshObservedRunning()));
         if (insert) {
           if (running) void submitRunningInput('steer');
           return;
+        }
+        if (!running) {
+          const trimmed = (inputEl.value || '').trim().toLowerCase();
+          if (trimmed === '/规划' || trimmed === '/plan') {
+            inputEl.value = ''; autoGrowInput(); closeSlash();
+            void runSlashAction('plan');
+            return;
+          }
+          if (trimmed === '/压缩上下文' || trimmed === '/compact') {
+            inputEl.value = ''; autoGrowInput(); closeSlash();
+            void runSlashAction('compact');
+            return;
+          }
         }
         if (submitCodexGoalCommand()) return;
         if (running || codexPrimaryQueues()) void submitRunningInput('queue');
@@ -10768,6 +11911,6 @@ const AiPanel = (() => {
   };
   const __testParked = () => ({ backgroundRuns: backgroundRuns.size, currentRun: currentRun ? currentRun.status : null });
 
-  return {aiAfterResult,aiState,aiInspect,aiControl,dshView,syncSessionSidebar,onProjectsChange:refreshHistInPlace, init, syncVisible, getConfig, setConfig, ENGINE_META, getVisibleEngines, setVisibleEngines, renderEngineSwitcher, PROVIDERS, providerOf, ask, askWithStudyContext, askWithReaderContext, followActive, unfollowActive, pathsMoved, loadPerms, savePerms, sessionPerm, fromEditor, loadProjectRules, showCtxBreakdown, runNeedsConfirm, writeNeedsConfirm, dangerousCmd, pathAllowed, permWrite, permRun, syncPermBtn, beforeProjectChange, onEditorProjectChange, onProjectChange, onPageChange, __testBeginRun, __testRun, __testFinish, __testInjectDshRun, __testParked };
+  return {aiAfterResult,aiState,aiInspect,aiControl,dshView,syncSessionSidebar,onProjectsChange:refreshHistInPlace, init, syncVisible, getConfig, setConfig, ENGINE_META, getVisibleEngines, setVisibleEngines, renderEngineSwitcher, PROVIDERS, providerOf, ask, askWithStudyContext, askWithReaderContext, followActive, unfollowActive, pathsMoved, loadPerms, savePerms, sessionPerm, fromEditor, loadProjectRules, showCtxBreakdown, runNeedsConfirm, writeNeedsConfirm, dangerousCmd, pathAllowed, permWrite, permRun, syncPermBtn, beforeProjectChange, onEditorProjectChange, onProjectChange, onPageChange, parseAtFileRef, sliceFileLinesWithNumbers, getStandardMode: () => standardMode, setStandardMode: (m) => { standardMode = m === 'plan' ? 'plan' : 'agent'; syncPermBtn(); renderNativeInputUI(); }, __testBeginRun, __testRun, __testFinish, __testInjectDshRun, __testParked };
 })();
 window.AiPanel = AiPanel;

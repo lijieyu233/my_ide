@@ -1483,29 +1483,119 @@ const Settings = (() => {
                 <select id="ai-cfg-prov">${provs.map((p) => '<option value="' + esc(p.id) + '">' + esc(p.name) + '</option>').join('')}</select>
               </div>
               <div class="set-field">
-                <label class="m-label" for="ai-cfg-model">模型</label>
-                <input id="ai-cfg-model" type="text" list="ai-model-list" placeholder="从下拉选或手动输入" value="${esc(cfg.model || '')}" spellcheck="false">
-                <datalist id="ai-model-list"></datalist>
+                <label class="m-label" for="ai-cfg-standard-protocol">接口协议</label>
+                <select id="ai-cfg-standard-protocol">
+                  <option value="auto" ${(!cfg.protocol || cfg.protocol === 'auto') ? 'selected' : ''}>自动识别</option>
+                  <option value="openai" ${cfg.protocol === 'openai' ? 'selected' : ''}>OpenAI 兼容</option>
+                  <option value="anthropic" ${cfg.protocol === 'anthropic' ? 'selected' : ''}>Anthropic Messages</option>
+                </select>
               </div>
+            </div>
+            <div class="set-field" style="margin-bottom:12px">
+              <label class="m-label" for="ai-cfg-model">模型 <span class="set-field-hint" id="ai-cfg-model-meta"></span></label>
+              <div class="set-input-row">
+                <input id="ai-cfg-model" type="text" list="ai-model-list" placeholder="从下拉选或手动输入" value="${esc(cfg.model || '')}" spellcheck="false">
+                <button type="button" class="tb-btn" id="ai-cfg-fetch-models">拉取模型</button>
+              </div>
+              <datalist id="ai-model-list"></datalist>
             </div>
             <div class="set-field">
               <label class="m-label" for="ai-cfg-key">API Key <span class="set-field-hint">Ollama 等本地服务可留空</span></label>
               <input id="ai-cfg-key" type="password" autocomplete="off" placeholder="sk-…" value="${esc(cfg.apiKey || '')}" spellcheck="false">
             </div>
           </div>
-          <details class="set-fold" id="ai-cfg-adv" ${(cfg.systemPrompt || cfg.inlineComplete || (curProv && curProv.id === 'custom')) ? 'open' : ''}>
-            <summary>${CHEV_SVG} 高级选项（Base URL / 系统提示词 / 行内补全） <span class="set-fold-meta">${cfg.inlineComplete ? '行内补全已开' : '默认'}</span></summary>
+          <details class="set-fold" id="ai-cfg-adv" ${(cfg.systemPrompt || cfg.inlineComplete || cfg.customContextWindow || (curProv && curProv.id === 'custom')) ? 'open' : ''}>
+            <summary>${CHEV_SVG} 高级选项（Base URL / 轮次 / 窗口 / 系统提示词） <span class="set-fold-meta">${esc((Number(cfg.maxRounds) || 30) + ' 轮' + (cfg.inlineComplete ? ' · 行内补全已开' : ''))}</span></summary>
             <div class="set-fold-body">
               <div class="set-field">
                 <label class="m-label" for="ai-cfg-url">服务地址（Base URL）</label>
                 <input id="ai-cfg-url" type="text" placeholder="https://api.openai.com/v1" value="${esc(cfg.baseUrl || '')}" spellcheck="false">
               </div>
+              <div class="set-grid-2" style="margin-bottom:12px">
+                <div class="set-field">
+                  <label class="m-label" for="ai-cfg-standard-maxrounds">最大自主轮次 <span class="set-field-hint">5–100</span></label>
+                  <input id="ai-cfg-standard-maxrounds" type="number" min="5" max="100" step="1" value="${esc(Number(cfg.maxRounds) || 30)}">
+                </div>
+                <div class="set-field">
+                  <label class="m-label" for="ai-cfg-standard-ctxwindow">自定义上下文窗口 <span class="set-field-hint">留空自动检测</span></label>
+                  <input id="ai-cfg-standard-ctxwindow" type="number" min="4096" step="1024" placeholder="例如 128000" value="${esc(cfg.customContextWindow || '')}">
+                </div>
+              </div>
               <div class="set-field">
                 <label class="m-label" for="ai-cfg-sys">系统提示词（System Prompt）</label>
-                <textarea id="ai-cfg-sys" rows="3" placeholder="可选，你是一个编程助手…">${esc(cfg.systemPrompt || '')}</textarea>
+                <textarea id="ai-cfg-sys" rows="3" placeholder="可选，补充编码偏好与输出规范…">${esc(cfg.systemPrompt || '')}</textarea>
               </div>
               <div class="set-fold-switch">
                 ${switchRowHtml('ai-cfg-inline', !!cfg.inlineComplete, '编辑器行内补全', '输入停顿后自动生成灰字建议，按 Tab 接受。')}
+              </div>
+            </div>
+          </details>
+          <details class="set-fold" id="ai-std-mcp-fold">
+            <summary>${CHEV_SVG} MCP 服务器 <span class="set-fold-meta" id="ai-std-mcp-meta">外部工具扩展</span></summary>
+            <div class="set-fold-body">
+              <div id="ai-std-mcp-list"></div>
+              <div class="ai-std-subform">
+                <div class="set-grid-2" style="margin-bottom:8px">
+                  <div class="set-field" style="margin:0">
+                    <label class="m-label" for="ai-std-mcp-name">名称</label>
+                    <input id="ai-std-mcp-name" type="text" placeholder="例如 github 或 docs" spellcheck="false">
+                  </div>
+                  <div class="set-field" style="margin:0">
+                    <label class="m-label" for="ai-std-mcp-transport">传输类型</label>
+                    <select id="ai-std-mcp-transport">
+                      <option value="stdio">stdio（本地命令）</option>
+                      <option value="http">http（远程端点）</option>
+                    </select>
+                  </div>
+                </div>
+                <div id="ai-std-mcp-stdio-fields" class="set-grid-2" style="margin-bottom:8px">
+                  <div class="set-field" style="margin:0">
+                    <label class="m-label" for="ai-std-mcp-cmd">命令</label>
+                    <input id="ai-std-mcp-cmd" type="text" placeholder="例如 npx 或 node" spellcheck="false">
+                  </div>
+                  <div class="set-field" style="margin:0">
+                    <label class="m-label" for="ai-std-mcp-args">参数 <span class="set-field-hint">空格分隔</span></label>
+                    <input id="ai-std-mcp-args" type="text" placeholder="-y @modelcontextprotocol/server-filesystem ." spellcheck="false">
+                  </div>
+                </div>
+                <div id="ai-std-mcp-http-fields" class="set-field hidden" style="margin-bottom:8px">
+                  <label class="m-label" for="ai-std-mcp-url">服务 URL</label>
+                  <input id="ai-std-mcp-url" type="text" placeholder="http://127.0.0.1:8080/mcp" spellcheck="false">
+                </div>
+                <div class="set-button-row" style="margin-top:4px">
+                  <button type="button" class="tb-btn primary set-btn-sm" id="ai-std-mcp-add">添加并保存</button>
+                  <button type="button" class="tb-btn set-ghost-btn set-btn-sm" id="ai-std-mcp-refresh">刷新状态</button>
+                </div>
+              </div>
+            </div>
+          </details>
+          <details class="set-fold" id="ai-std-skills-fold">
+            <summary>${CHEV_SVG} 项目 Skills 与规则 <span class="set-fold-meta" id="ai-std-skills-meta">按需加载</span></summary>
+            <div class="set-fold-body">
+              <div class="set-button-row" style="margin:0 0 8px">
+                <span class="set-note" style="margin:0">自动扫描当前项目与全局目录下的 SKILL.md 与项目规则文件。</span>
+                <span class="spacer"></span>
+                <button type="button" class="tb-btn set-ghost-btn set-btn-sm" id="ai-std-skills-refresh">刷新</button>
+              </div>
+              <div id="ai-std-skills-list"></div>
+            </div>
+          </details>
+          <details class="set-fold" id="ai-std-memory-fold">
+            <summary>${CHEV_SVG} 本地长期记忆 <span class="set-fold-meta" id="ai-std-memory-meta">当前项目</span></summary>
+            <div class="set-fold-body">
+              <div id="ai-std-memory-list"></div>
+              <div class="ai-std-subform">
+                <div class="set-field" style="margin-bottom:8px">
+                  <label class="m-label" for="ai-std-mem-title">记忆标题</label>
+                  <input id="ai-std-mem-title" type="text" placeholder="例如：代码风格偏好 / 接口规范" spellcheck="false">
+                </div>
+                <div class="set-field" style="margin-bottom:8px">
+                  <label class="m-label" for="ai-std-mem-content">记忆内容</label>
+                  <textarea id="ai-std-mem-content" rows="2" placeholder="记录希望助手在本项目持续记住的事实或约定（请勿保存密钥）…"></textarea>
+                </div>
+                <div class="set-button-row" style="margin-top:4px">
+                  <button type="button" class="tb-btn primary set-btn-sm" id="ai-std-mem-add">添加记忆</button>
+                </div>
               </div>
             </div>
           </details>
@@ -1516,7 +1606,7 @@ const Settings = (() => {
         <div class="set-group-head"><h3 class="set-group-title">上下文与规则</h3></div>
         <div class="set-card">
           ${switchRowHtml('ai-cfg-auto-context', cfg.autoIdeContext === true, '自动附带当前文件与页面状态', '关闭后仅发送你手动 @ 引用或拖拽的附件。')}
-          ${switchRowHtml('ai-cfg-inject-rules', cfg.injectMyideRules === true, '附加 KiraKira 操作规则与 MCP 说明', '关闭后不注入内置规则、项目规则或 MCP 说明，建议新建会话生效。')}
+          ${switchRowHtml('ai-cfg-inject-rules', cfg.injectMyideRules !== false, '附加 KiraKira 操作规则与项目规范', '默认开启；关闭后不注入项目规则文件或内置协作规范。')}
         </div>
       </div>
 
@@ -1661,6 +1751,10 @@ const Settings = (() => {
 
     const urlInput = document.getElementById('ai-cfg-url');
     const modelInput = document.getElementById('ai-cfg-model');
+    const protocolSel = document.getElementById('ai-cfg-standard-protocol');
+    const maxRoundsInput = document.getElementById('ai-cfg-standard-maxrounds');
+    const ctxWindowInput = document.getElementById('ai-cfg-standard-ctxwindow');
+    const modelMetaEl = document.getElementById('ai-cfg-model-meta');
     const dl = document.getElementById('ai-model-list');
     const fillProv = (p, keepModel) => {
       if (!keepModel || !urlInput.value) urlInput.value = p.baseUrl || '';
@@ -1669,12 +1763,303 @@ const Settings = (() => {
     };
     provSel.value = curProv ? curProv.id : 'custom';
     fillProv(curProv, true);
-    provSel.onchange = () => { const p = provs.find((x) => x.id === provSel.value); if (p) fillProv(p, false); };
+    provSel.onchange = () => { const p = provs.find((x) => x.id === provSel.value); if (p) fillProv(p, false); void refreshModelMetaHint(); };
+
+    const stdApi = window.myIDE?.ai?.standard;
+    const fmtWinK = (n) => (Number(n) >= 1000 ? Math.round(Number(n) / 1000) + 'K' : String(n || ''));
+    const refreshModelMetaHint = async () => {
+      if (!modelMetaEl || typeof stdApi?.modelMeta !== 'function') return;
+      const m = modelInput.value.trim();
+      if (!m) { modelMetaEl.textContent = ''; return; }
+      try {
+        const customWin = Number(ctxWindowInput?.value || '') || undefined;
+        const meta = await stdApi.modelMeta({
+          model: m,
+          protocol: protocolSel?.value || 'auto',
+          baseUrl: urlInput.value.trim(),
+          customContextWindow: customWin,
+        }, customWin);
+        if (!modelMetaEl.isConnected || !meta?.ok) return;
+        const parts = [];
+        if (meta.contextWindow) parts.push('窗口 ' + fmtWinK(meta.contextWindow));
+        if (meta.supportsReasoning) parts.push('支持推理');
+        if (meta.protocol) parts.push(meta.protocol === 'anthropic' ? 'Anthropic' : 'OpenAI');
+        modelMetaEl.textContent = parts.join(' · ');
+      } catch {}
+    };
+    modelInput.addEventListener('change', () => { void refreshModelMetaHint(); });
+    protocolSel?.addEventListener('change', () => { void refreshModelMetaHint(); });
+    ctxWindowInput?.addEventListener('change', () => { void refreshModelMetaHint(); });
+    void refreshModelMetaHint();
+
+    const fetchModelsBtn = document.getElementById('ai-cfg-fetch-models');
+    if (fetchModelsBtn) fetchModelsBtn.onclick = async () => {
+      if (typeof stdApi?.models !== 'function') { MI.toast('当前环境暂不支持拉取模型列表', 'err'); return; }
+      const draft = {
+        baseUrl: urlInput.value.trim(),
+        apiKey: document.getElementById('ai-cfg-key').value.trim(),
+        protocol: protocolSel?.value || 'auto',
+        model: modelInput.value.trim(),
+      };
+      if (!draft.baseUrl) { MI.toast('请先在高级选项中填写服务地址（Base URL）', 'err'); return; }
+      fetchModelsBtn.disabled = true;
+      fetchModelsBtn.textContent = '拉取中…';
+      try {
+        const res = await stdApi.models(draft);
+        if (!res?.ok) throw Error(res?.error || '拉取模型失败');
+        const list2 = Array.isArray(res.models) ? res.models : [];
+        const ids = list2.map(item => (typeof item === 'string' ? item : (item?.id || item?.name || ''))).filter(Boolean);
+        dl.innerHTML = ids.map(id => '<option value="' + esc(id) + '">').join('');
+        if (ids.length && !modelInput.value.trim()) modelInput.value = ids[0];
+        if (modelMetaEl) modelMetaEl.textContent = '已拉取 ' + ids.length + ' 个模型';
+        void refreshModelMetaHint();
+      } catch (err) {
+        MI.toast('拉取模型失败：' + (err?.message || err), 'err');
+      } finally {
+        if (fetchModelsBtn.isConnected) { fetchModelsBtn.disabled = false; fetchModelsBtn.textContent = '拉取模型'; }
+      }
+    };
+
+    // ---------- 普通助手扩展能力：MCP / Skills 与规则 / 本地长期记忆 ----------
+    const mcpTransportSel = document.getElementById('ai-std-mcp-transport');
+    const syncMcpForm = () => {
+      const isHttp = mcpTransportSel?.value === 'http';
+      document.getElementById('ai-std-mcp-stdio-fields')?.classList.toggle('hidden', isHttp);
+      document.getElementById('ai-std-mcp-http-fields')?.classList.toggle('hidden', !isHttp);
+    };
+    mcpTransportSel?.addEventListener('change', syncMcpForm);
+    syncMcpForm();
+
+    const renderMcpList = async () => {
+      const box = document.getElementById('ai-std-mcp-list');
+      const meta = document.getElementById('ai-std-mcp-meta');
+      if (!box) return;
+      if (!stdApi?.mcp?.status) {
+        box.innerHTML = '<div class="set-note" style="margin:0 0 8px">当前环境暂未启用 MCP 管理通道。</div>';
+        return;
+      }
+      try {
+        const [stRes, cfgRes] = await Promise.all([stdApi.mcp.status(), stdApi.mcp.getConfig()]);
+        if (!box.isConnected) return;
+        const servers = Array.isArray(stRes?.servers) ? stRes.servers : [];
+        const configured = Array.isArray(cfgRes?.config?.servers) ? cfgRes.config.servers : [];
+        const connectedCount = servers.filter(s => s.status === 'connected').length;
+        if (meta) meta.textContent = servers.length ? `${connectedCount}/${servers.length} 已连接` : '未配置';
+        if (!servers.length) {
+          box.innerHTML = '<div class="set-note" style="margin:0 0 8px">尚未配置 MCP 服务器。</div>';
+          return;
+        }
+        box.innerHTML = servers.map(s => {
+          const online = s.status === 'connected';
+          const badge = esc((s.transport || 'stdio').toUpperCase());
+          const cfgItem = configured.find(x => x.id === s.id);
+          const endpoint = cfgItem?.transport === 'http'
+            ? (cfgItem.url || '')
+            : [cfgItem?.command, ...(cfgItem?.args || [])].filter(Boolean).join(' ');
+          const subDetail = online
+            ? `${s.toolsCount || 0} 个可用工具`
+            : (s.error ? String(s.error).slice(0, 60) : (endpoint || '等待连接'));
+          return `<div class="ai-std-ext-row" data-mcp-id="${esc(s.id)}">
+            <span class="set-dot${online ? '' : ' muted'}" aria-hidden="true"></span>
+            <div class="ai-std-ext-copy">
+              <div class="ai-std-ext-title">${esc(s.name || s.id)} <span class="ai-std-ext-tag">${badge}</span></div>
+              <div class="ai-std-ext-sub">${online ? '已连接' : '未连接'} · ${esc(subDetail)}</div>
+            </div>
+            <div class="ai-std-ext-ops">
+              <button type="button" class="tb-btn set-btn-sm" data-mcp-op="${online ? 'disconnect' : 'connect'}">${online ? '断开' : '连接'}</button>
+              <button type="button" class="tb-btn set-ghost-btn set-danger-btn set-btn-sm" data-mcp-op="delete">删除</button>
+            </div>
+          </div>`;
+        }).join('');
+        box.querySelectorAll('[data-mcp-op]').forEach(btn => {
+          btn.onclick = async () => {
+            const id = btn.closest('[data-mcp-id]')?.dataset.mcpId;
+            const op = btn.dataset.mcpOp;
+            if (!id) return;
+            btn.disabled = true;
+            try {
+              if (op === 'connect') {
+                const r = await stdApi.mcp.connect(id);
+                if (r?.ok === false) MI.toast('连接 MCP 失败：' + (r.error || '未知错误'), 'err');
+              } else if (op === 'disconnect') {
+                await stdApi.mcp.disconnect(id);
+              } else if (op === 'delete') {
+                await stdApi.mcp.disconnect(id).catch(() => {});
+                const nextServers = configured.filter(x => x.id !== id);
+                const r = await stdApi.mcp.saveConfig({ servers: nextServers });
+                if (r?.ok === false) MI.toast('删除 MCP 失败：' + (r.error || '未知错误'), 'err');
+              }
+              await renderMcpList();
+            } catch (err) {
+              MI.toast('MCP 操作失败：' + (err?.message || err), 'err');
+            } finally {
+              if (btn.isConnected) btn.disabled = false;
+            }
+          };
+        });
+      } catch (err) {
+        if (box.isConnected) box.innerHTML = '<div class="set-note" style="margin:0 0 8px">读取 MCP 状态失败：' + esc(err?.message || err) + '</div>';
+      }
+    };
+    document.getElementById('ai-std-mcp-refresh')?.addEventListener('click', () => { void renderMcpList(); });
+    document.getElementById('ai-std-mcp-add')?.addEventListener('click', async (event) => {
+      if (!stdApi?.mcp?.saveConfig) { MI.toast('当前环境暂不支持 MCP 管理', 'err'); return; }
+      const btn = event.currentTarget;
+      const nameVal = document.getElementById('ai-std-mcp-name').value.trim();
+      const transport = mcpTransportSel?.value || 'stdio';
+      const cmdVal = document.getElementById('ai-std-mcp-cmd').value.trim();
+      const argsRaw = document.getElementById('ai-std-mcp-args').value.trim();
+      const urlVal = document.getElementById('ai-std-mcp-url').value.trim();
+      if (!nameVal) { MI.toast('请填写 MCP 服务器名称', 'err'); return; }
+      if (transport === 'stdio' && !cmdVal) { MI.toast('请填写启动命令', 'err'); return; }
+      if (transport === 'http' && !urlVal) { MI.toast('请填写服务 URL', 'err'); return; }
+      const slug = nameVal.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || ('mcp-' + Date.now().toString(36));
+      const newSrv = transport === 'http'
+        ? { id: slug, name: nameVal, transport: 'http', url: urlVal, enabled: true }
+        : { id: slug, name: nameVal, transport: 'stdio', command: cmdVal, args: argsRaw ? argsRaw.split(/\s+/).filter(Boolean) : [], enabled: true };
+      btn.disabled = true;
+      try {
+        const cur = await stdApi.mcp.getConfig();
+        const existing = Array.isArray(cur?.config?.servers) ? cur.config.servers.filter(s => s.id !== slug) : [];
+        const saved = await stdApi.mcp.saveConfig({ servers: [...existing, newSrv] });
+        if (saved?.ok === false) throw Error(saved.error || '保存 MCP 配置失败');
+        document.getElementById('ai-std-mcp-name').value = '';
+        document.getElementById('ai-std-mcp-cmd').value = '';
+        document.getElementById('ai-std-mcp-args').value = '';
+        document.getElementById('ai-std-mcp-url').value = '';
+        await renderMcpList();
+      } catch (err) {
+        MI.toast('添加 MCP 失败：' + (err?.message || err), 'err');
+      } finally {
+        if (btn.isConnected) btn.disabled = false;
+      }
+    });
+
+    const renderSkillsList = async () => {
+      const box = document.getElementById('ai-std-skills-list');
+      const meta = document.getElementById('ai-std-skills-meta');
+      if (!box) return;
+      if (!stdApi?.skills?.list) {
+        box.innerHTML = '<div class="set-note" style="margin:0">当前环境暂未启用 Skills 扫描。</div>';
+        return;
+      }
+      try {
+        const root = (window.App && App.root) || '';
+        const res = await stdApi.skills.list(root);
+        if (!box.isConnected) return;
+        const skills = Array.isArray(res?.skills) ? res.skills : [];
+        const ruleSources = Array.isArray(res?.rules?.sources) ? res.rules.sources : [];
+        if (meta) meta.textContent = `${skills.length} 个 Skill · ${ruleSources.length} 条规则`;
+        let out = '';
+        if (ruleSources.length) {
+          out += '<div class="ai-std-ext-sec">已命中的项目规则</div>';
+          out += ruleSources.map(src => `<div class="ai-std-ext-row"><span class="set-dot" aria-hidden="true"></span><div class="ai-std-ext-copy"><div class="ai-std-ext-title">${esc(src.relPath || src.path || String(src))}</div></div></div>`).join('');
+        }
+        out += '<div class="ai-std-ext-sec">已发现的 Skills</div>';
+        if (!skills.length) {
+          out += '<div class="set-note" style="margin:4px 0 0">未在项目或全局目录发现 SKILL.md 文件。</div>';
+        } else {
+          out += skills.map(s => `<div class="ai-std-ext-row">
+            <div class="ai-std-ext-copy">
+              <div class="ai-std-ext-title">${esc(s.name)} <span class="ai-std-ext-tag">${s.scope === 'project' ? '项目' : '全局'}</span></div>
+              <div class="ai-std-ext-sub" title="${esc(s.path || '')}">${esc(s.description || s.path || '无描述')}</div>
+            </div>
+          </div>`).join('');
+        }
+        box.innerHTML = out;
+      } catch (err) {
+        if (box.isConnected) box.innerHTML = '<div class="set-note" style="margin:0">扫描 Skills 失败：' + esc(err?.message || err) + '</div>';
+      }
+    };
+    document.getElementById('ai-std-skills-refresh')?.addEventListener('click', () => { void renderSkillsList(); });
+
+    const renderMemoryList = async () => {
+      const box = document.getElementById('ai-std-memory-list');
+      const meta = document.getElementById('ai-std-memory-meta');
+      if (!box) return;
+      const root = (window.App && App.root) || '';
+      if (!stdApi?.memory?.list) {
+        box.innerHTML = '<div class="set-note" style="margin:0 0 8px">当前环境暂未启用本地长期记忆。</div>';
+        return;
+      }
+      if (!root) {
+        if (meta) meta.textContent = '未打开项目';
+        box.innerHTML = '<div class="set-note" style="margin:0 0 8px">请先打开一个项目工作区以查看或保存项目记忆。</div>';
+        return;
+      }
+      try {
+        const res = await stdApi.memory.list(root);
+        if (!box.isConnected) return;
+        const items = Array.isArray(res?.items) ? res.items : [];
+        if (meta) meta.textContent = items.length ? `${items.length} 条记忆` : '暂无记忆';
+        if (!items.length) {
+          box.innerHTML = '<div class="set-note" style="margin:0 0 8px">当前项目暂无本地长期记忆。</div>';
+          return;
+        }
+        box.innerHTML = items.map(it => `<div class="ai-std-ext-row" data-mem-id="${esc(it.id)}">
+          <div class="ai-std-ext-copy">
+            <div class="ai-std-ext-title">${esc(it.title || '未命名记忆')}</div>
+            <div class="ai-std-ext-sub">${esc(it.content || '')}</div>
+          </div>
+          <div class="ai-std-ext-ops">
+            <button type="button" class="tb-btn set-ghost-btn set-danger-btn set-btn-sm" data-mem-del="1">删除</button>
+          </div>
+        </div>`).join('');
+        box.querySelectorAll('[data-mem-del]').forEach(btn => {
+          btn.onclick = async () => {
+            const id = btn.closest('[data-mem-id]')?.dataset.memId;
+            if (!id) return;
+            btn.disabled = true;
+            try {
+              const r = await stdApi.memory.remove(root, id);
+              if (r?.ok === false) MI.toast('删除记忆失败：' + (r.error || '未知错误'), 'err');
+              await renderMemoryList();
+            } catch (err) {
+              MI.toast('删除记忆失败：' + (err?.message || err), 'err');
+            } finally {
+              if (btn.isConnected) btn.disabled = false;
+            }
+          };
+        });
+      } catch (err) {
+        if (box.isConnected) box.innerHTML = '<div class="set-note" style="margin:0 0 8px">读取项目记忆失败：' + esc(err?.message || err) + '</div>';
+      }
+    };
+    document.getElementById('ai-std-mem-add')?.addEventListener('click', async (event) => {
+      const root = (window.App && App.root) || '';
+      if (!stdApi?.memory?.add) { MI.toast('当前环境暂不支持本地长期记忆', 'err'); return; }
+      if (!root) { MI.toast('请先打开项目工作区', 'err'); return; }
+      const titleEl = document.getElementById('ai-std-mem-title');
+      const contentEl = document.getElementById('ai-std-mem-content');
+      const title = titleEl.value.trim();
+      const content = contentEl.value.trim();
+      if (!title && !content) { MI.toast('请填写记忆标题或内容', 'err'); return; }
+      const btn = event.currentTarget;
+      btn.disabled = true;
+      try {
+        const res = await stdApi.memory.add(root, { title, content });
+        if (res?.ok === false) throw Error(res.error || '保存记忆失败');
+        titleEl.value = '';
+        contentEl.value = '';
+        await renderMemoryList();
+      } catch (err) {
+        MI.toast('添加记忆失败：' + (err?.message || err), 'err');
+      } finally {
+        if (btn.isConnected) btn.disabled = false;
+      }
+    });
+    void renderMcpList();
+    void renderSkillsList();
+    void renderMemoryList();
 
     document.getElementById('ai-cfg-save').onclick = async (event) => {
       const button = event.currentTarget; if (button.disabled) return; button.disabled = true;
       const saveState = document.getElementById('ai-cfg-save-state');
       try {
+        const rawRounds = parseInt(maxRoundsInput?.value || '30', 10);
+        const maxRounds = Number.isFinite(rawRounds) ? Math.max(5, Math.min(100, rawRounds)) : 30;
+        const rawWin = parseInt(ctxWindowInput?.value || '', 10);
+        const customContextWindow = Number.isFinite(rawWin) && rawWin >= 4096 ? rawWin : '';
         await AiPanel.setConfig({
           engine: engineSel.value,
           antigravityPath: document.getElementById('ai-cfg-antigravity').value.trim(),
@@ -1684,9 +2069,12 @@ const Settings = (() => {
           codexPath: document.getElementById('ai-cfg-codex').value.trim(),
           codexDesktopPath: document.getElementById('ai-cfg-codex-desktop').value.trim(),
           provider: provSel.value,
+          protocol: protocolSel?.value || 'auto',
           baseUrl: urlInput.value.trim(),
           apiKey: document.getElementById('ai-cfg-key').value.trim(),
           model: modelInput.value.trim(),
+          maxRounds,
+          customContextWindow,
           systemPrompt: document.getElementById('ai-cfg-sys').value,
           inlineComplete: document.getElementById('ai-cfg-inline').checked,
           autoIdeContext: document.getElementById('ai-cfg-auto-context').checked,

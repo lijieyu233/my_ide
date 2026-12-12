@@ -54,6 +54,16 @@ async function test(name, fn) {
       'src/main/antigravity/antigravity-cli-watcher.js',
       'src/main/antigravity/antigravity-desktop-reader.js', 'src/main/antigravity/antigravity-desktop-bridge.js');
     production.push('src/main/app/window-toggle.js', 'src/main/browser/browser-favicon.js', 'src/main/files/clipboard-win.js', 'src/main/git/git-ignore.js', 'src/main/study/study-cache.js', 'src/main/study/study-popout.js');
+    production.push(
+      'src/main/ai/ai-tool-router.js',
+      'src/main/ai/ai-compaction.js',
+      'src/main/ai/ai-checkpoint.js',
+      'src/main/ai/ai-mcp-client.js',
+      'src/main/ai/ai-skills-memory.js',
+      'src/main/ai/ai-web-tools.js',
+      'src/main/ai/ai-shell-jobs.js',
+      'src/main/ai/standard-agent-runtime.js'
+    );
     for (const file of production) put(file, fs.readFileSync(path.join(root, file)));
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
     put('package.json', JSON.stringify({ main: 'main.js', dependencies: pkg.dependencies }));

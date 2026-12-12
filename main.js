@@ -3550,6 +3550,172 @@ ipcMain.handle('ai:search',async(e,context,call)=>{
           } catch(error) { return {ok:false,text:error.message,errorCode:error.code}; }
         });
 
+// ── 标准内置 AI Agent 运行时（StandardAgentRuntime） ──────────────────────
+const standardAiBaseDir = UI_CHECK ? app.getPath('userData') : path.join(os.homedir(), '.myide');
+const standardFetcher = (u, opts) => net.fetch(u, opts);
+const standardCheckpointStore = require('./src/main/ai/ai-checkpoint').createCheckpointStore({
+  baseDir: path.join(standardAiBaseDir, 'ai-checkpoints'),
+});
+const standardMcpManager = require('./src/main/ai/ai-mcp-client').createMcpManager({
+  configPath: path.join(standardAiBaseDir, 'ai-mcp.json'),
+  fetcher: standardFetcher,
+});
+const standardSkillsMemory = require('./src/main/ai/ai-skills-memory');
+const standardMemoryStore = standardSkillsMemory.createMemoryStore({
+  baseDir: path.join(standardAiBaseDir, 'ai-memory'),
+});
+const standardShellJobs = require('./src/main/ai/ai-shell-jobs').createShellJobManager();
+const standardWebTools = require('./src/main/ai/ai-web-tools');
+const standardToolPending = new Map();
+
+function dispatchStandardRendererTool({ sessionId, runId, turnId, callId, name, args, projectRoot, signal }) {
+  if (!isMainWinAlive()) {
+    return Promise.resolve({ ok: false, text: '主窗口不可用，无法执行工作台扩展工具' });
+  }
+  if (signal?.aborted) {
+    return Promise.resolve({ ok: false, text: '操作已中止' });
+  }
+  const invokeId = 'stdtool_' + require('crypto').randomUUID().replace(/-/g, '').slice(0, 12);
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      standardToolPending.delete(invokeId);
+      clearTimeout(timer);
+      if (signal) {
+        try { signal.removeEventListener('abort', onAbort); } catch {}
+      }
+      resolve(value);
+    };
+    const onAbort = () => finish({ ok: false, text: '工作台工具调用已中止' });
+    const timer = setTimeout(() => finish({ ok: false, text: `工作台工具 ${name} 响应超时（60秒）` }), 60000);
+    if (typeof timer.unref === 'function') timer.unref();
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    standardToolPending.set(invokeId, { finish });
+    try {
+      mainWindow.webContents.send('ai:standard:invokeTool', {
+        invokeId,
+        sessionId,
+        runId,
+        turnId,
+        callId,
+        name,
+        args,
+        projectRoot,
+      });
+    } catch (err) {
+      finish({ ok: false, text: `转发工作台工具 ${name} 失败: ${err.message}` });
+    }
+  });
+}
+
+const standardAgentRuntime = require('./src/main/ai/standard-agent-runtime').createStandardAgentRuntime({
+  aiService: AI,
+  searchService,
+  checkpointStore: standardCheckpointStore,
+  mcpManager: standardMcpManager,
+  memoryStore: standardMemoryStore,
+  shellJobs: standardShellJobs,
+  webTools: standardWebTools,
+  skillsModule: standardSkillsMemory,
+  fetcher: standardFetcher,
+  emitEvent: (ev) => {
+    if (isMainWinAlive()) {
+      try { mainWindow.webContents.send('ai:standard:event', ev); } catch {}
+    }
+  },
+  dispatchRendererTool: dispatchStandardRendererTool,
+});
+
+function disposeStandardRuntime() {
+  for (const entry of Array.from(standardToolPending.values())) {
+    try { entry.finish({ ok: false, text: '应用正在退出，工作台工具调用已终止' }); } catch {}
+  }
+  standardToolPending.clear();
+  return standardAgentRuntime.disposeAll();
+}
+app.on('before-quit', () => {
+  void disposeStandardRuntime().catch(() => {});
+});
+
+const standardIpc = (channel, handler) => {
+  ipcMain.handle(channel, async (e, ...args) => {
+    try {
+      aiSender(e);
+      return await handler(...args);
+    } catch (error) {
+      return { ok: false, error: error?.message || String(error), errorCode: error?.code };
+    }
+  });
+};
+
+// 运行时控制
+standardIpc('ai:standard:run', (params) => standardAgentRuntime.startRun(params));
+standardIpc('ai:standard:continue', (sessionId, extraRounds) => standardAgentRuntime.continueRun(sessionId, extraRounds));
+standardIpc('ai:standard:abort', (sessionId) => standardAgentRuntime.abortRun(sessionId));
+standardIpc('ai:standard:steer', (sessionId, input) => standardAgentRuntime.steerRun(sessionId, input));
+standardIpc('ai:standard:queue', (sessionId, input) => standardAgentRuntime.enqueueMessage(sessionId, input));
+standardIpc('ai:standard:dequeue', (sessionId, itemId) => standardAgentRuntime.removeQueuedMessage(sessionId, itemId));
+standardIpc('ai:standard:answer', (sessionId, questionId, answer) => standardAgentRuntime.answerQuestion(sessionId, questionId, answer));
+standardIpc('ai:standard:approve', (sessionId, approvalId, decision) => standardAgentRuntime.resolveApproval(sessionId, approvalId, decision));
+standardIpc('ai:standard:compact', (sessionId, opts) => standardAgentRuntime.compactSession(sessionId, opts));
+standardIpc('ai:standard:runs', () => ({ ok: true, runs: standardAgentRuntime.listRuns() }));
+standardIpc('ai:standard:state', (sessionId) => ({ ok: true, state: standardAgentRuntime.getRunState(sessionId) }));
+standardIpc('ai:standard:toolResult', (invokeId, result) => {
+  const entry = standardToolPending.get(String(invokeId || ''));
+  if (!entry) return { ok: false, error: '未找到对应的工作台工具调用或已超时' };
+  entry.finish(result);
+  return { ok: true };
+});
+
+// 模型 & 能力查询
+standardIpc('ai:standard:models', (cfg) => AI.fetchModels(cfg));
+standardIpc('ai:standard:modelMeta', (cfgOrModel, customWindow) => {
+  const isObj = cfgOrModel && typeof cfgOrModel === 'object';
+  const cfg = isObj ? cfgOrModel : { model: String(cfgOrModel || '') };
+  const model = String(cfg.model || '').trim();
+  const protocol = AI.resolveProtocol(cfg);
+  const custom = isObj ? (cfg.customWindow ?? cfg.customContextWindow ?? cfg.contextWindow ?? customWindow) : customWindow;
+  return {
+    ok: true,
+    model,
+    protocol,
+    contextWindow: AI.getModelContextWindow(model, custom),
+    supportsReasoning: AI.supportsReasoning(model, protocol),
+  };
+});
+
+// 磁盘快照 & 安全回滚
+standardIpc('ai:standard:checkpoints', (params) => ({
+  ok: true,
+  checkpoints: standardCheckpointStore.listCheckpoints(params || {}),
+}));
+standardIpc('ai:standard:rollbackFile', (params) => standardCheckpointStore.rollbackFile(params || {}));
+standardIpc('ai:standard:rollbackTurn', (params) => standardCheckpointStore.rollbackTurn(params || {}));
+
+// MCP 管理
+standardIpc('ai:standard:mcp:getConfig', () => ({ ok: true, config: standardMcpManager.getConfig() }));
+standardIpc('ai:standard:mcp:saveConfig', (cfg) => ({ ok: true, config: standardMcpManager.saveConfig(cfg) }));
+standardIpc('ai:standard:mcp:connect', async (id) => (
+  id ? standardMcpManager.connectServer(id) : { ok: true, results: await standardMcpManager.connectEnabledServers() }
+));
+standardIpc('ai:standard:mcp:disconnect', (id) => standardMcpManager.disconnectServer(id));
+standardIpc('ai:standard:mcp:status', () => ({ ok: true, servers: standardMcpManager.getStatus() }));
+standardIpc('ai:standard:mcp:tools', () => ({ ok: true, tools: standardMcpManager.listAllTools() }));
+
+// Skills / 项目规则 / 本地长期记忆
+standardIpc('ai:standard:skills:list', (projectRoot) => ({
+  ok: true,
+  skills: standardSkillsMemory.discoverSkills({ projectRoot: projectRoot || undefined }),
+  rules: projectRoot ? standardSkillsMemory.loadProjectRules(projectRoot) : { text: '', sources: [], truncated: false },
+}));
+standardIpc('ai:standard:memory:list', (projectRoot) => ({ ok: true, items: standardMemoryStore.list(projectRoot) }));
+standardIpc('ai:standard:memory:add', (projectRoot, item) => standardMemoryStore.add(projectRoot, item));
+standardIpc('ai:standard:memory:update', (projectRoot, id, patch) => standardMemoryStore.update(projectRoot, id, patch));
+standardIpc('ai:standard:memory:remove', (projectRoot, id) => standardMemoryStore.remove(projectRoot, id));
+standardIpc('ai:standard:memory:search', (projectRoot, query) => ({ ok: true, items: standardMemoryStore.search(projectRoot, query) }));
+
 ipcMain.handle('fs:mkdir', (_e, p) => {
   try {
     PathJobs.assertWritable(p);

@@ -394,6 +394,53 @@ contextBridge.exposeInMainWorld('myIDE', {
     run: (cmd, cwd, context, call) => ipcRenderer.invoke('ai:run', cmd, cwd, context, call),
     onChunk: (cb) => ipcRenderer.on('ai:chunk', (_e, delta) => cb(delta)),
     onDone: (cb) => ipcRenderer.on('ai:done', (_e, r) => cb(r)),
+    standard: {
+      run: (params) => ipcRenderer.invoke('ai:standard:run', params),
+      continue: (sessionId, extraRounds) => ipcRenderer.invoke('ai:standard:continue', sessionId, extraRounds),
+      abort: (sessionId) => ipcRenderer.invoke('ai:standard:abort', sessionId),
+      steer: (sessionId, input) => ipcRenderer.invoke('ai:standard:steer', sessionId, input),
+      queue: (sessionId, input) => ipcRenderer.invoke('ai:standard:queue', sessionId, input),
+      dequeue: (sessionId, itemId) => ipcRenderer.invoke('ai:standard:dequeue', sessionId, itemId),
+      answer: (sessionId, questionId, answer) => ipcRenderer.invoke('ai:standard:answer', sessionId, questionId, answer),
+      approve: (sessionId, approvalId, decision) => ipcRenderer.invoke('ai:standard:approve', sessionId, approvalId, decision),
+      compact: (sessionId, opts) => ipcRenderer.invoke('ai:standard:compact', sessionId, opts),
+      runs: () => ipcRenderer.invoke('ai:standard:runs'),
+      state: (sessionId) => ipcRenderer.invoke('ai:standard:state', sessionId),
+      toolResult: (invokeId, result) => ipcRenderer.invoke('ai:standard:toolResult', invokeId, result),
+      models: (cfg) => ipcRenderer.invoke('ai:standard:models', cfg),
+      modelMeta: (cfgOrModel, customWindow) => ipcRenderer.invoke('ai:standard:modelMeta', cfgOrModel, customWindow),
+      checkpoints: (params) => ipcRenderer.invoke('ai:standard:checkpoints', params),
+      rollbackFile: (params) => ipcRenderer.invoke('ai:standard:rollbackFile', params),
+      rollbackTurn: (params) => ipcRenderer.invoke('ai:standard:rollbackTurn', params),
+      mcp: {
+        getConfig: () => ipcRenderer.invoke('ai:standard:mcp:getConfig'),
+        saveConfig: (cfg) => ipcRenderer.invoke('ai:standard:mcp:saveConfig', cfg),
+        connect: (id) => ipcRenderer.invoke('ai:standard:mcp:connect', id),
+        disconnect: (id) => ipcRenderer.invoke('ai:standard:mcp:disconnect', id),
+        status: () => ipcRenderer.invoke('ai:standard:mcp:status'),
+        tools: () => ipcRenderer.invoke('ai:standard:mcp:tools'),
+      },
+      skills: {
+        list: (projectRoot) => ipcRenderer.invoke('ai:standard:skills:list', projectRoot),
+      },
+      memory: {
+        list: (projectRoot) => ipcRenderer.invoke('ai:standard:memory:list', projectRoot),
+        add: (projectRoot, item) => ipcRenderer.invoke('ai:standard:memory:add', projectRoot, item),
+        update: (projectRoot, id, patch) => ipcRenderer.invoke('ai:standard:memory:update', projectRoot, id, patch),
+        remove: (projectRoot, id) => ipcRenderer.invoke('ai:standard:memory:remove', projectRoot, id),
+        search: (projectRoot, query) => ipcRenderer.invoke('ai:standard:memory:search', projectRoot, query),
+      },
+      onEvent: (cb) => {
+        const listener = (_event, value) => cb(value);
+        ipcRenderer.on('ai:standard:event', listener);
+        return () => ipcRenderer.removeListener('ai:standard:event', listener);
+      },
+      onInvokeTool: (cb) => {
+        const listener = (_event, value) => cb(value);
+        ipcRenderer.on('ai:standard:invokeTool', listener);
+        return () => ipcRenderer.removeListener('ai:standard:invokeTool', listener);
+      },
+    },
   },
   browser: {
     // WebContentsView 内置浏览器（主进程管理，规避 <webview> guest 视口高度同步失效）

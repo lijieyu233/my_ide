@@ -9,6 +9,62 @@ const POLICY = Object.freeze({ maxResults: 200, maxFileBytes: 1024 * 1024, deadl
 const inside = (root, target) => { const relative = path.relative(root, target); return !relative || relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative); };
 const errorText = error => String(error?.message || error);
 
+function expandBraces(pattern, limit = 32) {
+  const m = /\{([^{}]+)\}/.exec(pattern);
+  if (!m) return [pattern];
+  const prefix = pattern.slice(0, m.index);
+  const suffix = pattern.slice(m.index + m[0].length);
+  const parts = m[1].split(',').map(s => s.trim()).filter(Boolean);
+  if (!parts.length) return [pattern];
+  const out = [];
+  for (const part of parts) {
+    for (const expanded of expandBraces(prefix + part + suffix, limit)) {
+      out.push(expanded);
+      if (out.length >= limit) return out;
+    }
+  }
+  return out;
+}
+
+function globSegmentToRegex(glob) {
+  let out = '';
+  for (let i = 0; i < glob.length; i++) {
+    const ch = glob[i];
+    if (ch === '*') {
+      if (glob[i + 1] === '*') {
+        if (glob[i + 2] === '/') { out += '(?:.+/)?'; i += 2; }
+        else { out += '.*'; i += 1; }
+      } else {
+        out += '[^/]*';
+      }
+    } else if (ch === '?') {
+      out += '[^/]';
+    } else if (/[.+^$()|[\]\\]/.test(ch)) {
+      out += '\\' + ch;
+    } else {
+      out += ch;
+    }
+  }
+  return new RegExp('^' + out + '$', process.platform === 'win32' ? 'i' : '');
+}
+
+function compileFilePattern(pattern) {
+  const raw = String(pattern || '').trim();
+  if (!raw) return null;
+  const normalized = raw.replace(/\\/g, '/').replace(/^\.\//, '');
+  const expanded = expandBraces(normalized);
+  const matchers = expanded.map(p => {
+    const clean = p.replace(/^\.\//, '');
+    const hasSlash = clean.includes('/');
+    return { hasSlash, re: globSegmentToRegex(clean) };
+  });
+  return relative => {
+    const normRel = String(relative || '').replace(/\\/g, '/');
+    const baseName = normRel.slice(normRel.lastIndexOf('/') + 1);
+    return matchers.some(m => m.re.test(m.hasSlash ? normRel : baseName));
+  };
+}
+
 function createSearchService(config = {}) {
   const io = config.io || fs.promises, now = config.now || (() => performance.now());
   const concurrency = config.concurrency || POLICY.concurrency;
@@ -53,31 +109,77 @@ function createSearchService(config = {}) {
     }
   }
   function matchFile(job, file, content, version, encoding) {
-    const hits = [], query = job.options.caseSensitive ? job.query : job.query.toLowerCase();
-    let line = 0;
+    const hits = [];
+    const relative = path.relative(job.root, file).replace(/\\/g, '/');
+    const contextLines = job.options.contextLines || 0;
+    const lines = [];
     for (const item of content.matchAll(/[^\r\n]*(?:\r\n|\r|\n|$)/g)) {
-      if (stopped(job)) break;
-      line++;
-      const raw = item[0].replace(/(?:\r\n|\r|\n)$/, ''), folded = job.options.caseSensitive ? raw : raw.toLowerCase();
-      let cursor = 0, from = folded.indexOf(query, cursor), mapping;
-      if (from < 0) continue;
-      if (!job.options.caseSensitive && folded.length !== raw.length) {
-        mapping = []; let offset = 0;
-        for (const char of raw) {
-          for (let i = 0; i < char.toLowerCase().length; i++) mapping.push([offset, offset + char.length]);
-          offset += char.length;
+      if (item[0] === '' && item.index === content.length) break;
+      lines.push({ raw: item[0].replace(/(?:\r\n|\r|\n)$/, ''), offset: item.index });
+    }
+    const pushHit = (lineIdx, start, end) => {
+      const lineInfo = lines[lineIdx], raw = lineInfo.raw;
+      const hit = {
+        hitId: job.requestId + ':' + relative + ':' + (lineInfo.offset + start),
+        file: relative,
+        path: file,
+        line: lineIdx + 1,
+        startColumn: start + 1,
+        endColumn: end + 1,
+        startOffset: lineInfo.offset + start,
+        endOffset: lineInfo.offset + end,
+        text: raw.slice(Math.max(0, start - 60), Math.max(0, start - 60) + 200),
+        previewStartColumn: Math.max(0, start - 60) + 1,
+        match: raw.slice(start, end),
+        version,
+        encoding,
+      };
+      if (contextLines > 0) {
+        hit.before = lines.slice(Math.max(0, lineIdx - contextLines), lineIdx).map(l => l.raw);
+        hit.after = lines.slice(lineIdx + 1, lineIdx + 1 + contextLines).map(l => l.raw);
+      }
+      hits.push(hit);
+      job.results.push(hit);
+      if (job.results.length >= job.limit) { job.reason = 'resultLimit'; return false; }
+      return true;
+    };
+
+    if (job.regex) {
+      const re = new RegExp(job.regex.source, job.regex.flags);
+      for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+        if (stopped(job)) break;
+        const raw = lines[lineIdx].raw;
+        re.lastIndex = 0;
+        let m;
+        while ((m = re.exec(raw)) !== null && !stopped(job)) {
+          const start = m.index, end = m.index + m[0].length;
+          if (!pushHit(lineIdx, start, end)) break;
+          // 零宽匹配防死循环
+          if (m[0].length === 0) {
+            if (re.lastIndex >= raw.length) break;
+            re.lastIndex++;
+          }
         }
       }
-      while (from >= 0 && !stopped(job)) {
-        const start = mapping ? mapping[from][0] : from, end = mapping ? mapping[from + query.length - 1][1] : from + query.length;
-        const relative = path.relative(job.root, file).replace(/\\/g, '/');
-        const hit = { hitId: job.requestId + ':' + relative + ':' + (item.index + start), file: relative, path: file,
-          line, startColumn: start + 1, endColumn: end + 1, startOffset: item.index + start, endOffset: item.index + end,
-          text: raw.slice(Math.max(0, start - 60), Math.max(0, start - 60) + 200), previewStartColumn: Math.max(0, start - 60) + 1,
-          match: raw.slice(start, end), version, encoding };
-        hits.push(hit); job.results.push(hit);
-        if (job.results.length >= job.limit) { job.reason = 'resultLimit'; break; }
-        cursor = from + query.length; from = folded.indexOf(query, cursor);
+    } else {
+      const query = job.options.caseSensitive ? job.query : job.query.toLowerCase();
+      for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+        if (stopped(job)) break;
+        const raw = lines[lineIdx].raw, folded = job.options.caseSensitive ? raw : raw.toLowerCase();
+        let cursor = 0, from = folded.indexOf(query, cursor), mapping;
+        if (from < 0) continue;
+        if (!job.options.caseSensitive && folded.length !== raw.length) {
+          mapping = []; let offset = 0;
+          for (const char of raw) {
+            for (let i = 0; i < char.toLowerCase().length; i++) mapping.push([offset, offset + char.length]);
+            offset += char.length;
+          }
+        }
+        while (from >= 0 && !stopped(job)) {
+          const start = mapping ? mapping[from][0] : from, end = mapping ? mapping[from + query.length - 1][1] : from + query.length;
+          if (!pushHit(lineIdx, start, end)) break;
+          cursor = from + query.length; from = folded.indexOf(query, cursor);
+        }
       }
     }
     publish(job, hits);
@@ -137,6 +239,10 @@ function createSearchService(config = {}) {
           const full = path.join(dir, entry.name);
           if (entry.isDirectory()) await walk(full, depth + 1);
           else if (entry.isFile()) {
+            if (job.fileMatcher) {
+              const relative = path.relative(job.root, full).replace(/\\/g, '/');
+              if (!job.fileMatcher(relative)) continue;
+            }
             if (job.stats.candidates >= 50000) { fail(job, Object.assign(Error('候选文件达到50000上限，未完整搜索'), { code: 'SCOPE_LIMIT' }), dir); job.reason = 'error'; break; }
             job.stats.candidates++;
             const pending = scanFile(job, full); inFlight.add(pending); pending.finally(() => inFlight.delete(pending));
@@ -157,23 +263,56 @@ function createSearchService(config = {}) {
   }
   function start(owner, request, onBatch, replace = true) {
     const identity = { requestId: request?.requestId, root: request?.root, projectGeneration: request?.projectGeneration, query: request?.query };
-    const reject = (errorCode, error) => Promise.resolve({ ...identity, results: [], doneReason: 'error', truncated: true, errorCode, error });
+    const reject = (errorCode, error, extra = {}) => Promise.resolve({ ...identity, results: [], doneReason: 'error', truncated: true, errorCode, error, ...extra });
+    const opts = request?.options || {};
     if (!request || typeof request.requestId !== 'string' || !request.requestId.length || request.requestId.length > 128
       || typeof request.root !== 'string' || !path.isAbsolute(request.root) || !Number.isSafeInteger(request.projectGeneration) || request.projectGeneration < 0
       || typeof request.query !== 'string' || !request.query.length || request.query.length > 4096 || /[\r\n]/.test(request.query)
-      || request.options?.caseSensitive != null && typeof request.options.caseSensitive !== 'boolean')
+      || opts.caseSensitive != null && typeof opts.caseSensitive !== 'boolean'
+      || opts.regex != null && typeof opts.regex !== 'boolean'
+      || opts.filePattern != null && (typeof opts.filePattern !== 'string' || opts.filePattern.length > 512)
+      || opts.contextLines != null && (!Number.isInteger(opts.contextLines) || opts.contextLines < 0 || opts.contextLines > 5))
       return reject('INVALID_SEARCH', '搜索请求需要有效的项目、查询身份和单行字面关键字');
+    let compiledRegex = null;
+    if (opts.regex === true) {
+      try {
+        compiledRegex = new RegExp(request.query, opts.caseSensitive ? 'g' : 'gi');
+      } catch (err) {
+        return reject('INVALID_REGEX', '无效的正则表达式: ' + errorText(err), { ok: false, matches: [] });
+      }
+    }
+    const fileMatcher = opts.filePattern ? compileFilePattern(opts.filePattern) : null;
     const jobKey = owner + '\0' + request.requestId;
     if (jobs.has(jobKey)) return reject('REQUEST_EXISTS', '该搜索请求正在运行');
-    const limit = request.options?.maxResults ?? POLICY.maxResults, deadlineMs = request.options?.deadlineMs ?? POLICY.deadlineMs;
+    const limit = opts.maxResults ?? POLICY.maxResults, deadlineMs = opts.deadlineMs ?? POLICY.deadlineMs;
     if (!Number.isInteger(limit) || limit < 1 || limit > POLICY.maxResults || !Number.isFinite(deadlineMs) || deadlineMs <= 0 || deadlineMs > POLICY.deadlineMs)
       return reject('INVALID_SEARCH', '搜索预算只能缩小，不能超过默认上限');
     if (replace) active.get(owner)?.controller.abort();
     if (jobs.size >= 8 || [...jobs.values()].filter(job => job.owner === owner).length >= 4) return reject('SEARCH_BUSY', '搜索正在取消或资源繁忙，请稍后重试');
-    const job = { ...identity, owner, root: path.resolve(request.root), options: { caseSensitive: !!request.options?.caseSensitive },
-      limit, deadlineMs, controller: new AbortController(), results: [], started: now(), onBatch, batchNo: 0,
-      stats: { candidates: 0, directories: 0, scanned: 0, bytes: 0, failed: 0, inFlight: 0, peakInFlight: 0,
-        skipped: { hidden: 0, links: 0, special: 0, large: 0, empty: 0, binary: 0 } } };
+    const job = {
+      ...identity,
+      owner,
+      root: path.resolve(request.root),
+      options: {
+        caseSensitive: !!opts.caseSensitive,
+        regex: opts.regex === true,
+        filePattern: opts.filePattern || '',
+        contextLines: opts.contextLines || 0,
+      },
+      regex: compiledRegex,
+      fileMatcher,
+      limit,
+      deadlineMs,
+      controller: new AbortController(),
+      results: [],
+      started: now(),
+      onBatch,
+      batchNo: 0,
+      stats: {
+        candidates: 0, directories: 0, scanned: 0, bytes: 0, failed: 0, inFlight: 0, peakInFlight: 0,
+        skipped: { hidden: 0, links: 0, special: 0, large: 0, empty: 0, binary: 0 },
+      },
+    };
     jobs.set(jobKey, job); if (replace) active.set(owner, job);
     job.done = run(job).finally(() => { jobs.delete(jobKey); if (active.get(owner) === job) active.delete(owner); });
     return job.done;
@@ -187,4 +326,4 @@ function createSearchService(config = {}) {
   function cancelOwner(owner) { for (const job of jobs.values()) if (job.owner === owner) job.controller.abort(); }
   return { start, cancel, cancelOwner, get metrics() { return { pending: jobs.size, inFlight: slots, peakInFlight: peakSlots, waiting: waiters.length }; } };
 }
-module.exports = { createSearchService, POLICY };
+module.exports = { createSearchService, POLICY, compileFilePattern };
