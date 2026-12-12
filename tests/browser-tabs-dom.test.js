@@ -843,15 +843,18 @@ async function test(name, run) { const f = fixture(); try { await run(f); passed
     assert.equal(w.BrowserPanel.tabs.length, 2);
     assert.equal(w.BrowserPanel.activeTabId, a, '点击顶部标签关闭按钮不切换当前激活标签');
 
-    // 4) 水平模式下点击 ☆ 打开/关闭左侧收藏抽屉
-    assert.equal(q('#browser-panel').dataset.favDrawer, 'false');
-    q('#bw-htabs-favs').click();
+    // 4) Edge 模式：顶部收藏夹栏 #bw-favbar 默认 always 显示，地址栏右侧 #bw-favs-btn 打开/关闭右侧推挤式收藏夹面板 #bw-favs-panel
+    assert.equal(q('#bw-htabs-favs'), null, '水平标签栏不再放重复的 #bw-htabs-favs');
+    assert.equal(w.BrowserPanel.getFavBarMode(), 'always');
+    assert(!q('#bw-favbar').classList.contains('hidden'), '默认始终显示顶部 Edge 收藏夹栏');
+    assert(q('#bw-favs-panel').classList.contains('hidden'), '右侧收藏夹面板默认收起');
+    q('#bw-favs-btn').click();
     await tick();
-    assert.equal(q('#browser-panel').dataset.favDrawer, 'true');
-    assert.equal(q('#bw-htabs-favs').getAttribute('aria-pressed'), 'true');
-    q('#bw-htabs-favs').click();
+    assert(!q('#bw-favs-panel').classList.contains('hidden'), '点击 #bw-favs-btn 展开右侧 Edge 收藏夹面板');
+    assert.equal(q('#bw-favs-btn').getAttribute('aria-pressed'), 'true');
+    q('#bw-favs-btn').click();
     await tick();
-    assert.equal(q('#browser-panel').dataset.favDrawer, 'false');
+    assert(q('#bw-favs-panel').classList.contains('hidden'), '再次点击收起右侧 Edge 收藏夹面板');
 
     // 5) 右键菜单也能切回垂直模式，且保留 4 组结构（3 条分隔线）
     q('#bw-htabs-list [data-tab-id="' + a + '"]').dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
@@ -888,12 +891,12 @@ async function test(name, run) { const f = fixture(); try { await run(f); passed
       again.close();
     }
 
-    // 6) 静态 CSS 契约：order: -1 置顶、互斥隐藏、仅系统全屏隐藏 #bw-htabs
+    // 6) 静态 CSS 契约：order: -1 置顶、互斥隐藏、仅系统全屏隐藏 #bw-htabs / #bw-favbar / #bw-favs-panel
     const css = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'styles.css'), 'utf8');
     assert(/#browser-panel\[data-tab-layout="horizontal"\]\s*#bw-htabs\s*\{[^}]*order:\s*-1/.test(css), '水平模式通过 order: -1 渲染在工具栏上方');
     assert(/#browser-panel\[data-tab-layout="horizontal"\]\s*#bw-tab-layout-btn\s*\{\s*display:\s*none;?\s*\}/.test(css), '水平模式隐藏工具栏内重复切换按钮');
-    assert(/#browser-panel\[data-tab-layout="horizontal"\]:not\(\[data-fav-drawer="true"\]\)\s*#bw-vtabs\s*\{\s*display:\s*none;?\s*\}/.test(css), '水平模式默认隐藏垂直标签栏');
-    assert(/body\.browser-fullscreen #bw-htabs/.test(css) && !/body\.browser-immersive #bw-htabs\s*\{\s*display:\s*none/.test(css), '系统全屏隐藏 #bw-htabs，页内全屏保留顶部标签栏');
+    assert(/#browser-panel\[data-tab-layout="horizontal"\]\s*#bw-vtabs\s*\{\s*display:\s*none;?\s*\}/.test(css), '水平模式统一隐藏左侧垂直标签栏');
+    assert(/body\.browser-fullscreen #bw-htabs/.test(css) && /#bw-favbar/.test(css) && !/body\.browser-immersive #bw-htabs\s*\{\s*display:\s*none/.test(css), '系统全屏隐藏 #bw-htabs 与 #bw-favbar，页内全屏保留');
   });
   console.log('浏览器标签交互 ' + passed + ' 通过 / 0 失败');
 })().catch(error => { console.error(error.stack); process.exitCode = 1; });

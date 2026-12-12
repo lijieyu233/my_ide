@@ -10,6 +10,8 @@ const BrowserPanel = (() => {
   const SEARCH = 'https://www.bing.com/search?q=';
 
   let panel, urlInput, favBtn, ddEl, viewEl, sbListEl;
+  let favBarEl, favBarItemsEl, favBarOverflowBtn;
+  let favsBtnEl, favsPanelEl, favsSearchEl, favsSearchClearEl, favsTreeEl;
   let visible = false;
   let hasPage = false;      // 是否已打开过页面（决定 show 恢复网页 or 空状态）
   let currentUrl = '';
@@ -93,6 +95,14 @@ const BrowserPanel = (() => {
     favs().forEach((f) => { if (f.folder) s.add(f.folder); });
     return [...s];
   }
+  function syncAllFavUi() {
+    if (!panel) return;
+    renderFavBar();
+    if (favsPanelOpen) renderFavsPanel();
+    renderSidebar();
+    if (favBtn) renderFavBtn();
+    renderEmpty();
+  }
   // 新建空文件夹（显式落盘：否则没收藏时不显示，"+"就是假功能）
   function addFolder(name) {
     name = String(name || '').trim().slice(0, 30);
@@ -101,6 +111,7 @@ const BrowserPanel = (() => {
     if (list.includes(name)) return false;
     list.push(name);
     saveJSON(FOLDER_KEY, list);
+    syncAllFavUi();
     return true;
   }
   // 调整文件夹顺序：targetName=null 表示移到末尾；after=true 放到目标之后
@@ -119,6 +130,7 @@ const BrowserPanel = (() => {
     next.splice(at, 0, srcName);
     if (next.length === list.length && next.every((v, i) => v === list[i])) return false;
     saveJSON(FOLDER_KEY, next);
+    syncAllFavUi();
     return true;
   }
   // 重命名文件夹（原地保留顺序，并同步更新组内收藏与折叠态）
@@ -136,6 +148,7 @@ const BrowserPanel = (() => {
       foldedFolders.delete(oldName);
       foldedFolders.add(nextName);
     }
+    syncAllFavUi();
     return true;
   }
   function addFav(url, title, folder) {
@@ -143,12 +156,16 @@ const BrowserPanel = (() => {
     const list = favs();
     if (list.some((f) => f.url === url)) return false;
     const dest = folder || '';
-    if (dest) addFolder(dest);
+    if (dest) {
+      const fl = folders();
+      if (!fl.includes(dest)) { fl.push(dest); saveJSON(FOLDER_KEY, fl); }
+    }
     list.unshift({ url, title: String(title || '').trim() || url, ts: Date.now(), folder: dest });
     saveJSON(FAV_KEY, list);
+    syncAllFavUi();
     return true;
   }
-  function removeFav(url) { saveJSON(FAV_KEY, favs().filter((f) => f.url !== url)); }
+  function removeFav(url) { saveJSON(FAV_KEY, favs().filter((f) => f.url !== url)); syncAllFavUi(); }
   // 移动收藏到指定文件夹（folder='' = 根目录）
   function moveFav(url, folder) {
     const list = favs();
@@ -156,6 +173,7 @@ const BrowserPanel = (() => {
     if (!f || f.folder === (folder || '')) return false;
     f.folder = folder || '';
     saveJSON(FAV_KEY, list);
+    syncAllFavUi();
     return true;
   }
   // 拖动落位（比 moveFav 多一个「插到谁之前」）：folder='' 为根目录；
@@ -181,6 +199,7 @@ const BrowserPanel = (() => {
     // 位置和文件夹都没变 → 不落盘、不提示（否则「拖回原地」也会报一句已移动）
     if (sameFolder && at === from) return false;
     saveJSON(FAV_KEY, list);
+    syncAllFavUi();
     return true;
   }
   // 删除文件夹：其中的收藏移回根目录，并从显式文件夹集合移除（空文件夹也能删）
@@ -190,6 +209,7 @@ const BrowserPanel = (() => {
     for (const f of list) if (f.folder === name) { f.folder = ''; n++; }
     saveJSON(FAV_KEY, list);
     saveJSON(FOLDER_KEY, loadJSON(FOLDER_KEY, []).filter((x) => x !== name));
+    syncAllFavUi();
     return n;
   }
   // 重命名收藏（只改显示标题，URL 不动；custom 标记防止页面标题回推覆盖）
@@ -202,6 +222,7 @@ const BrowserPanel = (() => {
     f.title = t;
     f.custom = true;
     saveJSON(FAV_KEY, list);
+    syncAllFavUi();
     return true;
   }
 
@@ -223,9 +244,13 @@ const BrowserPanel = (() => {
   // 浏览器标签是**全局**的，不随项目切换（2026-11-02 用户要求）。
   // 原来这里是 projectTabStores: Map<项目路径, store>，切项目换一套标签。
   const TAB_LAYOUT_KEY = 'myide-browser-tab-layout';
+  const FAVBAR_MODE_KEY = 'myide-browser-favbar';
+  const FAVBAR_MODES = ['always', 'newtab', 'never'];
   let tabStore, devTabStore, spaceTabStore, tabScope = 'dev', sidebarMode = 'groups', draggingTab = null;
   let vtabsExpanded = false, vtabsSyncRaf = 0;
-  let tabLayout = 'vertical', htabsFavDrawerOpen = false;
+  let tabLayout = 'vertical';
+  let favBarMode = 'always', favsPanelOpen = false, favsPanelFilter = '';
+  let favBarOverflowEntries = [];
   let aiTabEpoch = 0, aiTabSignature = '';
   const aiTabSnapshots = new Map();
   function tabSignature() {
@@ -595,7 +620,7 @@ const BrowserPanel = (() => {
     const isH = tabLayout === 'horizontal';
     if (panel) {
       panel.dataset.tabLayout = tabLayout;
-      panel.dataset.favDrawer = String(isH && htabsFavDrawerOpen);
+      delete panel.dataset.favDrawer;
     }
     const htabsEl = document.getElementById('bw-htabs');
     if (htabsEl) htabsEl.classList.toggle('hidden', !isH);
@@ -621,37 +646,18 @@ const BrowserPanel = (() => {
       vtabsBtn.setAttribute('aria-label', '切换为顶部水平标签页');
       vtabsBtn.setAttribute('aria-pressed', String(isH));
     }
-    const favsBtn = document.getElementById('bw-htabs-favs');
-    if (favsBtn) {
-      const open = isH && htabsFavDrawerOpen;
-      favsBtn.classList.toggle('active', open);
-      favsBtn.setAttribute('aria-pressed', String(open));
-    }
-  }
-  function setHorizontalFavDrawer(open, { sync = true } = {}) {
-    if (tabLayout !== 'horizontal') { htabsFavDrawerOpen = false; syncTabLayoutUi(); return; }
-    const next = !!open;
-    htabsFavDrawerOpen = next;
-    if (next) {
-      switchSidebar('favorites');
-      setVtabsExpanded(true, { sync: false });
-    }
-    syncTabLayoutUi();
-    if (sync && visible) {
-      scheduleVtabsBoundsSync();
-    }
   }
   function setTabLayout(nextLayout, { persist = true, sync = true } = {}) {
     const next = nextLayout === 'horizontal' ? 'horizontal' : 'vertical';
     const changed = tabLayout !== next;
     tabLayout = next;
-    if (next === 'vertical') htabsFavDrawerOpen = false;
     syncTabLayoutUi();
     if (persist) {
       try { localStorage.setItem(TAB_LAYOUT_KEY, next); } catch {}
     }
     renderTabs(true);
     if (next === 'vertical' && vtabsExpanded) { renderGroups(); renderSidebar(); }
+    updateFavBarOverflow();
     if (sync && (changed || visible)) {
       scheduleVtabsBoundsSync();
     }
@@ -663,10 +669,6 @@ const BrowserPanel = (() => {
     const next = !!expanded;
     const changed = vtabsExpanded !== next;
     vtabsExpanded = next;
-    if (!next && tabLayout === 'horizontal' && htabsFavDrawerOpen) {
-      htabsFavDrawerOpen = false;
-      syncTabLayoutUi();
-    }
     const vtabs = document.getElementById('bw-vtabs');
     const toggleBtn = document.getElementById('bw-vtabs-toggle');
     const rail = document.getElementById('bw-vtabs-rail');
@@ -993,6 +995,7 @@ const BrowserPanel = (() => {
     document.getElementById('browser-empty').classList.toggle('hidden', hasPage);
     document.getElementById('browser-error').classList.toggle('hidden', !runtime.err);
     viewEl.classList.toggle('hidden', !hasPage); renderFavBtn(); renderDefaultButton();
+    syncFavBarVisibility({ sync: false });
     document.getElementById('bw-back').disabled = !runtime.canBack; document.getElementById('bw-fwd').disabled = !runtime.canFwd;
     setProg(runtime.loading ? '35%' : '0');
     if (!hasPage) {
@@ -2409,6 +2412,7 @@ const BrowserPanel = (() => {
     urlInput.value = u;
     renderDefaultButton();
     renderFavBtn();
+    syncFavBarVisibility({ sync: false });
     if (!shouldMountNativeView()) {
       if (tabStore?.active.id) mountedTabs.delete(tabStore.active.id);
       if (visible && !editorCollapsed() && overlayOpen()) {
@@ -2483,6 +2487,9 @@ const BrowserPanel = (() => {
     panel.classList.remove('hidden');
     syncToolBtn();
     renderSidebar();
+    renderFavBar();
+    if (favsPanelOpen) renderFavsPanel();
+    syncFavBarVisibility({ sync: false });
     if (tabStore) {
       renderTabs(true); renderGroups(); storageStatus(); syncVtabsScrollHint(); presentTab(); startHeal(); closeDd();
       if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => syncBounds());
@@ -3343,6 +3350,612 @@ const BrowserPanel = (() => {
     placeMenu(menu, x, y);
   }
 
+  // ---------- Microsoft Edge 模式：顶部收藏夹栏（#bw-favbar）与右侧推挤式收藏夹面板（#bw-favs-panel）----------
+  function shouldShowFavBar() {
+    if (favBarMode === 'never') return false;
+    if (favBarMode === 'newtab') return !hasPage;
+    return true;
+  }
+  function updateFavBarOverflow() {
+    if (!favBarEl || !favBarItemsEl || !favBarOverflowBtn) return;
+    const nodes = [...favBarItemsEl.children].filter((el) => el.classList.contains('bw-favbar-item') || el.classList.contains('bw-favbar-folder'));
+    for (const el of nodes) el.classList.remove('is-overflow-hidden');
+    favBarOverflowEntries = [];
+    favBarOverflowBtn.classList.add('hidden');
+    if (!nodes.length || favBarEl.classList.contains('hidden')) return;
+    const barWidth = favBarEl.clientWidth || 0;
+    if (barWidth <= 0) return; // jsdom 或隐藏态无排版宽度，不做裁剪
+    const style = typeof getComputedStyle === 'function' ? getComputedStyle(favBarEl) : null;
+    const padX = style ? (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0) : 16;
+    const maxW = Math.max(0, barWidth - padX);
+    const gap = 2;
+    let totalW = 0;
+    const widths = nodes.map((el) => Math.ceil(el.getBoundingClientRect?.().width || el.offsetWidth || 0));
+    for (let i = 0; i < widths.length; i++) totalW += widths[i] + (i > 0 ? gap : 0);
+    if (totalW <= maxW) return;
+    const budget = Math.max(0, maxW - 30); // 预留右侧 » 按钮宽度
+    let used = 0;
+    let overflowing = false;
+    for (let i = 0; i < nodes.length; i++) {
+      const w = widths[i] + (i > 0 ? gap : 0);
+      if (!overflowing && used + w <= budget) {
+        used += w;
+      } else {
+        overflowing = true;
+        nodes[i].classList.add('is-overflow-hidden');
+        const el = nodes[i];
+        if (el.dataset.favFolder) {
+          favBarOverflowEntries.push({ kind: 'folder', folder: el.dataset.favFolder });
+        } else if (el.dataset.favUrl) {
+          favBarOverflowEntries.push({ kind: 'fav', url: el.dataset.favUrl, title: el.dataset.favTitle || el.dataset.favUrl });
+        }
+      }
+    }
+    favBarOverflowBtn.classList.toggle('hidden', !favBarOverflowEntries.length);
+  }
+  function syncFavBarVisibility({ sync = true } = {}) {
+    const showBar = shouldShowFavBar();
+    const wasHidden = favBarEl ? favBarEl.classList.contains('hidden') : true;
+    if (favBarEl) favBarEl.classList.toggle('hidden', !showBar);
+    if (panel) panel.dataset.favbarMode = favBarMode;
+    if (showBar) {
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(updateFavBarOverflow);
+      else updateFavBarOverflow();
+    }
+    if (sync && visible && wasHidden === showBar) {
+      syncBounds();
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => syncBounds());
+    }
+  }
+  function setFavBarMode(mode, { persist = true, sync = true } = {}) {
+    const next = FAVBAR_MODES.includes(mode) ? mode : 'always';
+    favBarMode = next;
+    if (persist) {
+      try { localStorage.setItem(FAVBAR_MODE_KEY, next); } catch {}
+    }
+    renderFavBar();
+    syncFavBarVisibility({ sync });
+    return favBarMode;
+  }
+  function getFavBarMode() { return favBarMode; }
+  function toggleFavBar() {
+    return setFavBarMode(favBarMode === 'always' ? 'never' : 'always');
+  }
+
+  function openFavItemMenu(f, x, y) {
+    const m = document.getElementById('ctx-menu');
+    window.App?.resetCtxMenu?.('bw-fav-ctx');
+    if (!window.App?.resetCtxMenu) m.className = 'bw-fav-ctx';
+    m.innerHTML = '';
+    const mk = (icon, label, fn, danger) => {
+      const d = document.createElement('div');
+      d.className = 'ctx-item bw-fav-opt' + (danger ? ' danger' : '');
+      d.innerHTML = '<span class="bw-fav-opt-ic" aria-hidden="true">' + icon + '</span><span class="bw-fav-opt-nm"></span>';
+      d.querySelector('.bw-fav-opt-nm').textContent = label;
+      d.onclick = () => { m.classList.add('hidden'); fn(); };
+      m.appendChild(d);
+    };
+    mk(IC_OPEN, '在新标签页打开', () => newTab(f.url, f.title));
+    mk(IC_CURR_TAB, '在当前标签打开', () => go(f.url));
+    const sep1 = document.createElement('div');
+    sep1.className = 'ctx-sep';
+    m.appendChild(sep1);
+    mk(IC_EDIT, '编辑名称', async () => {
+      const name = await Modal.prompt('重命名收藏', '名称', f.title || f.url);
+      if (!name || !name.trim()) return;
+      if (!renameFav(f.url, name)) { MI.toast('名称未变化', 'err'); return; }
+    });
+    mk(IC_MOVE, '移动到文件夹…', () => openFavPosMenu(f.url, x, y, true, f.title));
+    const sep2 = document.createElement('div');
+    sep2.className = 'ctx-sep';
+    m.appendChild(sep2);
+    mk(IC_TRASH, '从收藏夹移除', () => {
+      removeFav(f.url);
+    }, true);
+    placeMenu(m, x, y);
+  }
+
+  function openFavFolderMenu(name, folderIdx, allFolders, x, y) {
+    const m = document.getElementById('ctx-menu');
+    window.App?.resetCtxMenu?.('bw-fav-ctx');
+    if (!window.App?.resetCtxMenu) m.className = 'bw-fav-ctx';
+    m.innerHTML = '';
+    const addCtx = (icon, label, fn, opts = {}) => {
+      const d = document.createElement('div');
+      d.className = 'ctx-item bw-fav-opt' + (opts.danger ? ' danger' : '');
+      if (opts.title) d.title = opts.title;
+      d.innerHTML = '<span class="bw-fav-opt-ic" aria-hidden="true">' + icon + '</span><span class="bw-fav-opt-nm"></span>';
+      d.querySelector('.bw-fav-opt-nm').textContent = label;
+      d.onclick = () => { m.classList.add('hidden'); fn(); };
+      m.appendChild(d);
+    };
+    addCtx(IC_EDIT, '重命名文件夹', async () => {
+      const next = await Modal.prompt('重命名收藏文件夹', '文件夹名称', name);
+      if (!next || !next.trim()) return;
+      if (!renameFolder(name, next)) { MI.toast('文件夹名称未变化或已存在', 'err'); return; }
+    });
+    if (folderIdx > 0) {
+      addCtx(IC_CARET_DOWN.replace('<svg', '<svg style="transform:rotate(180deg)"'), '上移文件夹', () => {
+        moveFolder(name, allFolders[folderIdx - 1], false);
+      });
+    }
+    if (folderIdx >= 0 && folderIdx < allFolders.length - 1) {
+      addCtx(IC_CARET_DOWN, '下移文件夹', () => {
+        moveFolder(name, allFolders[folderIdx + 1], true);
+      });
+    }
+    const sep = document.createElement('div');
+    sep.className = 'ctx-sep';
+    m.appendChild(sep);
+    addCtx(IC_TRASH, '删除文件夹「' + name + '」', () => {
+      foldedFolders.delete(name);
+      removeFolder(name);
+    }, { danger: true, title: '文件夹内收藏移回根目录（收藏本身不删除）' });
+    placeMenu(m, x, y);
+  }
+
+  function openFavBarFolderMenu(folderName, anchorX, anchorY) {
+    const m = document.getElementById('ctx-menu');
+    window.App?.resetCtxMenu?.('bw-fav-menu bw-favbar-menu');
+    if (!window.App?.resetCtxMenu) m.className = 'bw-fav-menu bw-favbar-menu';
+    m.innerHTML = '';
+    const items = favs().filter((f) => f.folder === folderName);
+    const head = document.createElement('div');
+    head.className = 'bw-fav-mhead';
+    const title = document.createElement('div');
+    title.className = 'bw-fav-mtitle';
+    title.textContent = folderName;
+    head.appendChild(title);
+    m.appendChild(head);
+    const listWrap = document.createElement('div');
+    listWrap.className = 'bw-fav-mlist';
+    if (!items.length) {
+      const empty = document.createElement('div');
+      empty.className = 'bw-favbar-menu-empty';
+      empty.textContent = '空文件夹';
+      listWrap.appendChild(empty);
+    } else {
+      for (const f of items) {
+        const row = document.createElement('div');
+        row.className = 'ctx-item bw-fav-opt';
+        row.title = (f.title || f.url) + '\n' + f.url;
+        const ico = makeSiteIcon(f.url, f.title || f.url, 'bw-favbar-ico');
+        const nm = document.createElement('span');
+        nm.className = 'bw-fav-opt-nm';
+        nm.textContent = f.title || f.url;
+        row.append(ico, nm);
+        row.onclick = (ev) => {
+          m.classList.add('hidden');
+          if (ev.ctrlKey || ev.metaKey) newTab(f.url, f.title);
+          else go(f.url);
+        };
+        row.onauxclick = (ev) => {
+          if (ev.button === 1) {
+            ev.preventDefault();
+            m.classList.add('hidden');
+            newTab(f.url, f.title);
+          }
+        };
+        row.oncontextmenu = (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          openFavItemMenu(f, ev.clientX, ev.clientY);
+        };
+        listWrap.appendChild(row);
+      }
+    }
+    m.appendChild(listWrap);
+    placeMenu(m, anchorX, anchorY);
+  }
+
+  function openFavBarOverflowMenu(anchorEl) {
+    if (!favBarOverflowEntries.length) return;
+    const m = document.getElementById('ctx-menu');
+    window.App?.resetCtxMenu?.('bw-fav-menu bw-favbar-menu');
+    if (!window.App?.resetCtxMenu) m.className = 'bw-fav-menu bw-favbar-menu';
+    m.innerHTML = '';
+    const listWrap = document.createElement('div');
+    listWrap.className = 'bw-fav-mlist';
+    const allFavs = favs();
+    for (const entry of favBarOverflowEntries) {
+      if (entry.kind === 'folder') {
+        const row = document.createElement('div');
+        row.className = 'ctx-item bw-fav-opt';
+        row.innerHTML = '<span class="bw-fav-opt-ic" aria-hidden="true">' + IC_FOLDER_CLOSED + '</span><span class="bw-fav-opt-nm"></span><span class="bw-fav-opt-cnt">›</span>';
+        row.querySelector('.bw-fav-opt-nm').textContent = entry.folder;
+        row.onclick = (ev) => {
+          ev.stopPropagation();
+          const r = row.getBoundingClientRect();
+          openFavBarFolderMenu(entry.folder, r.left, r.bottom + 2);
+        };
+        listWrap.appendChild(row);
+      } else {
+        const f = allFavs.find((x) => x.url === entry.url) || { url: entry.url, title: entry.title };
+        const row = document.createElement('div');
+        row.className = 'ctx-item bw-fav-opt';
+        row.title = (f.title || f.url) + '\n' + f.url;
+        const ico = makeSiteIcon(f.url, f.title || f.url, 'bw-favbar-ico');
+        const nm = document.createElement('span');
+        nm.className = 'bw-fav-opt-nm';
+        nm.textContent = f.title || f.url;
+        row.append(ico, nm);
+        row.onclick = (ev) => {
+          m.classList.add('hidden');
+          if (ev.ctrlKey || ev.metaKey) newTab(f.url, f.title);
+          else go(f.url);
+        };
+        row.onauxclick = (ev) => {
+          if (ev.button === 1) {
+            ev.preventDefault();
+            m.classList.add('hidden');
+            newTab(f.url, f.title);
+          }
+        };
+        listWrap.appendChild(row);
+      }
+    }
+    m.appendChild(listWrap);
+    const r = anchorEl.getBoundingClientRect();
+    placeMenu(m, r.right - 220, r.bottom + 4);
+  }
+
+  function openFavBarModeMenu(anchorEl) {
+    const m = document.getElementById('ctx-menu');
+    window.App?.resetCtxMenu?.('bw-fav-menu bw-favbar-mode-menu');
+    if (!window.App?.resetCtxMenu) m.className = 'bw-fav-menu bw-favbar-mode-menu';
+    m.innerHTML = '';
+    const head = document.createElement('div');
+    head.className = 'bw-fav-mhead';
+    head.innerHTML = '<div class="bw-fav-mtitle">显示收藏夹栏</div><div class="bw-fav-msub">快捷键 Ctrl+Shift+B 快速切换</div>';
+    m.appendChild(head);
+    const listWrap = document.createElement('div');
+    listWrap.className = 'bw-fav-mlist';
+    const options = [
+      { id: 'always', label: '始终显示' },
+      { id: 'newtab', label: '仅在新标签页显示' },
+      { id: 'never', label: '从不显示' },
+    ];
+    for (const opt of options) {
+      const isCur = favBarMode === opt.id;
+      const d = document.createElement('div');
+      d.className = 'ctx-item bw-fav-opt' + (isCur ? ' is-current' : '');
+      d.dataset.favbarMode = opt.id;
+      d.innerHTML = '<span class="bw-fav-opt-nm"></span>' + (isCur ? '<span class="bw-fav-opt-chk" aria-hidden="true">' + IC_CHECK + '</span>' : '');
+      d.querySelector('.bw-fav-opt-nm').textContent = opt.label;
+      d.onclick = () => {
+        m.classList.add('hidden');
+        setFavBarMode(opt.id);
+      };
+      listWrap.appendChild(d);
+    }
+    m.appendChild(listWrap);
+    const r = anchorEl.getBoundingClientRect();
+    placeMenu(m, r.right - 210, r.bottom + 4);
+  }
+
+  function renderFavBar() {
+    if (!favBarItemsEl) return;
+    ensureDefaultFavs();
+    const list = favs();
+    const rootItems = list.filter((f) => !f.folder);
+    const allFolders = folders();
+    favBarItemsEl.replaceChildren();
+    if (!rootItems.length && !allFolders.length) {
+      const empty = document.createElement('span');
+      empty.className = 'bw-favbar-empty';
+      empty.textContent = '点击地址栏 ☆ 添加收藏，书签会显示在这里';
+      favBarItemsEl.appendChild(empty);
+      favBarOverflowEntries = [];
+      if (favBarOverflowBtn) favBarOverflowBtn.classList.add('hidden');
+      return;
+    }
+    for (const f of rootItems) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'bw-favbar-item';
+      btn.dataset.favUrl = f.url;
+      btn.dataset.favTitle = f.title || f.url;
+      btn.title = (f.title || f.url) + '\n' + f.url;
+      const ico = makeSiteIcon(f.url, f.title || f.url, 'bw-favbar-ico');
+      const label = document.createElement('span');
+      label.className = 'bw-favbar-label';
+      label.textContent = f.title || f.url;
+      btn.append(ico, label);
+      btn.onclick = (ev) => {
+        if (ev.ctrlKey || ev.metaKey) newTab(f.url, f.title);
+        else go(f.url);
+      };
+      btn.onauxclick = (ev) => {
+        if (ev.button === 1) { ev.preventDefault(); newTab(f.url, f.title); }
+      };
+      btn.oncontextmenu = (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openFavItemMenu(f, ev.clientX, ev.clientY);
+      };
+      favBarItemsEl.appendChild(btn);
+    }
+    allFolders.forEach((name, folderIdx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'bw-favbar-folder';
+      btn.dataset.favFolder = name;
+      btn.title = '文件夹：' + name;
+      const ico = document.createElement('span');
+      ico.className = 'bw-favbar-folder-ic';
+      ico.setAttribute('aria-hidden', 'true');
+      ico.innerHTML = IC_FOLDER_CLOSED;
+      const label = document.createElement('span');
+      label.className = 'bw-favbar-label';
+      label.textContent = name;
+      btn.append(ico, label);
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        const r = btn.getBoundingClientRect();
+        openFavBarFolderMenu(name, r.left, r.bottom + 4);
+      };
+      btn.oncontextmenu = (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openFavFolderMenu(name, folderIdx, allFolders, ev.clientX, ev.clientY);
+      };
+      favBarItemsEl.appendChild(btn);
+    });
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(updateFavBarOverflow);
+    else updateFavBarOverflow();
+  }
+
+  function setFavsPanelOpen(open, { sync = true } = {}) {
+    const next = !!open;
+    const changed = favsPanelOpen !== next;
+    favsPanelOpen = next;
+    if (favsPanelEl) favsPanelEl.classList.toggle('hidden', !next);
+    if (panel) panel.dataset.favsPanel = String(next);
+    if (favsBtnEl) {
+      favsBtnEl.classList.toggle('active', next);
+      favsBtnEl.setAttribute('aria-pressed', String(next));
+    }
+    if (next) renderFavsPanel();
+    if (sync && visible && changed) {
+      syncBounds();
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => { syncBounds(); updateFavBarOverflow(); });
+      }
+    }
+    return favsPanelOpen;
+  }
+  function toggleFavsPanel() {
+    return setFavsPanelOpen(!favsPanelOpen);
+  }
+
+  function renderFavsPanel() {
+    if (!favsTreeEl) return;
+    ensureDefaultFavs();
+    const list = favs();
+    const allFolders = folders();
+    favsTreeEl.replaceChildren();
+    if (favsSearchClearEl) favsSearchClearEl.classList.toggle('hidden', !favsPanelFilter);
+    if (!list.length && !allFolders.length) {
+      const empty = document.createElement('div');
+      empty.className = 'bw-sb-none sb-empty';
+      empty.innerHTML = '<svg class="ic sb-empty-ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.3l1.7 3.5 3.9.6-2.8 2.7.7 3.8L8 11.1l-3.5 1.8.7-3.8-2.8-2.7 3.9-.6z"/></svg><div class="sb-empty-title">暂无收藏</div><div class="sb-empty-sub">点击右上角 ☆+ 或地址栏星标添加网页</div>';
+      favsTreeEl.appendChild(empty);
+      return;
+    }
+    const qText = favsPanelFilter.trim().toLowerCase();
+    const matchFav = (f) => {
+      if (!qText) return true;
+      return ((f.title || '') + ' ' + (f.url || '') + ' ' + (f.folder || '')).toLowerCase().includes(qText);
+    };
+    const clearPanelDropMarks = () => {
+      favsTreeEl.querySelectorAll('.drop-before, .drop-after, .drop-target')
+        .forEach((el) => el.classList.remove('drop-before', 'drop-after', 'drop-target'));
+    };
+    const nextInFolder = (arr, f) => {
+      for (let k = arr.indexOf(f) + 1; k < arr.length; k++) {
+        if ((arr[k].folder || '') === (f.folder || '')) return arr[k].url;
+      }
+      return null;
+    };
+    const mkItem = (f) => {
+      const it = document.createElement('div');
+      it.className = 'bw-sb-item bw-favs-item';
+      it.dataset.favUrl = f.url;
+      const ico = makeSiteIcon(f.url, f.title || f.url, 'bw-favs-ico');
+      const info = document.createElement('div');
+      info.className = 'bw-sb-info';
+      const nm = document.createElement('span');
+      nm.className = 'bw-sb-nm';
+      nm.textContent = f.title || f.url;
+      const tip = (f.title || f.url) + '\n' + f.url;
+      nm.title = tip;
+      it.title = tip;
+      info.append(nm);
+      const more = document.createElement('button');
+      more.type = 'button';
+      more.className = 'bw-sb-more';
+      more.title = '更多操作';
+      more.setAttribute('aria-label', '更多操作');
+      more.innerHTML = IC_MORE;
+      more.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const r = more.getBoundingClientRect();
+        openFavItemMenu(f, r.left - 140, r.bottom + 2);
+      };
+      it.append(ico, info, more);
+      it.onclick = (ev) => {
+        if (ev.ctrlKey || ev.metaKey) newTab(f.url, f.title);
+        else go(f.url);
+      };
+      it.onauxclick = (e) => { if (e.button === 1) { e.preventDefault(); newTab(f.url, f.title); } };
+      it.oncontextmenu = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openFavItemMenu(f, e.clientX, e.clientY);
+      };
+      it.draggable = true;
+      it.addEventListener('dragstart', (e) => {
+        dragFavUrl = f.url;
+        try { e.dataTransfer?.setData('text/plain', f.url); if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'; } catch {}
+        it.classList.add('dragging-src');
+      });
+      it.addEventListener('dragend', () => {
+        dragFavUrl = null;
+        it.classList.remove('dragging-src');
+        clearPanelDropMarks();
+      });
+      it.addEventListener('dragover', (e) => {
+        if (!dragFavUrl || dragFavUrl === f.url) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+        const r = it.getBoundingClientRect();
+        const after = !!r.height && e.clientY - r.top > r.height / 2;
+        clearPanelDropMarks();
+        it.classList.add(after ? 'drop-after' : 'drop-before');
+      });
+      it.addEventListener('dragleave', () => it.classList.remove('drop-before', 'drop-after'));
+      it.addEventListener('drop', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const src = dragFavUrl;
+        dragFavUrl = null;
+        const r = it.getBoundingClientRect();
+        const after = !!r.height && e.clientY - r.top > r.height / 2;
+        clearPanelDropMarks();
+        if (!src || src === f.url) return;
+        moveFavTo(src, f.folder || '', after ? nextInFolder(list, f) : f.url);
+      });
+      return it;
+    };
+
+    const rootItems = list.filter((f) => !f.folder && matchFav(f));
+    rootItems.forEach((f) => favsTreeEl.appendChild(mkItem(f)));
+    let matchedCount = rootItems.length;
+
+    allFolders.forEach((name, folderIdx) => {
+      const items = list.filter((f) => f.folder === name && matchFav(f));
+      if (qText && !items.length && !name.toLowerCase().includes(qText)) return;
+      matchedCount += items.length;
+      const g = document.createElement('div');
+      g.className = 'bw-sb-group';
+      g.dataset.folder = name;
+      const gTitle = document.createElement('div');
+      gTitle.className = 'bw-sb-gtitle';
+      gTitle.draggable = !qText;
+      const gCaret = document.createElement('span');
+      gCaret.className = 'bw-sb-gcaret';
+      gCaret.innerHTML = IC_CARET_DOWN;
+      const gIcon = document.createElement('span');
+      gIcon.className = 'bw-sb-gicon';
+      const gName = document.createElement('span');
+      gName.className = 'bw-sb-gname';
+      gName.textContent = name;
+      gName.title = name;
+      const gCnt = document.createElement('span');
+      gCnt.className = 'bw-sb-gcnt';
+      gCnt.textContent = String(items.length);
+      gTitle.append(gCaret, gIcon, gName, gCnt);
+      const gBody = document.createElement('div');
+      gBody.className = 'bw-sb-gbody';
+      const isFolded = () => !qText && foldedFolders.has(name);
+      const paintTitle = () => {
+        const folded = isFolded();
+        gIcon.innerHTML = folded ? IC_FOLDER_CLOSED : IC_FOLDER_OPEN;
+        gTitle.classList.toggle('folded', folded);
+        gTitle.classList.toggle('empty', !items.length);
+      };
+      paintTitle();
+      if (isFolded()) gBody.style.display = 'none';
+      items.forEach((f) => gBody.appendChild(mkItem(f)));
+      gTitle.onclick = () => {
+        const fold = gBody.style.display !== 'none';
+        if (fold) foldedFolders.add(name); else foldedFolders.delete(name);
+        gBody.style.display = fold ? 'none' : '';
+        paintTitle();
+      };
+      gTitle.oncontextmenu = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openFavFolderMenu(name, folderIdx, allFolders, e.clientX, e.clientY);
+      };
+      const bindFolderDrop = (el, isBody) => {
+        el.addEventListener('dragover', (e) => {
+          if (dragFolderName) {
+            if (dragFolderName === name) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const r = gTitle.getBoundingClientRect();
+            const after = isBody || (!!r.height && e.clientY - r.top > r.height / 2);
+            clearPanelDropMarks();
+            g.classList.add(after ? 'drop-after' : 'drop-before');
+            return;
+          }
+          if (!dragFavUrl) return;
+          e.preventDefault();
+          e.stopPropagation();
+          clearPanelDropMarks();
+          gTitle.classList.add('drop-target');
+        });
+        el.addEventListener('dragleave', (e) => {
+          if (el.contains(e.relatedTarget)) return;
+          gTitle.classList.remove('drop-target');
+          g.classList.remove('drop-before', 'drop-after');
+        });
+        el.addEventListener('drop', (e) => {
+          if (dragFolderName) {
+            e.preventDefault();
+            e.stopPropagation();
+            const srcFolder = dragFolderName;
+            dragFolderName = null;
+            const r = gTitle.getBoundingClientRect();
+            const after = isBody || (!!r.height && e.clientY - r.top > r.height / 2);
+            clearPanelDropMarks();
+            if (srcFolder && srcFolder !== name) moveFolder(srcFolder, name, after);
+            return;
+          }
+          if (!dragFavUrl) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const src = dragFavUrl;
+          dragFavUrl = null;
+          clearPanelDropMarks();
+          foldedFolders.delete(name);
+          moveFavTo(src, name, null);
+        });
+      };
+      gTitle.addEventListener('dragstart', (e) => {
+        if (qText) { e.preventDefault(); return; }
+        dragFolderName = name;
+        dragFavUrl = null;
+        try { e.dataTransfer?.setData('application/x-myide-fav-folder', name); } catch {}
+        g.classList.add('dragging-src');
+      });
+      gTitle.addEventListener('dragend', () => {
+        dragFolderName = null;
+        g.classList.remove('dragging-src');
+        clearPanelDropMarks();
+      });
+      bindFolderDrop(gTitle, false);
+      bindFolderDrop(gBody, true);
+      g.append(gTitle, gBody);
+      favsTreeEl.appendChild(g);
+    });
+
+    if (qText && !matchedCount && !favsTreeEl.children.length) {
+      const empty = document.createElement('div');
+      empty.className = 'bw-sb-none bw-sb-nomatch';
+      empty.innerHTML = '<div>未找到匹配的收藏</div><button type="button" class="bw-sb-reset-filter">清空搜索</button>';
+      empty.querySelector('.bw-sb-reset-filter').onclick = () => {
+        favsPanelFilter = '';
+        if (favsSearchEl) favsSearchEl.value = '';
+        renderFavsPanel();
+      };
+      favsTreeEl.appendChild(empty);
+    }
+  }
+
   // ---------- 初始化 ----------
   function init() {
     panel = document.getElementById('browser-panel');
@@ -3351,6 +3964,14 @@ const BrowserPanel = (() => {
     ddEl = document.getElementById('bw-dd');
     viewEl = document.getElementById('browser-view');
     sbListEl = document.getElementById('bw-sb-list'); // 垂直标签栏抽屉里的收藏列表
+    favBarEl = document.getElementById('bw-favbar');
+    favBarItemsEl = document.getElementById('bw-favbar-items');
+    favBarOverflowBtn = document.getElementById('bw-favbar-overflow');
+    favsBtnEl = document.getElementById('bw-favs-btn');
+    favsPanelEl = document.getElementById('bw-favs-panel');
+    favsSearchEl = document.getElementById('bw-favs-search');
+    favsSearchClearEl = document.getElementById('bw-favs-search-clear');
+    favsTreeEl = document.getElementById('bw-favs-tree');
     // 网页深色：按钮三态循环 + 启动时把上次的选择推给主进程（nativeTheme）
     darkBtnEl = document.getElementById('bw-dark');
     if (darkBtnEl) darkBtnEl.onclick = (e) => { e.stopPropagation(); cycleDarkMode(); };
@@ -3373,9 +3994,16 @@ const BrowserPanel = (() => {
       const raw = localStorage.getItem(TAB_LAYOUT_KEY);
       if (raw === 'horizontal' || raw === 'vertical') savedTabLayout = raw;
     } catch {}
+    let savedFavBarMode = 'always';
+    try {
+      const rawFavBar = localStorage.getItem(FAVBAR_MODE_KEY);
+      if (FAVBAR_MODES.includes(rawFavBar)) savedFavBarMode = rawFavBar;
+    } catch {}
     setVtabsExpanded(false, { sync: false });
     switchSidebar('groups'); storageStatus();
     setTabLayout(savedTabLayout, { persist: false, sync: false });
+    setFavBarMode(savedFavBarMode, { persist: false, sync: false });
+    setFavsPanelOpen(false, { sync: false });
     const vtabsEl = document.getElementById('bw-vtabs');
     const toggleVtabsBtn = document.getElementById('bw-vtabs-toggle');
     if (toggleVtabsBtn) toggleVtabsBtn.onclick = () => setVtabsExpanded(!vtabsExpanded);
@@ -3389,8 +4017,79 @@ const BrowserPanel = (() => {
     if (vtabsLayoutBtn) vtabsLayoutBtn.onclick = toggleTabLayout;
     const htabsNewBtn = document.getElementById('bw-htabs-new');
     if (htabsNewBtn) htabsNewBtn.onclick = () => newTab();
-    const htabsFavsBtn = document.getElementById('bw-htabs-favs');
-    if (htabsFavsBtn) htabsFavsBtn.onclick = () => setHorizontalFavDrawer(!htabsFavDrawerOpen);
+    if (favBarOverflowBtn) {
+      favBarOverflowBtn.onclick = (e) => { e.stopPropagation(); openFavBarOverflowMenu(favBarOverflowBtn); };
+    }
+    if (favsBtnEl) favsBtnEl.onclick = () => toggleFavsPanel();
+    const favsCloseBtn = document.getElementById('bw-favs-close');
+    if (favsCloseBtn) favsCloseBtn.onclick = () => setFavsPanelOpen(false);
+    const favsAddCurBtn = document.getElementById('bw-favs-add-cur');
+    if (favsAddCurBtn) {
+      favsAddCurBtn.onclick = (e) => {
+        e.stopPropagation();
+        if (!currentUrl) { MI.toast('请先打开网页再添加到收藏夹', 'err'); return; }
+        if (isFav(currentUrl)) {
+          MI.toast('当前网页已在收藏夹中', 'info');
+          return;
+        }
+        addFav(currentUrl, currentTitle || currentUrl, '');
+      };
+    }
+    const favsNewFolderBtn = document.getElementById('bw-favs-new-folder');
+    if (favsNewFolderBtn) {
+      favsNewFolderBtn.onclick = async () => {
+        const name = await Modal.prompt('新建收藏文件夹', '文件夹名称', '');
+        if (!name || !name.trim()) return;
+        const v = name.trim().slice(0, 30);
+        if (!addFolder(v)) { MI.toast('文件夹「' + v + '」已存在', 'err'); return; }
+      };
+    }
+    const favsBarMenuBtn = document.getElementById('bw-favs-bar-menu');
+    if (favsBarMenuBtn) {
+      favsBarMenuBtn.onclick = (e) => { e.stopPropagation(); openFavBarModeMenu(favsBarMenuBtn); };
+    }
+    if (favsSearchEl) {
+      favsSearchEl.addEventListener('input', () => {
+        favsPanelFilter = favsSearchEl.value;
+        renderFavsPanel();
+      });
+      favsSearchEl.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape' && favsPanelFilter) {
+          ev.stopPropagation();
+          favsPanelFilter = '';
+          favsSearchEl.value = '';
+          renderFavsPanel();
+        }
+      });
+    }
+    if (favsSearchClearEl) {
+      favsSearchClearEl.onclick = () => {
+        favsPanelFilter = '';
+        if (favsSearchEl) { favsSearchEl.value = ''; favsSearchEl.focus(); }
+        renderFavsPanel();
+      };
+    }
+    if (favsTreeEl) {
+      favsTreeEl.addEventListener('dragover', (e) => {
+        if (!dragFavUrl && !dragFolderName) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      });
+      favsTreeEl.addEventListener('drop', (e) => {
+        if (dragFolderName) {
+          const srcFolder = dragFolderName;
+          dragFolderName = null;
+          e.preventDefault();
+          moveFolder(srcFolder, null, true);
+          return;
+        }
+        if (!dragFavUrl) return;
+        const src = dragFavUrl;
+        dragFavUrl = null;
+        e.preventDefault();
+        moveFavTo(src, '', null);
+      });
+    }
     const htabsListEl = document.getElementById('bw-htabs-list');
     if (htabsListEl) {
       htabsListEl.oncontextmenu = event => { if (event.target.closest('.bw-htab, .bw-htab-group')) return; event.preventDefault(); event.stopPropagation(); openTabMenu(tabStore.active.id, event.clientX, event.clientY); };
@@ -3533,14 +4232,18 @@ const BrowserPanel = (() => {
     urlInput.addEventListener('input', () => renderDd(urlInput.value));
     urlInput.addEventListener('blur', () => setTimeout(closeDd, 150));
 
-    // 占位区或消息区尺寸变化时同步原生视图。
+    // 占位区、收藏夹栏或消息区尺寸变化时同步原生视图与溢出折叠。
     if (typeof ResizeObserver === 'function') {
       const boundsObserver = new ResizeObserver(syncBounds);
       boundsObserver.observe(viewEl);
       const messageOverlay = document.getElementById('message-overlay');
       if (messageOverlay) boundsObserver.observe(messageOverlay);
+      if (favBarEl) {
+        const favBarObserver = new ResizeObserver(() => updateFavBarOverflow());
+        favBarObserver.observe(favBarEl);
+      }
     }
-    window.addEventListener('resize', () => syncBounds());
+    window.addEventListener('resize', () => { syncBounds(); updateFavBarOverflow(); });
     // 浮层（Modal / ctx-menu / 菜单 / 弹框 / 拖拽遮罩 / 自动隐藏边栏）显隐 → 摘掉或挂回 WebContentsView
     const getBodyOverlayFlags = () => {
       if (typeof document === 'undefined' || !document?.body) return '';
@@ -3611,6 +4314,16 @@ const BrowserPanel = (() => {
         toggleTabLayout();
         return;
       }
+      if (event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey && event.key.toLowerCase() === 'b') {
+        event.preventDefault(); event.stopImmediatePropagation();
+        toggleFavBar();
+        return;
+      }
+      if (event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey && event.key.toLowerCase() === 'o') {
+        event.preventDefault(); event.stopImmediatePropagation();
+        toggleFavsPanel();
+        return;
+      }
       if(event.ctrlKey&&!event.altKey&&['t','w','tab'].includes(event.key.toLowerCase())) {
         event.preventDefault(); event.stopImmediatePropagation();
         const key=event.key.toLowerCase(); if(key==='t'){if(event.shiftKey)reopenTab();else newTab();}else if(key==='w')closeTabs([tabStore.active.id]);else cycleTab(event.shiftKey?-1:1);return;
@@ -3648,6 +4361,8 @@ const BrowserPanel = (() => {
         else if (cmd === 'reload') reload();
         else if (cmd === 'focus-url') { urlInput.focus(); urlInput.select(); }
         else if (cmd === 'toggle-tab-layout') toggleTabLayout();
+        else if (cmd === 'toggle-favbar') toggleFavBar();
+        else if (cmd === 'toggle-favs-panel') toggleFavsPanel();
         else if (cmd === 'fullscreen') setFullscreen(!fullscreenWanted);
         else if (cmd === 'immersive') setImmersive(!immersive);
         else if (cmd === 'exit-fullscreen') setFullscreen(false);
@@ -3705,6 +4420,8 @@ const BrowserPanel = (() => {
     setImmersive,get immersive(){return immersive;},
     setVtabsExpanded, get vtabsExpanded() { return vtabsExpanded; },
     setTabLayout, toggleTabLayout, get tabLayout() { return tabLayout; },
+    setFavBarMode, getFavBarMode, toggleFavBar, get favBarMode() { return favBarMode; },
+    setFavsPanelOpen, toggleFavsPanel, get favsPanelOpen() { return favsPanelOpen; },
     // 仅自检用：从 localStorage 重新读一遍标签（验证截断列表、老数据迁移等
     // 需要「先塞数据再加载」的场景；正常流程只在启动时 load 一次）
     __testReloadTabs: () => { tabStore.load(window.App?.root || null); renderTabs(); renderGroups(); storageStatus(); return tabStore.state; },

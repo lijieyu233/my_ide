@@ -331,19 +331,75 @@ async function test(name, fn) {
     const viewEl = d.getElementById('browser-view');
     viewEl.getBoundingClientRect = () => ({ left: 40, top: 80, right: 940, bottom: 680, x: 40, y: 80, width: 900, height: 600 });
 
-    // 水平标签栏「★ 收藏」入口验证
+    // Edge 收藏夹栏（#bw-favbar）默认 always + 书签/文件夹渲染 + 三档切换持久化 + Ctrl+Shift+B
     w.BrowserPanel.setTabLayout('horizontal');
     assert.equal(w.BrowserPanel.tabLayout, 'horizontal');
-    const favBtn = d.getElementById('bw-htabs-favs');
-    assert(favBtn, '存在 #bw-htabs-favs 按钮');
-    assert(favBtn.textContent.includes('收藏'), '水平标签栏收藏按钮必须包含清晰可见的「收藏」文字');
-    assert.equal(favBtn.getAttribute('aria-pressed'), 'false');
-    favBtn.click();
-    assert.equal(d.getElementById('browser-panel').dataset.favDrawer, 'true', '点击「收藏」展开左侧收藏夹抽屉');
-    assert.equal(favBtn.getAttribute('aria-pressed'), 'true');
-    assert.equal(d.getElementById('bw-side-favorites').getAttribute('aria-selected'), 'true');
-    favBtn.click();
-    assert.equal(d.getElementById('browser-panel').dataset.favDrawer, 'false', '再次点击收起收藏夹抽屉');
+    assert.equal(d.getElementById('bw-htabs-favs'), null, '水平标签栏移除旧重复入口 #bw-htabs-favs');
+    const favBar = d.getElementById('bw-favbar');
+    assert(favBar && !favBar.classList.contains('hidden'), 'Edge 收藏夹栏默认 always 显示');
+    assert.equal(w.BrowserPanel.getFavBarMode(), 'always');
+
+    // 添加文件夹与书签并验证收藏夹栏实时同步
+    w.BrowserPanel.addFolder('工作文档');
+    w.BrowserPanel.addFav('https://docs.example.com', '示例文档', '工作文档');
+    w.BrowserPanel.addFav('https://edge-root.example.com', '根书签', '');
+    assert(d.querySelector('#bw-favbar .bw-favbar-item[data-fav-url="https://edge-root.example.com"]'), '根目录书签实时显示在 #bw-favbar');
+    const barFolder = d.querySelector('#bw-favbar .bw-favbar-folder[data-fav-folder="工作文档"]');
+    assert(barFolder, '书签文件夹实时显示在 #bw-favbar');
+    barFolder.click();
+    assert(!d.getElementById('ctx-menu').classList.contains('hidden') && d.getElementById('ctx-menu').textContent.includes('示例文档'), '点击收藏夹栏文件夹弹出文件夹内书签菜单');
+    d.getElementById('ctx-menu').classList.add('hidden');
+
+    // newtab / never / always 三档策略与持久化 + Ctrl+Shift+B 双向切换
+    w.BrowserPanel.setFavBarMode('newtab');
+    assert.equal(w.localStorage.getItem('myide-browser-favbar'), 'newtab');
+    assert(!favBar.classList.contains('hidden'), 'newtab 模式在空白新标签页显示收藏夹栏');
+    w.BrowserPanel.go('https://edge-root.example.com');
+    await tick(15);
+    assert(favBar.classList.contains('hidden'), 'newtab 模式进入真实网页后自动收起收藏夹栏');
+    pushCmd('toggle-favbar');
+    assert.equal(w.BrowserPanel.getFavBarMode(), 'always', 'newtab 状态下 Ctrl+Shift+B 切到 always');
+    assert(!favBar.classList.contains('hidden'));
+    pushCmd('toggle-favbar');
+    assert.equal(w.BrowserPanel.getFavBarMode(), 'never', 'always 状态下 Ctrl+Shift+B 切到 never');
+    assert(favBar.classList.contains('hidden'));
+    pushCmd('toggle-favbar');
+    assert.equal(w.BrowserPanel.getFavBarMode(), 'always', 'never 状态下 Ctrl+Shift+B 切回 always');
+
+    // 地址栏右侧 #bw-favs-btn 与推挤式右侧 Edge 收藏夹面板 #bw-favs-panel（不触发 overlay hide，仅 syncBounds 收缩宽度）
+    const favsBtn = d.getElementById('bw-favs-btn');
+    const favsPanel = d.getElementById('bw-favs-panel');
+    assert(favsBtn && favsPanel && favsPanel.classList.contains('hidden'));
+    calls.length = 0;
+    viewEl.getBoundingClientRect = () => ({ left: 40, top: 110, right: 652, bottom: 680, x: 40, y: 110, width: 612, height: 570 });
+    favsBtn.click();
+    assert(!favsPanel.classList.contains('hidden'), '点击 #bw-favs-btn 展开右侧收藏夹面板');
+    assert.equal(favsBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(calls.filter((c) => c.op === 'hide').length, 0, '展开右侧推挤式收藏夹面板绝不触发 overlay viewHide');
+    assert(calls.some((c) => c.op === 'bounds' && c.rect.width === 612), '展开右侧面板立刻 syncBounds 收缩 WebContentsView 宽度');
+
+    // 右侧收藏夹面板实时搜索过滤 + 收藏夹栏模式菜单 + 添加当前页 + Ctrl+Shift+O 关闭
+    const searchInput = d.getElementById('bw-favs-search');
+    searchInput.value = '示例文档';
+    searchInput.dispatchEvent(new w.Event('input', { bubbles: true }));
+    assert(d.querySelector('#bw-favs-tree [data-fav-url="https://docs.example.com"]'), '搜索匹配显示文件夹内目标书签');
+    assert.equal(d.querySelector('#bw-favs-tree [data-fav-url="https://edge-root.example.com"]'), null, '搜索过滤隐藏不匹配书签');
+    d.getElementById('bw-favs-search-clear').click();
+    assert(d.querySelector('#bw-favs-tree [data-fav-url="https://edge-root.example.com"]'), '清空搜索恢复全部书签');
+
+    d.getElementById('bw-favs-bar-menu').click();
+    assert(d.querySelector('#ctx-menu [data-favbar-mode="newtab"]'), '顶栏收藏夹栏设置按钮弹出三档菜单');
+    d.getElementById('ctx-menu').classList.add('hidden');
+
+    w.BrowserPanel.go('https://brand-new.example.com');
+    await tick(15);
+    d.getElementById('bw-favs-add-cur').click();
+    assert(w.BrowserPanel.isFav('https://brand-new.example.com'), '点击添加当前页按钮立即写入收藏夹');
+    assert(d.querySelector('#bw-favbar .bw-favbar-item[data-fav-url="https://brand-new.example.com"]'), '新增收藏立即同步到顶部 #bw-favbar');
+
+    pushCmd('toggle-favs-panel');
+    assert(favsPanel.classList.contains('hidden'), 'Ctrl+Shift+O 透传关闭右侧收藏夹面板');
+    viewEl.getBoundingClientRect = () => ({ left: 40, top: 80, right: 940, bottom: 680, x: 40, y: 80, width: 900, height: 600 });
 
     // Ctrl+Shift+, 透传切换横竖布局
     pushCmd('toggle-tab-layout');

@@ -823,6 +823,8 @@ function createBwView(tabId) {
     else if (k === 'f5' || (input.control && !input.alt && k === 'r')) cmd = 'reload';
     else if (input.control && !input.alt && k === 'l') cmd = 'focus-url';
     else if (input.control && input.shift && !input.alt && !input.meta && (input.code === 'Comma' || k === ',' || k === '<')) cmd = 'toggle-tab-layout';
+    else if (input.control && input.shift && !input.alt && !input.meta && k === 'b') cmd = 'toggle-favbar';
+    else if (input.control && input.shift && !input.alt && !input.meta && k === 'o') cmd = 'toggle-favs-panel';
     else if (input.control && !input.alt && k === 't') cmd = input.shift ? 'reopen-tab' : 'new-tab';
     else if (input.control && !input.alt && k === 'w') cmd = 'close-tab';
     else if (input.control && !input.alt && k === 'tab') cmd = input.shift ? 'previous-tab' : 'next-tab';

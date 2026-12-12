@@ -5878,6 +5878,8 @@ body.browser-fullscreen #browser-panel { position: fixed; inset: 0; }
 body.browser-fullscreen #browser-panel > :is(.browser-toolbar, .browser-prog, #bw-save-status),
 body.browser-fullscreen #bw-vtabs { display: none; }
 body.browser-fullscreen #bw-htabs { display: none; }
+body.browser-fullscreen #bw-favbar,
+body.browser-fullscreen #bw-favs-panel { display: none; }
 body.browser-fullscreen #toolbar, body.browser-fullscreen #statusbar,
 body.browser-fullscreen #tool-strip, body.browser-fullscreen #tool-strip-bottom, body.browser-fullscreen #sidebar,
 body.browser-fullscreen #ai-panel, body.browser-fullscreen #pet { visibility: hidden; }
@@ -6154,10 +6156,7 @@ body.theme-light-family .bw-tab-favicon.is-light-mono { filter: invert(1) bright
 }
 #browser-panel[data-tab-layout="horizontal"] #bw-tab-layout-btn { display: none; }
 #browser-panel[data-tab-layout="horizontal"] .bw-layout-sep { display: none; }
-#browser-panel[data-tab-layout="horizontal"]:not([data-fav-drawer="true"]) #bw-vtabs { display: none; }
-#browser-panel[data-tab-layout="horizontal"][data-fav-drawer="true"] #bw-vtabs {
-  width: 236px;
-}
+#browser-panel[data-tab-layout="horizontal"] #bw-vtabs { display: none; }
 .bw-layout-btn,
 .bw-htabs-new {
   display: inline-flex;
@@ -6174,29 +6173,6 @@ body.theme-light-family .bw-tab-favicon.is-light-mono { filter: invert(1) bright
   flex-shrink: 0;
   transition: background-color .12s, color .12s;
 }
-.bw-htabs-favs {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 10px;
-  border: 1px solid color-mix(in srgb, var(--border-pane) 75%, var(--text) 14%);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--text) 7%, var(--bg-panel));
-  color: var(--text);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background-color .12s, color .12s, border-color .12s;
-}
-.bw-htabs-favs-label {
-  letter-spacing: .01em;
-}
 .browser-toolbar .bw-layout-btn,
 #bw-htabs-layout-btn {
   background: color-mix(in srgb, var(--text) 6%, transparent);
@@ -6207,30 +6183,253 @@ body.theme-light-family .bw-tab-favicon.is-light-mono { filter: invert(1) bright
   width: 14px;
   height: 14px;
 }
-.bw-htabs-favs svg.ic {
-  width: 13px;
-  height: 13px;
-  color: var(--amber, var(--accent));
-  flex-shrink: 0;
-}
 .bw-layout-btn:hover,
 .bw-htabs-new:hover {
   background: var(--bg-hover);
   color: var(--text-bright);
 }
-.bw-htabs-favs:hover {
+.bw-favs-btn.active {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+
+/* ---------- Microsoft Edge 顶部收藏夹栏（#bw-favbar） ---------- */
+.bw-favbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  flex-shrink: 0;
+  padding: 0 8px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-pane);
+  font-size: 12px;
+  overflow: hidden;
+  user-select: none;
+}
+.bw-favbar.hidden { display: none; }
+.bw-favbar-items {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.bw-favbar-item,
+.bw-favbar-folder {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  max-width: 176px;
+  transition: background-color .12s, color .12s;
+}
+.bw-favbar-item:hover,
+.bw-favbar-folder:hover {
   background: var(--bg-hover);
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border-pane));
   color: var(--text-bright);
 }
-.bw-htabs-favs.active {
-  background: color-mix(in srgb, var(--accent) 16%, var(--bg-panel));
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--border-pane));
-  color: var(--accent);
+.bw-favbar-item.is-overflow-hidden,
+.bw-favbar-folder.is-overflow-hidden {
+  display: none;
 }
-.bw-htabs-favs.active svg.ic {
-  color: var(--accent);
-  fill: color-mix(in srgb, var(--accent) 26%, transparent);
+.bw-favbar-ico,
+.bw-favs-ico {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 600;
+  flex-shrink: 0;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  color: var(--text);
+}
+.bw-favbar-ico img,
+.bw-favs-ico img {
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+  display: block;
+}
+.bw-favbar-ico[data-tone="0"], .bw-favs-ico[data-tone="0"] { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.bw-favbar-ico[data-tone="1"], .bw-favs-ico[data-tone="1"] { background: color-mix(in srgb, var(--green, #4ade80) 15%, transparent); color: var(--green, #4ade80); }
+.bw-favbar-ico[data-tone="2"], .bw-favs-ico[data-tone="2"] { background: color-mix(in srgb, var(--yellow, #facc15) 16%, transparent); color: var(--yellow, #facc15); }
+.bw-favbar-ico[data-tone="3"], .bw-favs-ico[data-tone="3"] { background: color-mix(in srgb, #a78bfa 16%, transparent); color: #a78bfa; }
+.bw-favbar-ico[data-tone="4"], .bw-favs-ico[data-tone="4"] { background: color-mix(in srgb, #38bdf8 16%, transparent); color: #38bdf8; }
+.bw-favbar-ico[data-tone="5"], .bw-favs-ico[data-tone="5"] { background: color-mix(in srgb, #fb7185 16%, transparent); color: #fb7185; }
+.bw-favbar-folder-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--amber, #e0a84c);
+  flex-shrink: 0;
+}
+.bw-favbar-folder-ic svg.ic {
+  width: 14px;
+  height: 14px;
+}
+.bw-favbar-label {
+  max-width: 148px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bw-favbar-empty {
+  color: var(--text-dim);
+  font-size: 11.5px;
+  padding: 0 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bw-favbar-overflow {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  flex-shrink: 0;
+  color: var(--text-dim);
+}
+.bw-favbar-overflow.hidden { display: none; }
+.bw-favbar-menu-empty {
+  padding: 8px 12px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+/* ---------- Microsoft Edge 右侧推挤式收藏夹面板（#bw-favs-panel） ---------- */
+.bw-favs-panel {
+  width: 288px;
+  flex: 0 0 288px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-panel);
+  border-left: 1px solid var(--border-pane);
+  font-size: var(--tool-font, 13px);
+  user-select: none;
+}
+.bw-favs-panel.hidden { display: none; }
+.bw-favs-panel-head {
+  height: 36px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--border-pane);
+}
+.bw-favs-panel-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-bright);
+  letter-spacing: .01em;
+}
+.bw-favs-panel-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.bw-favs-panel-actions .vt-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+}
+.bw-favs-panel-actions .vt-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-bright);
+}
+.bw-favs-panel-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin: 8px 10px 6px;
+  padding: 0 8px;
+  height: 30px;
+  border-radius: 6px;
+  background: var(--bg);
+  border: 1px solid var(--border-pane);
+  gap: 6px;
+  flex-shrink: 0;
+  transition: border-color .12s;
+}
+.bw-favs-panel-search:focus-within {
+  border-color: var(--accent);
+}
+.bw-favs-search-ic {
+  display: inline-flex;
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+.bw-favs-search-ic svg.ic { width: 13px; height: 13px; }
+#bw-favs-search {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text-bright);
+  font: inherit;
+  font-size: 12.5px;
+}
+#bw-favs-search::placeholder { color: var(--text-dim); }
+.bw-favs-search-clear {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.bw-favs-search-clear:hover {
+  background: var(--bg-hover);
+  color: var(--text-bright);
+}
+.bw-favs-search-clear.hidden { display: none; }
+.bw-favs-search-clear svg.ic { width: 11px; height: 11px; }
+.bw-favs-tree {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 6px 12px;
+}
+.bw-favs-tree .bw-sb-item {
+  height: 30px;
+  padding: 0 6px 0 8px;
+  border-radius: 6px;
+  gap: 8px;
+}
+.bw-favs-tree .bw-sb-gtitle {
+  height: 28px;
+  border-radius: 6px;
+  padding: 0 6px;
+}
+.bw-favs-tree .bw-sb-gbody {
+  padding-left: 12px;
 }
 .bw-htabs-list {
   flex: 1 1 auto;
@@ -6245,13 +6444,6 @@ body.theme-light-family .bw-tab-favicon.is-light-mono { filter: invert(1) bright
   padding: 4px 0;
 }
 .bw-htabs-list::-webkit-scrollbar { display: none; }
-.bw-htabs-right {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  flex-shrink: 0;
-}
 .bw-htab-group {
   display: inline-flex;
   align-items: center;
@@ -6414,7 +6606,7 @@ body.theme-light-family .bw-tab-favicon.is-light-mono { filter: invert(1) bright
 .bw-htab-group:focus-visible,
 .bw-layout-btn:focus-visible,
 .bw-htabs-new:focus-visible,
-.bw-htabs-favs:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.bw-favbar-item:focus-visible, .bw-favbar-folder:focus-visible, .bw-favs-btn:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 /* 颜色选择面板 */
 .bw-color-menu { padding: 8px; }
 .bw-color-row { display: flex; gap: 8px; }

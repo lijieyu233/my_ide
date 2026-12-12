@@ -382,6 +382,8 @@ Shortcuts.register('tool-outline', { desc: '工具窗口：大纲', keys: ['ctrl
 Shortcuts.register('git-log', { desc: 'Git 日志窗口', keys: ['alt+9', 'ctrl+5'], run: () => App.showTool('log') });
 Shortcuts.register('hide-log', { desc: '关闭 Git 日志窗口', keys: ['shift+escape'], run: () => { if (window.GitLog && GitLog.isOpen()) { if (App.getTool() === 'log') App.switchTool('log'); else GitLog.hide(); } } });
 Shortcuts.register('tool-browser', { desc: '工具窗口：内置浏览器', keys: ['ctrl+6'], run: () => App.showTool('browser') });
+Shortcuts.register('browser-favbar', { desc: '内置浏览器：显示 / 隐藏收藏夹栏', keys: ['ctrl+shift+b'], category: '浏览器', palette: true, isEnabled: () => (App.getTool() === 'browser' && !!window.BrowserPanel?.visible) || '请先打开内置浏览器', run: () => window.BrowserPanel?.toggleFavBar?.() });
+Shortcuts.register('browser-favs-panel', { desc: '内置浏览器：打开 / 关闭收藏夹面板', keys: ['ctrl+shift+o'], category: '浏览器', palette: true, isEnabled: () => (App.getTool() === 'browser' && !!window.BrowserPanel?.visible) || '请先打开内置浏览器', run: () => window.BrowserPanel?.toggleFavsPanel?.() });
 Shortcuts.register('tool-db', { desc: '工具窗口：数据库（侧栏连接/表 + 右侧数据/SQL）', keys: ['ctrl+7'], run: () => App.showTool('db') });
 Shortcuts.register('tool-ai', { desc: '工具窗口：AI 助手（展开 / 收起右侧对话）', keys: ['alt+1', 'ctrl+8'], panelToggle: true, run: () => App.toggleAi() });
 // 兼容快捷方式：同样用于展开 / 收起 AI 助手面板
