@@ -6863,7 +6863,7 @@ body.bw-group-dragging .bw-live-group-head { cursor: grabbing; }
 .browser-toolbar .vt-btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-bright); }
 .browser-toolbar .vt-btn:disabled { opacity: .34; cursor: default; }
 .browser-url {
-  flex: 1; min-width: 120px; max-width: 680px; margin: 0 auto; height: 30px;
+  flex: 1; min-width: 120px; height: 30px;
   display: flex; align-items: center; padding: 0 4px 0 10px; gap: 4px;
   background: var(--bg-input); border: 1px solid var(--border-pane); border-radius: 999px;
   transition: border-color .12s, box-shadow .12s;
