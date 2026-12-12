@@ -700,7 +700,7 @@ ipcMain.handle('browser:translation-keys',(event,keys)=>{
 const browserInteractions=require('./src/main/browser/browser-interactions').createService({directory:()=>path.join(app.getPath('userData'),'ai-browser-artifacts')});
 const browserFavicon=require('./src/main/browser/browser-favicon').createService();
 const browserColorScheme=require('./src/main/browser/browser-color-scheme').createService({nativeTheme,onError:error=>sendBrowserState({colorSchemeError:String(error.message||error)})});
-app.on('will-quit',()=>{browserColorScheme.dispose();stopStudyRootWatch();stopStudyCacheWatch();studyPopout.dispose();disposeStudyBiliView();});
+app.on('will-quit',()=>{closeBwPopout();browserColorScheme.dispose();stopStudyRootWatch();stopStudyCacheWatch();studyPopout.dispose();disposeStudyBiliView();});
 const browserFullscreen=require('./src/main/browser/browser-fullscreen').createService({getWindow:()=>mainWindow,headless:HIDDEN_WINDOW});
 ipcMain.handle('browser:fullscreen', (e,enabled)=>{
   try{if(!mainWindow||e.sender!==mainWindow.webContents)throw Error('只能由 KiraKira 窗口操作浏览器全屏');return browserFullscreen.set(enabled);}catch(error){return {error:error.message};}
@@ -1133,6 +1133,76 @@ ipcMain.handle('browser:color-scheme', async(e, mode) => {
     if(e.sender!==mainWindow?.webContents)throw Error('只能由 KiraKira 窗口设置网页深色');
     return await browserColorScheme.set(mode);
   } catch (e) { return { error: String(e.message || e) }; }
+});
+
+// 独立小窗网页预览（共享 BROWSER_PARTITION 会话与代理，不打断当前工作空间）
+let bwPopoutWin = null;
+function closeBwPopout() {
+  if (bwPopoutWin && !bwPopoutWin.isDestroyed()) {
+    try { bwPopoutWin.close(); } catch {}
+  }
+  bwPopoutWin = null;
+}
+ipcMain.handle('browser:popout', async (event, payload) => {
+  try {
+    if (!mainWindow || event.sender !== mainWindow.webContents) throw Error('窗口不可用');
+    const rawUrl = typeof payload === 'string' ? payload : String(payload?.url || '').trim();
+    if (!rawUrl) throw Error('缺少网页地址');
+    const parsed = new URL(rawUrl);
+    if (!['http:', 'https:', 'file:'].includes(parsed.protocol)) throw Error('不支持的网页协议');
+    const width = Math.max(420, Math.min(1800, Number(payload?.width) || 980));
+    const height = Math.max(320, Math.min(1200, Number(payload?.height) || 680));
+    const alwaysOnTop = Boolean(payload?.alwaysOnTop);
+    if (!bwPopoutWin || bwPopoutWin.isDestroyed()) {
+      bwPopoutWin = new BrowserWindow({
+        width,
+        height,
+        minWidth: 420,
+        minHeight: 320,
+        title: 'KiraKira 网页小窗预览',
+        autoHideMenuBar: true,
+        alwaysOnTop,
+        backgroundColor: '#1a1b1f',
+        webPreferences: {
+          partition: BROWSER_PARTITION,
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+        },
+      });
+      const wc = bwPopoutWin.webContents;
+      try { browserColorScheme.bind(wc, bwPopoutWin); } catch {}
+      wc.setWindowOpenHandler(({ url: nextUrl }) => {
+        if (/^https?:\/\//i.test(nextUrl || '')) {
+          try { wc.loadURL(nextUrl); } catch {}
+        }
+        return { action: 'deny' };
+      });
+      bwPopoutWin.on('closed', () => { bwPopoutWin = null; });
+    } else {
+      if (typeof payload?.alwaysOnTop === 'boolean') bwPopoutWin.setAlwaysOnTop(alwaysOnTop);
+      if (bwPopoutWin.isMinimized()) bwPopoutWin.restore();
+    }
+    await bwPopoutWin.loadURL(parsed.href);
+    bwPopoutWin.show();
+    bwPopoutWin.focus();
+    return { ok: true, url: parsed.href };
+  } catch (error) {
+    return { ok: false, error: String(error?.message || error) };
+  }
+});
+ipcMain.handle('browser:popout-pin', (event, pinned) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) return { ok: false };
+  if (bwPopoutWin && !bwPopoutWin.isDestroyed()) {
+    bwPopoutWin.setAlwaysOnTop(!!pinned);
+    return { ok: true, pinned: !!pinned };
+  }
+  return { ok: false };
+});
+ipcMain.handle('browser:popout-close', (event) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) return { ok: false };
+  closeBwPopout();
+  return { ok: true };
 });
 
 const aiBrowserTools=require('./src/main/ai/ai-browser-tools').createService({getView:()=>bwView,ensureView:ensureBwView,interactions:browserInteractions,openExternal:url=>shell.openExternal(url),artifactDirectory:()=>path.join(app.getPath('userData'),'ai-browser-artifacts'),panel:async(operation,args={})=>{

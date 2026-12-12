@@ -1578,20 +1578,34 @@ const Viewer = (() => {
       acts.appendChild(btnBack);
     }
 
-    // HTML：内置浏览器 / 系统默认浏览器打开
+    // HTML：浏览器空间打开 / 独立小窗预览 / 系统默认浏览器打开
     if (/\.(html|htm)$/i.test(tab.name)) {
       const fileUrl = 'file:///' + tab.path.split('\\').join('/');
       const btnInner = document.createElement('button');
       btnInner.className = 'vt-btn';
       btnInner.innerHTML = ACT_IC.globe + '内置浏览器';
-      btnInner.title = '在 IDE 内置浏览器中打开该页面';
+      btnInner.title = '在浏览器空间中打开该页面（可一键返回当前空间）';
       btnInner.dataset.editorShortcut = 'internal-browser';
-      btnInner.onclick = (e) => { e.stopPropagation(); if (window.BrowserPanel) BrowserPanel.open(fileUrl); };
+      btnInner.onclick = (e) => {
+        e.stopPropagation();
+        if (window.BrowserService?.open) void window.BrowserService.open(fileUrl, { newTab: true });
+        else if (window.BrowserPanel) BrowserPanel.open(fileUrl);
+      };
       acts.appendChild(btnInner);
+
+      const btnPop = document.createElement('button');
+      btnPop.className = 'vt-btn';
+      btnPop.innerHTML = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="3.2" width="11.6" height="9.6" rx="1.4"/><rect x="7.4" y="6.8" width="5" height="4.4" rx=".8"/></svg>小窗预览';
+      btnPop.title = '在独立小窗中预览该页面（不离开当前空间）';
+      btnPop.onclick = (e) => {
+        e.stopPropagation();
+        void window.BrowserService?.popout?.(fileUrl);
+      };
+      acts.appendChild(btnPop);
 
       const btnBrowser = document.createElement('button');
       btnBrowser.className = 'vt-btn';
-      btnBrowser.innerHTML = ACT_IC.external + '浏览器打开';
+      btnBrowser.innerHTML = ACT_IC.external + '系统打开';
       btnBrowser.title = '用系统默认浏览器打开该页面';
       btnBrowser.dataset.editorShortcut = 'external-browser';
       btnBrowser.onclick = (e) => { e.stopPropagation(); try { window.myIDE.shell.openExternal(fileUrl); } catch {} };

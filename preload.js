@@ -406,6 +406,9 @@ contextBridge.exposeInMainWorld('myIDE', {
     viewNav: (cmd) => ipcRenderer.invoke('browser:view-nav', cmd), // back/forward/reload/focus
     fullscreen: (enabled) => ipcRenderer.invoke('browser:fullscreen', enabled),
     openDefault: () => ipcRenderer.invoke('browser:open-default'),
+    popout: (url, opts) => ipcRenderer.invoke('browser:popout', { url, ...(opts || {}) }),
+    popoutPin: (pinned) => ipcRenderer.invoke('browser:popout-pin', pinned),
+    popoutClose: () => ipcRenderer.invoke('browser:popout-close'),
     getProxy: () => ipcRenderer.invoke('browser:proxy-get'),
     saveProxy: config => ipcRenderer.invoke('browser:proxy-save', config),
     // 网页深色模式：主进程 nativeTheme.themeSource（'dark'|'light'|'system'）。

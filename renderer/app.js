@@ -1639,7 +1639,14 @@ const App = (() => {
       openLabel: '打开学习目录…',
       icon: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.8" width="12" height="10.4" rx="1.6"/><path d="M6.4 5.7l4.2 2.3-4.2 2.3z"/></svg>',
     },
+    browser: {
+      label: '浏览器空间',
+      openLabel: '新建空白标签页',
+      icon: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="M2.4 8h11.2M8 2.4c1.8 2 1.8 9.2 0 11.2M8 2.4c-1.8 2-1.8 9.2 0 11.2"/></svg>',
+    },
   };
+
+  let browserReturnSpace = null;
 
   function closeSpaceMenu() {
     const menu = document.getElementById('space-switcher-menu');
@@ -1647,13 +1654,16 @@ const App = (() => {
     if (menu) menu.hidden = true;
     if (btn) btn.setAttribute('aria-expanded', 'false');
     window.ToolStrip?.autoHide?.checkTop?.();
+    window.BrowserPanel?.syncOverlay?.();
   }
 
   function switchSpace(target) {
     closeSpaceMenu();
     if (target === 'bookshelf') return enterBookshelfSpace();
     if (target === 'study') return enterStudySpace();
+    if (target === 'browser') return enterBrowserSpace({ fromSpace: null });
     if (target === 'dev') {
+      if (spaceMode === 'browser') return leaveBrowserSpace({ targetSpace: 'dev' });
       if (spaceMode === 'bookshelf') return leaveBookshelfSpace({ forceDev: true });
       if (spaceMode === 'study') return leaveStudySpace();
       return Promise.resolve(true);
@@ -1664,11 +1674,12 @@ const App = (() => {
   function syncSpaceChrome() {
     const isStudy = spaceMode === 'study';
     const isBookshelf = spaceMode === 'bookshelf';
-    const inSpace = isStudy || isBookshelf;
+    const isBrowser = spaceMode === 'browser';
+    const inSpace = isStudy || isBookshelf || isBrowser;
     const badge = document.getElementById('space-mode-badge');
     if (badge) {
       badge.hidden = !inSpace;
-      badge.textContent = isBookshelf ? '阅读空间' : '学习空间';
+      badge.textContent = isBookshelf ? '阅读空间' : isBrowser ? '浏览器空间' : '学习空间';
     }
     const leaveBtn = document.getElementById('btn-leave-study');
     if (leaveBtn) leaveBtn.hidden = !inSpace;
@@ -1686,6 +1697,21 @@ const App = (() => {
       item.classList.toggle('active', on);
       item.setAttribute('aria-checked', String(on));
     });
+    document.querySelectorAll('#sb-space-dock [data-switch-space]').forEach((btn) => {
+      const on = btn.dataset.switchSpace === spaceMode;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-selected', String(on));
+    });
+    const retBtn = document.getElementById('bw-return-space');
+    if (retBtn) {
+      const showRet = isBrowser && !!browserReturnSpace && browserReturnSpace !== 'browser';
+      retBtn.hidden = !showRet;
+      if (showRet) {
+        const retLbl = browserReturnSpace === 'study' ? '← 返回学习' : browserReturnSpace === 'bookshelf' ? '← 返回阅读' : '← 返回开发';
+        retBtn.textContent = retLbl;
+        retBtn.title = '一键返回上一个空间';
+      }
+    }
     syncActionButtonsRef?.();
   }
 
@@ -2104,6 +2130,9 @@ const App = (() => {
           sideTool,
           sideCollapsed,
         };
+      } else if (spaceMode === 'browser') {
+        browserReturnSpace = null;
+        if (window.BrowserPanel?.visible) BrowserPanel.hide();
       } else if (spaceMode === 'bookshelf') {
         try { await window.Reader?.sync?.(); } catch {}
         if (window.ReadingSpace) window.ReadingSpace.leave();
@@ -2209,12 +2238,16 @@ const App = (() => {
       renderToolStrip();
       return Promise.resolve(true);
     }
+    if (spaceMode === 'browser') {
+      browserReturnSpace = null;
+      if (window.BrowserPanel?.visible) BrowserPanel.hide();
+    }
     if (spaceMode === 'study') {
       try { void window.StudyPanel?.pauseIfNotPopout?.(); } catch {}
       try { void window.StudyPanel?.flushPersistence?.(); } catch {}
     }
     bookshelfReturnSnap = {
-      prevSpace: spaceMode,
+      prevSpace: spaceMode === 'browser' ? 'dev' : spaceMode,
       activeTool,
       sideTool,
       sideCollapsed,
@@ -2228,6 +2261,80 @@ const App = (() => {
     syncSpaceChrome();
     renderToolStrip();
     return Promise.resolve(true);
+  }
+
+  let browserSpaceSnap = { prevSpace: 'dev', activeTool: 'project', sideTool: 'project', sideCollapsed: false };
+
+  // 零侵入第 4 独立空间：浏览器空间（全局独立标签存储，进入/退出不关开发与学习标签、不打断 AI 对话）
+  function enterBrowserSpace({ fromSpace = null } = {}) {
+    if (spaceMode === 'browser') {
+      if (fromSpace && fromSpace !== 'browser') browserReturnSpace = fromSpace;
+      if (window.BrowserPanel && !BrowserPanel.visible) BrowserPanel.show();
+      syncSpaceChrome();
+      return Promise.resolve(true);
+    }
+    const prev = spaceMode;
+    if (prev === 'bookshelf') {
+      try { void window.Reader?.sync?.(); } catch {}
+      if (window.ReadingSpace) window.ReadingSpace.leave();
+      else window.Bookshelf?.hide?.();
+    } else if (prev === 'study') {
+      try { void window.StudyPanel?.pauseIfNotPopout?.(); } catch {}
+      try { void window.StudyPanel?.flushPersistence?.(); } catch {}
+    } else if (prev === 'dev') {
+      lastDevSnapshot = { root: devRoot, activeTool, sideTool, sideCollapsed };
+    }
+    browserSpaceSnap = { prevSpace: prev, activeTool, sideTool, sideCollapsed };
+    browserReturnSpace = fromSpace !== undefined ? fromSpace : null;
+    spaceMode = 'browser';
+    document.body.dataset.appSpace = 'browser';
+    if (editorCollapsed) setEditorCollapsed(false);
+    activeTool = 'browser';
+    window.Shortcuts?.invalidateContext?.();
+    if (window.BrowserPanel) BrowserPanel.show();
+    syncSpaceChrome();
+    renderToolStrip();
+    return Promise.resolve(true);
+  }
+
+  async function leaveBrowserSpace({ targetSpace = null } = {}) {
+    if (spaceMode !== 'browser') return true;
+    const dest = targetSpace || browserReturnSpace || browserSpaceSnap.prevSpace || 'dev';
+    browserReturnSpace = null;
+    if (window.BrowserPanel?.visible) BrowserPanel.hide();
+    if (dest === 'bookshelf') {
+      spaceMode = 'dev';
+      delete document.body.dataset.appSpace;
+      return enterBookshelfSpace();
+    }
+    if (dest === 'study') {
+      spaceMode = 'dev';
+      delete document.body.dataset.appSpace;
+      return enterStudySpace();
+    }
+    // 返回开发空间：若离开浏览器前 Viewer 处于学习工作区，切回开发工作区
+    if (window.Viewer?.getWorkspaceKey?.() === 'study') {
+      Viewer.swapWorkspace?.('dev');
+    }
+    spaceMode = 'dev';
+    delete document.body.dataset.appSpace;
+    root = devRoot;
+    MI.activeRoot = devRoot;
+    activeTool = lastDevSnapshot.activeTool && lastDevSnapshot.activeTool !== 'browser' ? lastDevSnapshot.activeTool : 'project';
+    sideTool = lastDevSnapshot.sideTool && SIDE_TOOLS.includes(lastDevSnapshot.sideTool) && lastDevSnapshot.sideTool !== 'study' && lastDevSnapshot.sideTool !== 'bookshelf' ? lastDevSnapshot.sideTool : 'project';
+    sideCollapsed = !!lastDevSnapshot.sideCollapsed;
+    Viewer.syncEmptyState?.();
+    window.Shortcuts?.invalidateContext?.();
+    applyToolChange(null, activeTool, true);
+    syncSpaceChrome();
+    renderProjectBar();
+    renderToolStrip();
+    renderEmptyRecent();
+    return true;
+  }
+
+  function returnFromBrowserSpace() {
+    return leaveBrowserSpace({ targetSpace: browserReturnSpace || browserSpaceSnap.prevSpace || 'dev' });
   }
 
   async function leaveBookshelfSpace({ targetTool = null, forceDev = false } = {}) {
@@ -2321,7 +2428,10 @@ const App = (() => {
       } else {
         if (spaceMode === 'dev') {
           lastDevSnapshot = { root: devRoot, activeTool, sideTool, sideCollapsed };
-        } else if (spaceMode === 'bookshelf') {
+        } else if (spaceMode === 'browser') {
+        browserReturnSpace = null;
+        if (window.BrowserPanel?.visible) BrowserPanel.hide();
+      } else if (spaceMode === 'bookshelf') {
           try { await window.Reader?.sync?.(); } catch {}
           if (window.ReadingSpace) window.ReadingSpace.leave();
           else window.Bookshelf?.hide?.();
@@ -2762,6 +2872,7 @@ const App = (() => {
         const willOpen = swMenu.hidden;
         swMenu.hidden = !willOpen;
         swBtn.setAttribute('aria-expanded', String(willOpen));
+        window.BrowserPanel?.syncOverlay?.();
       };
       swMenu.querySelectorAll('[data-switch-space]').forEach((item) => {
         item.onclick = () => { void switchSpace(item.dataset.switchSpace); };
@@ -2772,6 +2883,7 @@ const App = (() => {
           closeSpaceMenu();
           if (spaceMode === 'bookshelf') void openBookshelfFolder();
           else if (spaceMode === 'study') void openStudyFolder();
+          else if (spaceMode === 'browser') window.BrowserPanel?.newTab?.();
           else void openFolder();
         };
       }
@@ -2782,6 +2894,9 @@ const App = (() => {
         if (e.key === 'Escape' && !swMenu.hidden) { e.preventDefault(); closeSpaceMenu(); swBtn.focus(); }
       });
     }
+    document.querySelectorAll('#sb-space-dock [data-switch-space]').forEach((btn) => {
+      btn.onclick = () => { void switchSpace(btn.dataset.switchSpace); };
+    });
     syncSpaceChrome();
     for (const [buttonId, actionId] of Object.entries(actionButtons)) document.getElementById(buttonId).onclick = () => {
       Shortcuts.execute(actionId).then(result => { if (result.disabled) MI.toast(result.error, 'err'); });
@@ -2884,7 +2999,8 @@ const App = (() => {
   return {
     init, openFolder, createProject, setRoot, openProject, removeProject, refreshAll, refreshGit, refreshOutline,
     openStudyFolder, createStudyProject, openStudyProject, removeStudyProject, clearStudyProject, enterStudySpace, leaveStudySpace,
-    openBookshelfFolder, openBookshelfLibrary, removeBookshelfLibrary, enterBookshelfSpace, leaveBookshelfSpace, getBookshelfLibraries, getBookshelfRoot, switchSpace,
+    openBookshelfFolder, openBookshelfLibrary, removeBookshelfLibrary, enterBookshelfSpace, leaveBookshelfSpace, getBookshelfLibraries, getBookshelfRoot,
+    enterBrowserSpace, leaveBrowserSpace, returnFromBrowserSpace, switchSpace,
     getSpaceMode: () => spaceMode, getStudyRoot: () => studyRoot, getStudyProjects, getLastDevRoot: () => lastDevSnapshot.root,
     switchTool, showTool, hideSideTool, closeBrowser, getTool, isSidePanelVisible, getPageContext, setTool, backToEditor, setEditorCollapsed, setEditorFullscreen, toggleEditorFullscreen, isEditorFullscreen, syncEditorFullscreenButtons, updateStatusbar, getProjects, knownProjects, toggleSidebar, toggleRightSidebar, showAi, toggleAi, setAiOpen, renderToolStrip, showProjMenu, resetCtxMenu, openProject, LAYOUT, WORKBENCH_LAYOUTS, getWorkbenchLayout, setWorkbenchLayout, resizeColumn, saveColumnWidths,
     get root() { return root; },

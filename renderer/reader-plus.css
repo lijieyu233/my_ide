@@ -669,12 +669,107 @@
   flex-shrink: 0;
 }
 
-/* 开发空间：隐藏已升格为独立空间的「书架」「学习工作台」图标 */
+/* 开发空间：隐藏已升格为独立空间的「书架」「学习工作台」「浏览器」图标 */
 body:not([data-app-space]) #tool-study,
 body:not([data-app-space]) #tool-bookshelf,
+body:not([data-app-space]) #tool-browser,
 body[data-app-space="dev"] #tool-study,
-body[data-app-space="dev"] #tool-bookshelf{
+body[data-app-space="dev"] #tool-bookshelf,
+body[data-app-space="dev"] #tool-browser{
   display: none !important;
+}
+
+/* 浏览器空间：独立全宽浮岛网页画布，隐藏左侧开发工具条、旧侧栏、顶栏项目与底栏开发状态 */
+body[data-app-space="browser"] #tool-strip,
+body[data-app-space="browser"] #tool-strip-bottom,
+body[data-app-space="browser"] #sidebar,
+body[data-app-space="browser"] #sidebar-resizer,
+body[data-app-space="browser"] #btn-open,
+body[data-app-space="browser"] #project-bar-wrap,
+body[data-app-space="browser"] #navigation-back,
+body[data-app-space="browser"] #navigation-forward,
+body[data-app-space="browser"] #navigation-status,
+body[data-app-space="browser"] #closed-tab-status,
+body[data-app-space="browser"] #btn-editor-collapse,
+body[data-app-space="browser"] #sb-branch,
+body[data-app-space="browser"] #sb-info,
+body[data-app-space="browser"] #sb-tool-font,
+body[data-app-space="browser"] #sb-font,
+body[data-app-space="browser"] #sb-font-toggle{
+  display: none !important;
+}
+body[data-app-space="browser"] #main{
+  padding-left: var(--seam, 6px);
+}
+.bw-return-space{
+  width: auto !important;
+  min-width: auto !important;
+  padding: 0 9px !important;
+  height: 24px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--accent) !important;
+  background: color-mix(in srgb, var(--accent) 13%, transparent) !important;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent) !important;
+  border-radius: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  margin-right: 4px;
+}
+.bw-return-space:hover{
+  background: color-mix(in srgb, var(--accent) 22%, transparent) !important;
+}
+.bw-return-space[hidden]{ display: none !important; }
+
+/* 底部状态栏 4 空间快捷切换条（全空间常驻，随时一键直达） */
+.sb-space-dock{
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 19px;
+  padding: 1px 3px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--bg-panel, #222) 86%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
+  z-index: 6;
+}
+/* 开发空间若有工具停靠在底部居中槽时，空间切换条自动靠左侧避让，零重叠 */
+body:not([data-app-space]) #statusbar:has(#tool-strip-bottom.has-items) .sb-space-dock,
+body[data-app-space="dev"] #statusbar:has(#tool-strip-bottom.has-items) .sb-space-dock{
+  position: static;
+  transform: none;
+  margin-left: 10px;
+}
+.sb-space-btn{
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 16px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 99px;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color .12s, color .12s;
+}
+.sb-space-btn .ic{ width: 11.5px; height: 11.5px; flex-shrink: 0; }
+.sb-space-btn:hover{
+  background: var(--bg-hover);
+  color: var(--text-bright, var(--text));
+}
+.sb-space-btn.active{
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+  font-weight: 500;
 }
 
 /* 学习空间：独立浮岛工作台——彻底隐藏左侧开发工具条、顶栏开发项目/导航与底栏 Git/编码信息 */

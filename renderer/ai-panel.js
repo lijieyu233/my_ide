@@ -2620,7 +2620,8 @@ const AiPanel = (() => {
 
   function openAntigravityRemoteControl() {
     if (window.BrowserPanel?.open) {
-      window.BrowserPanel.open(AGY_REMOTE_CONTROL_URL);
+      if (window.BrowserService?.open) void window.BrowserService.open(AGY_REMOTE_CONTROL_URL, { newTab: true });
+      else window.BrowserPanel.open(AGY_REMOTE_CONTROL_URL);
       return true;
     }
     MI.toast('内置浏览器暂不可用，请访问 ' + AGY_REMOTE_CONTROL_URL, 'err');

@@ -1875,6 +1875,7 @@ const BrowserPanel = (() => {
     '#bw-dd:not(.hidden)',
     '#bw-proxy-settings:not([hidden])',
     '#theme-menu:not([hidden])',
+    '#space-switcher-menu:not([hidden])',
     '#toolbar-more-pop:not([hidden]):not(.hidden)',
     '#tree-hide-menu:not([hidden])',
     '.proj-all-menu:not(.hidden):not([hidden])',
@@ -1910,6 +1911,7 @@ const BrowserPanel = (() => {
     '#bw-dd:not(.hidden)',
     '#bw-proxy-settings:not([hidden])',
     '#theme-menu:not([hidden])',
+    '#space-switcher-menu:not([hidden])',
     '#toolbar-more-pop:not([hidden]):not(.hidden)',
     '#tree-hide-menu:not([hidden])',
     '.proj-all-menu:not(.hidden):not([hidden])',
@@ -2193,7 +2195,28 @@ const BrowserPanel = (() => {
     favBtn.classList.toggle('faved', faved);
     favBtn.title = nextTitle;
   }
-  function renderDefaultButton(){const button=document.getElementById('bw-open-default');if(button)button.disabled=defaultOpening||!/^(?:https?|file):\/\//i.test(currentUrl);}
+  function renderDefaultButton(){
+    const ok = /^(?:https?|file):\/\//i.test(currentUrl);
+    const button = document.getElementById('bw-open-default');
+    if (button) button.disabled = defaultOpening || !ok;
+    const popBtn = document.getElementById('bw-popout');
+    if (popBtn) popBtn.disabled = !ok;
+  }
+  async function popout(rawUrl = '', opts = {}) {
+    const target = normalizeInput(rawUrl || currentUrl);
+    if (!target || !/^(?:https?|file):\/\//i.test(target)) {
+      MI.toast('请先打开有效的网页地址', 'err');
+      return { ok: false, error: '无效网页地址' };
+    }
+    const b = B();
+    if (!b?.popout) {
+      MI.toast('当前环境不支持独立小窗预览', 'err');
+      return { ok: false, error: '接口不可用' };
+    }
+    const res = await b.popout(target, opts);
+    if (!res?.ok) MI.toast(res?.error || '打开独立小窗失败', 'err');
+    return res || { ok: false };
+  }
   async function openDefault(){
     if(defaultOpening)return;defaultOpening=true;renderDefaultButton();
     try{const b=B();if(!b?.openDefault)throw Error('默认浏览器接口不可用');const result=await b.openDefault();if(!result?.ok)throw Error(result?.error||'打开默认浏览器失败');return result;}
@@ -3336,8 +3359,15 @@ const BrowserPanel = (() => {
     document.getElementById('bw-home').onclick = home;
     document.getElementById('bw-immersive').onclick = () => setImmersive(!immersive);
     document.getElementById('bw-fullscreen').onclick = () => setFullscreen(!fullscreenWanted);
+    const popBtn = document.getElementById('bw-popout');
+    if (popBtn) popBtn.onclick = () => void popout();
+    const retBtn = document.getElementById('bw-return-space');
+    if (retBtn) retBtn.onclick = () => window.App?.returnFromBrowserSpace?.();
     document.getElementById('bw-open-default').onclick = openDefault;
-    document.getElementById('bw-close').onclick = () => App.closeBrowser();
+    document.getElementById('bw-close').onclick = () => {
+      if (window.App?.getSpaceMode?.() === 'browser') window.App.returnFromBrowserSpace?.();
+      else App.closeBrowser();
+    };
     document.getElementById('bw-err-retry').onclick = reload;
     favBtn.onclick = (e) => {
       e.stopPropagation(); // tree.js 全局 click 会关掉刚弹出的菜单（共享单例 ctx-menu）
@@ -3527,7 +3557,7 @@ const BrowserPanel = (() => {
   return {
     aiOperation, newTab, activateTab, ensureBackgroundTab, closeTabs, reopenTab, toggleTabMute, saveTabGroup, openTabGroup, switchSidebar, setProject, saveTabs,
     get tabs(){return tabStore?.state.tabs || [];}, get activeTabId(){return tabStore?.state.active;},
-    init, show, hide, toggle, open, go, back, forward, reload, home, onState, syncEditorVisibility, syncOverlay, batchUiUpdate, syncThemeColorScheme,
+    init, show, hide, toggle, open, popout, go, back, forward, reload, home, onState, syncEditorVisibility, syncOverlay, batchUiUpdate, syncThemeColorScheme,
     normalizeInput, addHistory, clearHistory, addFav, removeFav, isFav, renderEmpty,
     folders, addFolder, removeFolder, moveFav, moveFavTo, renameFav,
     cycleDarkMode, get darkMode() { return darkMode; },
@@ -3544,3 +3574,67 @@ const BrowserPanel = (() => {
   };
 })();
 window.BrowserPanel = BrowserPanel;
+// BrowserService —— 面向全应用（开发 / 学习 / 阅读 / AI 面板 / 插件）的统一浏览器能力服务层
+// 支持：1) 跳入浏览器空间打开并带「← 返回原空间」 2) 独立轻量小窗预览（不离开当前空间） 3) 静默后台开标签与状态读取
+window.BrowserService = {
+  async open(url, { newTab = false, reuseMatch = null, fromSpace = null } = {}) {
+    const normalized = BrowserPanel.normalizeInput(url);
+    if (!normalized) return { ok: false, error: '无效网页地址' };
+    const callerSpace = fromSpace || window.App?.getSpaceMode?.() || 'dev';
+    if (window.App?.enterBrowserSpace) {
+      await window.App.enterBrowserSpace({ fromSpace: callerSpace === 'browser' ? null : callerSpace });
+    } else {
+      BrowserPanel.open(normalized);
+      return { ok: true, url: normalized };
+    }
+    const tabs = BrowserPanel.tabs || [];
+    const active = tabs.find((t) => t.id === BrowserPanel.activeTabId);
+    let matched = null;
+    if (reuseMatch) {
+      matched = tabs.find((t) => {
+        if (!t?.url) return false;
+        if (typeof reuseMatch === 'function') return reuseMatch(t.url, t);
+        if (reuseMatch instanceof RegExp) return reuseMatch.test(t.url);
+        return String(t.url).toLowerCase().includes(String(reuseMatch).toLowerCase());
+      }) || null;
+    }
+    if (matched) {
+      if (matched.id !== active?.id) BrowserPanel.activateTab?.(matched.id);
+      if (normalized && matched.url !== normalized && !reuseMatch) BrowserPanel.go?.(normalized);
+    } else if (newTab && BrowserPanel.newTab) {
+      BrowserPanel.newTab(normalized);
+    } else if (BrowserPanel.go) {
+      BrowserPanel.go(normalized);
+    } else {
+      BrowserPanel.open(normalized);
+    }
+    return { ok: true, url: normalized };
+  },
+  popout(url, opts = {}) {
+    return BrowserPanel.popout(url, opts);
+  },
+  closePopout() {
+    return window.myIDE?.browser?.popoutClose?.() || Promise.resolve({ ok: false });
+  },
+  pinPopout(pinned) {
+    return window.myIDE?.browser?.popoutPin?.(!!pinned) || Promise.resolve({ ok: false });
+  },
+  openBackground(url) {
+    const normalized = BrowserPanel.normalizeInput(url);
+    if (!normalized) return { ok: false, error: '无效网页地址' };
+    if (BrowserPanel.newTab) {
+      BrowserPanel.newTab(normalized, '', null, null, { focusPage: false });
+      return { ok: true, url: normalized };
+    }
+    return { ok: false, error: '后台标签不可用' };
+  },
+  listTabs() {
+    return (BrowserPanel.tabs || []).map((t) => ({ id: t.id, url: t.url || '', title: t.title || '' }));
+  },
+  getActivePage() {
+    return { url: BrowserPanel.url || '', title: BrowserPanel.title || '', visible: !!BrowserPanel.visible };
+  },
+  isVisible() {
+    return !!BrowserPanel.visible;
+  },
+};

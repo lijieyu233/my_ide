@@ -4585,6 +4585,21 @@ const StudyPanel = (() => {
     if (explicit || !state.biliUrl) state.biliUrl = fullUrl;
     lastSubError = null;
     saveLocalMeta();
+    if (window.BrowserService?.open) {
+      const targetKey = biliVideoKey(fullUrl);
+      void window.BrowserService.open(fullUrl, {
+        newTab: true,
+        fromSpace: 'study',
+        reuseMatch: (u) => {
+          if (targetKey) return biliVideoKey(u) === targetKey;
+          return !explicit && /bilibili\.com/i.test(u || '');
+        },
+      });
+      syncUi();
+      syncBiliPolling();
+      setStatus('已在浏览器空间打开（左上角可一键返回学习）');
+      return { ok: true, url: fullUrl };
+    }
     if (window.App?.showTool) {
       window.App.showTool('browser', { preserveSidebar: true });
     }
