@@ -1644,7 +1644,8 @@ const App = (() => {
     },
     browser: {
       label: '浏览器空间',
-      openLabel: '新建空白标签页',
+      openLabel: '新建标签页',
+      openIcon: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>',
       icon: '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="M2.4 8h11.2M8 2.4c1.8 2 1.8 9.2 0 11.2M8 2.4c-1.8 2-1.8 9.2 0 11.2"/></svg>',
     },
   };
@@ -1691,9 +1692,13 @@ const App = (() => {
     const meta = SPACE_META[spaceMode] || SPACE_META.dev;
     const swIc = document.getElementById('space-sw-ic');
     const swLbl = document.getElementById('space-sw-label');
+    const swOpenIc = document.getElementById('space-sw-open-ic');
     const swOpenLbl = document.getElementById('space-sw-open-label');
     if (swIc) swIc.innerHTML = meta.icon;
     if (swLbl) swLbl.textContent = meta.label;
+    if (swOpenIc) {
+      swOpenIc.innerHTML = meta.openIcon || '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 12.5V4h4l1.2 1.6H13V8M2 12.5l2.3-5h10l-2.1 5z"/></svg>';
+    }
     if (swOpenLbl) swOpenLbl.textContent = meta.openLabel;
     document.querySelectorAll('#space-switcher-menu [data-switch-space]').forEach((item) => {
       const on = item.dataset.switchSpace === spaceMode;

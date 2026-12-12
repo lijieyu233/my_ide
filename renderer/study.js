@@ -5761,14 +5761,15 @@ const StudyPanel = (() => {
         <div class="study-media-card" id="study-media-card">
           <div class="study-video-empty" id="study-video-empty">
             <div class="study-empty-prompt">
-              ${SVG.video}
-              <span>拖入视频或字幕，或粘贴 B 站链接</span>
+              <span class="study-empty-badge" aria-hidden="true">${SVG.video}</span>
+              <span>拖入视频 / 字幕开始学习</span>
             </div>
             <div class="study-empty-input-row">
-              <input type="text" class="study-url-input" id="study-empty-input" spellcheck="false" autocomplete="off" placeholder="粘贴 B 站链接 / BV 号回车…" aria-label="粘贴 B 站链接或 BV 号">
+              <input type="text" class="study-url-input" id="study-empty-input" spellcheck="false" autocomplete="off" placeholder="粘贴 B 站链接或 BV 号…" aria-label="粘贴 B 站链接或 BV 号">
+              <button type="button" class="study-empty-go" id="study-empty-go" title="打开链接 (Enter)" aria-label="打开链接">${SVG.enter}</button>
             </div>
             <div class="study-empty-acts">
-              <button type="button" class="study-mini-btn" id="study-empty-import">${SVG.folder}<span>选本地视频</span></button>
+              <button type="button" class="study-mini-btn" id="study-empty-import">${SVG.folder}<span>本地视频</span></button>
               <button type="button" class="study-mini-btn" id="study-empty-bili-sync">${SVG.sync}<span>同步 B 站</span></button>
             </div>
           </div>
@@ -5916,6 +5917,14 @@ const StudyPanel = (() => {
     mediaCardEl = rootEl.querySelector('#study-media-card');
     emptyVideoEl = rootEl.querySelector('#study-video-empty');
     emptyInputEl = rootEl.querySelector('#study-empty-input');
+    const emptyGoEl = rootEl.querySelector('#study-empty-go');
+    if (emptyGoEl && emptyInputEl) {
+      emptyGoEl.onclick = () => {
+        const val = emptyInputEl.value.trim();
+        if (!val) { emptyInputEl.focus(); return; }
+        void openVideoInput(val);
+      };
+    }
     emptyImportBtn = rootEl.querySelector('#study-empty-import');
     emptyBiliSyncBtn = rootEl.querySelector('#study-empty-bili-sync');
     videoWrapEl = rootEl.querySelector('#study-video-wrap');

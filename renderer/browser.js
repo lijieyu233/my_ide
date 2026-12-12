@@ -2582,10 +2582,50 @@ const BrowserPanel = (() => {
     if (enabled && (!visible || editorCollapsed())) return;
     applyImmersive(enabled);
   }
+  function hostTone(str) {
+    let h = 0;
+    const s = String(str || '');
+    for (let i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+    return String(Math.abs(h) % 6);
+  }
+  function makeSiteIcon(url, labelText, cls) {
+    const badge = document.createElement('span');
+    badge.className = cls;
+    badge.setAttribute('aria-hidden', 'true');
+    let hostText = '';
+    try { hostText = new URL(url).hostname.replace(/^www\./, ''); } catch {}
+    badge.dataset.tone = hostTone(hostText || labelText);
+    const favUrl = cachedOriginFavicon(url);
+    const fallbackChar = ((labelText || hostText || '?').trim()[0] || '?').toUpperCase();
+    if (favUrl) {
+      const img = document.createElement('img');
+      img.className = 'be-site-fav';
+      img.src = favUrl;
+      img.alt = '';
+      img.onerror = () => { img.remove(); badge.textContent = fallbackChar; };
+      badge.appendChild(img);
+    } else {
+      badge.textContent = fallbackChar;
+    }
+    return badge;
+  }
+  function formatHistoryTitle(rawTitle, rawUrl) {
+    const t = String(rawTitle || '').trim();
+    if (t && !/^https?:\/\//i.test(t) && !/[0-9a-f]{8}-[0-9a-f]{4}-/i.test(t)) return t;
+    try {
+      const u = new URL(rawUrl);
+      const segs = u.pathname.split('/').filter(Boolean).filter((s) => !/^[0-9a-f-]{16,}$/i.test(s));
+      const host = u.hostname.replace(/^www\./, '');
+      return segs.length ? `${host} / ${segs.slice(0, 2).join('/')}` : host;
+    } catch {
+      return t || rawUrl;
+    }
+  }
   function renderEmpty() {
     ensureDefaultFavs();
     const favWrap = document.getElementById('be-favs');
     const hisWrap = document.getElementById('be-history');
+    if (!favWrap || !hisWrap) return;
     favWrap.innerHTML = '';
     const list = favs();
     list.forEach((f) => {
@@ -2595,11 +2635,8 @@ const BrowserPanel = (() => {
       chip.title = f.url;
       let hostText = '';
       try { hostText = new URL(f.url).hostname.replace(/^www\./, ''); } catch {}
-      const titleText = f.title || f.url;
-      const badge = document.createElement('span');
-      badge.className = 'be-chip-badge';
-      badge.setAttribute('aria-hidden', 'true');
-      badge.textContent = ((titleText || hostText || '?').trim()[0] || '?').toUpperCase();
+      const titleText = f.title || hostText || f.url;
+      const badge = makeSiteIcon(f.url, titleText, 'be-chip-badge');
       const info = document.createElement('span');
       info.className = 'be-chip-info';
       const titleEl = document.createElement('span');
@@ -2613,26 +2650,33 @@ const BrowserPanel = (() => {
       chip.onclick = () => go(f.url);
       favWrap.appendChild(chip);
     });
-    if (!list.length) favWrap.innerHTML = '<span class="be-none">暂无收藏，浏览网页后点击地址栏收藏按钮即可收藏</span>';
+    if (!list.length) favWrap.innerHTML = '<span class="be-none">暂无快捷访问，点地址栏星标即可添加</span>';
     hisWrap.innerHTML = '';
-    const his = history().slice(0, 8);
+    const seenHis = new Set();
+    const his = [];
+    for (const h of history()) {
+      let hostText = '';
+      try { hostText = new URL(h.url).hostname.replace(/^www\./, ''); } catch {}
+      const cleanTitle = formatHistoryTitle(h.title, h.url);
+      const dedupeKey = (cleanTitle + '|' + hostText).toLowerCase();
+      if (seenHis.has(dedupeKey)) continue;
+      seenHis.add(dedupeKey);
+      his.push({ ...h, cleanTitle, hostText });
+      if (his.length >= 6) break;
+    }
     his.forEach((h) => {
-      const row = document.createElement('div');
+      const row = document.createElement('button');
+      row.type = 'button';
       row.className = 'be-row';
       row.title = h.url;
-      const ic = document.createElement('span');
-      ic.className = 'be-row-ic';
-      ic.setAttribute('aria-hidden', 'true');
-      ic.innerHTML = IC_GLOBE;
+      const ic = makeSiteIcon(h.url, h.cleanTitle, 'be-row-badge');
       const nm = document.createElement('span');
       nm.className = 'be-nm';
-      nm.textContent = h.title || h.url;
+      nm.textContent = h.cleanTitle;
       const host = document.createElement('span');
       host.className = 'be-host';
-      try { host.textContent = new URL(h.url).hostname; } catch { host.textContent = ''; }
-      row.appendChild(ic);
-      row.appendChild(nm);
-      row.appendChild(host);
+      host.textContent = h.hostText;
+      row.append(ic, nm, host);
       row.onclick = () => go(h.url);
       hisWrap.appendChild(row);
     });
@@ -3397,6 +3441,17 @@ const BrowserPanel = (() => {
       else App.closeBrowser();
     };
     document.getElementById('bw-err-retry').onclick = reload;
+    const beSearchForm = document.getElementById('be-search-form');
+    const beSearchInput = document.getElementById('be-search-input');
+    if (beSearchForm && beSearchInput) {
+      beSearchForm.onsubmit = (e) => {
+        e.preventDefault();
+        const q = beSearchInput.value.trim();
+        if (!q) return;
+        beSearchInput.value = '';
+        go(q);
+      };
+    }
     favBtn.onclick = (e) => {
       e.stopPropagation(); // tree.js 全局 click 会关掉刚弹出的菜单（共享单例 ctx-menu）
       if (!currentUrl) { MI.toast('先打开一个网页再收藏', 'err'); return; }
