@@ -7968,15 +7968,16 @@ assert_(panel, 'CM6 搜索面板出现');
     await tick();
     const pop = $(dom, '.ai-perm-pop');
     assert_(!!pop, '点开权限浮层');
-    assert_($allIn(pop, '.ai-seg').length === 2, '两个维度：改文件 / 执行命令');
-    for (const segment of $allIn(pop, '.ai-seg')) {
-      const labels = Array.from(segment.querySelectorAll('button'), button => button.textContent);
-      assert_(labels.join('/') === '每次确认/自动/完全权限/禁止', '每个维度有四个权限档位');
-    }
-    // 改文件 → 自动
+    assert_($allIn(pop, '.ai-seg').length === 1, '唯一一组统一权限分段按钮');
+    assert_(!pop.querySelector('.ai-perm-local'), '不再展示旧版细分权限折叠块');
+    assert_(!pop.textContent.includes('改文件') && !pop.textContent.includes('执行命令'), '不再展示改文件/执行命令旧面板');
+    const labels = Array.from($allIn(pop, '.ai-seg')[0].querySelectorAll('button'), button => button.textContent);
+    assert_(labels.join('/') === '按操作确认/工作区自动/完全权限', '统一三档权限按钮文案正确');
+    // 切换至「工作区自动」：同步将 permWrite 与 permRun 切为 auto
     click($allIn(pop, '.ai-seg')[0].querySelectorAll('button')[1]);
     await tick();
-    assert_(await g(dom, 'AiPanel.permWrite()') === 'auto', '档位已切到「自动」');
+    assert_(await g(dom, 'AiPanel.permWrite()') === 'auto', '文件写入已同步切到「自动」');
+    assert_(await g(dom, 'AiPanel.permRun()') === 'auto', '执行命令已同步切到「自动」');
     click(pb); // 再点一次收起
     await tick();
     assert_(!$(dom, '.ai-perm-pop'), '再点一次收起浮层');

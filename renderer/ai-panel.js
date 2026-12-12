@@ -1318,8 +1318,8 @@ const AiPanel = (() => {
   function togglePermPop() { if (permPop) closePermPop(); else renderPermPop(); }
   function renderPermPop(localOpen = false) {
     closePermPop();
-    const segHtml = (key, cur, labels = myidePermissionLabels, cls = 'ai-seg') => {
-      return '<div class="' + cls + '">' + Object.entries(labels).map(([mode, label]) =>
+    const segHtml = (key, cur, labels = myidePermissionLabels) => {
+      return '<div class="ai-seg">' + Object.entries(labels).map(([mode, label]) =>
         '<button type="button" data-set="' + key + ':' + mode + '" class="' + (mode === cur ? 'on' : '') + '" aria-pressed="' + (mode === cur) + '">' + label + '</button>').join('') + '</div>';
     };
     if(isAgyDesktop()){
@@ -1473,60 +1473,37 @@ const AiPanel = (() => {
     const engine = getConfig().engine;
     const native = engine === 'dsh';
     const compactStandard = !native && !isCodex(engine);
-    pop.className = compactStandard ? 'ai-perm-pop ai-perm-pop--compact' : 'ai-perm-pop';
+    pop.className = (compactStandard || isCodex(engine)) ? 'ai-perm-pop ai-perm-pop--compact' : 'ai-perm-pop';
     pop.dataset.scope = inputViewKey();
-    let fineHtml =
-      '<div class="ai-perm-sec"><span class="ai-perm-lb">改文件</span>' + segHtml('permWrite', permWrite()) + '</div>' +
-      '<div class="ai-perm-sec"><span class="ai-perm-lb">执行命令</span>' + segHtml('permRun', permRun()) + '</div>' +
-      '<div class="ai-perm-note">程序配置跟随「改文件」权限；启动、停止和重启跟随「执行命令」权限。项目授权不放行程序操作。</div>' +
-      '<div class="ai-perm-note">「自动」仍会确认清空文件和危险命令。「完全权限」会跳过所选类别的工具确认。</div>';
-    const p = loadPerms();
-    const items = [];
-    if (p.write) items.push({ k: 'write', t: '本项目改文件不再询问' });
-    if (p.run) items.push({ k: 'run', t: '本项目执行命令不再询问' });
-    for (const c of (p.cmds || [])) items.push({ k: 'cmd:' + c, t: '「' + c + '」开头的命令不再询问' });
-    for (const g of (getConfig().allowPaths || [])) items.push({ k: 'path:' + g, t: '写入 ' + g + ' 不询问' });
-    if (items.length) {
-      fineHtml += '<div class="ai-perm-sec" style="margin:8px 0 0"><span class="ai-perm-lb">已记住的授权（本项目）</span>';
-      for (const it of items) {
-        fineHtml += '<div class="ai-perm-item"><span title="' + esc(it.t) + '">' + esc(it.t) + '</span>' +
-          '<button type="button" class="tb-btn" data-clear="' + esc(it.k) + '">清除</button></div>';
-      }
-      fineHtml += '</div>';
-    }
-    let html = fineHtml;
+    const cfgIcon = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 11.5h11"/><circle cx="5.5" cy="4.5" r="1.4" fill="currentColor"/><circle cx="10.5" cy="11.5" r="1.4" fill="currentColor"/></svg>';
+    let html = '';
     if (compactStandard) {
       const unified = unifiedPermissionMode();
       const inPlan = isStandardEngine(engine) && standardMode === 'plan';
-      const customBadge = unified === 'custom'
-        ? (permWrite() === 'deny' && permRun() === 'deny' ? '只读' : '自定义')
-        : '';
-      const countText = [customBadge, items.length ? String(items.length) : ''].filter(Boolean).join(' · ');
       const hdTags = inPlan
         ? '<span class="ai-perm-ro-tag">规划只读</span><button type="button" class="ai-perm-exit-plan" data-standard-exit-plan="1">切回执行</button>'
-        : (customBadge ? '<span class="ai-perm-ro-tag">' + customBadge + '</span>' : '');
-      const cfgIcon = '<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 11.5h11"/><circle cx="5.5" cy="4.5" r="1.4" fill="currentColor"/><circle cx="10.5" cy="11.5" r="1.4" fill="currentColor"/></svg>';
-      const chevIcon = '<svg class="ic ai-perm-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.2 2.5 7.8 6l-3.6 3.5"/></svg>';
+        : '';
       html =
         '<div class="ai-perm-sec">' +
           '<div class="ai-perm-hd">' +
             '<div class="ai-perm-hd-l"><span class="ai-perm-lb">权限</span>' + hdTags + '</div>' +
             '<button type="button" class="ai-perm-icbtn" data-standard-perm-action="settings" title="AI 助手设置" aria-label="AI 助手设置">' + cfgIcon + '</button>' +
           '</div>' +
-          // 使用独立类名共享 .ai-seg 视觉样式，避免影响既有 dom.test.js 对细粒度 .ai-seg 数量的断言
-          segHtml('unifiedPermission', unified, unifiedPermissionLabels, 'ai-perm-unified-seg') +
+          segHtml('unifiedPermission', unified, unifiedPermissionLabels) +
           '<div class="ai-perm-note">切换档位将同步生效于普通助手、Codex 与 Antigravity</div>' +
-        '</div>' +
-        '<details class="ai-perm-local"' + (localOpen ? ' open' : '') + '>' +
-          '<summary>' + chevIcon + '<span>细分权限与授权</span>' +
-            (countText ? '<span class="ai-perm-rule-cnt">' + esc(countText) + '</span>' : '') +
-          '</summary>' +
-          fineHtml +
-        '</details>';
-    } else {
-      if (native || isCodex(engine)) html = '<details class="ai-perm-local"' + (localOpen ? ' open' : '') + '><summary>KiraKira 工具权限</summary>' + html + '</details>';
-      if (native) html = '<div class="ai-native-permissions"></div>' + html;
-      if (isCodex(engine)) html = '<div class="ai-perm-sec"><span class="ai-perm-lb">Codex 权限</span>' + segHtml('codexPermission', codexPermissionMode(), codexPermissionLabels) + '</div>' + html;
+        '</div>';
+    } else if (isCodex(engine)) {
+      html =
+        '<div class="ai-perm-sec">' +
+          '<div class="ai-perm-hd">' +
+            '<div class="ai-perm-hd-l"><span class="ai-perm-lb">Codex 权限</span></div>' +
+            '<button type="button" class="ai-perm-icbtn" data-standard-perm-action="settings" title="AI 助手设置" aria-label="AI 助手设置">' + cfgIcon + '</button>' +
+          '</div>' +
+          segHtml('codexPermission', codexPermissionMode(), codexPermissionLabels) +
+          '<div class="ai-perm-note">切换档位将同步生效于普通助手、Codex 与 Antigravity</div>' +
+        '</div>';
+    } else if (native) {
+      html = '<div class="ai-native-permissions"></div>';
     }
     pop.innerHTML = html;
     panel.appendChild(pop);
@@ -1551,7 +1528,7 @@ const AiPanel = (() => {
         standardMode = 'agent';
         syncPermBtn();
         renderNativeInputUI();
-        if (permPop === pop) renderPermPop(pop.querySelector('.ai-perm-local')?.open);
+        if (permPop === pop) renderPermPop();
         return;
       }
       if (t.dataset && t.dataset.set) {
@@ -1566,20 +1543,9 @@ const AiPanel = (() => {
         } else {
           await setConfig({ [key]: val });
         }
-        if (permPop === pop) renderPermPop(pop.querySelector('.ai-perm-local')?.open);
+        if (permPop === pop) renderPermPop();
         syncPermBtn();
         return;
-      }
-      if (t.dataset && t.dataset.clear) {
-        const k = t.dataset.clear;
-        if (k.indexOf('path:') === 0) { MI.toast('路径白名单请到 设置 → AI 助手 里删该行', 'err'); return; }
-        const np = loadPerms();
-        if (k === 'write') delete np.write;
-        else if (k === 'run') delete np.run;
-        else if (k.indexOf('cmd:') === 0) np.cmds = (np.cmds || []).filter((x) => x !== k.slice(4));
-        await savePerms(np);
-        if (permPop === pop) renderPermPop(pop.querySelector('.ai-perm-local')?.open);
-        syncPermBtn();
       }
       } catch (error) {
         const silentDeny = t.dataset?.set?.startsWith('codexPermission:') || t.dataset?.set?.startsWith('unifiedPermission:');

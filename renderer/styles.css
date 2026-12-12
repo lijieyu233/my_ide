@@ -8237,17 +8237,17 @@ body.has-bg #ai-panel { background: color-mix(in srgb, var(--bg) 88%, transparen
 }
 .ai-perm-sec { margin-bottom: 8px; }
 .ai-perm-lb { display: block; font-size: .88em; color: var(--text-dim); margin-bottom: 6px; }
-.ai-seg, .ai-perm-unified-seg {
+.ai-seg {
   display: flex; gap: 2px; padding: 2px; border: 0; border-radius: 7px;
   background: color-mix(in srgb, var(--text) 6%, transparent);
 }
-.ai-seg button, .ai-perm-unified-seg button {
+.ai-seg button {
   flex: 1; padding: 5px 0; font-size: .88em; cursor: pointer; font-family: inherit;
   background: transparent; color: var(--text-dim); border: 0; border-radius: 5px;
   transition: background-color .12s, color .12s;
 }
-.ai-seg button:hover, .ai-perm-unified-seg button:hover { color: var(--text-bright); background: color-mix(in srgb, var(--text) 6%, transparent); }
-.ai-seg button.on, .ai-perm-unified-seg button.on { background: color-mix(in srgb, var(--accent) 22%, var(--bg-panel)); color: var(--text-bright); font-weight: 500; }
+.ai-seg button:hover { color: var(--text-bright); background: color-mix(in srgb, var(--text) 6%, transparent); }
+.ai-seg button.on { background: color-mix(in srgb, var(--accent) 22%, var(--bg-panel)); color: var(--text-bright); font-weight: 500; }
 .ai-perm-item { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-top: 1px solid var(--border-pane); font-size: .88em; }
 .ai-perm-item > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-perm-item .tb-btn { padding: 2px 8px; font-size: .88em; }
@@ -8292,9 +8292,6 @@ body.has-bg #ai-panel { background: color-mix(in srgb, var(--bg) 88%, transparen
 .ai-perm-pop--compact .ai-perm-local summary:hover { color: var(--text-bright); }
 .ai-perm-chev { width: 11px; height: 11px; flex: none; transition: transform .14s; }
 .ai-perm-pop--compact .ai-perm-local[open] .ai-perm-chev { transform: rotate(90deg); }
-.ai-perm-pop--compact .ai-perm-local .ai-perm-sec { margin-bottom: 8px; }
-.ai-perm-pop--compact .ai-perm-local .ai-perm-sec:last-child { margin-bottom: 0; }
-.ai-perm-pop--compact .ai-perm-local .ai-perm-lb { margin-bottom: 5px; font-size: 11px; font-weight: 500; color: var(--text-dim); }
 .ai-perm-exit-plan {
   padding: 1px 6px; font-size: 11px; line-height: 1.4; border-radius: 4px;
   border: 1px solid var(--btn-border); background: transparent; color: var(--text); cursor: pointer;

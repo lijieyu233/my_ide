@@ -442,17 +442,18 @@ async function test(name, fn) {
       assert.equal(f.w.document.querySelector('#ai-perm .ai-perm-text').textContent, '规划只读');
       assert.match(input.placeholder, /规划模式（只读）/);
 
-      // 验证普通模式 .ai-perm-pop 采用紧凑 3 档统一布局，细粒度改文件/执行命令收折在 .ai-perm-local
+      // 验证普通模式 .ai-perm-pop 彻底精简为唯一一排 3 档 .ai-seg，无旧细分权限面板
       f.w.document.getElementById('ai-perm').click();
       let permPop = f.w.document.querySelector('.ai-perm-pop');
       assert(permPop, '应打开权限气泡');
       assert(permPop.classList.contains('ai-perm-pop--compact'), '应使用 ai-perm-pop--compact 紧凑样式');
-      const unifiedBtns = [...permPop.querySelectorAll('[data-set^="unifiedPermission:"]')];
+      assert.equal(permPop.querySelectorAll('.ai-seg').length, 1, '应仅保留 1 组 3 档 .ai-seg');
+      const unifiedBtns = [...permPop.querySelectorAll('.ai-seg [data-set^="unifiedPermission:"]')];
       assert.deepEqual(unifiedBtns.map(b => b.textContent), ['按操作确认', '工作区自动', '完全权限']);
-      const localFold = permPop.querySelector('details.ai-perm-local');
-      assert(localFold, '细粒度权限应折叠在 .ai-perm-local');
-      assert.equal(localFold.open, false, '细粒度权限默认收起');
-      assert.equal(localFold.querySelectorAll('.ai-seg').length, 2, '折叠区内保留改文件 / 执行命令 2 组 .ai-seg');
+      assert.equal(permPop.querySelector('.ai-perm-local'), null, '不得再渲染 .ai-perm-local 折叠块');
+      assert(!permPop.textContent.includes('细分权限'), '不得包含「细分权限」旧文案');
+      assert(!permPop.textContent.includes('改文件'), '不得包含「改文件」旧面板');
+      assert(!permPop.textContent.includes('执行命令'), '不得包含「执行命令」旧面板');
       assert.equal(permPop.querySelectorAll('select').length, 0, '严禁把权限气泡改为 <select>');
       assert.match(permPop.textContent, /规划只读/);
 
@@ -485,13 +486,6 @@ async function test(name, fn) {
         codexPermission: 'danger-full-access',
         antigravityPermission: 'full-access',
       });
-
-      // 单独修改折叠区内的改文件档位为 deny：按钮文案变为「自定义权限」
-      permPop = f.w.document.querySelector('.ai-perm-pop');
-      permPop.querySelector('[data-set="permWrite:deny"]').click();
-      await until(() => f.w.document.querySelector('#ai-perm .ai-perm-text').textContent === '自定义权限');
-      assert.equal(f.state.permissionUpdates.length, 3);
-      assert.match(f.w.document.querySelector('.ai-perm-pop .ai-perm-local summary').textContent, /自定义/);
 
       // /压缩上下文 应触发 standard.compact 并更新会话消息
       input.value = '/压缩上下文';
@@ -648,7 +642,14 @@ async function test(name, fn) {
       w.document.getElementById('ai-cfg-fetch-models').click();
       await until(() => w.document.querySelectorAll('#ai-model-list option').length === 2);
 
-      // 修改协议、最大轮次、自定义窗口并保存（不丢 reasoningEffort）
+      // 设置页权限已精简为统一单档，无旧「文件写入 / 执行命令」拆分下拉
+      assert.equal(w.document.getElementById('ai-cfg-permw'), null);
+      assert.equal(w.document.getElementById('ai-cfg-permr'), null);
+      const unifiedPermSel = w.document.getElementById('ai-cfg-perm-unified');
+      assert(unifiedPermSel, '应提供统一访问权限档位选择');
+      unifiedPermSel.value = 'auto';
+
+      // 修改协议、最大轮次、自定义窗口并保存（不丢 reasoningEffort，并同步 4 个权限字段）
       w.document.getElementById('ai-cfg-standard-protocol').value = 'anthropic';
       w.document.getElementById('ai-cfg-standard-maxrounds').value = '45';
       w.document.getElementById('ai-cfg-standard-ctxwindow').value = '200000';
@@ -661,6 +662,10 @@ async function test(name, fn) {
       assert.equal(config.customContextWindow, 200000);
       assert.equal(config.injectMyideRules, false);
       assert.equal(config.reasoningEffort, 'medium');
+      assert.equal(config.permWrite, 'auto');
+      assert.equal(config.permRun, 'auto');
+      assert.equal(config.codexPermission, 'workspace-write');
+      assert.equal(config.antigravityPermission, 'workspace-auto');
 
       // 再次打开应尊重已显式关闭的 injectMyideRules: false
       w.Modal.hide();

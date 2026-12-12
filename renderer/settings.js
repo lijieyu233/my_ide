@@ -1612,44 +1612,21 @@ const Settings = (() => {
 
       <div id="ai-cfg-perms-wrap" class="set-group">
         <div class="set-group-head">
-          <h3 class="set-group-title">KiraKira 工具权限</h3>
-          <span class="set-group-note">与快捷权限浮层统一档位联动（同步生效于普通助手、Codex 与 Antigravity）</span>
+          <h3 class="set-group-title">访问权限</h3>
+          <span class="set-group-note">与快捷权限浮层同步，统一生效于普通助手、Codex 与 Antigravity</span>
         </div>
         <div class="set-card">
           <div class="set-item">
-            <div class="set-item-copy"><div class="set-toggle-title">文件写入</div><div class="set-toggle-note">AI 修改本地源码或文档时的确认策略。</div></div>
-            <select id="ai-cfg-permw" class="set-select-compact">
-              <option value="confirm" ${(!cfg.permWrite || cfg.permWrite === 'confirm') ? 'selected' : ''}>每次确认（默认）</option>
-              <option value="auto" ${cfg.permWrite === 'auto' ? 'selected' : ''}>自动应用（保清空防护）</option>
-              <option value="full" ${cfg.permWrite === 'full' ? 'selected' : ''}>完全权限</option>
-              <option value="deny" ${cfg.permWrite === 'deny' ? 'selected' : ''}>禁止写入（只读）</option>
-            </select>
-          </div>
-          <div class="set-item">
-            <div class="set-item-copy"><div class="set-toggle-title">执行命令</div><div class="set-toggle-note">运行终端命令前的拦截级别。</div></div>
-            <select id="ai-cfg-permr" class="set-select-compact">
-              <option value="confirm" ${(!cfg.permRun || cfg.permRun === 'confirm') ? 'selected' : ''}>每次确认（默认）</option>
-              <option value="auto" ${cfg.permRun === 'auto' ? 'selected' : ''}>自动执行（拦危险命令）</option>
-              <option value="full" ${cfg.permRun === 'full' ? 'selected' : ''}>完全权限</option>
-              <option value="deny" ${cfg.permRun === 'deny' ? 'selected' : ''}>禁止执行</option>
-            </select>
-          </div>
-          <details class="set-fold" id="ai-cfg-perms-fold">
-            <summary>${CHEV_SVG} 白名单、命令黑名单与已记住授权 <span class="set-fold-meta" id="ai-cfg-perms-meta">精细规则</span></summary>
-            <div class="set-fold-body">
-              <div class="set-grid-2">
-                <div class="set-field">
-                  <label class="m-label" for="ai-cfg-allow">写入白名单 <span class="set-field-hint">每行一条 glob</span></label>
-                  <textarea id="ai-cfg-allow" rows="3" placeholder="docs/**&#10;*.md" spellcheck="false">${esc((cfg.allowPaths || []).join('\n'))}</textarea>
-                </div>
-                <div class="set-field">
-                  <label class="m-label" for="ai-cfg-deny">需确认命令前缀 <span class="set-field-hint">完全权限时停用</span></label>
-                  <textarea id="ai-cfg-deny" rows="3" placeholder="npm publish&#10;docker" spellcheck="false">${esc((cfg.denyCmds || []).join('\n'))}</textarea>
-                </div>
-              </div>
-              <div id="ai-cfg-perms"></div>
+            <div class="set-item-copy">
+              <div class="set-toggle-title">权限档位</div>
+              <div class="set-toggle-note">「工作区自动」仍会确认清空文件与危险命令；「完全权限」将跳过工具确认。</div>
             </div>
-          </details>
+            <select id="ai-cfg-perm-unified" class="set-select-compact">
+              <option value="ask" ${((cfg.permWrite !== 'auto' || cfg.permRun !== 'auto') && (cfg.permWrite !== 'full' || cfg.permRun !== 'full') && cfg.codexPermission !== 'workspace-write' && cfg.codexPermission !== 'danger-full-access' && cfg.antigravityPermission !== 'workspace-auto' && cfg.antigravityPermission !== 'full-access') ? 'selected' : ''}>按操作确认</option>
+              <option value="auto" ${((cfg.permWrite === 'auto' && cfg.permRun === 'auto') || cfg.codexPermission === 'workspace-write' || cfg.antigravityPermission === 'workspace-auto') ? 'selected' : ''}>工作区自动</option>
+              <option value="full" ${((cfg.permWrite === 'full' && cfg.permRun === 'full') || cfg.codexPermission === 'danger-full-access' || cfg.antigravityPermission === 'full-access') ? 'selected' : ''}>完全权限</option>
+            </select>
+          </div>
         </div>
       </div>
 
@@ -2140,6 +2117,11 @@ const Settings = (() => {
     void renderSkillsList();
     void renderMemoryList();
 
+    const SETTINGS_PERM_PRESETS = {
+      ask: { permWrite: 'confirm', permRun: 'confirm', codexPermission: 'read-only', antigravityPermission: 'ask' },
+      auto: { permWrite: 'auto', permRun: 'auto', codexPermission: 'workspace-write', antigravityPermission: 'workspace-auto' },
+      full: { permWrite: 'full', permRun: 'full', codexPermission: 'danger-full-access', antigravityPermission: 'full-access' },
+    };
     document.getElementById('ai-cfg-save').onclick = async (event) => {
       const button = event.currentTarget; if (button.disabled) return; button.disabled = true;
       const saveState = document.getElementById('ai-cfg-save-state');
@@ -2148,6 +2130,8 @@ const Settings = (() => {
         const maxRounds = Number.isFinite(rawRounds) ? Math.max(5, Math.min(100, rawRounds)) : 30;
         const rawWin = parseInt(ctxWindowInput?.value || '', 10);
         const customContextWindow = Number.isFinite(rawWin) && rawWin >= 4096 ? rawWin : '';
+        const permTier = document.getElementById('ai-cfg-perm-unified')?.value || 'ask';
+        const permPatch = SETTINGS_PERM_PRESETS[permTier] || SETTINGS_PERM_PRESETS.ask;
         await AiPanel.setConfig({
           engine: engineSel.value,
           antigravityPath: document.getElementById('ai-cfg-antigravity').value.trim(),
@@ -2167,48 +2151,11 @@ const Settings = (() => {
           inlineComplete: document.getElementById('ai-cfg-inline').checked,
           autoIdeContext: document.getElementById('ai-cfg-auto-context').checked,
           injectMyideRules: document.getElementById('ai-cfg-inject-rules').checked,
-          permWrite: document.getElementById('ai-cfg-permw').value,
-          permRun: document.getElementById('ai-cfg-permr').value,
-          allowPaths: document.getElementById('ai-cfg-allow').value.split('\n').map((x) => x.trim()).filter(Boolean),
-          denyCmds: document.getElementById('ai-cfg-deny').value.split('\n').map((x) => x.trim()).filter(Boolean),
+          ...permPatch,
         });
         if (saveState) { saveState.textContent = '已保存'; setTimeout(() => { if (saveState.isConnected && saveState.textContent === '已保存') saveState.textContent = ''; }, 1800); }
       } catch (error) { MI.toast(error.message || 'AI配置未保存', 'err'); } finally { button.disabled = false; }
     };
-
-    const renderPerms = () => {
-      const box = document.getElementById('ai-cfg-perms');
-      if (!box || !AiPanel.loadPerms) return;
-      const p = AiPanel.loadPerms() || {};
-      const items = [];
-      const cfg2 = AiPanel.getConfig() || {};
-      if (p.write) items.push({ k: 'write', t: '改文件不再询问（本项目）' });
-      if (p.run) items.push({ k: 'run', t: '执行任何命令都不再询问（本项目）' });
-      for (const c of (p.cmds || [])) items.push({ k: 'cmd:' + c, t: '以「' + c + '」开头的命令不再询问' });
-      for (const g of (cfg2.allowPaths || [])) items.push({ k: 'path:' + g, t: '写入路径 ' + g + ' 不询问（改上面白名单框可移除）' });
-      const meta = document.getElementById('ai-cfg-perms-meta');
-      if (meta) meta.textContent = items.length ? `${items.length} 条已记住` : '精细规则';
-      box.innerHTML = '<label class="m-label" style="margin-top:10px">已记住的授权（本项目）</label>' +
-        (items.length
-          ? items.map((it) => '<div class="set-perm-item"><span>' + esc(it.t) + '</span><button type="button" class="tb-btn set-ghost-btn set-danger-btn set-btn-sm" data-perm="' + esc(it.k) + '">清除</button></div>').join('')
-          : '<div class="set-note" style="margin-top:4px">暂无已记住授权。</div>');
-      box.querySelectorAll('[data-perm]').forEach((b) => {
-        b.onclick = async () => {
-          if (b.disabled) return; b.disabled = true;
-          try {
-            const k = b.dataset.perm;
-            const np = AiPanel.loadPerms() || {};
-            if (k.indexOf('path:') === 0) { MI.toast('路径白名单请在上面「写入白名单」框里删除该行后保存', 'err'); return; }
-            if (k === 'write') delete np.write;
-            else if (k === 'run') delete np.run;
-            else if (k.indexOf('cmd:') === 0) np.cmds = (np.cmds || []).filter((x) => x !== k.slice(4));
-            await AiPanel.savePerms(np);
-            renderPerms();
-          } catch (error) { MI.toast(error.message || '清除授权失败', 'err'); } finally { b.disabled = false; }
-        };
-      });
-    };
-    renderPerms();
 
     document.getElementById('ai-cfg-test').onclick = async () => {
       if (engineSel.value === 'antigravity') { await checkAntigravity(true); return; }
