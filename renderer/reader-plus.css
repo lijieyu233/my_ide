@@ -1,0 +1,575 @@
+/* reader-plus.css —— 借鉴 Readest 的增强阅读体验样式
+ * 覆盖：沉浸专注模式 / 底部进度滑块与剩余时间 / 扩展护眼主题 / 分页模式 /
+ * Bionic 仿生阅读 / 划词原地即译浮窗 / 全书搜索面板 / 多样式批注 / 双书平行阅读分屏
+ */
+
+/* ---------- 1. 扩展护眼阅读主题（EPUB/TXT） ---------- */
+.reader-view[data-theme=sepia] .reader-scroll{background:#efe5cf;color:#423322}
+.reader-view[data-theme=green] .reader-scroll{background:#dfecd9;color:#273726}
+.reader-view[data-theme=eink] .reader-scroll{background:#fafafa;color:#111111}
+.reader-view[data-theme=oled] .reader-scroll{background:#000000;color:#c9c9c4}
+.reader-theme-options [data-reader-theme=sepia]{background:#efe5cf;color:#423322}
+.reader-theme-options [data-reader-theme=green]{background:#dfecd9;color:#273726}
+.reader-theme-options [data-reader-theme=eink]{background:#fafafa;color:#111111}
+.reader-theme-options [data-reader-theme=oled]{background:#000000;color:#d4d4d0}
+
+/* ---------- 2. 进阶排版变量：字距 / 段距 / Bionic 仿生阅读 ---------- */
+.reader-article{
+  letter-spacing: var(--reader-tracking, 0px);
+}
+.reader-article p{
+  margin: 0 0 var(--reader-para-gap, 1em);
+}
+.rp-bionic{
+  font-weight: 700;
+  color: inherit;
+}
+
+/* ---------- 3. 分页模式（CSS 多栏仿真翻页） ---------- */
+.reader-view.is-paginated .reader-scroll{
+  overflow-x: hidden;
+  overflow-y: hidden;
+  padding: 28px 44px;
+  scroll-behavior: smooth;
+}
+.reader-view.is-paginated .reader-article{
+  max-width: none;
+  margin: 0;
+  height: 100%;
+  column-width: min(var(--reader-width, 640px), calc(100% - 8px));
+  column-gap: 56px;
+  column-fill: auto;
+}
+.reader-view.is-paginated .reader-article p{
+  break-inside: auto;
+}
+
+/* ---------- 4. 沉浸专注模式（自动隐藏顶栏与底栏，悬停边缘呼出） ---------- */
+.reader-view, .pdf-reader-shell{
+  position: relative;
+}
+.pdf-reader-shell [hidden]{ display: none !important; }
+.pdf-reader-shell.is-embedded .pdf-reader-bar{ padding: 4px 8px; gap: 4px; }
+.pdf-reader-shell.is-embedded .pdf-bar-spacer{ display: none; }
+.reader-view.is-focus .reader-toolbar,
+.pdf-reader-shell.is-focus .pdf-reader-bar{
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 25;
+  transform: translateY(-102%);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform .18s ease, opacity .18s ease;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .28);
+}
+.reader-view.is-focus.is-chrome-peek .reader-toolbar,
+.reader-view.is-focus .reader-toolbar:hover,
+.reader-view.is-focus .reader-toolbar:focus-within,
+.pdf-reader-shell.is-focus.is-chrome-peek .pdf-reader-bar,
+.pdf-reader-shell.is-focus .pdf-reader-bar:hover,
+.pdf-reader-shell.is-focus .pdf-reader-bar:focus-within{
+  transform: translateY(0);
+  opacity: 1;
+  pointer-events: auto;
+}
+.reader-view.is-focus .reader-footer,
+.pdf-reader-shell.is-focus .pdf-scrubber-bar{
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 25;
+  transform: translateY(102%);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform .18s ease, opacity .18s ease;
+}
+.reader-view.is-focus.is-chrome-peek-bottom .reader-footer,
+.reader-view.is-focus .reader-footer:hover,
+.pdf-reader-shell.is-focus.is-chrome-peek-bottom .pdf-scrubber-bar,
+.pdf-reader-shell.is-focus .pdf-scrubber-bar:hover{
+  transform: translateY(0);
+  opacity: 1;
+  pointer-events: auto;
+}
+.rp-focus-hotspot-top,
+.rp-focus-hotspot-bottom{
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 16px;
+  z-index: 24;
+  display: none;
+}
+.rp-focus-hotspot-top{ top: 0; }
+.rp-focus-hotspot-bottom{ bottom: 0; }
+.reader-view.is-focus .rp-focus-hotspot-top,
+.reader-view.is-focus .rp-focus-hotspot-bottom,
+.pdf-reader-shell.is-focus .rp-focus-hotspot-top,
+.pdf-reader-shell.is-focus .rp-focus-hotspot-bottom{
+  display: block;
+}
+
+/* ---------- 5. 底部阅读进度滑块 + 百分比 + 剩余时长 ---------- */
+.reader-footer-scrubber,
+.pdf-scrubber-bar{
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  padding: 5px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-dim);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.reader-footer-scrubber{
+  flex: 1;
+  border-top: 0;
+  padding: 0 8px;
+  background: transparent;
+  min-width: 140px;
+}
+.rp-scrubber-range{
+  flex: 1;
+  min-width: 80px;
+  height: 4px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.rp-scrubber-meta{
+  white-space: nowrap;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+.rp-scrubber-tip{
+  position: absolute;
+  bottom: 36px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: var(--bg-panel, #222);
+  border: 1px solid var(--border);
+  color: var(--text-bright, #fff);
+  font-size: 11.5px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .35);
+  pointer-events: none;
+  z-index: 30;
+  white-space: nowrap;
+  max-width: 75%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rp-scrubber-tip[hidden]{ display: none; }
+
+/* ---------- 6. EPUB/TXT 全书搜索面板 ---------- */
+.rp-book-search{
+  position: absolute;
+  top: 48px;
+  right: 16px;
+  z-index: 28;
+  width: min(360px, calc(100% - 24px));
+  max-height: min(440px, calc(100% - 88px));
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-panel, var(--bg));
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .38);
+  overflow: hidden;
+}
+.rp-book-search[hidden]{ display: none !important; }
+.rp-book-search-head{
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.rp-book-search-head input{
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-input, var(--bg));
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+.rp-book-search-status{
+  padding: 5px 10px;
+  font-size: 11px;
+  color: var(--text-dim);
+  border-bottom: 1px solid var(--border);
+}
+.rp-book-search-list{
+  flex: 1;
+  overflow: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rp-book-search-item{
+  text-align: left;
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font: inherit;
+}
+.rp-book-search-item:hover{
+  background: var(--bg-hover);
+  border-color: var(--border);
+}
+.rp-book-search-ch{
+  font-size: 11px;
+  color: var(--accent);
+  font-weight: 500;
+}
+.rp-book-search-snip{
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text);
+}
+.rp-book-search-snip mark{
+  background: rgba(250, 204, 21, .38);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 2px;
+}
+
+/* ---------- 7. 多样式批注（高亮 / 下划线 / 波浪线 × 4色） ---------- */
+::highlight(reader-hl-yellow){ background-color: rgba(250, 204, 21, .34); }
+::highlight(reader-hl-green){ background-color: rgba(74, 222, 128, .30); }
+::highlight(reader-hl-blue){ background-color: rgba(96, 165, 250, .30); }
+::highlight(reader-hl-pink){ background-color: rgba(244, 114, 182, .30); }
+::highlight(reader-ul-yellow){ text-decoration: underline solid #eab308; text-decoration-thickness: 2px; }
+::highlight(reader-ul-green){ text-decoration: underline solid #22c55e; text-decoration-thickness: 2px; }
+::highlight(reader-ul-blue){ text-decoration: underline solid #3b82f6; text-decoration-thickness: 2px; }
+::highlight(reader-ul-pink){ text-decoration: underline solid #ec4899; text-decoration-thickness: 2px; }
+::highlight(reader-sq-yellow){ text-decoration: underline wavy #eab308; text-decoration-thickness: 1.8px; }
+::highlight(reader-sq-green){ text-decoration: underline wavy #22c55e; text-decoration-thickness: 1.8px; }
+::highlight(reader-sq-blue){ text-decoration: underline wavy #3b82f6; text-decoration-thickness: 1.8px; }
+::highlight(reader-sq-pink){ text-decoration: underline wavy #ec4899; text-decoration-thickness: 1.8px; }
+
+.rp-style-group{
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 3px;
+  border-right: 1px solid var(--border);
+  margin-right: 2px;
+}
+.rp-style-btn{
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 11px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.rp-style-btn.active, .rp-style-btn[aria-pressed=true]{
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
+}
+.rp-dot-group{
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px;
+}
+.rp-color-dot{
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, .32);
+  padding: 0;
+  cursor: pointer;
+  transition: transform .1s;
+}
+.rp-color-dot:hover{ transform: scale(1.16); }
+.rp-color-dot.c-yellow{ background: #facc15; }
+.rp-color-dot.c-green{ background: #4ade80; }
+.rp-color-dot.c-blue{ background: #60a5fa; }
+.rp-color-dot.c-pink{ background: #f472b6; }
+
+/* PDF 高亮样式拓展：下划线与波浪线 */
+.pdf-hl-rect.hl-style-underline{
+  background: transparent !important;
+  border-radius: 0;
+  border-bottom: 2px solid #eab308;
+}
+.pdf-hl-rect.hl-style-underline.hl-green{ border-bottom-color: #22c55e; }
+.pdf-hl-rect.hl-style-underline.hl-blue{ border-bottom-color: #3b82f6; }
+.pdf-hl-rect.hl-style-underline.hl-pink{ border-bottom-color: #ec4899; }
+
+.pdf-hl-rect.hl-style-squiggly{
+  background: transparent !important;
+  border-radius: 0;
+  background-image: radial-gradient(circle at 3px 3px, #eab308 1.2px, transparent 1.4px) !important;
+  background-position: bottom left !important;
+  background-size: 6px 4px !important;
+  background-repeat: repeat-x !important;
+}
+.pdf-hl-rect.hl-style-squiggly.hl-green{
+  background-image: radial-gradient(circle at 3px 3px, #22c55e 1.2px, transparent 1.4px) !important;
+}
+.pdf-hl-rect.hl-style-squiggly.hl-blue{
+  background-image: radial-gradient(circle at 3px 3px, #3b82f6 1.2px, transparent 1.4px) !important;
+}
+.pdf-hl-rect.hl-style-squiggly.hl-pink{
+  background-image: radial-gradient(circle at 3px 3px, #ec4899 1.2px, transparent 1.4px) !important;
+}
+
+/* PDF 额外护眼主题 + 分页模式 */
+.pdf-reader-shell[data-pdf-theme="green"] .pdf-scroll{ background: #d5e5cf; }
+.pdf-reader-shell[data-pdf-theme="green"] .pdf-page-canvas{ filter: sepia(0.08) hue-rotate(48deg) saturate(0.88) brightness(0.95); }
+.pdf-reader-shell[data-pdf-theme="eink"] .pdf-scroll{ background: #efefef; }
+.pdf-reader-shell[data-pdf-theme="eink"] .pdf-page-canvas{ filter: grayscale(1) contrast(1.22); }
+
+.pdf-pages.is-paginated{
+  min-height: 100%;
+  justify-content: center;
+}
+.pdf-pages.is-paginated .pdf-page-slot:not(.is-page-current){
+  display: none !important;
+}
+
+/* ---------- 8. 划词原地即译 & 查词浮窗 ---------- */
+.rp-translate-pop{
+  position: absolute;
+  z-index: 45;
+  width: min(360px, calc(100% - 20px));
+  max-height: min(340px, calc(100% - 24px));
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-panel, #222);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, .42);
+  font-size: 12.5px;
+  color: var(--text);
+  overflow: hidden;
+}
+.rp-tr-head{
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11.5px;
+}
+.rp-tr-tabs{
+  display: inline-flex;
+  gap: 3px;
+}
+.rp-tr-tab{
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-dim);
+  padding: 2px 7px;
+  border-radius: 5px;
+  cursor: pointer;
+  font: inherit;
+}
+.rp-tr-tab.active{
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+.rp-tr-lang{
+  margin-left: auto;
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg-input, var(--bg));
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+}
+.rp-tr-close{
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+.rp-tr-close:hover{ background: var(--bg-hover); color: var(--text); }
+.rp-tr-src{
+  padding: 7px 10px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  border-bottom: 1px solid var(--border);
+  max-height: 62px;
+  overflow: auto;
+  line-height: 1.45;
+}
+.rp-tr-body{
+  padding: 10px;
+  line-height: 1.6;
+  overflow: auto;
+  flex: 1;
+  white-space: pre-wrap;
+  user-select: text;
+}
+.rp-tr-foot{
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg-panel, #222) 85%, var(--bg));
+}
+.rp-tr-btn{
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  border-radius: 5px;
+  padding: 3px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.rp-tr-btn:hover{ background: var(--bg-hover); }
+.rp-tr-btn.accent{
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--accent);
+  margin-left: auto;
+}
+
+/* ---------- 9. 双书平行阅读分屏（Parallel Reading） ---------- */
+.rp-parallel-wrap{
+  display: flex;
+  flex-direction: row;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  position: relative;
+  overflow: hidden;
+}
+.rp-parallel-wrap.is-swapped{
+  flex-direction: row-reverse;
+}
+.rp-parallel-primary{
+  flex: 1 1 50%;
+  min-width: 240px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+}
+.rp-parallel-divider{
+  flex: 0 0 5px;
+  cursor: col-resize;
+  background: var(--border);
+  opacity: .55;
+  transition: opacity .15s, background .15s;
+}
+.rp-parallel-divider:hover{
+  opacity: 1;
+  background: var(--accent);
+}
+.rp-parallel-pane{
+  flex: 1 1 50%;
+  min-width: 240px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border-left: 1px solid var(--border);
+  overflow: hidden;
+}
+.rp-parallel-bar{
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel, var(--bg));
+  font-size: 11.5px;
+  flex-shrink: 0;
+}
+.rp-parallel-select{
+  flex: 1;
+  min-width: 80px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg-input, var(--bg));
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+}
+.rp-parallel-btn{
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  border-radius: 5px;
+  padding: 3px 7px;
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.rp-parallel-btn:hover{ background: var(--bg-hover); border-color: var(--border); }
+.rp-parallel-btn[aria-pressed=true]{
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
+}
+.rp-parallel-stage{
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.rp-parallel-empty{
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  color: var(--text-dim);
+  text-align: center;
+  font-size: 12.5px;
+}
+.rp-parallel-text-scroll{
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 28px 24px;
+}
+.rp-parallel-text-article{
+  max-width: 700px;
+  margin: 0 auto;
+  font: 17px/1.85 Georgia,"Noto Serif SC","SimSun",serif;
+}
+.rp-parallel-text-article p{ margin: 0 0 0.9em; white-space: pre-wrap; }
+.rp-parallel-text-foot{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--text-dim);
+  flex-shrink: 0;
+}

@@ -7,8 +7,10 @@ window.PdfReader = (() => {
     fitMode: 'width', // 'width' | 'page' | 'custom'
     scale: 1.2,
     spread: false,
+    paginated: false,
     autoCrop: false,
-    theme: 'auto', // 'auto' | 'paper' | 'dark' | 'light'
+    focusMode: false,
+    theme: 'auto', // 'auto' | 'paper' | 'dark' | 'light' | 'green' | 'eink'
   };
 
   function loadPrefs() {
@@ -24,7 +26,7 @@ window.PdfReader = (() => {
   }
 
   function resolveTheme(prefTheme) {
-    if (prefTheme === 'paper' || prefTheme === 'dark' || prefTheme === 'light') return prefTheme;
+    if (['paper', 'dark', 'light', 'green', 'eink'].includes(prefTheme)) return prefTheme;
     const isLight = !!(window.Theme?.isLight?.() || document.body?.classList?.contains('theme-light-family'));
     return isLight ? 'light' : 'dark';
   }
@@ -170,15 +172,15 @@ window.PdfReader = (() => {
     }
   }
 
-  function mount({ path, buffer }) {
+  function mount({ path, buffer, embedded = false }) {
     const prefs = loadPrefs();
     const shell = document.createElement('div');
-    shell.className = 'pdf-reader-shell';
+    shell.className = 'pdf-reader-shell' + (embedded ? ' is-embedded' : '');
     shell.dataset.pdfPath = path;
     shell.dataset.pdfTheme = resolveTheme(prefs.theme);
 
-    const saved = window.Reader?.getPdfState?.(path) || { index: 0, total: null, bookmarks: [] };
-    const pendingIdx = window.Reader?.consumePendingPdfPage?.(path);
+    const saved = embedded ? { index: 0, total: null, bookmarks: [] } : (window.Reader?.getPdfState?.(path) || { index: 0, total: null, bookmarks: [] });
+    const pendingIdx = embedded ? null : window.Reader?.consumePendingPdfPage?.(path);
     let currentIndex = pendingIdx != null ? pendingIdx : (saved.index || 0);
     let totalPages = saved.total || 0;
     let pdfDoc = null;
@@ -186,6 +188,7 @@ window.PdfReader = (() => {
     let disposed = false;
     let outlineTree = [];
     let boxMode = false;
+    let activeMarkStyle = 'highlight';
     let noteFilter = 'all';
     let bookNotes = [];
     let notesVersion = null;
@@ -194,6 +197,7 @@ window.PdfReader = (() => {
     let searchCursor = -1;
     let currentScale = prefs.scale || 1.2;
     let basePageSize = { width: 612, height: 792 };
+    let pdfTts = { active: false, paused: false, segments: [], segIdx: 0, pageIdx: 0, seq: 0 };
 
     const renderedPages = new Map(); // pageIndex -> { task, canvas, scale, crop }
     const pageTextCache = new Map(); // pageIndex -> string
@@ -247,9 +251,10 @@ window.PdfReader = (() => {
     const viewGroup = document.createElement('div');
     viewGroup.className = 'pdf-bar-group';
     const spreadBtn = mkBtn('双页', '切换单页 / 双页对照');
+    const paginatedBtn = mkBtn('分页', '切换连续滚动 / 分页翻页模式');
     const cropBtn = mkBtn('裁白边', '自动检测并裁去页边留白');
-    const themeBtn = mkBtn('护眼', '切换纸感 / 深色反色 / 原始白底');
-    viewGroup.append(spreadBtn, cropBtn, themeBtn);
+    const themeBtn = mkBtn('护眼', '切换跟随 / 纸感 / 深色 / 原白 / 护眼绿 / 墨水屏');
+    viewGroup.append(spreadBtn, paginatedBtn, cropBtn, themeBtn);
 
     const spacer = document.createElement('span');
     spacer.className = 'pdf-bar-spacer';
@@ -258,6 +263,9 @@ window.PdfReader = (() => {
     toolGroup.className = 'pdf-bar-group';
     const boxBtn = mkBtn('框选', '框选页面中的公式、图表或表格（也可按住 Alt 拖拽）');
     const searchBtn = mkBtn('搜索', '全文搜索 (Ctrl+F)');
+    const ttsBtn = mkBtn('听书', '朗读当前 PDF 页并自动翻页');
+    const parallelBtn = mkBtn('平行', '双书平行对照阅读（可并排 PDF 或 EPUB/TXT 并联动翻页）');
+    const focusBtn = mkBtn('专注', '沉浸专注模式（Alt+F，自动隐藏顶栏与底栏，悬停边缘呼出）');
     const markBtn = mkBtn('书签', '为当前页添加书签');
     const noteBtn = mkBtn('批注', '打开高亮与图文笔记抽屉');
 
@@ -286,7 +294,18 @@ window.PdfReader = (() => {
       aiPop.append(b);
     }
     aiDetails.append(aiSummary, aiPop);
-    toolGroup.append(boxBtn, searchBtn, markBtn, noteBtn, aiDetails);
+    if (embedded) {
+      boxBtn.hidden = true;
+      ttsBtn.hidden = true;
+      parallelBtn.hidden = true;
+      focusBtn.hidden = true;
+      markBtn.hidden = true;
+      noteBtn.hidden = true;
+      aiDetails.hidden = true;
+      spreadBtn.hidden = true;
+      fitPageBtn.hidden = true;
+    }
+    toolGroup.append(boxBtn, searchBtn, ttsBtn, parallelBtn, focusBtn, markBtn, noteBtn, aiDetails);
 
     bar.append(navGroup, sep1, zoomGroup, sep2, viewGroup, spacer, toolGroup);
 
@@ -326,7 +345,7 @@ window.PdfReader = (() => {
     noteDrawer.className = 'pdf-note-drawer';
     noteDrawer.hidden = true;
     noteDrawer.innerHTML =
-      '<div class="pdf-note-head"><strong>PDF 高亮与笔记</strong><button type="button" class="pdf-btn" data-pdf-note-close>关闭</button></div>' +
+      '<div class="pdf-note-head"><strong>PDF 高亮与笔记</strong><div style="display:flex;gap:4px"><button type="button" class="pdf-btn" data-pdf-note-export title="导出整书笔记为 Obsidian Markdown">导出 MD</button><button type="button" class="pdf-btn" data-pdf-note-close>关闭</button></div></div>' +
       '<div class="pdf-note-filters">' +
         '<button type="button" class="pdf-btn active" data-note-filter="all">全部</button>' +
         '<button type="button" class="pdf-btn" data-note-filter="highlight">高亮</button>' +
@@ -339,8 +358,66 @@ window.PdfReader = (() => {
         '<button type="button" class="pdf-btn active pdf-note-save">保存到当前页</button>' +
       '</div>';
 
+    // 底部阅读进度滑块 + 百分比 + 剩余时长（Readest 风格）
+    const scrubberBar = document.createElement('div');
+    scrubberBar.className = 'pdf-scrubber-bar';
+    const scrubberLabel = document.createElement('span');
+    scrubberLabel.className = 'rp-scrubber-meta';
+    const scrubberRange = document.createElement('input');
+    scrubberRange.type = 'range';
+    scrubberRange.min = '0';
+    scrubberRange.max = '0';
+    scrubberRange.value = '0';
+    scrubberRange.className = 'rp-scrubber-range';
+    scrubberRange.setAttribute('aria-label', 'PDF 阅读进度滑块');
+    const scrubberEta = document.createElement('span');
+    scrubberEta.className = 'rp-scrubber-meta';
+    const scrubberTip = document.createElement('div');
+    scrubberTip.className = 'rp-scrubber-tip';
+    scrubberTip.hidden = true;
+    scrubberBar.append(scrubberLabel, scrubberRange, scrubberEta);
+
+    const hotTop = document.createElement('div');
+    hotTop.className = 'rp-focus-hotspot-top';
+    const hotBottom = document.createElement('div');
+    hotBottom.className = 'rp-focus-hotspot-bottom';
+    hotTop.addEventListener('pointerenter', () => shell.classList.add('is-chrome-peek'));
+    bar.addEventListener('pointerleave', () => shell.classList.remove('is-chrome-peek'));
+    hotBottom.addEventListener('pointerenter', () => shell.classList.add('is-chrome-peek-bottom'));
+    scrubberBar.addEventListener('pointerleave', () => shell.classList.remove('is-chrome-peek-bottom'));
+
     body.append(scrollEl, noteDrawer, selPop);
-    shell.append(bar, searchBar, body);
+    shell.append(hotTop, bar, searchBar, body, scrubberTip, scrubberBar, hotBottom);
+
+    const parallel = (!embedded && window.ReaderPlus?.createParallelController) ? window.ReaderPlus.createParallelController({
+      hostEl: shell,
+      primaryBodyEl: body,
+      getPrimaryProgress: () => ({ index: currentIndex, total: totalPages }),
+      syncPrimary: ({ ratio }) => {
+        if (totalPages > 1 && Number.isFinite(ratio)) gotoPage(Math.round(ratio * (totalPages - 1)));
+      },
+      onToggle: (opened) => {
+        parallelBtn.setAttribute('aria-pressed', String(opened));
+        setTimeout(() => relayoutAll(true), 80);
+      },
+    }) : null;
+
+    const readingTimer = embedded ? null : setInterval(() => {
+      if (!disposed && document.visibilityState !== 'hidden' && shell.isConnected) {
+        window.ReaderPlus?.recordReadingTick?.(path, 15);
+      }
+    }, 15000);
+
+    function syncPaginatedSlots() {
+      const isPag = !!prefs.paginated;
+      pagesEl.classList.toggle('is-paginated', isPag);
+      if (!isPag) return;
+      const showSet = new Set([currentIndex]);
+      if (prefs.spread && currentIndex + 1 < totalPages) showSet.add(currentIndex + 1);
+      for (let i = 0; i < slotEls.length; i++) {
+        slotEls[i]?.classList.toggle('is-page-current', showSet.has(i));
+      }
+    }
 
     // ---------- 状态与布局同步 ----------
     function syncToolbar() {
@@ -355,13 +432,25 @@ window.PdfReader = (() => {
       fitWidthBtn.setAttribute('aria-pressed', String(prefs.fitMode === 'width'));
       fitPageBtn.setAttribute('aria-pressed', String(prefs.fitMode === 'page'));
       spreadBtn.setAttribute('aria-pressed', String(!!prefs.spread));
+      paginatedBtn.setAttribute('aria-pressed', String(!!prefs.paginated));
       cropBtn.setAttribute('aria-pressed', String(!!prefs.autoCrop));
+      focusBtn.setAttribute('aria-pressed', String(!!prefs.focusMode));
       boxBtn.setAttribute('aria-pressed', String(boxMode));
+      ttsBtn.setAttribute('aria-pressed', String(pdfTts.active));
+      ttsBtn.textContent = pdfTts.active ? (pdfTts.paused ? '继续听' : '暂停听') : '听书';
       shell.classList.toggle('is-box-mode', boxMode);
-      const themeNames = { auto: '跟随', paper: '纸感', dark: '深色', light: '原白' };
+      shell.classList.toggle('is-focus', !!prefs.focusMode);
+      const themeNames = { auto: '跟随', paper: '纸感', dark: '深色', light: '原白', green: '护眼绿', eink: '墨水屏' };
       themeBtn.textContent = '主题:' + (themeNames[prefs.theme] || '跟随');
       shell.dataset.pdfTheme = resolveTheme(prefs.theme);
       pagesEl.classList.toggle('is-spread', !!prefs.spread);
+      syncPaginatedSlots();
+      const maxIdx = Math.max(0, (totalPages || 1) - 1);
+      scrubberRange.max = String(maxIdx);
+      scrubberRange.value = String(Math.max(0, Math.min(maxIdx, currentIndex)));
+      const pct = totalPages ? Math.round(((currentIndex + 1) / totalPages) * 100) : 0;
+      scrubberLabel.textContent = totalPages ? `${currentIndex + 1} / ${totalPages} · ${pct}%` : '加载中…';
+      scrubberEta.textContent = totalPages ? (window.ReaderPlus?.estimateRemainingText?.(currentIndex, totalPages, 'pdf', path) || '') : '';
     }
 
     function computeTargetScale() {
@@ -402,18 +491,60 @@ window.PdfReader = (() => {
     function showSelPopAt(clientX, clientY, mode) {
       selPop.replaceChildren();
       if (mode === 'text') {
+        const styleGroup = document.createElement('span');
+        styleGroup.className = 'rp-style-group';
+        for (const [st, lbl] of [['highlight', '高亮'], ['underline', '下划'], ['squiggly', '波浪']]) {
+          const sb = document.createElement('button');
+          sb.type = 'button';
+          sb.className = 'rp-style-btn' + (st === activeMarkStyle ? ' active' : '');
+          sb.textContent = lbl;
+          sb.dataset.markStyle = st;
+          sb.setAttribute('aria-pressed', String(st === activeMarkStyle));
+          sb.onclick = () => {
+            activeMarkStyle = st;
+            styleGroup.querySelectorAll('.rp-style-btn').forEach((x) => {
+              const on = x.dataset.markStyle === st;
+              x.classList.toggle('active', on);
+              x.setAttribute('aria-pressed', String(on));
+            });
+          };
+          styleGroup.append(sb);
+        }
+        selPop.append(styleGroup);
         for (const col of HIGHLIGHT_COLORS) {
           const dot = document.createElement('button');
           dot.type = 'button';
           dot.className = 'pdf-color-dot';
           dot.dataset.color = col;
-          dot.title = '高亮（' + ({ yellow: '黄', green: '绿', blue: '蓝', pink: '粉' }[col]) + '）';
-          dot.onclick = () => { void saveHighlightNote({ color: col, openDrawer: false }); };
+          dot.title = '标记（' + ({ yellow: '黄', green: '绿', blue: '蓝', pink: '粉' }[col]) + '）';
+          dot.onclick = () => { void saveHighlightNote({ color: col, style: activeMarkStyle, openDrawer: false }); };
           selPop.append(dot);
         }
         const sep = document.createElement('span'); sep.className = 'pdf-bar-sep';
+        const trAction = mkBtn('即译', '原地弹出即译与词典释义浮窗');
+        trAction.onclick = () => {
+          const sel = pendingSelection;
+          const bRect = selPop.getBoundingClientRect();
+          hideSelPop();
+          if (sel?.text && window.ReaderPlus?.showInlineTranslate) {
+            window.ReaderPlus.showInlineTranslate({
+              anchorEl: body,
+              clientX: bRect.left + bRect.width / 2,
+              clientY: bRect.bottom,
+              text: sel.text,
+              bookTitle: path.split(/[\\/]/).pop().replace(/\.pdf$/i, ''),
+              chapterTitle: `第 ${sel.pageIndex + 1} 页`,
+              onSaveNote: async (translated) => {
+                pendingSelection = sel;
+                await saveHighlightNote({ color: 'blue', style: 'underline', body: '【译文】\n' + translated, openDrawer: false });
+                window.MI?.toast?.('已将译文存入本书笔记');
+              },
+              onAskAi: () => { void askAiWithSelection(sel); },
+            });
+          }
+        };
         const noteAction = mkBtn('记笔记', '高亮并打开笔记编辑');
-        noteAction.onclick = () => { void saveHighlightNote({ color: 'yellow', openDrawer: true }); };
+        noteAction.onclick = () => { void saveHighlightNote({ color: 'yellow', style: activeMarkStyle, openDrawer: true }); };
         const aiAction = mkBtn('✦ 问 AI', '携带选中文字问右侧 AI');
         aiAction.onclick = () => {
           const sel = pendingSelection;
@@ -429,7 +560,7 @@ window.PdfReader = (() => {
             else navigator.clipboard?.writeText?.(txt).catch(() => {});
           }
         };
-        selPop.append(sep, noteAction, aiAction, copyAction);
+        selPop.append(sep, trAction, noteAction, aiAction, copyAction);
       } else if (mode === 'area') {
         const aiAction = mkBtn('✦ 截给 AI 讲解', '把框选的公式/图表高清截图发给右侧 DSH / 反重力 AI', 'pdf-btn active');
         aiAction.onclick = () => {
@@ -464,9 +595,10 @@ window.PdfReader = (() => {
         if (n.source?.index !== pageIdx || !Array.isArray(n.source?.rects) || !n.source.rects.length) continue;
         const isArea = !!n.source.areaImage;
         const col = HIGHLIGHT_COLORS.includes(n.color) ? n.color : 'yellow';
+        const stCls = !isArea && ['highlight', 'underline', 'squiggly'].includes(n.style) ? ' hl-style-' + n.style : '';
         for (const r of n.source.rects) {
           const box = document.createElement('div');
-          box.className = 'pdf-hl-rect ' + (isArea ? 'is-area' : 'hl-' + col);
+          box.className = 'pdf-hl-rect ' + (isArea ? 'is-area' : 'hl-' + col + stCls);
           box.dataset.noteId = n.id;
           box.style.left = (r.x * 100) + '%';
           box.style.top = (r.y * 100) + '%';
@@ -744,11 +876,13 @@ window.PdfReader = (() => {
       syncToolbar();
       const slot = slotEls[target];
       if (slot) {
-        slot.scrollIntoView?.({ block: 'start' });
+        if (!prefs.paginated) slot.scrollIntoView?.({ block: 'start' });
+        else scrollEl.scrollTop = 0;
         void renderPage(target);
         if (target + 1 < totalPages) void renderPage(target + 1);
       }
-      window.Reader?.syncPdfProgress?.(path, currentIndex, totalPages || null);
+      if (!embedded) window.Reader?.syncPdfProgress?.(path, currentIndex, totalPages || null);
+      parallel?.notifyPrimaryProgress?.({ index: currentIndex, total: totalPages });
       if (flashNoteId && slot) {
         setTimeout(() => {
           const hit = slot.querySelector(`.pdf-hl-rect[data-note-id="${flashNoteId}"]`);
@@ -802,7 +936,7 @@ window.PdfReader = (() => {
       return true;
     }
 
-    async function saveHighlightNote({ color = 'yellow', openDrawer = false } = {}) {
+    async function saveHighlightNote({ color = 'yellow', style = 'highlight', body = '', openDrawer = false } = {}) {
       const sel = pendingSelection;
       hideSelPop();
       window.getSelection()?.removeAllRanges?.();
@@ -816,8 +950,9 @@ window.PdfReader = (() => {
         id: window.crypto?.randomUUID ? window.crypto.randomUUID() : 'hl-' + Date.now(),
         kind: 'excerpt',
         color,
+        style,
         title: `第 ${sel.pageIndex + 1} 页摘录`,
-        body: '',
+        body: String(body || '').slice(0, 10000),
         quote: sel.text.slice(0, 4000),
         source: {
           index: sel.pageIndex,
@@ -1046,10 +1181,108 @@ window.PdfReader = (() => {
       });
     }
 
+    // ---------- PDF TTS 朗读听书（逐段朗读并自动翻页，接入全局状态栏） ----------
+    function syncPdfTtsStatusBar() {
+      const barEl = document.getElementById('sb-tts');
+      if (!barEl) return;
+      barEl.hidden = !pdfTts.active;
+      if (!pdfTts.active) return;
+      const titleEl = document.getElementById('sb-tts-title');
+      const bookTitle = path.split(/[\\/]/).pop().replace(/\.pdf$/i, '');
+      if (titleEl) titleEl.textContent = (pdfTts.paused ? '已暂停：' : '正在朗读：') + `《${bookTitle}》 · P${pdfTts.pageIdx + 1}/${totalPages || '?'}`;
+      const toggleBtn = document.getElementById('sb-tts-toggle');
+      if (toggleBtn) toggleBtn.onclick = () => void togglePdfTts();
+      const stopBtn = document.getElementById('sb-tts-stop');
+      if (stopBtn) stopBtn.onclick = () => stopPdfTts();
+    }
+
+    function stopPdfTts() {
+      pdfTts.seq++;
+      pdfTts.active = false;
+      pdfTts.paused = false;
+      pdfTts.segments = [];
+      try { window.speechSynthesis?.cancel?.(); } catch {}
+      syncPdfTtsStatusBar();
+      syncToolbar();
+    }
+
+    async function speakPdfPage(pageIdx, seq) {
+      if (disposed || !pdfTts.active || pdfTts.seq !== seq) return;
+      if (pageIdx >= totalPages) { stopPdfTts(); return; }
+      pdfTts.pageIdx = pageIdx;
+      if (pageIdx !== currentIndex) gotoPage(pageIdx);
+      const raw = (await getPageText(pageIdx)).replace(/\s+/g, ' ').trim();
+      if (disposed || !pdfTts.active || pdfTts.seq !== seq) return;
+      const segs = raw ? raw.split(/(?<=[。！？.!?;；])\s*/).map((s) => s.trim()).filter(Boolean) : [];
+      if (!segs.length) {
+        if (pageIdx + 1 < totalPages) void speakPdfPage(pageIdx + 1, seq);
+        else { window.MI?.toast?.('当前页无可朗读文字（可能为纯扫描图）', 'err'); stopPdfTts(); }
+        return;
+      }
+      pdfTts.segments = segs;
+      pdfTts.segIdx = 0;
+      syncPdfTtsStatusBar();
+      const playNext = () => {
+        if (disposed || !pdfTts.active || pdfTts.paused || pdfTts.seq !== seq) return;
+        if (pdfTts.segIdx >= pdfTts.segments.length) {
+          void speakPdfPage(pageIdx + 1, seq);
+          return;
+        }
+        const utter = new window.SpeechSynthesisUtterance(pdfTts.segments[pdfTts.segIdx]);
+        utter.rate = window.Reader?.getTtsRate?.() || 1;
+        utter.onend = () => {
+          if (disposed || !pdfTts.active || pdfTts.paused || pdfTts.seq !== seq) return;
+          pdfTts.segIdx++;
+          playNext();
+        };
+        utter.onerror = () => { if (pdfTts.seq === seq) stopPdfTts(); };
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.speak(utter);
+      };
+      playNext();
+    }
+
+    async function togglePdfTts() {
+      if (typeof window.speechSynthesis === 'undefined' || typeof window.SpeechSynthesisUtterance !== 'function') {
+        window.MI?.toast?.('当前环境不支持语音朗读', 'err');
+        return;
+      }
+      if (pdfTts.active) {
+        if (pdfTts.paused) {
+          pdfTts.paused = false;
+          try { window.speechSynthesis.resume(); } catch {}
+        } else {
+          pdfTts.paused = true;
+          try { window.speechSynthesis.pause(); } catch {}
+        }
+        syncPdfTtsStatusBar();
+        syncToolbar();
+        return;
+      }
+      try { window.Reader?.stopTts?.(); } catch {}
+      pdfTts.active = true;
+      pdfTts.paused = false;
+      const seq = ++pdfTts.seq;
+      syncToolbar();
+      await speakPdfPage(currentIndex, seq);
+    }
+
     // ---------- 事件绑定 ----------
     prevBtn.onclick = () => gotoPage(currentIndex - (prefs.spread ? 2 : 1));
     nextBtn.onclick = () => gotoPage(currentIndex + (prefs.spread ? 2 : 1));
     pageInput.onchange = () => gotoPage((parseInt(pageInput.value, 10) || 1) - 1);
+
+    scrubberRange.addEventListener('input', () => {
+      if (!totalPages) return;
+      const idx = Math.max(0, Math.min(totalPages - 1, Number(scrubberRange.value) || 0));
+      const pct = Math.round(((idx + 1) / totalPages) * 100);
+      scrubberTip.textContent = `第 ${idx + 1} / ${totalPages} 页 (${pct}%)`;
+      scrubberTip.hidden = false;
+    });
+    scrubberRange.addEventListener('change', () => {
+      scrubberTip.hidden = true;
+      gotoPage(Number(scrubberRange.value) || 0);
+    });
 
     zoomOutBtn.onclick = () => {
       prefs.fitMode = 'custom';
@@ -1078,14 +1311,30 @@ window.PdfReader = (() => {
       savePrefs(prefs);
       relayoutAll();
     };
+    paginatedBtn.onclick = () => {
+      prefs.paginated = !prefs.paginated;
+      savePrefs(prefs);
+      syncToolbar();
+      if (prefs.paginated) {
+        void renderPage(currentIndex);
+        if (prefs.spread && currentIndex + 1 < totalPages) void renderPage(currentIndex + 1);
+      }
+    };
     cropBtn.onclick = () => {
       prefs.autoCrop = !prefs.autoCrop;
       savePrefs(prefs);
       relayoutAll();
     };
     themeBtn.onclick = () => {
-      const order = ['auto', 'paper', 'dark', 'light'];
+      const order = ['auto', 'paper', 'dark', 'light', 'green', 'eink'];
       prefs.theme = order[(order.indexOf(prefs.theme) + 1) % order.length];
+      savePrefs(prefs);
+      syncToolbar();
+    };
+    ttsBtn.onclick = () => { void togglePdfTts(); };
+    parallelBtn.onclick = () => { parallel?.toggle(); };
+    focusBtn.onclick = () => {
+      prefs.focusMode = !prefs.focusMode;
       savePrefs(prefs);
       syncToolbar();
     };
@@ -1124,6 +1373,10 @@ window.PdfReader = (() => {
       if (!noteDrawer.hidden) void loadPdfNotes();
     };
     noteDrawer.querySelector('[data-pdf-note-close]').onclick = () => { noteDrawer.hidden = true; };
+    noteDrawer.querySelector('[data-pdf-note-export]').onclick = () => {
+      const bookTitle = path.split(/[\\/]/).pop().replace(/\.pdf$/i, '');
+      void window.ReaderPlus?.exportNotesMarkdown?.({ title: bookTitle, format: 'PDF' }, bookNotes);
+    };
     noteDrawer.querySelectorAll('[data-note-filter]').forEach((b) => {
       b.onclick = () => {
         noteFilter = b.dataset.noteFilter;
@@ -1153,25 +1406,42 @@ window.PdfReader = (() => {
     // 真实滚动监听：自动更新当前页码与阅读进度
     scrollEl.addEventListener('scroll', () => {
       hideSelPop();
+      if (prefs.paginated) return;
       clearTimeout(scrollSyncTimer);
       scrollSyncTimer = setTimeout(() => {
         const vis = detectVisiblePage();
         if (vis !== currentIndex) {
           currentIndex = vis;
           syncToolbar();
-          window.Reader?.syncPdfProgress?.(path, currentIndex, totalPages || null);
+          if (!embedded) window.Reader?.syncPdfProgress?.(path, currentIndex, totalPages || null);
+          parallel?.notifyPrimaryProgress?.({ index: currentIndex, total: totalPages });
         }
       }, 120);
     }, { passive: true });
 
-    // Ctrl + 滚轮缩放
+    // Ctrl + 滚轮缩放；分页模式下滚轮触底/触顶顺滑翻页
+    let pagWheelTs = 0;
     scrollEl.addEventListener('wheel', (e) => {
-      if (!e.ctrlKey) return;
-      e.preventDefault();
-      prefs.fitMode = 'custom';
-      prefs.scale = Math.max(0.5, Math.min(3.0, Number((currentScale + (e.deltaY < 0 ? 0.12 : -0.12)).toFixed(2))));
-      savePrefs(prefs);
-      relayoutAll();
+      if (e.ctrlKey) {
+        e.preventDefault();
+        prefs.fitMode = 'custom';
+        prefs.scale = Math.max(0.5, Math.min(3.0, Number((currentScale + (e.deltaY < 0 ? 0.12 : -0.12)).toFixed(2))));
+        savePrefs(prefs);
+        relayoutAll();
+        return;
+      }
+      if (prefs.paginated && Math.abs(e.deltaY) >= 16) {
+        const atTop = scrollEl.scrollTop <= 2;
+        const atBot = scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - 2;
+        if ((e.deltaY > 0 && atBot) || (e.deltaY < 0 && atTop)) {
+          e.preventDefault();
+          const now = Date.now();
+          if (now - pagWheelTs > 180) {
+            pagWheelTs = now;
+            gotoPage(currentIndex + (e.deltaY > 0 ? (prefs.spread ? 2 : 1) : -(prefs.spread ? 2 : 1)));
+          }
+        }
+      }
     }, { passive: false });
 
     // 划词弹出高亮/笔记/AI 浮条
@@ -1207,6 +1477,15 @@ window.PdfReader = (() => {
         searchBar.hidden = false;
         searchInput.focus();
         searchInput.select();
+      } else if (e.altKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        prefs.focusMode = !prefs.focusMode;
+        savePrefs(prefs);
+        syncToolbar();
+      } else if ((e.key === 'ArrowRight' || e.key === 'PageDown') && !e.target.closest('input,textarea,select')) {
+        if (prefs.paginated) { e.preventDefault(); gotoPage(currentIndex + (prefs.spread ? 2 : 1)); }
+      } else if ((e.key === 'ArrowLeft' || e.key === 'PageUp') && !e.target.closest('input,textarea,select')) {
+        if (prefs.paginated) { e.preventDefault(); gotoPage(currentIndex - (prefs.spread ? 2 : 1)); }
       } else if (e.key === 'Escape') {
         if (!selPop.hidden) hideSelPop();
         else if (boxMode) { boxMode = false; syncToolbar(); }
@@ -1231,8 +1510,12 @@ window.PdfReader = (() => {
       getPageText,
       search: runSearch,
       setSpread: (v) => { prefs.spread = !!v; savePrefs(prefs); relayoutAll(); },
+      setPaginated: (v) => { prefs.paginated = !!v; savePrefs(prefs); syncToolbar(); },
+      setFocusMode: (v) => { prefs.focusMode = !!v; savePrefs(prefs); syncToolbar(); },
       setAutoCrop: (v) => { prefs.autoCrop = !!v; savePrefs(prefs); relayoutAll(); },
       setTheme: (th) => { prefs.theme = th; savePrefs(prefs); syncToolbar(); },
+      toggleParallel: (p) => parallel?.toggle(p),
+      toggleTts: () => togglePdfTts(),
     };
 
     let loadingTask = null;
@@ -1240,6 +1523,9 @@ window.PdfReader = (() => {
 
     shell.previewDispose = () => {
       disposed = true;
+      stopPdfTts();
+      clearInterval(readingTimer);
+      parallel?.dispose?.();
       clearTimeout(scrollSyncTimer);
       clearTimeout(relayoutTimer);
       clearTimeout(searchDebounce);
@@ -1362,16 +1648,17 @@ window.PdfReader = (() => {
         buildPageSlots();
         await loadPdfNotes();
 
-        // 提取原生 PDF 目录树并同步到左侧大纲栏
-        try {
-          const rawOutline = await pdfDoc.getOutline();
-          if (!disposed && rawOutline?.length) {
-            outlineTree = await resolvePdfOutline(pdfDoc, rawOutline);
-            window.Reader?.setPdfOutline?.(path, outlineTree);
-          }
-        } catch {}
-
-        window.Reader?.syncPdfProgress?.(path, currentIndex, totalPages);
+        // 提取原生 PDF 目录树并同步到左侧大纲栏（嵌入式对照窗格不覆盖主书大纲）
+        if (!embedded) {
+          try {
+            const rawOutline = await pdfDoc.getOutline();
+            if (!disposed && rawOutline?.length) {
+              outlineTree = await resolvePdfOutline(pdfDoc, rawOutline);
+              window.Reader?.setPdfOutline?.(path, outlineTree);
+            }
+          } catch {}
+          window.Reader?.syncPdfProgress?.(path, currentIndex, totalPages);
+        }
         if (currentIndex > 0 && slotEls[currentIndex]) {
           slotEls[currentIndex].scrollIntoView?.({ block: 'start' });
         }
