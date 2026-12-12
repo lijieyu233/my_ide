@@ -32,7 +32,7 @@ async function test(name, fn) {
     production.push('src/main/files/shield-decrypt.js', 'src/main/files/file-locks.js');
     production.push('src/main/codex/ai-codex.js','src/main/codex/codex-rpc.js','src/main/codex/codex-runtime.js','src/main/codex/codex-history.js','src/main/codex/codex-desktop-state.js','src/main/codex/codex-permissions.js','src/main/codex/codex-media.js');
     production.push('src/main/ai/ai-workbench-tools.js','src/main/db/ai-query-jobs.js','src/main/db/ai-query-worker.js');
-    production.push('src/main/search/search-service.js', 'src/main/tasks/task-recovery.js', 'src/main/ai/ai-runs.js', 'src/main/launch/quick-launch-service.js', 'src/main/launch/quick-launch-app.js', 'src/main/ai/ai-tool-contract.js', 'src/main/ai/ai-tool-execution.js', 'src/main/ai/ai-path-lease-win.js');
+    production.push('src/main/search/search-service.js', 'src/main/ai/ai-runs.js', 'src/main/launch/quick-launch-service.js', 'src/main/launch/quick-launch-app.js', 'src/main/ai/ai-tool-contract.js', 'src/main/ai/ai-tool-execution.js', 'src/main/ai/ai-path-lease-win.js');
     production.push('src/main/ai/ai-tool-authority.js', 'src/main/ai/ai-permission-store.js', 'src/main/ai/ai-permission-bridge.js', 'src/main/ai/ai-approval-ui.js', 'src/main/ai/ai-approval-preload.js', 'src/main/browser/html-preview.js', 'src/main/dsh/dsh-runtime.js', 'src/main/dsh/ai-dsh.js', 'src/main/dsh/ai-dsh-rpc.js', 'src/main/dsh/dsh-session-watch.js');
     production.push("src/main/remote/remote-service.js", "src/main/remote/remote-ipc.js", "src/main/remote/remote-local.js");
     // main.js 直接 require 的另五个模块。checkPackage 从 main.js 递归解析 require，
@@ -53,6 +53,7 @@ async function test(name, fn) {
       'src/main/antigravity/antigravity-shared-host.js',
       'src/main/antigravity/antigravity-cli-watcher.js',
       'src/main/antigravity/antigravity-desktop-reader.js', 'src/main/antigravity/antigravity-desktop-bridge.js');
+    production.push('src/main/app/window-toggle.js', 'src/main/browser/browser-favicon.js', 'src/main/files/clipboard-win.js', 'src/main/git/git-ignore.js', 'src/main/study/study-cache.js', 'src/main/study/study-popout.js');
     for (const file of production) put(file, fs.readFileSync(path.join(root, file)));
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
     put('package.json', JSON.stringify({ main: 'main.js', dependencies: pkg.dependencies }));
@@ -64,7 +65,8 @@ async function test(name, fn) {
       if (!/^[a-z]+:/.test(match[1])) put('renderer/' + match[1]);
     }
     // 按需预览库不再出现在 HTML 的静态 script 中，发行包仍必须包含真实资源。
-    for (const name of ['mermaid', 'mermaid-layout-elk', 'docx-preview', 'xlsx', 'pptx-preview']) put('renderer/vendor/' + name + '.min.js', fs.readFileSync(path.join(root, 'renderer/vendor/' + name + '.min.js')));
+    for (const name of ['mermaid', 'mermaid-layout-elk', 'docx-preview', 'xlsx', 'pptx-preview', 'pdf']) put('renderer/vendor/' + name + '.min.js', fs.readFileSync(path.join(root, 'renderer/vendor/' + name + '.min.js')));
+    put('renderer/vendor/pdf.worker.min.mjs', fs.readFileSync(path.join(root, 'renderer/vendor/pdf.worker.min.mjs')));
     put('plugins/example.js', 'api.registerRenderer(["test"], () => "");');
     for (const name of Object.keys(pkg.dependencies)) {
       put('node_modules/' + name + '/package.json', '{"main":"index.js"}');
@@ -90,6 +92,7 @@ async function test(name, fn) {
     const required = [...production, 'build/icon.png', 'renderer/index.html', 'renderer/ai-approval.html', 'renderer/ai-approval.css', 'renderer/ai-approval.js',
       'renderer/vendor/cm6-bundle.min.js', 'renderer/vendor/mermaid.min.js', 'renderer/vendor/mermaid-layout-elk.min.js', 'renderer/vendor/docx-preview.min.js',
       'renderer/vendor/xlsx.min.js', 'renderer/vendor/pptx-preview.min.js',
+      'renderer/vendor/pdf.min.js', 'renderer/vendor/pdf.worker.min.mjs',
       'node_modules/sql.js/dist/sql-wasm.wasm', 'renderer/app.js', 'renderer/session.js', 'renderer/session.css', 'renderer/preview-location.js', 'renderer/preview-location.css', nativeBase + 'index.js', nativeBase + 'win32_x64/koffi.node'];
     for (let i = 0; i < required.length; i++) {
       const file = required[i], bytes = fs.readFileSync(path.join(source, file));
