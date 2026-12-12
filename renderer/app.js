@@ -305,6 +305,11 @@ const App = (() => {
     if (!ALL_TOOLS.includes(name)) return;
     if (name === 'bookshelf') {
       if (spaceMode !== 'bookshelf') { void enterBookshelfSpace(); return; }
+      if (window.ReadingSpace?.isActive?.()) {
+        window.ReadingSpace.showShelf();
+        renderToolStrip();
+        return;
+      }
       if (document.body.classList.contains('sidebar-collapsed')) toggleSidebar(false);
       sideTool = 'bookshelf';
       sideCollapsed = false;
@@ -313,6 +318,10 @@ const App = (() => {
       } else {
         renderToolStrip();
       }
+      return;
+    }
+    if (name === 'outline' && spaceMode === 'bookshelf' && window.ReadingSpace?.isActive?.()) {
+      window.ReadingSpace.showOutline();
       return;
     }
     if (name === 'study') {
@@ -404,6 +413,11 @@ const App = (() => {
     if (!ALL_TOOLS.includes(name)) return;
     if (name === 'bookshelf') {
       if (spaceMode !== 'bookshelf') { void enterBookshelfSpace(); return; }
+      if (window.ReadingSpace?.isActive?.()) {
+        window.ReadingSpace.showShelf();
+        renderToolStrip();
+        return;
+      }
       if (document.body.classList.contains('sidebar-collapsed')) toggleSidebar(false);
       sideTool = 'bookshelf';
       sideCollapsed = false;
@@ -412,6 +426,10 @@ const App = (() => {
       } else {
         renderToolStrip();
       }
+      return;
+    }
+    if (name === 'outline' && spaceMode === 'bookshelf' && window.ReadingSpace?.isActive?.()) {
+      window.ReadingSpace.showOutline();
       return;
     }
     if (name === 'study') {
@@ -795,6 +813,21 @@ const App = (() => {
     const names = { project:'项目', sessions:'会话', outline:'大纲', git:'Git',
       launch:'服务进程', study:'学习工作台', db:'数据库', remote:'远程服务器', browser:'内置浏览器', log:'Git 日志', 'quick-launch':'快速启动',bookshelf:'书架' };
     const independent = ['launch','db','remote','clipboard','browser','quick-launch','bookshelf'].includes(activeTool);
+    if (spaceMode === 'bookshelf' && window.ReadingSpace?.isActive?.()) {
+      const rsTab = window.ReadingSpace.activeTab();
+      if (rsTab) {
+        return {
+          id: 'reader',
+          name: '阅读器',
+          tool: 'bookshelf',
+          toolName: '独立阅读空间',
+          projectContext: false,
+          spaceMode: 'bookshelf',
+          bookshelfActive: true,
+          reader: { title: rsTab.readerInfo?.title || rsTab.title || rsTab.name, kind: rsTab.isPdf ? 'pdf' : (rsTab.readerInfo?.kind || null) },
+        };
+      }
+    }
     const book=window.Viewer?.activeTab;
     if(!independent&&book?.reader){
       const readerPage={id:'reader',name:'阅读器',tool:activeTool||'project',toolName:'阅读目录',projectContext:false,reader:{title:book.readerInfo?.title||book.name,kind:book.readerInfo?.kind||null}};
@@ -2149,7 +2182,8 @@ const App = (() => {
       window.BrowserPanel?.setProject?.(null);
       NavigationHistory.reset(null);
       window.Shortcuts?.invalidateContext?.();
-      window.Bookshelf?.show?.();
+      if (window.ReadingSpace) window.ReadingSpace.enter();
+      else window.Bookshelf?.show?.();
       renderProjectBar();
       renderToolStrip();
       window.AiPanel?.onEditorProjectChange?.();
@@ -2167,7 +2201,8 @@ const App = (() => {
       try { await window.Reader?.sync?.(); } catch {}
       const prevTool = activeTool;
       if (prevTool && prevTool !== 'bookshelf') applyToolChange(prevTool, null);
-      window.Bookshelf?.hide?.();
+      if (window.ReadingSpace) window.ReadingSpace.leave();
+      else window.Bookshelf?.hide?.();
       window.AiPanel?.beforeProjectChange?.(lastDevSnapshot.root || '');
       Viewer.closeAll();
 
@@ -2248,13 +2283,17 @@ const App = (() => {
     if (spaceMode !== 'bookshelf') {
       await enterBookshelfSpace();
     } else {
-      if (document.body.classList.contains('sidebar-collapsed')) toggleSidebar(false);
-      sideTool = 'bookshelf';
-      sideCollapsed = false;
-      if (activeTool !== 'bookshelf') {
-        setToolState('bookshelf', { preserveSidebar: true });
+      if (window.ReadingSpace?.isActive?.()) {
+        window.ReadingSpace.showShelf();
       } else {
-        renderToolStrip();
+        if (document.body.classList.contains('sidebar-collapsed')) toggleSidebar(false);
+        sideTool = 'bookshelf';
+        sideCollapsed = false;
+        if (activeTool !== 'bookshelf') {
+          setToolState('bookshelf', { preserveSidebar: true });
+        } else {
+          renderToolStrip();
+        }
       }
     }
     renderProjectBar();

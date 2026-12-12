@@ -341,7 +341,8 @@ window.Bookshelf = (() => {
     const root = Reader.workspaceInfo().root;
     try {
       const result = await Reader.open(book.path, opts || undefined);
-      if (result?.ok === false && Reader.workspaceInfo().root === root && Viewer.activeTab?.path === book.path && App.getTool() == null) {
+      const activeTab = window.ReadingSpace?.isActive?.() ? window.ReadingSpace.activeTab() : window.Viewer?.activeTab;
+      if (result?.ok === false && Reader.workspaceInfo().root === root && activeTab?.path === book.path && App.getTool() == null) {
         App.showTool('bookshelf');
         feedback('无法打开「' + book.title + '」：' + (result.error || '请检查文件是否仍在原位置') + '，书架记录已保留。', true);
       }
@@ -1383,8 +1384,9 @@ window.Bookshelf = (() => {
               await Reader.open(item.bookPath, { pageIndex: item.source?.index || 0 });
               return;
             }
-            const opened = await Reader.open(item.bookPath);
-            if (opened?.ok !== false && window.Viewer?.activeTab?.readerInfo && Number.isSafeInteger(item.source?.index)) {
+            const opened = await Reader.open(item.bookPath, { chapterIndex: item.source?.index, anchor: item.source?.anchor || null });
+            const curTab = window.ReadingSpace?.isActive?.() ? window.ReadingSpace.activeTab() : window.Viewer?.activeTab;
+            if (!window.ReadingSpace?.isActive?.() && opened?.ok !== false && curTab?.readerInfo && Number.isSafeInteger(item.source?.index)) {
               await Reader.goto(item.source.index, item.source.anchor || null);
             }
           }, 'back', 'shelf-sm shelf-soft-accent');
@@ -1847,7 +1849,10 @@ window.Bookshelf = (() => {
       '<div class="shelf-feedback" role="status" aria-live="polite"></div>';
 
     const actions = host.querySelector('.shelf-actions');
-    const backBtn = button('返回工作区', () => { App.backToEditor(); if (origin?.isConnected) origin.focus(); }, 'back', 'shelf-ghost');
+    const backBtn = button('返回工作区', () => {
+      if (App.getSpaceMode?.() === 'bookshelf') App.leaveBookshelfSpace();
+      else { App.backToEditor(); if (origin?.isConnected) origin.focus(); }
+    }, 'back', 'shelf-ghost');
     backBtn.dataset.shelfBack = '';
     actions.append(backBtn);
     actions.append(button('导入书籍', () => importBooks(), 'import', 'shelf-ghost'));

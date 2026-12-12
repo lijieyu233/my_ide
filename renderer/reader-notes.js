@@ -94,12 +94,13 @@ window.ReaderNotes=(()=>{
  }
  function contextMenu(view,event){
   const {body,tab}=view,scroll=body.querySelector('.reader-scroll'),card=event.target.closest('[data-record]');
+  const curTab=window.ReadingSpace?.isActive?.()?window.ReadingSpace.activeTab():window.Viewer?.activeTab;
   if(event.target.closest('input,textarea,select,[contenteditable=true]')||(!scroll?.contains(event.target)&&!card))return;
-  if(view.disposed||Viewer.activeTab!==tab||!tab.readerInfo||!tab.readerPage||window.Modal?.stack?.length)return;
+  if(view.disposed||curTab!==tab||!tab.readerInfo||!tab.readerPage||window.Modal?.stack?.length)return;
   event.preventDefault();event.stopPropagation();view.closeMenu?.();view.bubble.hidden=true;
   const menuEvents=new AbortController(),menu=document.createElement('div');menu.className='reader-context-menu';menu.setAttribute('role','menu');menu.setAttribute('aria-label','阅读操作');
   const host=body.closest('.reader-view'),before=Reader.state(),session=tab.readerInfo.session,revision=view.c?.revision,origin=document.activeElement;
-  const valid=()=>!view.disposed&&body.isConnected&&Viewer.activeTab===tab&&tab.readerInfo?.session===session&&tab.readerIndex===before.index&&tab.readerInfo?.version===before.version;
+  const valid=()=>!view.disposed&&body.isConnected&&(window.ReadingSpace?.isActive?.()?window.ReadingSpace.activeTab():window.Viewer?.activeTab)===tab&&tab.readerInfo?.session===session&&tab.readerIndex===before.index&&tab.readerInfo?.version===before.version;
   const close=(focus=false)=>{if(view.menu!==menu)return;menuEvents.abort();menu.remove();view.menu=null;if(focus&&valid()){if(origin?.isConnected&&origin!==document.body)origin.focus({preventScroll:true});else scroll.focus({preventScroll:true});}};
   view.menu=menu;view.closeMenu=close;
   const add=(id,label,run,disabled=false,danger=false)=>{const b=document.createElement('button');b.type='button';b.className='ctx-item'+(danger?' danger':'');b.textContent=label;b.dataset.readerAction=id;b.setAttribute('role','menuitem');b.disabled=disabled;b.tabIndex=-1;b.onclick=e=>{e.preventDefault();e.stopPropagation();if(view.menu!==menu)return;if(!valid()){close();return;}close();const pending=Promise.resolve().then(()=>{if(valid())return run();}).catch(error=>MI.toast(error.message,'err')).finally(()=>actions.delete(pending));actions.add(pending);};menu.append(b);};
@@ -128,7 +129,7 @@ window.ReaderNotes=(()=>{
     add('new-note','📝 新建笔记',async()=>{await show(view,'notes');if(valid()&&view.c){begin(view.c);view.panel.querySelector('[data-note-body]').focus();}},!Reader.notesContext(tab));
     add('records','📒 查看摘录和笔记',()=>show(view,'excerpts'),!Reader.notesContext(tab));sep();
     add('settings','Aa 阅读设置',()=>{const details=host.querySelector('.reader-settings');details.open=true;details.querySelector('summary').focus();});
-    add('outline','☷ 阅读目录',()=>App.showTool('outline'));
+    add('outline','☷ 阅读目录',()=>window.ReadingSpace?.isActive?.()?window.ReadingSpace.showOutline():App.showTool('outline'));
   }
   if(!menu.children.length)return;host.querySelectorAll('.reader-settings,.reader-more').forEach(m=>m.open=false);document.body.append(menu);
   menu.style.maxWidth=Math.max(80,innerWidth-16)+'px';menu.style.maxHeight=Math.max(60,innerHeight-16)+'px';menu.style.left=Math.max(8,Math.min(event.clientX,innerWidth-menu.offsetWidth-8))+'px';menu.style.top=Math.max(8,Math.min(event.clientY,innerHeight-menu.offsetHeight-8))+'px';
