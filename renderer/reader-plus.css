@@ -735,108 +735,23 @@ body[data-app-space="bookshelf"] #reading-space{
 #reading-space.hidden{ display: none !important; }
 #reading-space [hidden]{ display: none !important; }
 
-.rs-tabbar{
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 10px;
-  background: var(--bg-panel, var(--bg));
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-}
-.rs-icon-btn,
-.rs-open-btn{
+.rs-icon-btn{
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  width: 26px;
   height: 26px;
-  padding: 0 8px;
+  padding: 0;
   border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
   color: var(--text-dim);
   font: inherit;
-  font-size: 12px;
   cursor: pointer;
-  white-space: nowrap;
   flex-shrink: 0;
 }
-.rs-icon-btn{ width: 28px; padding: 0; }
-.rs-icon-btn:hover,
-.rs-open-btn:hover{ background: var(--bg-hover); color: var(--text-bright, var(--text)); border-color: var(--border); }
-.rs-icon-btn[aria-pressed=true]{ color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
-.rs-icon-btn .ic, .rs-open-btn .ic{ width: 14px; height: 14px; }
-
-.rs-tabs{
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: 1;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.rs-tabs::-webkit-scrollbar{ display: none; }
-.rs-tab{
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  max-width: 240px;
-  padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--text-dim);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-  white-space: nowrap;
-  flex-shrink: 0;
-  transition: background .12s, color .12s, border-color .12s;
-}
-.rs-tab:hover{ background: var(--bg-hover); color: var(--text-bright, var(--text)); }
-.rs-tab.active{
-  background: var(--bg);
-  color: var(--text-bright, var(--text));
-  border-color: var(--border);
-  font-weight: 500;
-}
-.rs-tab .ic{ width: 13px; height: 13px; flex-shrink: 0; }
-.rs-tab-fmt{
-  font-size: 10px;
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--accent) 15%, transparent);
-  color: var(--accent);
-  font-weight: 600;
-  flex-shrink: 0;
-}
-.rs-tab-title{
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-.rs-tab-close{
-  border: 0;
-  background: transparent;
-  color: var(--text-dim);
-  width: 18px;
-  height: 18px;
-  border-radius: 4px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  padding: 0;
-  font-size: 13px;
-  line-height: 1;
-  flex-shrink: 0;
-}
-.rs-tab-close:hover{ background: var(--bg-hover); color: var(--text-bright, var(--text)); }
+.rs-icon-btn:hover{ background: var(--bg-hover); color: var(--text-bright, var(--text)); border-color: var(--border); }
+.rs-icon-btn .ic{ width: 14px; height: 14px; }
 
 .rs-workspace{
   display: flex;
@@ -849,9 +764,9 @@ body[data-app-space="bookshelf"] #reading-space{
   display: flex;
   flex-direction: column;
   flex: 0 0 auto;
-  width: 252px;
+  width: 240px;
   min-width: 180px;
-  max-width: 440px;
+  max-width: 420px;
   background: var(--bg-panel, var(--bg));
   border-right: 1px solid var(--border);
   overflow: hidden;
@@ -860,7 +775,8 @@ body[data-app-space="bookshelf"] #reading-space{
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 10px 4px;
+  padding: 10px 10px 6px;
+  border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
 .rs-lib-select{
@@ -874,32 +790,6 @@ body[data-app-space="bookshelf"] #reading-space{
   color: var(--text-bright, var(--text));
   font: inherit;
   font-size: 12px;
-}
-.rs-rail-tabs{
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 8px 10px 6px;
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-}
-.rs-rail-tab{
-  flex: 1;
-  height: 26px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-dim);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-.rs-rail-tab:hover{ background: var(--bg-hover); color: var(--text); }
-.rs-rail-tab.active{
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
-  font-weight: 500;
 }
 .rs-rail-body{
   flex: 1;
@@ -929,7 +819,7 @@ body[data-app-space="bookshelf"] #reading-space{
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 6px 4px 20px;
+  padding: 8px 6px 20px;
 }
 .rs-outline-empty{
   padding: 28px 16px;
@@ -965,7 +855,12 @@ body[data-app-space="bookshelf"] #reading-space{
   position: relative;
   overflow: hidden;
 }
-/* 书架主页被接入阅读空间后改为常规 flex 流，不再用 absolute 盖住开发编辑区 */
+.rs-pane-book > *{
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+}
+/* 书架主页接入阅读空间后改为常规 flex 流 */
 #reading-space #bookshelf-main{
   position: relative !important;
   inset: auto !important;
@@ -981,5 +876,29 @@ body[data-app-space="bookshelf"] #reading-space{
   justify-content: center;
   color: var(--text-dim);
   font-size: 13px;
+}
+.pdf-view-menu{ position: relative; }
+.pdf-view-menu summary{ list-style: none; cursor: pointer; }
+.pdf-view-menu summary::-webkit-details-marker{ display: none; }
+.pdf-view-pop{
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 35;
+  min-width: 156px;
+  padding: 6px;
+  border-radius: 9px;
+  background: var(--bg-panel, #222);
+  border: 1px solid var(--border);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .4);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pdf-view-pop .pdf-btn{
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  padding: 5px 8px;
 }
 

@@ -223,6 +223,11 @@ window.PdfReader = (() => {
 
     const navGroup = document.createElement('div');
     navGroup.className = 'pdf-bar-group';
+    if (!embedded && window.ReadingSpace?.isActive?.()) {
+      const backShelfBtn = mkBtn('← 书架', '返回书架');
+      backShelfBtn.onclick = () => window.ReadingSpace.showShelf();
+      navGroup.append(backShelfBtn);
+    }
     const prevBtn = mkBtn('上一页', '上一页 (← / PageUp)');
     const pageInput = document.createElement('input');
     pageInput.type = 'number';
@@ -244,9 +249,7 @@ window.PdfReader = (() => {
     const zoomInBtn = mkBtn('+', '放大 (Ctrl+滚轮)');
     const fitWidthBtn = mkBtn('适宽', '适合容器宽度');
     const fitPageBtn = mkBtn('整页', '适合整页高度');
-    zoomGroup.append(zoomOutBtn, zoomVal, zoomInBtn, fitWidthBtn, fitPageBtn);
-
-    const sep2 = document.createElement('span'); sep2.className = 'pdf-bar-sep';
+    zoomGroup.append(zoomOutBtn, zoomVal, zoomInBtn, fitWidthBtn);
 
     const viewGroup = document.createElement('div');
     viewGroup.className = 'pdf-bar-group';
@@ -254,7 +257,6 @@ window.PdfReader = (() => {
     const paginatedBtn = mkBtn('分页', '切换连续滚动 / 分页翻页模式');
     const cropBtn = mkBtn('裁白边', '自动检测并裁去页边留白');
     const themeBtn = mkBtn('护眼', '切换跟随 / 纸感 / 深色 / 原白 / 护眼绿 / 墨水屏');
-    viewGroup.append(spreadBtn, paginatedBtn, cropBtn, themeBtn);
 
     const spacer = document.createElement('span');
     spacer.className = 'pdf-bar-spacer';
@@ -268,6 +270,17 @@ window.PdfReader = (() => {
     const focusBtn = mkBtn('专注', '沉浸专注模式（Alt+F，自动隐藏顶栏与底栏，悬停边缘呼出）');
     const markBtn = mkBtn('书签', '为当前页添加书签');
     const noteBtn = mkBtn('批注', '打开高亮与图文笔记抽屉');
+
+    const viewDetails = document.createElement('details');
+    viewDetails.className = 'pdf-view-menu';
+    const viewSummary = document.createElement('summary');
+    viewSummary.className = 'pdf-btn';
+    viewSummary.textContent = '视图 ▾';
+    viewSummary.title = '排版、主题、框选、听书、平行对照与专注模式';
+    const viewPop = document.createElement('div');
+    viewPop.className = 'pdf-view-pop';
+    viewPop.append(fitPageBtn, spreadBtn, paginatedBtn, cropBtn, themeBtn, boxBtn, ttsBtn, parallelBtn, focusBtn, markBtn);
+    viewDetails.append(viewSummary, viewPop);
 
     const aiDetails = document.createElement('details');
     aiDetails.className = 'pdf-ai-menu';
@@ -305,9 +318,9 @@ window.PdfReader = (() => {
       spreadBtn.hidden = true;
       fitPageBtn.hidden = true;
     }
-    toolGroup.append(boxBtn, searchBtn, ttsBtn, parallelBtn, focusBtn, markBtn, noteBtn, aiDetails);
+    toolGroup.append(searchBtn, noteBtn, viewDetails, aiDetails);
 
-    bar.append(navGroup, sep1, zoomGroup, sep2, viewGroup, spacer, toolGroup);
+    bar.append(navGroup, sep1, zoomGroup, spacer, toolGroup);
 
     // ---------- 2. 悬浮全文搜索栏 ----------
     const searchBar = document.createElement('div');
@@ -1468,6 +1481,7 @@ window.PdfReader = (() => {
     shell.addEventListener('pointerdown', (e) => {
       if (!selPop.hidden && !selPop.contains(e.target)) hideSelPop();
       if (aiDetails.open && !aiDetails.contains(e.target)) aiDetails.open = false;
+      if (viewDetails.open && !viewDetails.contains(e.target)) viewDetails.open = false;
     });
 
     shell.addEventListener('keydown', (e) => {
