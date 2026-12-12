@@ -110,6 +110,13 @@ const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
   libSel.value = 'D:/papers';
   libSel.dispatchEvent(new w.Event('change'));
   assert.equal(openedLib, 'D:/papers');
+  rs.querySelector('[data-rs-lib-trigger]').click();
+  assert.equal(rs.querySelector('[data-rs-lib-menu]').hidden, false, '自定义主题浮岛下拉菜单正常展开');
+  const libMenuItems = rs.querySelectorAll('.rs-lib-menu-item:not(.rs-lib-menu-add)');
+  assert.equal(libMenuItems.length, 2, '列出全部书库目录');
+  libMenuItems[0].click();
+  assert.equal(openedLib, 'D:/obsidian/书库', '点击自定义菜单项切换书库');
+  assert.equal(rs.querySelector('[data-rs-lib-menu]').hidden, true, '选完后自动收起菜单');
   rs.querySelector('[data-rs-lib-add]').click();
   assert.equal(addFolderClicked, 1);
 
@@ -163,9 +170,11 @@ const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
   // 5. 阅读态侧栏收起与悬浮按钮展开
   rs.querySelector('[data-rs-book-collapse]').click();
   assert.equal(rs.querySelector('.rs-rail').hidden, true, '点击顶部收起图标收起侧栏');
+  assert(rs.classList.contains('is-rail-collapsed'), '收起态为顶栏预留左侧避让空间，不遮挡标题');
   assert.equal(rs.querySelector('[data-rs-expand]').hidden, false, '收起后显示左上角悬浮展开按钮');
   rs.querySelector('[data-rs-expand]').click();
   assert.equal(rs.querySelector('.rs-rail').hidden, false, '点击悬浮按钮恢复侧栏');
+  assert(!rs.classList.contains('is-rail-collapsed'));
 
   w.ReadingSpace.leave();
   assert(rs.classList.contains('hidden'));
