@@ -19,7 +19,11 @@
    * ⚠ 保留这个函数（而不是删掉直接写死 '@global'）是为了让 `load(root)` 的调用点
    * 不用全部改签名；root 参数现在被忽略。
    */
-  const scopeKey = () => '@global';
+  const scopeKey = (raw) => {
+    const s = typeof raw === 'string' ? raw.trim() : '';
+    if (s === '@browser-space') return '@browser-space';
+    return '@global';
+  };
   const validURL = url => typeof url === 'string' && (!url || /^(https?:|file:)/i.test(url));
   const copy = value => JSON.parse(JSON.stringify(value));
   // Edge 的组色板（8 色）。用固定枚举而不是自由取色，菜单里就一排圆点，
@@ -75,24 +79,25 @@
     const active = () => state.tabs.find(t => t.id === state.active);
     // 组列表：只认 { id, name, color, folded }。旧的「快照组」带 tabs 数组，
     // 会被下面 cleanGroups 识别为待迁移数据（见 migrateLegacyGroups）。
+    const groupsKey = () => (scope === '@global' ? GROUPS : GROUPS + ':' + scope);
     let cachedGroups = null;
     const groups = () => {
       if (cachedGroups) return cachedGroups;
       try {
-        const raw = storage.getItem(GROUPS), data = raw ? JSON.parse(raw) : { version: 1, groups: [] };
+        const raw = storage.getItem(groupsKey()), data = raw ? JSON.parse(raw) : { version: 1, groups: [] };
         if (data.version !== 1 || !Array.isArray(data.groups)) throw Error('invalid');
         cachedGroups = data.groups.filter(g => g && typeof g.id === 'string' && typeof g.name === 'string');
         return cachedGroups;
       } catch { throw Error('标签组无法读取，原记录已保留'); }
     };
     const writeGroups = list => {
-      try { storage.setItem(GROUPS, JSON.stringify({ version: 1, groups: list })); cachedGroups = null; return { ok: true }; }
+      try { storage.setItem(groupsKey(), JSON.stringify({ version: 1, groups: list })); cachedGroups = null; return { ok: true }; }
       catch { return fail('标签组保存失败，请重试'); }
     };
     // 旧快照组判定：带非空 tabs 数组即为旧格式。
     const legacyGroups = () => {
       try {
-        const raw = storage.getItem(GROUPS); if (!raw) return [];
+        const raw = storage.getItem(groupsKey()); if (!raw) return [];
         const data = JSON.parse(raw);
         if (data.version !== 1 || !Array.isArray(data.groups)) return [];
         return data.groups.filter(g => g && Array.isArray(g.tabs) && g.tabs.length);

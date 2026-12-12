@@ -76,27 +76,41 @@ const tick = (ms = 15) => new Promise((r) => setTimeout(r, ms));
     syncEmptyState() {}, renderActive() {}, refreshSelectionStatus() {}, syncFontLabel() {},
   };
 
+  const BrowserTabs = require('../renderer/browser-tabs.js');
+  const devStore = BrowserTabs.create(w.localStorage);
+  devStore.load(null);
+  const spaceStore = BrowserTabs.create(w.localStorage);
+  spaceStore.load('@browser-space');
+  let activeScope = 'dev';
+  const curStore = () => (activeScope === 'browser' ? spaceStore : devStore);
+
   w.BrowserPanel = {
     init() {},
+    setTabScope(scope = 'dev') {
+      const target = scope === 'browser' ? 'browser' : 'dev';
+      if (target === activeScope) return false;
+      activeScope = target;
+      bwUrl = curStore().active?.url || '';
+      return true;
+    },
+    getTabScope: () => activeScope,
     show() { bwVisible = true; d.getElementById('browser-panel').classList.remove('hidden'); },
     hide() { bwVisible = false; d.getElementById('browser-panel').classList.add('hidden'); },
     normalizeInput: (q) => String(q || '').trim(),
     newTab(url) {
-      const id = 't' + (bwTabs.length + 1);
-      bwTabs.push({ id, url, title: url });
-      bwActiveId = id;
+      curStore().add(url, url, true);
       bwUrl = url;
     },
-    activateTab(id) { bwActiveId = id; bwUrl = bwTabs.find((t) => t.id === id)?.url || ''; },
-    go(url) { bwUrl = url; const cur = bwTabs.find((t) => t.id === bwActiveId); if (cur) cur.url = url; },
+    activateTab(id) { curStore().activate(id); bwUrl = curStore().active?.url || ''; },
+    go(url) { bwUrl = url; curStore().update(curStore().active.id, { url, title: url }); },
     open(url) { this.show(); this.go(url); },
     async popout(url, opts) { popoutCalls.push({ url, opts }); return { ok: true, url }; },
     setProject() {}, saveTabs: () => ({ ok: true }), syncOverlay() {}, syncEditorVisibility() {},
     get visible() { return bwVisible; },
     get url() { return bwUrl; },
     get title() { return bwUrl; },
-    get tabs() { return bwTabs; },
-    get activeTabId() { return bwActiveId; },
+    get tabs() { return curStore().state.tabs; },
+    get activeTabId() { return curStore().state.active; },
   };
   w.BrowserService = {
     async open(url, { newTab = false, reuseMatch = null, fromSpace = null } = {}) {
@@ -177,6 +191,30 @@ const tick = (ms = 15) => new Promise((r) => setTimeout(r, ms));
   assert.equal(popRes.ok, true);
   assert.equal(popoutCalls.length, 1);
   assert.equal(w.App.getSpaceMode(), 'dev', '独立小窗预览不离开当前开发空间');
+
+  // 6. 开发空间手动弹出浏览器 + 与浏览器空间标签页完全独立
+  d.getElementById('tool-browser').click();
+  await tick();
+  assert.equal(w.App.getSpaceMode(), 'dev', '开发空间点浏览器图标留在开发空间内弹出');
+  assert.equal(w.BrowserPanel.visible, true);
+  assert.equal(w.BrowserPanel.getTabScope(), 'dev');
+  w.BrowserPanel.newTab('http://localhost:5173');
+  const devUrls = w.BrowserPanel.tabs.map((t) => t.url);
+  assert(devUrls.includes('http://localhost:5173'));
+  assert(!devUrls.includes('https://www.bilibili.com/video/BV1test'), '开发空间标签绝不混入浏览器空间标签');
+
+  // 切回浏览器空间：只看到浏览器空间的 B 站标签，不含开发空间的 localhost:5173
+  dockBtns[3].click();
+  await tick();
+  assert.equal(w.BrowserPanel.getTabScope(), 'browser');
+  const spaceUrls = w.BrowserPanel.tabs.map((t) => t.url);
+  assert(spaceUrls.includes('https://www.bilibili.com/video/BV1test'));
+  assert(!spaceUrls.includes('http://localhost:5173'), '浏览器空间标签绝不混入开发空间标签');
+
+  // 7. 校验 CSS：开发空间不隐藏 #tool-browser；底部空间切换条始终固定居中不跳动
+  const css = read('renderer/reader-plus.css');
+  assert(!/body\[data-app-space="dev"\]\s+#tool-browser/.test(css), '开发空间保留 #tool-browser 手动弹出能力');
+  assert(!/\.sb-space-dock\s*\{[^}]*position:\s*static/.test(css), '底部 4 空间切换条位置固定不跳动');
 
   dom.window.close();
   console.log('PASS 第 4 独立浏览器空间 / BrowserService / 独立小窗预览 / 底部 4 空间快捷条全部通过');

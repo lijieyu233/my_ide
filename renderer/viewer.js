@@ -1588,8 +1588,14 @@ const Viewer = (() => {
       btnInner.dataset.editorShortcut = 'internal-browser';
       btnInner.onclick = (e) => {
         e.stopPropagation();
-        if (window.BrowserService?.open) void window.BrowserService.open(fileUrl, { newTab: true });
-        else if (window.BrowserPanel) BrowserPanel.open(fileUrl);
+        if (window.App?.getSpaceMode?.() === 'dev' && window.BrowserPanel) {
+          BrowserPanel.setTabScope?.('dev');
+          BrowserPanel.open(fileUrl);
+        } else if (window.BrowserService?.open) {
+          void window.BrowserService.open(fileUrl, { newTab: true });
+        } else if (window.BrowserPanel) {
+          BrowserPanel.open(fileUrl);
+        }
       };
       acts.appendChild(btnInner);
 

@@ -260,7 +260,10 @@ const App = (() => {
     if (next === 'quick-launch') window.QuickLaunch?.show();
     if (prev === 'browser' && window.BrowserPanel) BrowserPanel.hide();
     if (prev === 'log' && window.GitLog && GitLog.isOpen()) GitLog.hide();
-    if (next === 'browser' && window.BrowserPanel) BrowserPanel.show();
+    if (next === 'browser' && window.BrowserPanel) {
+      if (spaceMode !== 'browser') BrowserPanel.setTabScope?.('dev');
+      BrowserPanel.show();
+    }
     if (next === 'log' && window.GitLog) GitLog.open();
   }
 
@@ -2269,7 +2272,10 @@ const App = (() => {
   function enterBrowserSpace({ fromSpace = null } = {}) {
     if (spaceMode === 'browser') {
       if (fromSpace && fromSpace !== 'browser') browserReturnSpace = fromSpace;
-      if (window.BrowserPanel && !BrowserPanel.visible) BrowserPanel.show();
+      if (window.BrowserPanel) {
+        BrowserPanel.setTabScope?.('browser');
+        if (!BrowserPanel.visible) BrowserPanel.show();
+      }
       syncSpaceChrome();
       return Promise.resolve(true);
     }
@@ -2291,7 +2297,10 @@ const App = (() => {
     if (editorCollapsed) setEditorCollapsed(false);
     activeTool = 'browser';
     window.Shortcuts?.invalidateContext?.();
-    if (window.BrowserPanel) BrowserPanel.show();
+    if (window.BrowserPanel) {
+      BrowserPanel.setTabScope?.('browser');
+      BrowserPanel.show();
+    }
     syncSpaceChrome();
     renderToolStrip();
     return Promise.resolve(true);
@@ -2302,14 +2311,11 @@ const App = (() => {
     const dest = targetSpace || browserReturnSpace || browserSpaceSnap.prevSpace || 'dev';
     browserReturnSpace = null;
     if (window.BrowserPanel?.visible) BrowserPanel.hide();
+    window.BrowserPanel?.setTabScope?.('dev');
     if (dest === 'bookshelf') {
-      spaceMode = 'dev';
-      delete document.body.dataset.appSpace;
       return enterBookshelfSpace();
     }
     if (dest === 'study') {
-      spaceMode = 'dev';
-      delete document.body.dataset.appSpace;
       return enterStudySpace();
     }
     // 返回开发空间：若离开浏览器前 Viewer 处于学习工作区，切回开发工作区

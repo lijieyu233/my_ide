@@ -223,7 +223,7 @@ const BrowserPanel = (() => {
   // 浏览器标签是**全局**的，不随项目切换（2026-11-02 用户要求）。
   // 原来这里是 projectTabStores: Map<项目路径, store>，切项目换一套标签。
   const TAB_LAYOUT_KEY = 'myide-browser-tab-layout';
-  let tabStore, sidebarMode = 'groups', draggingTab = null;
+  let tabStore, devTabStore, spaceTabStore, tabScope = 'dev', sidebarMode = 'groups', draggingTab = null;
   let vtabsExpanded = false, vtabsSyncRaf = 0;
   let tabLayout = 'vertical', htabsFavDrawerOpen = false;
   let aiTabEpoch = 0, aiTabSignature = '';
@@ -380,6 +380,29 @@ const BrowserPanel = (() => {
       retry.onclick = () => saveTabs(true);
       el.append(msg, retry);
     }
+  }
+  function setTabScope(nextScope = 'dev') {
+    const target = nextScope === 'browser' ? 'browser' : 'dev';
+    if (!devTabStore || !spaceTabStore || target === tabScope) return false;
+    saveTabs();
+    tabScope = target;
+    tabStore = target === 'browser' ? spaceTabStore : devTabStore;
+    B()?.selectTab?.(tabStore.active.id);
+    if (visible) {
+      renderTabs(true);
+      renderGroups();
+      storageStatus();
+      syncVtabsScrollHint();
+      presentTab();
+    } else {
+      const act = tabStore.active;
+      currentUrl = act?.url || '';
+      currentTitle = act?.title || '';
+      renderTabs();
+      renderGroups();
+      storageStatus();
+    }
+    return true;
   }
   function saveTabs(announce = false) {
     const result = tabStore?.save() || { ok: true };
@@ -3255,13 +3278,18 @@ const BrowserPanel = (() => {
     if (darkBtnEl) darkBtnEl.onclick = (e) => { e.stopPropagation(); cycleDarkMode(); };
     initDarkMode();
     initProxySettings();
-    tabStore = BrowserTabs.create(localStorage);
-    // load 不带项目：作用域恒为 @global。传 null 只为让老数据迁移逻辑知道
-    // 「当前是哪个项目」—— 它会把该项目名下的旧标签接管到全局（见 adoptLegacySession）。
-    tabStore.load(window.App?.root || null); B()?.selectTab?.(tabStore.active.id);
+    devTabStore = BrowserTabs.create(localStorage);
+    // 开发空间浏览器标签：全局独立（@global），切项目不清空；同时接管旧版按项目记录（adoptLegacySession）。
+    devTabStore.load(window.App?.root || null);
+    spaceTabStore = BrowserTabs.create(localStorage);
+    // 浏览器空间标签：完全独立于开发空间（@browser-space），互不串标签。
+    spaceTabStore.load('@browser-space');
+    tabScope = window.App?.getSpaceMode?.() === 'browser' ? 'browser' : 'dev';
+    tabStore = tabScope === 'browser' ? spaceTabStore : devTabStore;
+    B()?.selectTab?.(tabStore.active.id);
     // 一次性把旧的「快照组」（带 tabs 数组的那种）迁移成活标签组：打开其中的网页
     // 并归入同名组。失败不阻断启动 —— 旧的浏览器不该因为一组数据迁移失败就打不开。
-    try { tabStore.migrateLegacyGroups(); } catch {}
+    try { devTabStore.migrateLegacyGroups(); } catch {}
     let savedTabLayout = 'vertical';
     try {
       const raw = localStorage.getItem(TAB_LAYOUT_KEY);
@@ -3305,7 +3333,7 @@ const BrowserPanel = (() => {
     if (vtabsEl) vtabsEl.addEventListener('transitionend', event => {
       if (event.target === vtabsEl && event.propertyName === 'width') { cancelVtabsSync(); syncBounds(); }
     });
-    window.addEventListener('beforeunload',saveTabs);
+    window.addEventListener('beforeunload', () => { devTabStore?.save?.(); spaceTabStore?.save?.(); });
     // 列表空白处：拖收藏 = 移回根目录；拖文件夹 = 移到文件夹列表末尾
     if (sbListEl) {
       sbListEl.addEventListener('dragover', (e) => {
@@ -3556,6 +3584,7 @@ const BrowserPanel = (() => {
 
   return {
     aiOperation, newTab, activateTab, ensureBackgroundTab, closeTabs, reopenTab, toggleTabMute, saveTabGroup, openTabGroup, switchSidebar, setProject, saveTabs,
+    setTabScope, getTabScope: () => tabScope,
     get tabs(){return tabStore?.state.tabs || [];}, get activeTabId(){return tabStore?.state.active;},
     init, show, hide, toggle, open, popout, go, back, forward, reload, home, onState, syncEditorVisibility, syncOverlay, batchUiUpdate, syncThemeColorScheme,
     normalizeInput, addHistory, clearHistory, addFav, removeFav, isFav, renderEmpty,

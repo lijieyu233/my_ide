@@ -669,13 +669,11 @@
   flex-shrink: 0;
 }
 
-/* 开发空间：隐藏已升格为独立空间的「书架」「学习工作台」「浏览器」图标 */
+/* 开发空间：隐藏已升格为独立空间的「书架」「学习工作台」图标；保留「内置浏览器」供手动弹出（与浏览器空间标签页完全独立） */
 body:not([data-app-space]) #tool-study,
 body:not([data-app-space]) #tool-bookshelf,
-body:not([data-app-space]) #tool-browser,
 body[data-app-space="dev"] #tool-study,
-body[data-app-space="dev"] #tool-bookshelf,
-body[data-app-space="dev"] #tool-browser{
+body[data-app-space="dev"] #tool-bookshelf{
   display: none !important;
 }
 
@@ -721,7 +719,7 @@ body[data-app-space="browser"] #main{
 }
 .bw-return-space[hidden]{ display: none !important; }
 
-/* 底部状态栏 4 空间快捷切换条（全空间常驻，随时一键直达） */
+/* 底部状态栏 4 空间快捷切换条（全空间固定居中位置，切换空间绝不跳动） */
 .sb-space-dock{
   position: absolute;
   left: 50%;
@@ -737,12 +735,11 @@ body[data-app-space="browser"] #main{
   border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
   z-index: 6;
 }
-/* 开发空间若有工具停靠在底部居中槽时，空间切换条自动靠左侧避让，零重叠 */
-body:not([data-app-space]) #statusbar:has(#tool-strip-bottom.has-items) .sb-space-dock,
-body[data-app-space="dev"] #statusbar:has(#tool-strip-bottom.has-items) .sb-space-dock{
-  position: static;
+/* 开发空间若有工具停靠在底部槽时，让底部工具槽自动避让到空间切换条右侧，保证空间按钮位置始终纹丝不动 */
+body:not([data-app-space]) #statusbar:has(#sb-space-dock) #tool-strip-bottom.has-items,
+body[data-app-space="dev"] #statusbar:has(#sb-space-dock) #tool-strip-bottom.has-items{
+  left: calc(50% + 148px);
   transform: none;
-  margin-left: 10px;
 }
 .sb-space-btn{
   display: inline-flex;
