@@ -6139,10 +6139,10 @@ body.theme-light-family .bw-tab-favicon.is-light-mono { filter: invert(1) bright
 .bw-htabs {
   display: flex;
   align-items: center;
-  gap: 4px;
-  height: 34px;
+  gap: 5px;
+  height: 36px;
   flex-shrink: 0;
-  padding: 0 6px;
+  padding: 0 8px;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border-pane);
   font-size: var(--tool-font, 13px);
@@ -6153,6 +6153,7 @@ body.theme-light-family .bw-tab-favicon.is-light-mono { filter: invert(1) bright
   display: flex;
 }
 #browser-panel[data-tab-layout="horizontal"] #bw-tab-layout-btn { display: none; }
+#browser-panel[data-tab-layout="horizontal"] .bw-layout-sep { display: none; }
 #browser-panel[data-tab-layout="horizontal"]:not([data-fav-drawer="true"]) #bw-vtabs { display: none; }
 #browser-panel[data-tab-layout="horizontal"][data-fav-drawer="true"] #bw-vtabs {
   width: 236px;
@@ -6173,6 +6174,11 @@ body.theme-light-family .bw-tab-favicon.is-light-mono { filter: invert(1) bright
   cursor: pointer;
   flex-shrink: 0;
   transition: background-color .12s, color .12s;
+}
+.browser-toolbar .bw-layout-btn,
+#bw-htabs-layout-btn {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text);
 }
 .bw-layout-btn svg.ic,
 .bw-htabs-new svg.ic,
@@ -6286,7 +6292,8 @@ body.theme-light-family .bw-tab-favicon.is-light-mono { filter: invert(1) bright
 .bw-htab.active {
   background: var(--bg);
   color: var(--text-bright);
-  box-shadow: inset 0 0 0 1px var(--border-pane);
+  font-weight: 500;
+  box-shadow: inset 0 0 0 1px var(--border-pane), 0 1px 2px rgba(0, 0, 0, .06);
 }
 .bw-htab.active::before {
   content: '';

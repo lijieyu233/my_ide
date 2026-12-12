@@ -602,17 +602,24 @@ const BrowserPanel = (() => {
     const barBtn = document.getElementById('bw-tab-layout-btn');
     if (barBtn) {
       barBtn.innerHTML = isH ? IC_LAYOUT_SIDE : IC_LAYOUT_TOP;
-      const tip = isH ? '切换为侧边垂直标签页' : '切换为顶部水平标签页';
+      const tip = (isH ? '切换为侧边垂直标签页' : '切换为顶部水平标签页') + ' (Ctrl+Shift+,)';
       barBtn.title = tip;
-      barBtn.setAttribute('aria-label', tip);
+      barBtn.setAttribute('aria-label', isH ? '切换为侧边垂直标签页' : '切换为顶部水平标签页');
       barBtn.setAttribute('aria-pressed', String(isH));
     }
     const topBtn = document.getElementById('bw-htabs-layout-btn');
     if (topBtn) {
       topBtn.innerHTML = IC_LAYOUT_SIDE;
-      topBtn.title = '切换为侧边垂直标签页';
+      topBtn.title = '切换为侧边垂直标签页 (Ctrl+Shift+,)';
       topBtn.setAttribute('aria-label', '切换为侧边垂直标签页');
       topBtn.setAttribute('aria-pressed', String(isH));
+    }
+    const vtabsBtn = document.getElementById('bw-vtabs-layout-btn');
+    if (vtabsBtn) {
+      vtabsBtn.innerHTML = IC_LAYOUT_TOP;
+      vtabsBtn.title = '切换为顶部水平标签页 (Ctrl+Shift+,)';
+      vtabsBtn.setAttribute('aria-label', '切换为顶部水平标签页');
+      vtabsBtn.setAttribute('aria-pressed', String(isH));
     }
     const favsBtn = document.getElementById('bw-htabs-favs');
     if (favsBtn) {
@@ -3356,6 +3363,8 @@ const BrowserPanel = (() => {
     if (layoutBtn) layoutBtn.onclick = toggleTabLayout;
     const htabsLayoutBtn = document.getElementById('bw-htabs-layout-btn');
     if (htabsLayoutBtn) htabsLayoutBtn.onclick = toggleTabLayout;
+    const vtabsLayoutBtn = document.getElementById('bw-vtabs-layout-btn');
+    if (vtabsLayoutBtn) vtabsLayoutBtn.onclick = toggleTabLayout;
     const htabsNewBtn = document.getElementById('bw-htabs-new');
     if (htabsNewBtn) htabsNewBtn.onclick = () => newTab();
     const htabsFavsBtn = document.getElementById('bw-htabs-favs');
@@ -3574,6 +3583,11 @@ const BrowserPanel = (() => {
     }
     document.addEventListener('keydown',event=>{
       if(!visible||event.isComposing||overlayOpen())return;
+      if (event.ctrlKey && event.shiftKey && !event.altKey && (event.code === 'Comma' || event.key === ',' || event.key === '<')) {
+        event.preventDefault(); event.stopImmediatePropagation();
+        toggleTabLayout();
+        return;
+      }
       if(event.ctrlKey&&!event.altKey&&['t','w','tab'].includes(event.key.toLowerCase())) {
         event.preventDefault(); event.stopImmediatePropagation();
         const key=event.key.toLowerCase(); if(key==='t'){if(event.shiftKey)reopenTab();else newTab();}else if(key==='w')closeTabs([tabStore.active.id]);else cycleTab(event.shiftKey?-1:1);return;

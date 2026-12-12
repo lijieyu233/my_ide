@@ -864,9 +864,20 @@ async function test(name, run) { const f = fixture(); try { await run(f); passed
     assert.equal(w.BrowserPanel.tabLayout, 'vertical');
     assert(q('#bw-htabs').classList.contains('hidden'));
 
-    // 点击顶部切换按钮切换 & 重载后记忆恢复水平模式
+    // 点击顶部切换按钮切换 & 侧栏头部按钮 & Ctrl+Shift+, 快捷键 & 重载后记忆恢复水平模式
     q('#bw-tab-layout-btn').click();
     assert.equal(w.BrowserPanel.tabLayout, 'horizontal');
+
+    // Ctrl+Shift+, 快捷键切回垂直，再展开垂直标签栏通过头部 #bw-vtabs-layout-btn 切回水平
+    w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: ',', code: 'Comma', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+    await tick();
+    assert.equal(w.BrowserPanel.tabLayout, 'vertical', 'Ctrl+Shift+, 快捷键切回垂直模式');
+    q('#bw-vtabs-toggle').click();
+    await tick();
+    q('#bw-vtabs-layout-btn').click();
+    await tick();
+    assert.equal(w.BrowserPanel.tabLayout, 'horizontal', '垂直标签栏头部直切按钮可切换为顶部水平模式');
+
     const saved = {};
     for (let i = 0; i < w.localStorage.length; i++) { const k = w.localStorage.key(i); saved[k] = w.localStorage.getItem(k); }
     const again = fixture(saved);

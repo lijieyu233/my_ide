@@ -361,7 +361,8 @@
         <div class="bw-nav-group">
           <button id="bw-return-space" type="button" class="vt-btn bw-return-space" title="返回上一个空间" hidden>← 返回</button>
           <button id="bw-import-study" type="button" class="vt-btn bw-import-study" title="将当前 B 站视频一键导入学习空间" hidden>+ 导入到学习</button>
-          <button id="bw-tab-layout-btn" type="button" class="vt-btn bw-layout-btn" title="切换为顶部水平标签页" aria-label="切换为顶部水平标签页" aria-pressed="false"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.6" width="12" height="10.8" rx="1.4"/><path d="M2 6h12"/></svg></button>
+          <button id="bw-tab-layout-btn" type="button" class="vt-btn bw-layout-btn" title="切换为顶部水平标签页 (Ctrl+Shift+,)" aria-label="切换为顶部水平标签页" aria-pressed="false"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.6" width="12" height="10.8" rx="1.4"/><path d="M2 6h12"/></svg></button>
+          <span class="bw-toolbar-sep bw-layout-sep" aria-hidden="true"></span>
           <button id="bw-back" class="vt-btn" title="后退 (Alt+←)" aria-label="后退"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8H3.5M7 4.2L3.2 8 7 11.8"/></svg></button>
           <button id="bw-fwd" class="vt-btn" title="前进 (Alt+→)" aria-label="前进"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9.5M9 4.2L12.8 8 9 11.8"/></svg></button>
           <button id="bw-reload" class="vt-btn" title="刷新 (Ctrl+R / F5)" aria-label="刷新"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.6-3.7M13 3.2v3.2H9.8"/></svg></button>
@@ -407,7 +408,8 @@
         </form>
       </div>
       <div id="bw-htabs" class="bw-htabs hidden" aria-label="顶部标签栏">
-        <button id="bw-htabs-layout-btn" type="button" class="vt-btn bw-layout-btn" title="切换为侧边垂直标签页" aria-label="切换为侧边垂直标签页" aria-pressed="true"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.6" width="12" height="10.8" rx="1.4"/><path d="M5.6 2.6v10.8"/></svg></button>
+        <button id="bw-htabs-layout-btn" type="button" class="vt-btn bw-layout-btn" title="切换为侧边垂直标签页 (Ctrl+Shift+,)" aria-label="切换为侧边垂直标签页" aria-pressed="true"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.6" width="12" height="10.8" rx="1.4"/><path d="M5.6 2.6v10.8"/></svg></button>
+        <span class="bw-toolbar-sep" aria-hidden="true"></span>
         <div id="bw-htabs-list" class="bw-htabs-list" role="tablist" aria-orientation="horizontal" aria-label="已打开标签"></div>
         <button id="bw-htabs-new" type="button" class="vt-btn bw-htabs-new" title="新标签页 (Ctrl+T)" aria-label="新标签页"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
         <div class="bw-htabs-right">
@@ -425,6 +427,7 @@
               <button id="bw-side-groups" role="tab" aria-selected="true">标签组</button><button id="bw-side-favorites" role="tab" aria-selected="false">收藏</button>
             </div>
             <span class="bw-vtabs-head-actions">
+              <button id="bw-vtabs-layout-btn" type="button" class="bw-sb-act bw-vtabs-layout-btn" title="切换为顶部水平标签页 (Ctrl+Shift+,)" aria-label="切换为顶部水平标签页"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.6" width="12" height="10.8" rx="1.4"/><path d="M2 6h12"/></svg></button>
               <button id="bw-sb-add-folder" type="button" class="bw-sb-act" title="保存当前标签组" aria-label="保存当前标签组"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
             </span>
           </div>
